@@ -933,6 +933,14 @@ fn in_utf8(c: &TableColumn) -> bool {
 }
 
 impl InputRules for PgInput {
+    /// By name: the whole numbers and `decimal`, no other type of numbers.
+    fn same_number(&self, c: &TableColumn) -> bool {
+        matches!(
+            TypeName::read(c.column.checked_type()).name.as_str(),
+            "smallint" | "int2" | "integer" | "int" | "int4" | "bigint" | "int8" | "numeric" | "decimal"
+        )
+    }
+
     fn integer(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let ty = TypeName::read(c.column.checked_type());
         let digits = input::whole_digits(s)?;

@@ -5,6 +5,7 @@ use super::Row;
 use super::columns::{Mapping, Target, TargetColumn};
 use super::json::values::{Put, put, wrapped};
 use super::json::{self, Object};
+use super::keys::{Compared, Keys};
 use super::statements::Sent;
 use crate::driver::ValueKind;
 use crate::edit::{self, BytesForm, CheckedBy, EditSql, Invalid, TableColumn, Value};
@@ -39,6 +40,9 @@ pub enum Unfit {
     BitsAsNumber,
     /// The row alone is a statement longer than the server takes.
     RowTooLong { most: usize },
+    /// An earlier row of the file, `row` on line `line`, has the same values in these columns of the table, which
+    /// are a unique key.
+    KeyTwice { columns: Vec<usize>, row: u64, line: u64 },
 }
 
 /// A value the table does not take.
@@ -49,7 +53,8 @@ pub struct Problem {
     pub line: u64,
     /// The table's column, from 0; `None` when it is the whole row.
     pub column: Option<usize>,
-    /// The file's text for it, at most [`MOST_SHOWN`] characters.
+    /// The file's text for it, at most [`MOST_SHOWN`] characters; for a key ([`Unfit::KeyTwice`]) that of each of
+    /// its columns, with commas between.
     pub value: Option<String>,
     pub why: Unfit,
 }
@@ -69,6 +74,8 @@ pub struct Found {
     /// The first [`MOST_PROBLEMS`] problems, in the file's order, and how many there are.
     pub problems: Vec<Problem>,
     pub problem_count: u64,
+    /// There may be more than were counted: rows with a key of an earlier one.
+    pub more_problems: bool,
     /// The values that are NULL, of the columns that go into the table.
     pub nulls: u64,
     /// The first few numbers the server may change, and how many there are.
@@ -82,6 +89,18 @@ pub struct Found {
     pub first: Option<Vec<(usize, String)>>,
     /// The first key that no object before had when the columns were chosen.
     pub late: Option<LateKey>,
+    /// The file has more keys than are compared: those that are in it twice were not looked for.
+    pub keys_left_out: bool,
+}
+
+/// The rows with a key of an earlier one ([`Checker::twice`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Twice {
+    /// The first [`MOST_PROBLEMS`], and how many were found.
+    pub problems: Vec<Problem>,
+    pub count: u64,
+    /// There may be more.
+    pub more: bool,
 }
 
 /// A key of a JSON file that was not known yet when its keys were matched with the columns.
@@ -122,6 +141,8 @@ struct Column<'a> {
     of: &'a TargetColumn,
     column: &'a TableColumn,
     checked_by: CheckedBy,
+    /// How its values are compared, when it is in a key.
+    compared: Compared,
     /// It holds JSON, and `true` and `false` are 1 and 0 in it.
     json: bool,
     flag: bool,
@@ -144,6 +165,10 @@ pub struct Checker<'a> {
     most: Option<usize>,
     /// The columns of the file that are known.
     width: usize,
+    /// The keys no two rows may have the same values of, when they are looked at.
+    keys: Option<Keys>,
+    /// The first [`MOST_PROBLEMS`] rows with a key of an earlier one.
+    clashes: Vec<Problem>,
     pub found: Found,
 }
 
@@ -165,13 +190,38 @@ impl<'a> Checker<'a> {
             let c = &t.columns[at];
             let json = c.column.kind == ValueKind::Json || c.meta.json;
             let flag = edit::is_flag(d, &c.column);
-            Column { at, from, of: c, column: &c.column, checked_by: c.checked_by, json, flag }
+            let compared = Compared::of(d, &c.column);
+            Column { at, from, of: c, column: &c.column, checked_by: c.checked_by, compared, json, flag }
         };
         let columns: Vec<_> = m.pairs().map(column).collect();
-        let mut out = Self { d, sql, columns, around: 0, most, width: m.width(), found: Found::default() };
+        let (width, found) = (m.width(), Found::default());
+        let mut out = Self { d, sql, columns, around: 0, most, width, keys: None, clashes: Vec::new(), found };
         let (head, tail) = out.around(t).ok_or(NotReady::NoColumn)?;
         out.around = head.len() + tail.len();
         Ok(out)
+    }
+
+    /// Look at the keys of the rows too: in a first reading, or in the second one ([`Keys::again`]).
+    pub fn with_keys(mut self, keys: Keys) -> Self {
+        self.keys = Some(keys);
+        self
+    }
+
+    /// Every row was read: what was found, and what a second reading has to look at.
+    pub fn done(mut self) -> (Found, Option<Keys>) {
+        self.found.keys_left_out = self.keys.as_ref().is_some_and(|k| k.too_many);
+        (self.found, self.keys.and_then(Keys::again))
+    }
+
+    /// In a second reading: it has nothing more to find, or as many as are kept.
+    pub fn settled(&self) -> bool {
+        self.keys.as_ref().is_none_or(|k| !k.more()) || self.clashes.len() >= MOST_PROBLEMS
+    }
+
+    /// After the second reading: the rows with a key of an earlier one.
+    pub fn twice(self) -> Twice {
+        let (count, more) = self.keys.map_or((0, false), |k| (k.proven, k.more()));
+        Twice { problems: self.clashes, count, more }
     }
 
     /// The text of a statement before its rows and after them ([`EditSql::insert_rows`]).
@@ -229,6 +279,9 @@ impl<'a> Checker<'a> {
         let mut first = if self.found.first.is_none() { Some(Vec::new()) } else { None };
         let mut cells = Vec::with_capacity(self.columns.len());
         let mut back = Vec::new();
+        if let Some(keys) = &mut self.keys {
+            keys.begin();
+        }
         for c in &self.columns {
             let Given { value, shown, line } = given(c);
             let server = c.checked_by == CheckedBy::Server;
@@ -248,6 +301,9 @@ impl<'a> Checker<'a> {
                 Ok(Put::Number(n)) => {
                     if let Some(first) = &mut first {
                         first.push((c.at, n.to_string()));
+                    }
+                    if let Some(keys) = &mut self.keys {
+                        keys.value(c.at, c.compared, n, n);
                     }
                     cells.push(n.to_string());
                     if server {
@@ -272,6 +328,11 @@ impl<'a> Checker<'a> {
             if let (Some(first), Value::Text(_)) = (&mut first, &value) {
                 first.push((c.at, cell.clone()));
             }
+            match (&mut self.keys, &value) {
+                (Some(keys), Value::Text(text)) => keys.value(c.at, c.compared, text, &cell),
+                (Some(keys), Value::Null) => keys.null(c.at),
+                (Some(_), Value::Default) | (None, _) => {}
+            }
             cells.push(cell);
             if server {
                 back.push(sent);
@@ -282,16 +343,53 @@ impl<'a> Checker<'a> {
         if let Some(most) = self.most.filter(|most| self.around + sql.len() > *most) {
             self.found.problem((row, line), None, None, Unfit::RowTooLong { most });
         }
-        (self.found.problem_count == before).then_some(Line { row, line, sql, back })
+        if self.found.problem_count > before {
+            return None;
+        }
+        if let Some(keys) = &mut self.keys {
+            let of = |k: usize| self.columns.iter().find(|c| c.at == k).map(&given);
+            // A key of one column is where its value is.
+            let at = |k: &[usize]| if let [c] = *k { of(c).map_or(line, |g| g.line) } else { line };
+            let clashes = keys.end(row, at);
+            for clash in clashes.into_iter().take(MOST_PROBLEMS - self.clashes.len()) {
+                let at = at(&clash.columns);
+                let (column, shown) = match clash.columns[..] {
+                    [c] => (Some(c), of(c).and_then(|g| g.shown).map(Cow::Borrowed)),
+                    _ => {
+                        let shown = clash.columns.iter().map(|c| match of(*c).and_then(|g| g.shown) {
+                            None | Some("") => "''",
+                            // More is not shown of all of them.
+                            Some(t) => t.char_indices().nth(MOST_SHOWN).map_or(t, |(end, _)| &t[..end]),
+                        });
+                        (None, Some(Cow::Owned(shown.collect::<Vec<_>>().join(", "))))
+                    }
+                };
+                let why = Unfit::KeyTwice { columns: clash.columns, row: clash.row, line: clash.line };
+                self.clashes.push(problem((row, at), column, shown.as_deref(), why));
+            }
+        }
+        Some(Line { row, line, sql, back })
     }
 }
 
+fn problem((row, line): (u64, u64), column: Option<usize>, text: Option<&str>, why: Unfit) -> Problem {
+    Problem { row, line, column, value: text.map(|t| t.chars().take(MOST_SHOWN).collect()), why }
+}
+
 impl Found {
-    fn problem(&mut self, (row, line): (u64, u64), column: Option<usize>, text: Option<&str>, why: Unfit) {
+    /// Add the problems of a second reading ([`Checker::twice`]) to those of the first.
+    pub fn add(&mut self, twice: Twice) {
+        self.problems.extend(twice.problems);
+        self.problems.sort_by_key(|p| p.row);
+        self.problems.truncate(MOST_PROBLEMS);
+        self.problem_count += twice.count;
+        self.more_problems |= twice.more;
+    }
+
+    fn problem(&mut self, at: (u64, u64), column: Option<usize>, text: Option<&str>, why: Unfit) {
         self.problem_count += 1;
         if self.problems.len() < MOST_PROBLEMS {
-            let value = text.map(|t| t.chars().take(MOST_SHOWN).collect());
-            self.problems.push(Problem { row, line, column, value, why });
+            self.problems.push(problem(at, column, text, why));
         }
     }
 

@@ -1,7 +1,9 @@
 //! Which columns of a table a file can fill ([`Target`]), and which column of the file goes into
 //! which of them ([`Mapping`]).
 
-use crate::driver::structure::{ColumnFill, ForeignKey, RelationKind, StructureGroup, TableStructure, Trigger};
+use crate::driver::structure::{
+    ColumnFill, ForeignKey, Index, RelationKind, StructureGroup, TableStructure, Trigger, TriggerEvent,
+};
 use crate::driver::{Beside, ColumnMeta, ValueKind};
 use crate::edit::{
     CheckedBy, ColumnInfo, ColumnReason, EditSql, TableColumn, TableRef, Write, checked_by, needs_value,
@@ -176,6 +178,35 @@ impl Target {
                 .iter()
                 .filter(|i| i.unique || i.constraint)
                 .all(|i| matches!(&i.key_columns[..], [k] if said(k)))
+    }
+
+    /// The unique keys that no two rows of a file may have the same values of, each by its columns: those on
+    /// columns alone, for every row of the table, that the file fills as `m` says. None when a trigger may give a
+    /// row another key, or take the row elsewhere. `s` and `b`: what the table was made from.
+    pub fn keys_filled(&self, s: &TableStructure, b: &Beside, m: &Mapping) -> Vec<Vec<usize>> {
+        // One for replicated rows only fires in a session that says it replicates (`session_replication_role`), and of a
+        // partition's it is not known whether it is one of these or off.
+        let may_fire = |t: &Trigger| t.enabled && t.events.contains(&TriggerEvent::Insert);
+        if s.hidden.contains(&StructureGroup::Triggers) || s.triggers.iter().any(may_fire) || !b.partitions.is_empty() {
+            return Vec::new();
+        }
+        let holds = |i: &&Index| i.unique && i.valid && i.predicate.is_none();
+        let indexes = s.indexes.iter().filter(holds);
+        let indexes = indexes.filter_map(|i| i.key_columns.iter().map(Option::as_ref).collect::<Option<Vec<_>>>());
+        // Every other primary key has its index, which says whether it holds.
+        let stored = s.primary_key.iter().filter(|_| s.storage_key).map(|k| k.columns.iter().collect());
+        let at = |name: &String| {
+            let at = self.columns.iter().position(|c| c.name() == name)?;
+            m.from(at).map(|_| at)
+        };
+        let columns = |names: Vec<&String>| names.into_iter().map(at).collect::<Option<Vec<usize>>>();
+        let keys: Vec<Vec<usize>> = stored.chain(indexes).filter_map(columns).filter(|k| !k.is_empty()).collect();
+        // Rows that have a key of more columns twice have the one of some of them twice as well.
+        let within = |a: &[usize], b: &[usize]| a.iter().all(|c| b.contains(c));
+        let spare = |i: usize, k: &[usize]| {
+            keys.iter().enumerate().any(|(j, other)| j != i && within(other, k) && (j < i || !within(k, other)))
+        };
+        keys.iter().enumerate().filter(|(i, k)| !spare(*i, k)).map(|(_, k)| k.clone()).collect()
     }
 
     /// Whether the table has the same columns still, so that what was chosen for them holds.

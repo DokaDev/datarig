@@ -571,7 +571,10 @@ fn problems(app: &App, i: &Import, w: usize) -> (Vec<Drawn>, Vec<Drawn>, Vec<Dra
         vec![((0..4).map(cell).collect::<String>(), style), (why.to_string(), style)]
     };
     let muted = |t: String| vec![(t, on(th.fg_muted))];
-    let count = Msg::ImportProblems { count: found.problem_count };
+    let count = match found.more_problems {
+        false => Msg::ImportProblems { count: found.problem_count },
+        true => Msg::ImportProblemsLeast { count: found.problem_count },
+    };
     let mut head = notes(vec![(app.i18n.msg(&count).to_string(), Level::Error)], w);
     head.push(Vec::new());
     head.push(line(&names, &app.i18n.label(Label::ImportHeadWhy), on(th.fg_muted).add_modifier(Modifier::BOLD)));
@@ -631,9 +634,13 @@ fn body(app: &App, i: &Import, w: usize) -> Vec<Drawn> {
             out
         }
         _ => match &i.check {
-            Some(Check::Reading { read }) => {
+            Some(Check::Reading { read, again }) => {
                 let bytes = i.head().map_or(0, |h| h.bytes);
-                let m = Msg::ImportChecking { read: human_bytes(*read), size: human_bytes(bytes) };
+                let (read_size, size) = (human_bytes(*read), human_bytes(bytes));
+                let m = match again {
+                    false => Msg::ImportChecking { read: read_size, size },
+                    true => Msg::ImportCheckingKeys { read: read_size, size },
+                };
                 let mut out: Vec<Drawn> = wrap_words(&app.i18n.msg(&m), w).into_iter().map(plain).collect();
                 out.extend([Vec::new(), bar(*read, bytes, w), Vec::new()]);
                 let note = app.i18n.label(Label::ImportCheckingNote);

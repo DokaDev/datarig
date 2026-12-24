@@ -2784,6 +2784,8 @@ async fn an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none(
 
         im.new_table(&format!("{p}skips")).await;
         im.sql(&format!("CREATE UNIQUE INDEX u ON dbo.{p}skips (v) WITH (IGNORE_DUP_KEY = ON)")).await;
+        // The server leaves the second row out: the check names it before anything is sent.
+        assert_eq!(im.keys_of(&format!("{p}skips")).await, ["n", "v"]);
         let mut twice = rows(9);
         twice.push(vec![text(10), text("row 9")]);
         let failure = im.nothing_in(&format!("{p}skips"), im.import(&format!("{p}skips"), &twice).await).await;
@@ -3134,4 +3136,26 @@ async fn a_change_reaches_the_row_with_a_backslash_before_a_line_end_and_no_othe
         }
     }
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Which keys of a table the check of a file looks at: what goes in is not refused before.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_compares_the_keys_that_hold_for_every_row() {
+    let Some(url) = url("an_import_compares_the_keys_that_hold_for_every_row") else { return };
+    let _schema = SCHEMA.write().await;
+    let p = format!("zz_all_{}_", std::process::id());
+    let im = imports(&url);
+    let test = async {
+        let t = format!("dbo.{p}twice");
+        im.sql(&format!(
+            "CREATE TABLE {t} (a int PRIMARY KEY, b int UNIQUE, c int, d nvarchar(20), e int, UNIQUE (c, d))"
+        ))
+        .await;
+        im.sql(&format!("CREATE UNIQUE INDEX part ON {t} (c) WHERE c > 0")).await;
+        im.sql(&format!("CREATE UNIQUE INDEX idle ON {t} (e)")).await;
+        assert_eq!(im.keys_of(&format!("{p}twice")).await, ["a", "b", "c,d", "e"]);
+        im.sql(&format!("ALTER INDEX idle ON {t} DISABLE")).await;
+        assert_eq!(im.keys_of(&format!("{p}twice")).await, ["a", "b", "c,d"]);
+    };
+    dropped_after(&url, &p, test).await;
 }

@@ -281,3 +281,85 @@ fn new_columns_of_a_file_go_where_nothing_was_chosen() {
     m.grow(&names(&["a", "NAME", "Name"]), &t);
     assert_eq!(from(&m, &t), [Some(0), None]);
 }
+
+#[test]
+fn only_a_key_that_holds_for_every_row_is_compared() {
+    let index = |columns: &[Option<&str>]| Index {
+        name: "k".into(),
+        columns: Vec::new(),
+        options: Vec::new(),
+        include: Vec::new(),
+        key_columns: columns.iter().map(|c| c.map(str::to_string)).collect(),
+        include_columns: Vec::new(),
+        unique: true,
+        method: "btree".into(),
+        predicate: None,
+        primary: false,
+        constraint: false,
+        valid: true,
+        definition: String::new(),
+    };
+    let s = |indexes: Vec<Index>| TableStructure { indexes, ..structure(vec![col("a"), col("b"), col("c")]) };
+    let (a, b, c) = (Some("a"), Some("b"), Some("c"));
+    let t = target(vec![col("a"), col("b"), col("c")]);
+    let all = Mapping::by_place(3, &t);
+    let of = |s: &TableStructure| t.keys_filled(s, &Beside::default(), &all);
+    let is = |indexes: Vec<Index>, want: &[&[usize]]| assert_eq!(of(&s(indexes)), want);
+    is(vec![index(&[b]), index(&[c, a])], &[&[1], &[2, 0]]);
+    // The same key twice, and one that has another in it.
+    is(vec![index(&[a, b]), index(&[b, a]), index(&[c]), index(&[c, b])], &[&[0, 1], &[2]]);
+    is(vec![Index { unique: false, ..index(&[a]) }], &[]);
+    is(vec![Index { valid: false, ..index(&[a]) }], &[]);
+    is(vec![Index { predicate: Some("a > 0".into()), ..index(&[a]) }], &[]);
+    // An expression, a column the table has under no such name.
+    is(vec![index(&[a, None])], &[]);
+    is(vec![index(&[Some("d")])], &[]);
+    // A column the file does not fill.
+    let mut part = all.clone();
+    assert!(part.set(1, None, &t));
+    let two = s(vec![index(&[a, b]), index(&[c])]);
+    assert_eq!(t.keys_filled(&two, &Beside::default(), &part), [[2]]);
+    // A primary key has an index, but the one the rows are stored by.
+    let primary = crate::driver::structure::KeyConstraint {
+        name: "p".into(),
+        columns: vec!["a".into()],
+        definition: String::new(),
+    };
+    let mut keyed = TableStructure { primary_key: Some(primary), ..s(vec![]) };
+    assert_eq!(of(&keyed), [[0]; 0]);
+    keyed.storage_key = true;
+    assert_eq!(of(&keyed), [[0]]);
+    // What a trigger makes of the rows is not known.
+    let trigger = |events: Vec<TriggerEvent>, enabled: bool| Trigger {
+        name: "g".into(),
+        timing: TriggerTiming::Before,
+        events,
+        for_each_row: true,
+        function: String::new(),
+        enabled,
+        update_columns: Vec::new(),
+        condition: None,
+        definition: String::new(),
+    };
+    let with = |t: Trigger| TableStructure { triggers: vec![t], ..keyed.clone() };
+    assert_eq!(of(&with(trigger(vec![TriggerEvent::Update], true))), [[0]]);
+    assert_eq!(of(&with(trigger(vec![TriggerEvent::Insert], false))), [[0]]);
+    let fires = with(trigger(vec![TriggerEvent::Update, TriggerEvent::Insert], true));
+    assert_eq!(of(&fires), [[0]; 0]);
+    let replica = Beside { replica_only: vec!["g".into()], ..Beside::default() };
+    assert_eq!(t.keys_filled(&fires, &replica, &all), [[0]; 0], "a session may say that it replicates");
+    let below = |enabled| Beside {
+        partitions: vec![crate::driver::PartitionTrigger {
+            partition: "p".into(),
+            name: "g".into(),
+            own: true,
+            enabled,
+            definition: String::new(),
+        }],
+        ..Beside::default()
+    };
+    assert_eq!(t.keys_filled(&keyed, &below(true), &all), [[0]; 0]);
+    assert_eq!(t.keys_filled(&keyed, &below(false), &all), [[0]; 0], "off, or for replicated rows only");
+    keyed.hidden.push(StructureGroup::Triggers);
+    assert_eq!(of(&keyed), [[0]; 0]);
+}

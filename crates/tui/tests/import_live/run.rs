@@ -8,7 +8,7 @@ use datarig_core::driver::{
     ImportGate, ImportPlace, ImportPlan, Left, SessionRole, SessionStatement, import_channel,
 };
 use datarig_core::edit::{TableRef, format};
-use datarig_core::import::{Checker, Mapping, Row, Statement, Statements, Target};
+use datarig_core::import::{Checker, Keys, Mapping, Row, Statement, Statements, Target};
 use datarig_core::profile::ConnectionConfig;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -192,6 +192,39 @@ impl Imports<'_> {
 
     pub async fn facts(&self, name: &str) -> Result<ImportFacts, DbError> {
         facts(&mut self.session().await, self.table(name)).await
+    }
+
+    /// The keys of table `name` that a file for all its columns is looked at for, by their columns' names.
+    pub async fn keys_of(&self, name: &str) -> Vec<String> {
+        let f = self.facts(name).await.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let target = Target::new(self.table(name), &f.structure, &f.columns, &*format(f.place.format)).unwrap();
+        let all = Mapping::by_place(target.columns.len(), &target);
+        let keys = target.keys_filled(&f.structure, &f.beside, &all);
+        let names = |k: &Vec<usize>| k.iter().map(|c| target.columns[*c].name()).collect::<Vec<_>>().join(",");
+        let mut keys: Vec<String> = keys.iter().map(names).collect();
+        keys.sort();
+        keys
+    }
+
+    /// Whether the check of a file calls column `column` of the two rows `two` the same key; `None` when it takes one of
+    /// them for no row of table `name`.
+    pub async fn same_key(&self, name: &str, two: &[Vec<Option<String>>; 2], column: usize) -> Option<bool> {
+        let f = self.facts(name).await.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let sql = format(f.place.format);
+        let target = Target::new(self.table(name), &f.structure, &f.columns, &*sql).unwrap().beside(&f.beside);
+        let mapping = Mapping::by_place(two[0].len(), &target);
+        let checker = || Checker::new(f.place.dialect, &*sql, &target, &mapping, f.place.most_bytes).unwrap();
+        let line = |c: &mut Checker, n: u64, values: &Vec<Option<String>>| {
+            c.line(&Row { number: n, line: n, values: values.clone() }).is_some()
+        };
+        let mut first = checker().with_keys(Keys::new(vec![vec![column]]));
+        if !(1..).zip(two).all(|(n, r)| line(&mut first, n, r)) {
+            return None;
+        }
+        let Some(keys) = first.done().1 else { return Some(false) };
+        let mut second = checker().with_keys(keys);
+        assert!((1..).zip(two).all(|(n, r)| line(&mut second, n, r)));
+        Some(second.twice().count > 0)
     }
 
     /// What an import into table `name` is held to, its columns in the file's order, and the

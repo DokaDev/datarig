@@ -557,3 +557,179 @@ fn a_missing_key_is_a_problem_where_the_table_numbers_or_the_domain_needs_a_valu
         assert_eq!(found.problems.iter().map(|p| p.why.clone()).collect::<Vec<_>>(), why, "{default:?}");
     }
 }
+
+/// The problems of the keys `keys` when `rows` go through the check twice.
+fn twice(t: &Target, keys: &[&[usize]], rows: &[Row]) -> Vec<Problem> {
+    let sql = format(PG.1);
+    let checker = || Checker::new(PG.0, &*sql, t, &Mapping::by_place(rows[0].values.len(), t), None).unwrap();
+    let mut first = checker().with_keys(Keys::new(keys.iter().map(|k| k.to_vec()).collect()));
+    rows.iter().for_each(|r| drop(first.line(r)));
+    let (mut found, again) = first.done();
+    let before = found.problem_count;
+    if let Some(keys) = again {
+        let mut second = checker().with_keys(keys);
+        // Nothing is left to find at the last one, and not before.
+        let last = rows.iter().position(|r| {
+            second.line(r);
+            second.settled()
+        });
+        let twice = second.twice();
+        assert_eq!(
+            (rows.get(last.unwrap()).map(|r| r.number), twice.more),
+            (twice.problems.last().map(|p| p.row), false)
+        );
+        found.add(twice);
+    }
+    assert!(found.problems.is_sorted_by_key(|p| p.row));
+    assert_eq!(found.problem_count - before, found.problems.iter().filter(|p| is_twice(p)).count() as u64);
+    found.problems
+}
+
+fn is_twice(p: &Problem) -> bool {
+    matches!(p.why, Unfit::KeyTwice { .. })
+}
+
+#[test]
+fn two_rows_of_a_file_with_the_same_key_are_both_named() {
+    let t = target(
+        PG.1,
+        vec![
+            (col("id", "bigint"), ValueKind::Integer),
+            (col("code", "uuid"), ValueKind::Other),
+            (col("name", "text"), ValueKind::Text),
+        ],
+    );
+    let (u, v) = ("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", "b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11");
+    let rows = [
+        row(1, &[Some("1"), Some(u), Some("ann")]),
+        row(2, &[Some("x"), Some(v), Some("Ann")]),
+        row(3, &[Some("2"), Some(v), Some("ann")]),
+        row(4, &[Some("1"), None, Some("bo")]),
+        row(5, &[Some("3"), Some(&u.to_uppercase()), Some("cy")]),
+    ];
+    let clash = |row: u64, columns: &[usize], value: Option<&str>| Problem {
+        row,
+        line: row + 1,
+        column: (columns.len() == 1).then(|| columns[0]),
+        value: value.map(str::to_string),
+        why: Unfit::KeyTwice { columns: columns.to_vec(), row: 1, line: 2 },
+    };
+    // With the other problems, in the file's order. The row that is refused already has no key.
+    let found = twice(&t, &[&[0], &[1], &[2]], &rows);
+    assert!(matches!(found[0], Problem { row: 2, column: Some(0), why: Unfit::Invalid(_), .. }));
+    let want = [clash(3, &[2], Some("ann")), clash(4, &[0], Some("1")), clash(5, &[1], Some(&u.to_uppercase()))];
+    assert_eq!(found[1..], want);
+    // Of a key of several columns every value is shown, and all of them together are cut like one.
+    let rows = [row(1, &[Some("1"), Some(u), Some("a")]), row(2, &[Some("1"), Some(u), Some("b")])];
+    assert_eq!(twice(&t, &[&[0, 1]], &rows), [clash(2, &[0, 1], Some(&format!("1, {u}")))]);
+    assert_eq!(twice(&t, &[&[0, 2]], &rows), []);
+    let long = "\u{d55c}".repeat(MOST_SHOWN + 1);
+    let rows = [1, 2].map(|n| row(n, &[Some("1"), None, Some(&long)]));
+    assert_eq!(twice(&t, &[&[0, 2]], &rows)[0].value.as_ref().unwrap().chars().count(), MOST_SHOWN);
+    let rows = [1, 2].map(|n| row(n, &[Some("1"), None, Some("")]));
+    assert_eq!(twice(&t, &[&[0, 2]], &rows), [clash(2, &[0, 2], Some("1, ''"))]);
+}
+
+/// The first are kept, and no more are looked for then.
+#[test]
+fn of_very_many_rows_with_the_same_key_the_first_are_found() {
+    let t = target(PG.1, vec![(col("id", "bigint"), ValueKind::Integer)]);
+    let sql = format(PG.1);
+    let checker = || Checker::new(PG.0, &*sql, &t, &Mapping::by_place(1, &t), None).unwrap();
+    let n = MOST_PROBLEMS as u64 * 3;
+    let read = |c: &mut Checker| (1..=n).for_each(|i| drop(c.line(&row(i, &[Some(&(i % 10).to_string())]))));
+    let mut first = checker().with_keys(Keys::new(vec![vec![0]]));
+    read(&mut first);
+    let (mut found, keys) = first.done();
+    let mut second = checker().with_keys(keys.unwrap());
+    let read = (1..=n).take_while(|i| {
+        second.line(&row(*i, &[Some(&(i % 10).to_string())]));
+        !second.settled()
+    });
+    assert_eq!(read.count(), 9 + MOST_PROBLEMS);
+    found.add(second.twice());
+    assert_eq!(
+        (found.problems.len(), found.problem_count, found.more_problems),
+        (MOST_PROBLEMS, MOST_PROBLEMS as u64, true)
+    );
+    assert_eq!((found.problems[0].row, found.problems[MOST_PROBLEMS - 1].row), (11, 10 + MOST_PROBLEMS as u64));
+}
+
+/// A number and a string of a JSON file that are the same number in a column of numbers; a key an object lacks.
+#[test]
+fn objects_with_the_same_key_are_found() {
+    let t = target(PG.1, vec![(col("id", "bigint"), ValueKind::Integer), (col("v", "text"), ValueKind::Text)]);
+    let sql = format(PG.1);
+    let found = |text: &str| {
+        let m = Mapping::by_name(&["id".into(), "v".into()], &t).unwrap();
+        let mut c = Checker::new(PG.0, &*sql, &t, &m, None).unwrap().with_keys(Keys::new(vec![vec![0], vec![1]]));
+        let all = || json::Objects::new(text.as_bytes(), Default::default()).map(Result::unwrap);
+        all().for_each(|o| drop(c.object(&o)));
+        let keys = c.done().1?;
+        let mut c = Checker::new(PG.0, &*sql, &t, &m, None).unwrap().with_keys(keys);
+        all().for_each(|o| drop(c.object(&o)));
+        Some(c.twice().problems.into_iter().map(|p| (p.row, p.line, p.value, p.why)).collect::<Vec<_>>())
+    };
+    let why = Unfit::KeyTwice { columns: vec![0], row: 1, line: 2 };
+    let text = "[{\n\"id\": 5, \"v\": \"a\"},\n{\"v\": \"b\",\n\"id\": \"05\"}]";
+    assert_eq!(found(text), Some(vec![(2, 4, Some("\"05\"".into()), why.clone())]));
+    assert_eq!(found("{\"id\":5,\"v\":\"a\"}\n{\"id\":5}\n{\"v\":\"a\"}"), None);
+}
+
+/// SQLite keeps what a `UUID` column is given as text: two ways to write one are two keys there, and one elsewhere.
+#[test]
+fn a_uuid_is_one_key_in_every_way_to_write_it_only_where_the_type_is_one() {
+    let (u, v) = ("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11");
+    use ValueKind::{Other, Text};
+    for ((d, f), ty, kind, same) in [
+        (PG, "uuid", Other, true),
+        (maria(), "uuid", Text, true),
+        (MS, "uniqueidentifier", Other, true),
+        (LITE, "uuid", Other, false),
+        (LITE, "uniqueidentifier", Other, false),
+        (PG, "text", Text, false),
+    ] {
+        let sql = format(f);
+        let t = target(f, vec![(col("id", ty), kind)]);
+        let mut c = Checker::new(d, &*sql, &t, &Mapping::by_place(1, &t), None).unwrap();
+        c = c.with_keys(Keys::new(vec![vec![0]]));
+        for (n, text) in [(1, u), (2, v)] {
+            assert!(c.line(&row(n, &[Some(text)])).is_some(), "{d:?} {ty}: {:?}", c.found.problems);
+        }
+        assert_eq!(c.done().1.is_some(), same, "{d:?} {ty}");
+    }
+}
+
+/// Digits are compared as a number only where the type reads every way to write one alike.
+#[test]
+fn a_number_is_one_key_in_every_way_to_write_it_only_where_the_type_reads_it_so() {
+    use ValueKind::{Decimal, Integer};
+    let of_domain = StructureColumn { base_type: Some("oid".into()), ..col("id", "app.code") };
+    for ((d, f), column, kind, same) in [
+        (PG, col("id", "integer"), Integer, true),
+        (PG, col("id", "bigint"), Integer, true),
+        (PG, col("id", "numeric(10,2)"), Decimal, true),
+        // `070` is 56 there.
+        (PG, col("id", "oid"), Integer, false),
+        (PG, of_domain, Integer, false),
+        (PG, col("id", "money"), Decimal, false),
+        (my(), col("id", "int unsigned"), Integer, true),
+        (maria(), col("id", "decimal(10,2)"), Decimal, true),
+        (my(), col("id", "year"), Integer, false),
+        (MS, col("id", "bigint"), Integer, true),
+        (MS, col("id", "decimal(10,2)"), Decimal, true),
+        (LITE, col("id", "integer"), Integer, true),
+    ] {
+        let (sql, ty) = (format(f), column.type_name.clone());
+        let t = target(f, vec![(column, kind)]);
+        // Two that a `YEAR` takes too.
+        for (texts, same) in [(["1970", "01970"], same), (["1970", "1970"], true)] {
+            let mut c = Checker::new(d, &*sql, &t, &Mapping::by_place(1, &t), None).unwrap();
+            c = c.with_keys(Keys::new(vec![vec![0]]));
+            for (n, text) in (1..).zip(texts) {
+                assert!(c.line(&row(n, &[Some(text)])).is_some(), "{d:?} {ty} {text}: {:?}", c.found.problems);
+            }
+            assert_eq!(c.done().1.is_some(), same, "{d:?} {ty} {texts:?}");
+        }
+    }
+}

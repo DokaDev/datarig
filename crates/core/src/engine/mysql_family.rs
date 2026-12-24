@@ -782,6 +782,23 @@ fn family_bytes(ty: &TypeName, bytes: usize) -> Result<(), Invalid> {
 }
 
 impl InputRules for FamilyInput {
+    /// By name: the whole numbers and `decimal`, no other type of numbers.
+    fn same_number(&self, c: &TableColumn) -> bool {
+        matches!(
+            TypeName::read(&c.column.type_name).name.as_str(),
+            "tinyint"
+                | "smallint"
+                | "mediumint"
+                | "int"
+                | "integer"
+                | "bigint"
+                | "decimal"
+                | "numeric"
+                | "dec"
+                | "fixed"
+        )
+    }
+
     /// Integer widths and `UNSIGNED`; a `YEAR` is 1901 to 2155 or 0 (two-digit years and years
     /// before 1901 are read as other years).
     fn integer(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {

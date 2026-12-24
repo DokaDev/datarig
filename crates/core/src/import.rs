@@ -19,13 +19,15 @@
 mod charset;
 mod columns;
 pub mod json;
+mod keys;
 mod statements;
 mod values;
 
 pub use charset::{CHOICES, Charset, Script};
 pub use columns::{Mapping, NotATarget, NotFilled, SameName, Target, TargetColumn};
+pub use keys::Keys;
 pub use statements::{STATEMENT_BYTES, Statement, Statements, StoredElse};
-pub use values::{Checker, Found, LateKey, Line, MOST_PROBLEMS, MOST_SHOWN, NotReady, Problem, Unfit, Unsure};
+pub use values::{Checker, Found, LateKey, Line, MOST_PROBLEMS, MOST_SHOWN, NotReady, Problem, Twice, Unfit, Unsure};
 
 use std::hash::Hasher as _;
 use std::io::{self, Read};

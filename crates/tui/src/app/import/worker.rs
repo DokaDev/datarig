@@ -8,7 +8,8 @@ use datarig_core::edit::format;
 use datarig_core::fault::Fault;
 use datarig_core::import::json::{Form, NotRead, Object, Objects, WhyNot};
 use datarig_core::import::{
-    Charset, Checker, Format, Found, Line, MAX_ROW_BYTES, Mapping, ReadError, Reader, Row, Statements, Whole, Why,
+    Charset, Checker, Format, Found, Keys, Line, MAX_ROW_BYTES, Mapping, ReadError, Reader, Row, Statements, Twice,
+    Whole, Why,
 };
 use std::collections::VecDeque;
 use std::fs::File;
@@ -45,6 +46,8 @@ pub(super) enum News {
     Head(Result<Head, FileError>),
     /// The check read this many bytes.
     Read(u64),
+    /// It read this many bytes a second time, for the rows with the same key.
+    ReadAgain(u64),
     Checked(Result<Checked, FileError>),
     /// Its start is not the one shown before the check: as it is now.
     Other(Result<Head, FileError>),
@@ -66,6 +69,7 @@ impl std::fmt::Debug for News {
         f.write_str(match self {
             News::Head(_) => "Head",
             News::Read(_) => "Read",
+            News::ReadAgain(_) => "ReadAgain",
             News::Checked(_) => "Checked",
             News::Other(_) => "Other",
             News::Late { .. } => "Late",
@@ -438,12 +442,15 @@ pub(super) struct Job {
     pub(super) mapping: Mapping,
     pub(super) place: ImportPlace,
     beside: Beside,
+    /// The unique keys the file fills ([`Target::keys_filled`]).
+    keys: Vec<Vec<usize>>,
 }
 
 impl Job {
     pub(super) fn new(facts: &ImportFacts, target: &Arc<Target>, mapping: &Mapping) -> Self {
         let (place, beside) = (facts.place.clone(), facts.beside.clone());
-        Self { target: target.clone(), mapping: mapping.clone(), place, beside }
+        let keys = target.keys_filled(&facts.structure, &beside, mapping);
+        Self { target: target.clone(), mapping: mapping.clone(), place, beside, keys }
     }
 
     pub(super) fn plan(&self) -> ImportPlan {
@@ -484,6 +491,9 @@ pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, stop: &Impor
         }
         let mut checker = Checker::new(job.place.dialect, &*sql, &job.target, &job.mapping, job.place.most_bytes)
             .map_err(|_| FileError::Internal)?;
+        if !job.keys.is_empty() {
+            checker = checker.with_keys(Keys::new(job.keys.clone()));
+        }
         // The first statement, kept to show how the rows are sent.
         let mut first = Some(Statements::new(&checker, &job.target));
         let (mut example, mut batch) = (String::new(), 0);
@@ -522,7 +532,10 @@ pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, stop: &Impor
             (example, batch) = (statement.sql.chars().take(EXAMPLE).collect(), statement.rows);
         }
         let whole = reader.whole().ok_or(FileError::Internal)?;
-        let found = checker.found;
+        let (mut found, keys) = checker.done();
+        if let Some(keys) = keys {
+            found.add(twice(&t, &file, seen, job, stop, keys, whole)?);
+        }
         let file = Arc::new(file);
         Ok(Seeing::Same(Box::new(Checked { file, layout: seen.layout.clone(), whole, found, example, batch })))
     };
@@ -533,6 +546,41 @@ pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, stop: &Impor
         Err(e) => News::Checked(Err(e)),
     };
     t.answer(news);
+}
+
+/// Read the checked file again for the rows with a key of an earlier one, as far as there is more to find: both rows
+/// of what it says are read here.
+fn twice(
+    t: &Teller,
+    mut file: &File,
+    seen: &Seen,
+    job: &Job,
+    stop: &ImportGate,
+    keys: Keys,
+    whole: Whole,
+) -> Result<Twice, FileError> {
+    file.seek(SeekFrom::Start(0)).map_err(|_| FileError::Changed)?;
+    let sql = format(job.place.format);
+    let changed = |_| FileError::Changed;
+    let mut reader = Rows::new(file, &seen.layout).map_err(changed)?;
+    let checker = Checker::new(job.place.dialect, &*sql, &job.target, &job.mapping, job.place.most_bytes);
+    let mut checker = checker.map_err(|_| FileError::Internal)?.with_keys(keys);
+    t.say(News::ReadAgain(0));
+    let mut said = Instant::now();
+    while let Some(record) = reader.next() {
+        record.map_err(changed)?.put(&mut checker);
+        if checker.settled() {
+            return Ok(checker.twice());
+        }
+        if said.elapsed() >= EVERY {
+            said = Instant::now();
+            t.say(News::ReadAgain(reader.bytes()));
+            if stop.stopped() {
+                return Err(FileError::Internal);
+            }
+        }
+    }
+    if reader.whole() == Some(whole) { Ok(checker.twice()) } else { Err(FileError::Changed) }
 }
 
 /// Whether a file that was read is the one that was seen.

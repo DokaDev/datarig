@@ -4682,3 +4682,77 @@ async fn a_file_comes_back_from_a_table_as_it_was() {
     import_live::round::a_file_comes_back(&im, "t", "varchar(60)", "decimal(12,2)").await;
     import_live::round::a_json_file_comes_back(&im, "j", "varchar(60)", "decimal(12,2)").await;
 }
+
+/// Which keys of a table the check of a file looks at: what goes in is not refused before. Makes schema
+/// `zz_it_twice_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_compares_the_keys_that_hold_for_every_row() {
+    use import_live::run::text;
+    let Some(url) = pg_url("an_import_compares_the_keys_that_hold_for_every_row") else { return };
+    let s = format!("zz_it_twice_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    let im = imports(&url, &s, &[]);
+    im.sql(&format!("CREATE SCHEMA {s}")).await;
+    im.sql(&format!(
+        "CREATE TABLE {s}.k (a int PRIMARY KEY, b int UNIQUE DEFERRABLE INITIALLY DEFERRED, c int, d text, \
+         e int UNIQUE, f int, UNIQUE (f, d), UNIQUE (e, f))"
+    ))
+    .await;
+    im.sql(&format!("CREATE UNIQUE INDEX ON {s}.k (c) WHERE f > 0")).await;
+    im.sql(&format!("CREATE UNIQUE INDEX ON {s}.k (lower(d))")).await;
+    assert_eq!(im.keys_of("k").await, ["a", "e", "f,d"]);
+
+    // The trigger gives the second row another key: the file goes in.
+    let two = [vec![text(1), text("x")], vec![text(1), text("y")]];
+    im.sql(&format!("CREATE TABLE {s}.g (n int PRIMARY KEY, v text)")).await;
+    assert_eq!(im.keys_of("g").await, ["n"]);
+    let set = "NEW.n := (SELECT count(*) + 1 FROM g); RETURN NEW;";
+    im.sql(&format!(
+        "CREATE FUNCTION {s}.f() RETURNS trigger LANGUAGE plpgsql SET search_path = {s} AS $$BEGIN {set} END$$"
+    ))
+    .await;
+    im.sql(&format!("CREATE TRIGGER g BEFORE INSERT ON {s}.g FOR EACH ROW EXECUTE FUNCTION {s}.f()")).await;
+    assert!(im.keys_of("g").await.is_empty());
+    assert_eq!(im.import("g", &two).await, Ok(2));
+    im.sql(&format!("ALTER TABLE {s}.g DISABLE TRIGGER g")).await;
+    assert_eq!(im.keys_of("g").await, ["n"]);
+
+    // One for replicated rows only fires where the session says that it replicates: the file goes in there.
+    im.sql(&format!("ALTER TABLE {s}.g ENABLE REPLICA TRIGGER g")).await;
+    let replica = imports(&url, &s, &["SET session_replication_role TO 'replica'"]);
+    im.sql(&format!("TRUNCATE {s}.g")).await;
+    assert_eq!(replica.import("g", &two).await, Ok(2));
+    assert!(replica.keys_of("g").await.is_empty() && im.keys_of("g").await.is_empty());
+
+    // A leading 0 of an `oid` makes it octal: `070` is 56. A decimal number has no such thing.
+    let digits = [vec![text("70"), text("x")], vec![text("070"), text("y")]];
+    let same = [vec![text("70"), text("x")], vec![text("70"), text("y")]];
+    // Under a domain, and under a domain over it, the values are read the same way.
+    for (name, of) in [("code", "oid".to_string()), ("codes", format!("{s}.code")), ("number", "int".into())] {
+        im.sql(&format!("CREATE DOMAIN {s}.{name} AS {of}")).await;
+    }
+    im.sql(&format!("CREATE DOMAIN {s}.numbers AS {s}.number")).await;
+    for (name, ty, twice) in [
+        ("o", "oid".to_string(), false),
+        ("od", format!("{s}.code"), false),
+        ("odd", format!("{s}.codes"), false),
+        ("i", "int".into(), true),
+        ("id", format!("{s}.number"), true),
+        ("idd", format!("{s}.numbers"), true),
+    ] {
+        im.sql(&format!("CREATE TABLE {s}.{name} (n {ty} PRIMARY KEY, v text)")).await;
+        assert_eq!(im.same_key(name, &digits, 0).await, Some(twice), "{ty}");
+        assert_eq!(im.same_key(name, &same, 0).await, Some(true), "{ty}");
+        let got = im.import(name, &digits).await;
+        assert_eq!(got.is_err(), twice, "{ty}: {got:?}");
+    }
+
+    // A trigger of a partition alone.
+    im.sql(&format!("CREATE TABLE {s}.p (n int PRIMARY KEY, v text) PARTITION BY RANGE (n)")).await;
+    im.sql(&format!("CREATE TABLE {s}.p1 PARTITION OF {s}.p FOR VALUES FROM (0) TO (9)")).await;
+    assert_eq!(im.keys_of("p").await, ["n"]);
+    im.sql(&format!("CREATE TRIGGER g BEFORE INSERT ON {s}.p1 FOR EACH ROW EXECUTE FUNCTION {s}.f()")).await;
+    assert!(im.keys_of("p").await.is_empty());
+    im.sql(&format!("ALTER TABLE {s}.p1 ENABLE REPLICA TRIGGER g")).await;
+    assert!(im.keys_of("p").await.is_empty());
+}

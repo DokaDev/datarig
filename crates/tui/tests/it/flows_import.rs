@@ -15,7 +15,7 @@ use datarig_core::driver::{
 use datarig_core::import::StoredElse;
 use datarig_core::sql::dialect::Dialect;
 use datarig_i18n::{Label, Lang};
-use datarig_tui::app::import::{FileField, Focus as Focus_, Report, Shown, Step};
+use datarig_tui::app::import::{Check, FileField, Focus as Focus_, Report, Shown, Step};
 use datarig_tui::app::overlay::{ConfirmAction, OverlayKind};
 use datarig_tui::app::{AppEvent, Focus};
 use ratatui::crossterm::event::{KeyCode, MouseButton, MouseEventKind};
@@ -1221,7 +1221,16 @@ fn screens(lang: Lang) {
     s.columns(table(), "bad.csv", "id,email,name\n1,a@x,Ann\nx1,,Bo\n3,c@x,Cy\n99999999999999999999,d@x,Di\n");
     s.check();
     shot(&mut s, "problems");
-    assert_eq!(n, 6);
+    let _ = std::fs::remove_dir_all(&s.home);
+
+    let mut s = shop(lang, &format!("{tag}-twice"));
+    let mut keyed = table();
+    keyed.indexes.retain(|i| i.primary);
+    keyed.indexes[0].key_columns = vec![Some("id".into()), Some("email".into())];
+    s.columns(keyed, "twice.csv", "id,email,name\n1,a@x,Ann\n2,a@x,Bo\n1,a@x,Cy\n");
+    s.check();
+    shot(&mut s, "twice");
+    assert_eq!(n, 7);
 }
 
 #[test]
@@ -1358,8 +1367,8 @@ fn very_many_late_keys_are_counted() {
     let mut s = shop(Lang::En, "many-late");
     let file = (1..=1_100)
         .map(|i| match i {
-            101.. => format!("{{\"id\":{i},\"email\":\"e\",\"key {i} \\n{}\":1}}\n", "x".repeat(60)),
-            _ => format!("{{\"id\":{i},\"email\":\"e\"}}\n"),
+            101.. => format!("{{\"id\":{i},\"email\":\"e{i}\",\"key {i} \\n{}\":1}}\n", "x".repeat(60)),
+            _ => format!("{{\"id\":{i},\"email\":\"e{i}\"}}\n"),
         })
         .collect::<String>();
     s.columns(loose(), "many.jsonl", &file);
@@ -1480,4 +1489,61 @@ fn the_screens_of_a_json_file_fit_in_english() {
 #[test]
 fn the_screens_of_a_json_file_fit_in_korean() {
     json_screens(Lang::Ko);
+}
+
+/// Two rows with the same key are found before anything is written, and both are named: of a key of one column and
+/// of one of two.
+#[test]
+fn a_key_that_is_twice_in_the_file_names_both_rows() {
+    let mut s = shop(Lang::En, "twice");
+    let mut keyed = table();
+    keyed.indexes.retain(|i| i.primary);
+    let mut both = keyed.indexes[0].clone();
+    (both.name, both.primary) = ("users_name".into(), false);
+    both.key_columns = vec![Some("name".into()), Some("nickname".into())];
+    keyed.indexes.push(both);
+    let text = "id,email,name,nickname\n1,a@x,Ann,an\n2,b@x,\"B\no\",bo\n3,x@x,Ann,ann\n01,c@x,Cy,cc\n5,d@x,Ann,an\n";
+    s.columns(keyed, "twice.csv", text);
+    s.check();
+    let i = s.h.app.import().unwrap();
+    assert_eq!((i.checked().unwrap().found.problem_count, i.ready()), (2, false));
+    s.says("Nothing was written. 2 problems were found:");
+    s.says("row 1, line 2, has the same key");
+    s.says("5 7 name, nickname Ann, an row 1, line 2, has the same key");
+    let clip = FakeClipboard::attach(&mut s.h, false, &[]);
+    s.h.keys("c");
+    let copied = clip.last().unwrap();
+    assert!(
+        copied.starts_with(
+            "4\t6\tid\t01\trow 1, line 2, has the same key\n5\t7\tname, nickname\tAnn, an\trow 1, line 2,"
+        ),
+        "{copied}"
+    );
+    s.h.keys("y");
+    assert_eq!(s.step(), Some(Step::Check));
+    assert!(s.h.sent().is_empty());
+}
+
+/// A file with more keys than are compared says so on the review.
+#[test]
+fn keys_that_were_not_compared_are_said_on_the_review() {
+    let mut s = shop(Lang::En, "many-keys");
+    s.columns(table(), "users.csv", USERS);
+    s.check();
+    let words = "Keys that are twice in the file were not looked for: it has too many rows.";
+    assert!(!s.screen().contains(words));
+    let Some(Check::Done(checked)) = &mut s.h.app.import_mut().unwrap().check else { panic!() };
+    std::sync::Arc::get_mut(checked).unwrap().found.keys_left_out = true;
+    s.says(words);
+}
+
+/// A trigger for `INSERT` may give the rows other keys: the file is not refused for them.
+#[test]
+fn a_table_with_a_trigger_takes_a_key_that_is_twice_in_the_file() {
+    let mut s = shop(Lang::En, "twice-trigger");
+    let mut fires = users_structure();
+    fires.triggers.iter_mut().for_each(|t| t.enabled = true);
+    s.columns(fires, "twice.csv", "id,email,name\n1,a@x,Ann\n1,b@x,Bo\n");
+    s.check();
+    assert!(s.h.app.import().unwrap().ready());
 }
