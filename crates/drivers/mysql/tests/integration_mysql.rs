@@ -5314,7 +5314,17 @@ async fn constraints_are_read_with_a_privilege_on_the_table_alone() {
         }
     };
     let mut m = Conn::start(&admin, SessionRole::Meta, false, test);
-    m.wait(|e| matches!(e, DbEvent::Keys(_)), 30).await;
+    // Whether `doc` is known to be JSON, and whether it is said to be unsure.
+    let doc_of = |k: &datarig_core::driver::KeyCatalog| {
+        let doc = datarig_core::driver::ColumnOrigin::Named {
+            schema: "shop".into(),
+            table: t.name.clone(),
+            column: "doc".into(),
+        };
+        (k.json(Some(&doc)), k.json_unsure(Some(&doc)).is_some())
+    };
+    let DbEvent::Keys(k) = m.wait(|e| matches!(e, DbEvent::Keys(_)), 30).await else { unreachable!() };
+    assert_eq!(doc_of(&k.unwrap()), (maria, false));
     let (whole, whole_keys) = (structure_of(&mut m, &t.name).await.unwrap(), keys_of(&mut m).await);
     assert_eq!((whole.foreign_keys.len(), whole.checks.len()), (2, if maria { 3 } else { 2 }), "{whole:?}");
     assert!(whole.hidden.is_empty(), "{:?}", whole.hidden);
@@ -5332,6 +5342,7 @@ async fn constraints_are_read_with_a_privilege_on_the_table_alone() {
         assert!(!s.hidden.contains(&ForeignKeys) && !s.hidden.contains(&CheckConstraints), "{grant}: {:?}", s.hidden);
         assert_eq!(keys_of(&mut m).await, whole_keys, "{grant}");
         let k = k.unwrap();
+        assert_eq!(doc_of(&k), (false, maria), "{grant}");
         let Links::Read(links) = k.links() else { panic!("the links were read") };
         let mut names: Vec<_> = links.iter().filter_map(|l| l.name.as_deref()).collect();
         names.sort_unstable();

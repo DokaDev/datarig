@@ -440,6 +440,14 @@ pub struct TableStructure {
 }
 
 impl TableStructure {
+    /// Whether a check of the table's column `column` is exactly `json_valid` of it, as MariaDB writes
+    /// the one of its JSON columns: asked only of a column the key catalogue is unsure of
+    /// ([`super::KeyCatalog::json_unsure`]).
+    pub fn json_checked(&self, column: &str) -> bool {
+        let check = format!("json_valid(`{}`)", column.replace('`', "``"));
+        self.checks.iter().any(|c| c.name == column && c.expression == check)
+    }
+
     /// Its estimates, for a relation with storage, when they were read with it.
     pub fn stats(&self) -> Option<RelationStats> {
         (self.estimates && self.kind.has_storage())

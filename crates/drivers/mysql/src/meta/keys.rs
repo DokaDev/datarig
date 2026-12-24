@@ -28,8 +28,9 @@
 //! whose check is exactly `json_valid(<the column>)` ([`order_keys::json_check`]), marked so
 //! ([`KeyCatalog::set_json`]). `CHECK_CONSTRAINTS`, like `COLUMNS`, is read from the tables'
 //! definitions, not their rows. MariaDB lists no check of a table to a user whose privileges are on
-//! the table alone: its JSON columns are not marked here, as a statement for each such table would
-//! be needed. To a user of single columns it lists only the keys of those.
+//! the table alone: a `LONGTEXT` of a database none of whose checks is listed is marked as one that
+//! may be JSON ([`KeyCatalog::set_json_unsure`]), and the app asks for its table's keys when a result
+//! has it. To a user of single columns it lists only the keys of those.
 //!
 //! A temporary table is the session's own and is not in `information_schema`: one that shadows
 //! a table of the same name makes a result of it look like that table's. It is not detected.
@@ -99,7 +100,7 @@ pub(crate) fn statement(f: &dyn Family) -> String {
 /// Read the key metadata in one round trip.
 pub(crate) async fn load_keys(conn: &mut Conn, f: &dyn Family) -> Result<KeyCatalog, DbError> {
     let rows: Vec<RawRow> = super::rows_of(conn, statement(f)).await?;
-    catalog(rows)
+    catalog(rows, !f.catalogue_json_checks().is_empty())
 }
 
 /// A column of a table being built: its name, `EXTRA`, whether it is `NOT NULL`, its collation, its type
@@ -178,8 +179,9 @@ fn pads(by: &Collation) -> bool {
 
 /// The catalog the statement's rows describe. A row the model has no words for (a kind, a
 /// position, a `lower_case_table_names` it cannot read) fails the read: the keys are then not
-/// known, never taken for none.
-pub(crate) fn catalog(rows: Vec<RawRow>) -> Result<KeyCatalog, DbError> {
+/// known, never taken for none. `json_checks`: the server has JSON columns that are text with a check
+/// ([`Family::catalogue_json_checks`]).
+pub(crate) fn catalog(rows: Vec<RawRow>, json_checks: bool) -> Result<KeyCatalog, DbError> {
     let bad = |what: &str| DbError::Server(format!("key metadata: {what}").into());
     let mut rule = None;
     let mut zone = None;
@@ -274,7 +276,10 @@ pub(crate) fn catalog(rows: Vec<RawRow>) -> Result<KeyCatalog, DbError> {
     let mut sets: BTreeMap<u32, KeySets> = BTreeMap::new();
     // Each column's type and collation, by table id and position.
     let mut types: BTreeMap<(u32, i16), (String, Collation)> = BTreeMap::new();
+    // The checks are listed by database, all or none: one listed says the user sees them all there.
+    let sees_checks: BTreeSet<String> = checks.keys().map(|(schema, _)| schema.clone()).collect();
     for (id, ((schema, name), t)) in (1u32..).zip(tables) {
+        let unsure = json_checks && !t.view && !sees_checks.contains(&schema);
         out.add_table(id, &schema, &name, t.columns.iter().map(|(n, c)| (*n, c.name.clone())));
         if t.view {
             out.set_view(id);
@@ -288,6 +293,9 @@ pub(crate) fn catalog(rows: Vec<RawRow>) -> Result<KeyCatalog, DbError> {
             types.insert((id, *n), (c.ty.clone(), c.collation.clone()));
             if own.iter().any(|(k, l, x)| order_keys::json_check(k.as_deref(), l.as_deref(), x.as_deref(), &c.name)) {
                 out.set_json(id, *n);
+            }
+            if unsure && c.ty.starts_with("longtext") {
+                out.set_json_unsure(id, *n);
             }
             // `VIRTUAL GENERATED`, `STORED GENERATED` (not `DEFAULT_GENERATED`, a default).
             let word = |w: &str| super::extra_words(&c.extra).any(|e| e.eq_ignore_ascii_case(w));

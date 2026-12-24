@@ -49,11 +49,7 @@ fn mariadb() -> Harness {
 }
 
 /// The table's keys as MariaDB's catalogue gives them: `profile` holds JSON documents.
-fn keys(h: &mut Harness) {
-    let ask = h.sent().iter().find_map(|c| match c {
-        DbCommand::LoadTableKeys { id, .. } => Some(*id),
-        _ => None,
-    });
+fn table_keys() -> OrderKeys {
     let col = |name: &str, json: bool| CatalogColumn {
         name: name.into(),
         type_name: "longtext".into(),
@@ -64,8 +60,16 @@ fn keys(h: &mut Harness) {
         json,
     };
     let columns = vec![col("id", false), col("profile", true), col("note", false)];
-    let keys = OrderKeys { columns: Some(columns), ..OrderKeys::default() };
-    h.meta_db("local-maria", DbEvent::TableKeys { id: ask.expect("the keys read"), result: Ok(keys) });
+    OrderKeys { columns: Some(columns), ..OrderKeys::default() }
+}
+
+/// The table tab's request for its table's keys answered.
+fn keys(h: &mut Harness) {
+    let ask = h.sent().iter().find_map(|c| match c {
+        DbCommand::LoadTableKeys { id, .. } => Some(*id),
+        _ => None,
+    });
+    h.meta_db("local-maria", DbEvent::TableKeys { id: ask.expect("the keys read"), result: Ok(table_keys()) });
 }
 
 /// A text column of `table`'s column `column`.
@@ -227,4 +231,68 @@ fn rows_kept_from_another_binding_are_not_marked() {
     profile_keys(&mut h);
     let Results::Rows(rs) = &h.app.tab().results else { panic!("rows") };
     assert!(rs.columns.iter().all(|c| !c.meta.json), "rows of the old binding stay text");
+}
+
+/// The profile's key catalogue as MariaDB's gives it to a user whose privileges are on the tables
+/// alone: which text columns hold JSON documents is not known.
+fn unsure_keys(h: &mut Harness) {
+    let mut k = KeyCatalog::default();
+    k.set_names(NameRule::MySql { tables_ignore_case: false });
+    k.add_table(1, "shop", "users", [(1, "id".to_string()), (2, "profile".to_string()), (3, "note".to_string())]);
+    k.set_json_unsure(1, 2);
+    k.set_json_unsure(1, 3);
+    h.meta_db("local-maria", DbEvent::Keys(Ok(k)));
+}
+
+/// The requests for the keys of a table alone, since the last look at what was sent.
+fn asks(h: &mut Harness) -> Vec<u64> {
+    let asked = |c: &DbCommand| match c {
+        DbCommand::LoadTableKeys { id, schema, table } => {
+            assert_eq!((schema.as_str(), table.as_str()), ("shop", "users"));
+            Some(*id)
+        }
+        _ => None,
+    };
+    h.sent().iter().filter_map(asked).collect()
+}
+
+fn none_marked(h: &Harness) {
+    let Results::Rows(rs) = &h.app.tab().results else { panic!("rows") };
+    assert!(rs.columns.iter().all(|c| !c.meta.json));
+}
+
+/// A column that may be JSON is text until its table's keys, asked for once, say that it is; the
+/// next result of the table is marked without asking, until the catalogue is read again.
+#[test]
+fn a_column_the_server_may_keep_is_asked_for_once() {
+    let mut h = mariadb_console();
+    unsure_keys(&mut h);
+    assert_eq!(asks(&mut h), [0; 0], "no result has such a column yet");
+    console_page(&mut h);
+    none_marked(&h);
+    let ids = asks(&mut h);
+    assert_eq!(ids.len(), 1, "one question for both columns");
+    h.meta_db("local-maria", DbEvent::TableKeys { id: ids[0], result: Ok(table_keys()) });
+    console_json(&mut h, "asked");
+    console_page(&mut h);
+    console_json(&mut h, "again");
+    assert_eq!(asks(&mut h), [0; 0]);
+    unsure_keys(&mut h);
+    console_page(&mut h);
+    assert_eq!(asks(&mut h).len(), 1, "a catalogue read again may differ");
+}
+
+/// A failed answer leaves the columns text, and the table is not asked again for each result.
+#[test]
+fn a_column_whose_keys_do_not_come_stays_text() {
+    let mut h = mariadb_console();
+    unsure_keys(&mut h);
+    console_page(&mut h);
+    let ids = asks(&mut h);
+    assert_eq!(ids.len(), 1);
+    let locked = Err(datarig_core::driver::DbError::Locked);
+    h.meta_db("local-maria", DbEvent::TableKeys { id: ids[0], result: locked });
+    console_page(&mut h);
+    none_marked(&h);
+    assert_eq!(asks(&mut h), [0; 0]);
 }

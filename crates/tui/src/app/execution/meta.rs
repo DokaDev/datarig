@@ -360,6 +360,7 @@ impl App {
                 c.keys = Keys::loaded(keys);
                 c.keys_read = KeysRead { at: Some(read_at), locked: false };
                 c.keys_retry = None;
+                self.json_asks.forget(id);
                 self.json_columns_mark_all();
             }
             // Only a query session sets its path per transaction.
@@ -489,7 +490,13 @@ impl App {
             | DbEvent::Applied { .. } => {}
             DbEvent::Children { id: request, result } => self.tables_children_came(request, result),
             DbEvent::Ddl { id: request, result } => self.ddl_answered(id, None, request, result),
-            DbEvent::TableKeys { id: request, result } => self.order_keys_answered(id, None, request, result),
+            DbEvent::TableKeys { id: request, result } => {
+                if self.json_asks.asked(id, request) {
+                    self.json_columns_answered(id, request, result);
+                } else {
+                    self.order_keys_answered(id, None, request, result);
+                }
+            }
         }
     }
 
