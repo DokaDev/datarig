@@ -2171,7 +2171,7 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
     let maria = mariadb(&url).await;
     let auto = "int NOT NULL AUTO_INCREMENT, KEY (v)";
     let json = |typed, mysql: Option<&'static str>| case("json", typed, if maria { Some(typed) } else { mysql });
-    let cases = [
+    let mut cases = vec![
         Case { ty: auto.into(), typed: "0", row: Some("0"), new: None },
         case(auto, "7", Some("7")),
         // The bytes of U+6659, which it gives back.
@@ -2202,6 +2202,14 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
         json(r#"{"a": 0.1}"#, Some(r#"{"a": 0.1}"#)),
         json(r#"[1, {"a": "1, 1"}, {"a": null}]"#, Some(r#"[1, {"a": "1, 1"}, {"a": null}]"#)),
     ];
+    if maria {
+        cases.extend([
+            case("varchar(3) COMPRESSED", "abcd", None),
+            case("varchar(3) COMPRESSED", "\u{d55c}\u{ae00}a", Some("\u{d55c}\u{ae00}a")),
+            case("varbinary(3) COMPRESSED", "0x01020304", None),
+            case("varbinary(3) COMPRESSED", "0x010203", Some("0x010203")),
+        ]);
+    }
     let prefix = format!("shop.zz_it_kept_{}_", std::process::id());
     let made = (0..cases.len()).map(|n| stored_live::table(&prefix, n)).chain([format!("{prefix}z0")]);
     let undo: Vec<String> = made.map(|t| format!("DROP TABLE IF EXISTS {t}")).collect();
@@ -2462,6 +2470,8 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
         // Its `json` is text with a check of the server's own.
         types.retain(|t| *t != "json");
         types.push("uuid");
+        // The catalogue writes these with a comment after the type.
+        types.extend(["varchar(3) COMPRESSED", "tinytext COMPRESSED", "varbinary(3) COMPRESSED", "blob COMPRESSED"]);
     }
     let mut wrong = live
         .taken_values_are_kept("t", &types, &|ty, text| {
