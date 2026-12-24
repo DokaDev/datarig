@@ -90,6 +90,14 @@ fn refusal(e: &rusqlite::Error) -> Option<String> {
     (e.sqlite_error_code() == Some(ErrorCode::ConstraintViolation)).then(|| e.to_string())
 }
 
+/// It was refused for a key that is taken: the library names the columns, and never says the value.
+fn of_a_key(e: &rusqlite::Error) -> Option<bool> {
+    use rusqlite::ffi::{SQLITE_CONSTRAINT_PRIMARYKEY, SQLITE_CONSTRAINT_ROWID, SQLITE_CONSTRAINT_UNIQUE};
+    let code = e.sqlite_error().map(|e| e.extended_code);
+    let keys = [SQLITE_CONSTRAINT_PRIMARYKEY, SQLITE_CONSTRAINT_ROWID, SQLITE_CONSTRAINT_UNIQUE];
+    code.is_some_and(|c| keys.contains(&c)).then_some(false)
+}
+
 /// Stops what runs on `conn` once `left` is over, until what it gives is dropped. The library looks for that
 /// at every row; at the session's deadline it looks after a thousand steps, which some fifty rows take.
 fn stopped_after(conn: &Connection, left: Duration) -> std::io::Result<Sender<()>> {
@@ -143,7 +151,7 @@ fn run(
         match rows.next_blocking(stopped) {
             Some(ImportBatch::Rows(statement)) => {
                 let changed = s.conn.execute(&count.sending(statement).sql, []).map_err(|e| {
-                    count.refused(refusal(&e));
+                    count.refused(refusal(&e), of_a_key(&e));
                     db_error(e)
                 })?;
                 if s.conn.is_autocommit() {

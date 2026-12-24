@@ -59,6 +59,14 @@ pub struct Beside {
     /// hash of its text; and the defaults its columns have of their domains. No lock keeps these from being replaced, so they are compared once more right
     /// before the commit. What such a function calls in turn is not followed.
     pub calls: Vec<(String, String)>,
+    /// A check or a computed column of it, of a partition or of a domain calls a function that is not the server's own. It may
+    /// read other rows, so what it says of a row is not said of that row alone.
+    pub checks_call: bool,
+    /// The columns, by name, that take no NULL because their domain takes none (PostgreSQL): the table has them as
+    /// columns that may be NULL.
+    pub no_null: Vec<String>,
+    /// The columns, by name, that are arrays of an enum (PostgreSQL): the driver gives these no kind.
+    pub enum_arrays: Vec<String>,
 }
 
 /// A trigger of a partition ([`Beside::partitions`]).
@@ -219,9 +227,13 @@ pub struct ImportCount {
     at: Option<Statement>,
     /// Why the server refused it, when that was one of its rows.
     refused: Option<String>,
+    /// It was for a key that is taken.
+    of_key: bool,
     /// A row can be tried again without the ones before it ([`Target::rows_alone`]), in the partitions
     /// too; `None`: the table was not read yet.
     alone: Option<bool>,
+    /// What the server calls a key that is taken is that key and no other ([`Target::keys_said`]).
+    keys_said: bool,
 }
 
 impl ImportCount {
@@ -233,7 +245,8 @@ impl ImportCount {
     /// [`ImportPlan::still`] for the table as it is behind the lock that keeps it so.
     pub fn still(&mut self, plan: &ImportPlan, s: &TableStructure, beside: &Beside) -> Result<(), ImportError> {
         plan.still(s, beside)?;
-        self.alone = Some(plan.target.rows_alone(s) && beside.partitions.is_empty());
+        self.alone = Some(plan.target.rows_alone(s) && beside.partitions.is_empty() && !beside.checks_call);
+        self.keys_said = plan.target.keys_said(s);
         Ok(())
     }
 
@@ -241,8 +254,14 @@ impl ImportCount {
     /// taken, a value or a check. `words` are the same for the same row whenever it is sent; a driver
     /// leaves out what is not, such as the numbers the table gives. An error of any other kind (a right,
     /// a lock) is not for here.
-    pub fn refused(&mut self, words: Option<String>) {
-        self.refused = words;
+    ///
+    /// `key` is for a key that is taken: whether the words say its whole value. Where they do not, or could say the
+    /// same of another key, a row of the statement whose key came in an earlier one may be refused with the very
+    /// same; only the first statement has no rows before it.
+    pub fn refused(&mut self, words: Option<String>, key: Option<bool>) {
+        self.of_key = words.is_some() && key.is_some();
+        let first = self.at.as_ref().is_some_and(|s| s.first == 1);
+        self.refused = words.filter(|_| first || key.is_none_or(|said| said && self.keys_said));
     }
 
     /// A row was refused before the table was read ([`ImportCount::still`]): without that nothing is
@@ -285,7 +304,15 @@ impl ImportCount {
         let at = self.at.as_ref();
         // A statement of one row says which row it is.
         let row = at.filter(|s| s.rows == 1).and_then(|s| s.place(0));
-        ImportFailure { why, at: at.map(|s| (s.first, s.rows)), row, taken_alone: false, left, lost: false }
+        ImportFailure {
+            why,
+            at: at.map(|s| (s.first, s.rows)),
+            row,
+            taken_alone: false,
+            key: self.of_key,
+            left,
+            lost: false,
+        }
     }
 }
 
@@ -300,6 +327,8 @@ pub struct ImportFailure {
     /// The server took all of them when they were sent again without the ones before: what they were
     /// refused for may be in an earlier row of the file, such as the same key.
     pub taken_alone: bool,
+    /// They were refused for a key that is taken. Which row has it, too, is not known without [`ImportFailure::row`].
+    pub key: bool,
     pub left: Left,
     /// The connection ended under it: neither the file nor the table was refused.
     pub lost: bool,
@@ -313,7 +342,7 @@ impl ImportFailure {
 
     /// It stopped for `why` before a row was sent.
     pub fn before(why: ImportError) -> Self {
-        Self { why, at: None, row: None, taken_alone: false, left: Left::Nothing, lost: false }
+        Self { why, at: None, row: None, taken_alone: false, key: false, left: Left::Nothing, lost: false }
     }
 }
 

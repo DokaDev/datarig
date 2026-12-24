@@ -1440,6 +1440,7 @@ async fn an_import_puts_in_every_row_or_none() {
             )
         },
         no_trigger: &|_, g| format!("DROP TRIGGER {g}"),
+        reads: None,
         read_only: true,
         server: false,
     };
@@ -1493,6 +1494,47 @@ async fn the_values_of_a_json_file_are_stored_as_they_are() {
         );
     }
     import_live::json::missing_keys_are_defaults(&im, "a", "text DEFAULT CURRENT_TIMESTAMP").await;
+    // A default is what the library gives a row that leaves the column out, however it is written.
+    // `v` and `n` are columns, too, whose values are not meant.
+    let defaults = [
+        "bare",
+        "random",
+        "n",
+        "\"n\"",
+        "[a b]",
+        "`b``t`",
+        "\"d q\"",
+        "'it''s'",
+        "(5 -- c\n)",
+        "(5 /* c */)",
+        "-5",
+        "TRUE",
+        "x'41'",
+        "(1 + 2)",
+        "1e3",
+        "NULL",
+    ];
+    for (i, default) in defaults.iter().enumerate() {
+        let name = format!("d{i}");
+        im.sql(&format!("CREATE TABLE {name} (n INTEGER PRIMARY KEY, v DEFAULT {default})")).await;
+        let file = "{\"n\":1}\n{\"n\":2,\"v\":\"x\"}";
+        assert_eq!(import_live::json::import(&im, &name, file).await, Ok(2), "{default}");
+        im.sql(&format!("INSERT INTO {name} (n) VALUES (3)")).await;
+        // A cell that is set to it in the grid.
+        let read = im.facts(&name).await.unwrap().structure.columns[1].clone();
+        let c = datarig_core::edit::TableColumn {
+            column: read,
+            kind: datarig_core::driver::ValueKind::Other,
+            exact: datarig_core::edit::Exactness::Exact,
+            repeated: false,
+        };
+        let sql = datarig_core::edit::format(datarig_core::driver::EditFormat::Sqlite);
+        let set = sql.value(&c, &datarig_core::edit::Value::Default);
+        im.sql(&format!("INSERT INTO {name} (n, v) VALUES (4, 'x')")).await;
+        im.sql(&format!("UPDATE {name} SET v = {set} WHERE n = 4")).await;
+        let held = im.sql(&format!("SELECT typeof(v), quote(v) FROM {name} WHERE n <> 2 ORDER BY n")).await;
+        assert_eq!((&held[0], &held[2]), (&held[1], &held[1]), "{default}");
+    }
     import_live::json::an_export_comes_back(
         &im,
         "a",

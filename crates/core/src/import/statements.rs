@@ -19,6 +19,8 @@ pub struct Statement {
     /// The table's columns the statement answers, and the text sent for each, a row each.
     pub back: Vec<usize>,
     sent: Vec<Vec<Sent>>,
+    /// Where the first row starts in `sql`.
+    head: usize,
     /// Where each row ends in `sql`, and the line of the file it starts on.
     ends: Vec<(usize, u64)>,
 }
@@ -70,6 +72,13 @@ impl Statement {
         Some(format!("{}{}", &self.sql[..end], &self.sql[last..]))
     }
 
+    /// The statement of its row `i` alone, from 0.
+    pub(crate) fn row_alone(&self, i: usize) -> Option<String> {
+        let (end, last) = (self.ends.get(i)?.0, self.ends.last()?.0);
+        let from = if i == 0 { self.head } else { self.ends.get(i - 1)?.0 + BETWEEN.len() };
+        Some(format!("{}{}{}", &self.sql[..self.head], &self.sql[from..end], &self.sql[last..]))
+    }
+
     /// The number and the line of its row `i`, from 0.
     pub(crate) fn place(&self, i: usize) -> Option<(u64, u64)> {
         self.ends.get(i).map(|(_, line)| (self.first + i as u64, *line))
@@ -91,6 +100,9 @@ impl Statement {
         Ok(())
     }
 }
+
+/// What stands between two rows.
+const BETWEEN: &str = ", ";
 
 /// Puts rows together into statements.
 pub struct Statements {
@@ -114,12 +126,13 @@ impl Statements {
     /// Add the next row. The statement before it, when that one is full.
     pub fn push(&mut self, line: Line) -> Option<Statement> {
         let full = |s: &Statement| {
-            s.rows as usize >= self.most_rows || s.sql.len() + 2 + line.sql.len() + self.tail.len() > self.most_bytes
+            s.rows as usize >= self.most_rows
+                || s.sql.len() + BETWEEN.len() + line.sql.len() + self.tail.len() > self.most_bytes
         };
         let done = if self.open.as_ref().is_some_and(full) { self.end() } else { None };
         match &mut self.open {
             Some(s) => {
-                s.sql.push_str(", ");
+                s.sql.push_str(BETWEEN);
                 s.sql.push_str(&line.sql);
                 s.rows += 1;
                 s.sent.push(line.back);
@@ -129,7 +142,15 @@ impl Statements {
                 let sql = format!("{}{}", self.head, line.sql);
                 let back = self.back.clone();
                 let ends = vec![(sql.len(), line.line)];
-                self.open = Some(Statement { sql, first: line.row, rows: 1, back, sent: vec![line.back], ends });
+                self.open = Some(Statement {
+                    sql,
+                    head: self.head.len(),
+                    first: line.row,
+                    rows: 1,
+                    back,
+                    sent: vec![line.back],
+                    ends,
+                });
             }
         }
         done

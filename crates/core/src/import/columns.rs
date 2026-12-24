@@ -1,8 +1,8 @@
 //! Which columns of a table a file can fill ([`Target`]), and which column of the file goes into
 //! which of them ([`Mapping`]).
 
-use crate::driver::ColumnMeta;
 use crate::driver::structure::{ColumnFill, ForeignKey, RelationKind, StructureGroup, TableStructure, Trigger};
+use crate::driver::{Beside, ColumnMeta, ValueKind};
 use crate::edit::{
     CheckedBy, ColumnInfo, ColumnReason, EditSql, TableColumn, TableRef, Write, checked_by, needs_value,
 };
@@ -46,6 +46,10 @@ pub struct TargetColumn {
     pub meta: ColumnMeta,
     /// Who can tell whether it stores a value as the file has it.
     pub checked_by: CheckedBy,
+    /// Its domain takes no NULL ([`Target::beside`]).
+    domain_not_null: bool,
+    /// It holds arrays of an enum ([`Target::beside`]).
+    pub(super) enum_array: bool,
 }
 
 /// Why a file cannot fill a column.
@@ -71,7 +75,23 @@ impl TargetColumn {
     /// A row must give it a value: it is `NOT NULL`, and the table neither numbers nor computes
     /// it and has no default for it.
     pub fn required(&self) -> bool {
-        needs_value(&self.column.column)
+        let c = &self.column.column;
+        needs_value(c) || (self.domain_not_null && c.left_out().is_none() && c.fill == ColumnFill::Default)
+    }
+
+    /// It takes no NULL.
+    pub fn not_null(&self) -> bool {
+        self.column.column.not_null || self.domain_not_null
+    }
+
+    /// The table numbers it when a row does not, by itself or from a sequence that is its default. Rows with
+    /// numbers of the file beside rows without one could get the same.
+    pub fn gives_numbers(&self) -> bool {
+        let of_a_sequence = |default: &str| {
+            let default = default.to_ascii_lowercase();
+            default.contains("nextval(") || default.contains("next value for")
+        };
+        self.numbered() || self.column.column.left_out().is_some_and(of_a_sequence)
     }
 
     /// The table numbers it when a row does not.
@@ -101,13 +121,23 @@ impl Target {
             let exact = f.exactness(&info);
             let column = TableColumn { column: column.clone(), kind: meta.kind, exact, repeated: false };
             let checked_by = checked_by(f.language().dialect(), &column);
-            TargetColumn { column, meta: meta.clone(), checked_by }
+            TargetColumn { column, meta: meta.clone(), checked_by, domain_not_null: false, enum_array: false }
         };
         let columns: Vec<_> = s.columns.iter().zip(read).map(column).collect();
         if columns.iter().all(|c| c.takes().is_err()) {
             return Err(NotATarget::NoColumn);
         }
         Ok(Self { table, columns, kind: s.kind, triggers: triggers(s) })
+    }
+
+    /// The table with what its structure does not say of its columns: which take no NULL because of their domains, and
+    /// which are arrays of an enum.
+    pub fn beside(mut self, b: &Beside) -> Self {
+        for c in &mut self.columns {
+            let name = &c.column.column.name;
+            (c.domain_not_null, c.enum_array) = (b.no_null.contains(name), b.enum_arrays.contains(name));
+        }
+        self
     }
 
     /// Whether the structure `s` of the table, read again, is still the one the rows were checked
@@ -127,6 +157,25 @@ impl Target {
         triggers(s).is_some_and(|t| t.is_empty())
             && !s.hidden.contains(&StructureGroup::ForeignKeys)
             && !s.foreign_keys.iter().any(to_itself)
+    }
+
+    /// Whether a server that says the value of a key that is taken says which key it is: every unique one is a
+    /// column alone, of whole numbers, texts or UUIDs. The values of several are put together (`a-b`, `c` and `a`, `b-c`
+    /// are both `a-b-c`), and an approximate number is rounded.
+    pub fn keys_said(&self, s: &TableStructure) -> bool {
+        let said = |name: &Option<String>| {
+            let column = self.columns.iter().find(|c| Some(&c.column.column.name) == name.as_ref());
+            column.is_some_and(|c| {
+                let ty = &c.column.column.type_name;
+                matches!(c.column.kind, ValueKind::Integer | ValueKind::Text)
+                    || ["uuid", "uniqueidentifier"].iter().any(|t| ty.eq_ignore_ascii_case(t))
+            })
+        };
+        !s.hidden.contains(&StructureGroup::Indexes)
+            && s.indexes
+                .iter()
+                .filter(|i| i.unique || i.constraint)
+                .all(|i| matches!(&i.key_columns[..], [k] if said(k)))
     }
 
     /// Whether the table has the same columns still, so that what was chosen for them holds.

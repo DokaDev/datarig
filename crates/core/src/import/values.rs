@@ -33,6 +33,10 @@ pub enum Unfit {
     Missing,
     /// An array or an object of a JSON file in a column that is of neither.
     Nested,
+    /// An array of a JSON file has an element the column's type of array does not take.
+    Element,
+    /// A number of a JSON file in a column of bits: `101` could be five or a hundred and one.
+    BitsAsNumber,
     /// The row alone is a statement longer than the server takes.
     RowTooLong { most: usize },
 }
@@ -212,7 +216,11 @@ impl<'a> Checker<'a> {
         let d = self.d;
         self.written(o.number, o.line, |c| match o.get(c.from) {
             None => Given { value: Ok(Put::Default), shown: None, line: o.line },
-            Some(m) => Given { value: put(d, c.column, c.json, c.flag, o, m), shown: Some(o.raw(m)), line: m.line },
+            Some(m) => Given {
+                value: put(d, c.column, (c.json, c.flag, c.of.enum_array), o, m),
+                shown: Some(o.raw(m)),
+                line: m.line,
+            },
         })
     }
 
@@ -229,7 +237,7 @@ impl<'a> Checker<'a> {
                     self.found.problem((row, line), Some(c.at), shown, why);
                     continue;
                 }
-                Ok(Put::Default) if c.of.required() || c.of.numbered() => {
+                Ok(Put::Default) if c.of.required() || c.of.gives_numbers() => {
                     self.found.problem((row, line), Some(c.at), None, Unfit::Missing);
                     continue;
                 }
@@ -316,7 +324,7 @@ fn fits(d: Dialect, c: &Column, text: Option<&str>) -> Result<(), Unfit> {
     let Some(text) = text else {
         // MySQL and SQLite give a numbered column the next number for NULL.
         let numbered = matches!(c.column.column.fill, IdentityAlways | IdentityByDefault | AutoIncrement);
-        return if c.column.column.not_null || numbered { Err(Unfit::Null) } else { Ok(()) };
+        return if c.of.not_null() || numbered { Err(Unfit::Null) } else { Ok(()) };
     };
     if c.column.kind == ValueKind::Json && parse_any(text).is_err() {
         return Err(Unfit::NotJson);

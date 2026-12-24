@@ -19,6 +19,9 @@ use tokio::sync::{mpsc, watch};
 /// The rows of a file: enough for three statements at least on every engine.
 pub const ROWS: u64 = 2_500;
 
+/// See [`Words::reads`].
+pub type Reads = (fn(&str, &str) -> String, fn(&str) -> String, fn(&str) -> String);
+
 /// What [`all_or_none`] needs an engine's own words for.
 pub struct Words<'a> {
     /// A transaction's start, and what a session is told to give up behind a lock with.
@@ -31,6 +34,9 @@ pub struct Words<'a> {
     /// A trigger of this name on this table that writes this word to `v` of a new row, and its end.
     pub trigger: &'a (dyn Fn(&str, &str, &str) -> String + Sync),
     pub no_trigger: &'a (dyn Fn(&str, &str) -> String + Sync),
+    /// A function of this name that says whether this table has a row `n`, a check of `up` by it, and its end;
+    /// `None` where a check cannot call one.
+    pub reads: Option<Reads>,
     /// A profile may be read-only.
     pub read_only: bool,
     /// The server can be reached through [`Proxy`].
@@ -193,7 +199,7 @@ impl Imports<'_> {
     pub async fn ready(&self, name: &str, rows: &[Vec<Option<String>>]) -> (ImportPlan, Vec<Statement>) {
         let f = self.facts(name).await.unwrap_or_else(|e| panic!("{name}: {e:?}"));
         let sql = format(f.place.format);
-        let target = Target::new(self.table(name), &f.structure, &f.columns, &*sql).unwrap();
+        let target = Target::new(self.table(name), &f.structure, &f.columns, &*sql).unwrap().beside(&f.beside);
         let mut mapping = Mapping::by_place(rows[0].len(), &target);
         // A table of more columns: the ones after the file's are left out.
         if mapping.pairs().next().is_none() {
@@ -779,6 +785,7 @@ async fn the_refused_row(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
         ("check", |r| r[2] = text("bad")),
         ("foreign key", |r| r[3] = text(7)),
     ];
+    let said = im.server.format != EditFormat::Sqlite;
     let run = async |file: &[Vec<Option<String>>]| {
         let (failure, searched) = whole(im, &t, file).await;
         assert_eq!(failure.at, Some((first, rows)), "{failure:?}");
@@ -790,7 +797,10 @@ async fn the_refused_row(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
             let mut file = file.clone();
             broken(&mut file[bad as usize - 1]);
             let (failure, searched) = run(&file).await;
-            assert_eq!((failure.row, searched), (Some((bad, bad)), true), "{what}: {failure:?}");
+            // SQLite does not say which key is taken, and an earlier row may have it as well.
+            let named = said || !matches!(what, "key" | "unique");
+            let row = named.then_some((bad, bad));
+            assert_eq!((failure.row, searched), (row, named), "{what}: {failure:?}");
             assert!(!failure.taken_alone);
         }
     }
@@ -806,12 +816,21 @@ async fn the_refused_row(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
     assert_eq!(row, Some((first + 11, first + 11)));
     // The key of a row in the same statement; and of one in the statement before, which is not there any
     // more when the rows are tried again.
+    // Both at once are refused with the same words, so of the first two none is named but in the first
+    // statement. SQLite does not say the key at all.
     let mut twice = file.clone();
-    twice[last as usize - 1][0] = text(first);
-    assert_eq!(run(&twice).await.0.row, Some((last, last)));
-    twice[last as usize - 1][0] = text(1);
-    let (failure, searched) = run(&twice).await;
-    assert_eq!((failure.row, failure.taken_alone, searched), (None, true, true), "{failure:?}");
+    for before in [first, 1] {
+        twice[last as usize - 1][0] = text(before);
+        let (failure, searched) = run(&twice).await;
+        assert_eq!((failure.row, failure.taken_alone, searched), (None, said, said), "{before}: {failure:?}");
+        assert!(failure.key, "{failure:?}");
+    }
+    twice[first as usize + 9][0] = text(1);
+    let failure = run(&twice).await.0;
+    assert_eq!((failure.row, failure.taken_alone), (None, said), "{failure:?}");
+    let mut early = file.clone();
+    early[8][0] = text(4);
+    assert_eq!(whole(im, &t, &early).await.0.row, Some((9, 9)));
 
     // The table numbers the rows, with other numbers for every try: PostgreSQL's words have them.
     let t = format!("{prefix}refused_numbers");
@@ -845,6 +864,52 @@ async fn the_refused_row(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
     early[4][2] = text(-1);
     let (failure, searched) = whole(im, &t, &early).await;
     assert_eq!((failure.row, searched), (None, false), "{failure:?}");
+
+    // Other keys may be said with the same words: a long one is cut, and the values of several columns are put
+    // together. The server refuses the row whose key is in an earlier statement, and never the one after it.
+    let wide = if im.server.format == EditFormat::Mssql { "nvarchar(100)" } else { "varchar(100)" };
+    let long = |last: char| format!("{}{last}", "한".repeat(30));
+    let keys = [
+        ("u", ["x".into(), long('a')], ["x".into(), long('b')]),
+        ("a, u", ["a".into(), "b-c".into()], ["a-b".into(), "c".into()]),
+        ("a, u", ["a".into(), "b, c".into()], ["a, b".into(), "c".into()]),
+    ];
+    for (i, (unique, earlier, held)) in keys.into_iter().enumerate() {
+        let t = format!("{prefix}refused_words{i}");
+        let of = im.named(&t);
+        im.sql(&format!(
+            "CREATE TABLE {of} (n int NOT NULL PRIMARY KEY, a varchar(20) NOT NULL, u {wide} NOT NULL, UNIQUE ({unique}))"
+        ))
+        .await;
+        let [a, u] = &held;
+        let n = if im.server.format == EditFormat::Mssql { "N" } else { "" };
+        im.sql(&format!("INSERT INTO {of} (n, a, u) VALUES (0, '{a}', {n}'{u}')")).await;
+        let mut file: Vec<_> = (1..=ROWS).map(|i| vec![text(i), text("z"), text(format!("u{i}"))]).collect();
+        for (at, [a, u]) in [(4, &earlier), (first as usize + 6, &earlier), (first as usize + 32, &held)] {
+            (file[at][1], file[at][2]) = (text(a), text(u));
+        }
+        let (failure, _) = whole(im, &t, &file).await;
+        assert_eq!((failure.at, failure.row), (Some((first, rows)), None), "{unique} {held:?}: {failure:?}");
+        assert!(failure.key, "{failure:?}");
+        im.sql(&format!("DROP TABLE {of}")).await;
+    }
+
+    // A check that reads the table is no matter of one row either.
+    if let Some((make, call, drop)) = w.reads {
+        let t = format!("{prefix}refused_reads");
+        let (of, f) = (im.named(&t), im.named(&format!("{prefix}reads")));
+        im.sql(&format!("CREATE TABLE {of} (n int NOT NULL PRIMARY KEY, v varchar(40), up int)")).await;
+        im.sql(&format!("INSERT INTO {of} (n, v) VALUES (0, 'before')")).await;
+        im.sql(&make(&of, &f)).await;
+        im.sql(&format!("ALTER TABLE {of} ADD CHECK ({})", call(&f))).await;
+        let mut chain: Vec<_> = (1..=ROWS).map(|i| vec![text(i), text("v"), None]).collect();
+        chain[first as usize + 6][2] = text(3);
+        chain[first as usize + 32][2] = text(-1);
+        let (failure, searched) = whole(im, &t, &chain).await;
+        assert_eq!((failure.at, failure.row, searched), (Some((first, rows)), None, false), "{failure:?}");
+        im.sql(&format!("DROP TABLE {of}")).await;
+        im.sql(&drop(&f)).await;
+    }
 
     // Nor when that key came after the check. Some servers say that this is another table then.
     if im.server.format != EditFormat::Sqlite {

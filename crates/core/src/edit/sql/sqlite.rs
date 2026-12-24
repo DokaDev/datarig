@@ -23,8 +23,28 @@ use crate::edit::plan::Where;
 use crate::edit::target::{TableColumn, TableRef};
 use crate::export::{Kind, sql_value};
 use crate::sql::dialect::{Dialect, Language};
+use crate::sql::lexer::{Tok, lex_in};
 
 const D: Dialect = Dialect::Sqlite;
+
+/// Default `e` of a column as an expression that gives what the library gives a row without the column. A name
+/// alone, bare or in any quotes, is its own text there and a column anywhere else; a comment may end it.
+fn default(e: &str) -> String {
+    let tokens: Vec<_> = lex_in(e, D).into_iter().filter(|t| !t.is_trivia()).collect();
+    let word = |w: &str| {
+        ["null", "true", "false", "current_time", "current_date", "current_timestamp"]
+            .iter()
+            .any(|k| w.eq_ignore_ascii_case(k))
+    };
+    match tokens.as_slice() {
+        [t] if matches!(t.kind, Tok::Ident | Tok::Keyword) && !word(t.text(e)) => D.quote_literal(t.text(e)),
+        [t] if t.kind == Tok::QuotedIdent => {
+            D.unquote(t.text(e)).map_or_else(|| format!("({e})"), |name| D.quote_literal(&name))
+        }
+        _ if e.contains("--") => format!("({e}\n)"),
+        _ => format!("({e})"),
+    }
+}
 
 pub struct Sqlite;
 
@@ -89,7 +109,7 @@ impl EditSql for Sqlite {
         match v {
             Value::Text(s) => self.literal(c, s),
             Value::Null => "NULL".into(),
-            Value::Default => c.column.default.as_ref().map_or_else(|| "NULL".into(), |e| format!("({e})")),
+            Value::Default => c.column.default.as_deref().map_or_else(|| "NULL".into(), default),
         }
     }
 

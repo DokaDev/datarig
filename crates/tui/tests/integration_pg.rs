@@ -3873,6 +3873,16 @@ async fn an_import_puts_in_every_row_or_none() {
             format!("CREATE TRIGGER {g} BEFORE INSERT ON {t} FOR EACH ROW EXECUTE FUNCTION {s}.f_{word}()")
         },
         no_trigger: &|t, g| format!("DROP TRIGGER {g} ON {t}"),
+        reads: Some((
+            |t, f| {
+                format!(
+                    "CREATE FUNCTION {f}(p int) RETURNS boolean LANGUAGE sql AS \
+                     'SELECT p IS NULL OR EXISTS (SELECT 1 FROM {t} WHERE n = p)'"
+                )
+            },
+            |f| format!("{f}(up)"),
+            |f| format!("DROP FUNCTION {f}(int)"),
+        )),
         read_only: true,
         server: true,
     };
@@ -3882,10 +3892,10 @@ async fn an_import_puts_in_every_row_or_none() {
 /// The values of a JSON file (#1109). Makes schema `zz_it_json_<pid>`.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_values_of_a_json_file_are_stored_as_they_are() {
-    use import_live::json::Want::{Else, Is, Nested, No, Null};
+    use import_live::json::Want::{Element, Else, Is, Nested, No, Null};
     let Some(url) = pg_url("the_values_of_a_json_file_are_stored_as_they_are") else { return };
     let s = format!("zz_it_json_{}", std::process::id());
-    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    let _undo = Undo(url.clone(), ["", "_b"].map(|b| format!("DROP SCHEMA IF EXISTS {s}{b} CASCADE")).to_vec());
     let im = imports(&url, &s, &[]);
     im.sql(&format!("CREATE SCHEMA {s}")).await;
     let cases: &[(&str, &[_])] = &[
@@ -3965,7 +3975,7 @@ async fn the_values_of_a_json_file_are_stored_as_they_are() {
                 ("[[1],[2,3]]", Else),
                 ("[[]]", Else),
                 ("5", Else),
-                ("[{}]", Nested),
+                ("[{}]", Element),
             ],
         ),
         ("numeric(5,1)[]", &[("[1.5,2,3e1]", Is("{1.5,2.0,30.0}")), ("[1.55]", Else)]),
@@ -3978,7 +3988,7 @@ async fn the_values_of_a_json_file_are_stored_as_they_are() {
                     "[\"a b\",\"null\",\"\",1.50,true,\"\\\"\\\\,{}\"]",
                     Is("{\"a b\",\"null\",\"\",1.50,true,\"\\\"\\\\,{}\"}"),
                 ),
-                ("[{\"a\":1}]", Nested),
+                ("[{\"a\":1}]", Element),
             ],
         ),
         ("varchar(3)[]", &[("[\"abc\",1.5]", Is("{abc,1.5}")), ("[1.50]", Else), ("[\"ab  \"]", Else)]),
@@ -3986,10 +3996,123 @@ async fn the_values_of_a_json_file_are_stored_as_they_are() {
         ("uuid[]", &[("[\"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11\"]", Is("{a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11}"))]),
         (
             "json[]",
-            &[("[{\"a\": [1, 2]}, \"x\", 1.0]", Is("{\"{\\\"a\\\": [1, 2]}\",\"\\\"x\\\"\",1.0}")), ("[[1]]", Nested)],
+            &[("[{\"a\": [1, 2]}, \"x\", 1.0]", Is("{\"{\\\"a\\\": [1, 2]}\",\"\\\"x\\\"\",1.0}")), ("[[1]]", Element)],
         ),
     ];
     import_live::json::values_are_kept(&im, "a", cases).await;
+    // Types of the database's own.
+    for (name, of) in [
+        ("TYPE", "mood AS ENUM ('a', 'b c', 'NULL', 'x,y')"),
+        (
+            "TYPE",
+            r#"odd AS ENUM ('', 'null', ' ', '{', '}', '{a,b}', '"', 'q"r', '\', 'a\b', '\"', 'it''s', E'\t', E'l\nm', '한 글', '😀')"#,
+        ),
+        ("DOMAIN", "holds AS jsonb"),
+        ("DOMAIN", &format!("over_holds AS {s}.holds")),
+        ("DOMAIN", &format!("a_mood AS {s}.mood")),
+        ("DOMAIN", &format!("moods AS {s}.mood[]")),
+        ("TYPE", "pair AS (x int, y text)"),
+        ("DOMAIN", "whole AS int"),
+        ("DOMAIN", "need AS text NOT NULL"),
+        ("DOMAIN", &format!("over AS {s}.need")),
+    ] {
+        im.sql(&format!("CREATE {name} {s}.{of}")).await;
+    }
+    let (mood, pair, whole) = (format!("{s}.mood[]"), format!("{s}.pair[]"), format!("{s}.whole[]"));
+    let (holds, over_holds) = (format!("{s}.holds[]"), format!("{s}.over_holds[]"));
+    let (a_mood, moods) = (format!("{s}.a_mood[]"), format!("{s}.moods"));
+    let cases: &[(&str, &[_])] = &[
+        ("bit(3)", &[("\"101\"", Is("101")), ("101", No)]),
+        (
+            &mood,
+            &[
+                ("[\"a\",\"b c\",null,\"NULL\",\"x,y\"]", Is("{a,\"b c\",NULL,\"NULL\",\"x,y\"}")),
+                ("[[\"a\"],[\"b c\"]]", Is("{{a},{\"b c\"}}")),
+                ("[]", Is("{}")),
+                ("[\"z\"]", Else),
+                ("[1]", Element),
+                ("{}", Nested),
+            ],
+        ),
+        // A string there may be read as something else, so none goes in.
+        (&pair, &[("[\"(1,a)\"]", Nested), ("[{\"x\":1}]", Nested), ("\"{\\\"(1,a)\\\"}\"", Is("{\"(1,a)\"}"))]),
+        (&whole, &[("[\"1\",null]", Nested), ("[1]", Nested)]),
+        (&holds, &[("[\"{}\"]", Nested)]),
+        (&over_holds, &[("[\"{}\"]", Nested)]),
+        (&a_mood, &[("[\"a\"]", Nested)]),
+        (&moods, &[("[\"a\"]", Nested)]),
+        ("box[]", &[("[\"(1,1),(0,0)\"]", Nested)]),
+    ];
+    import_live::json::values_are_kept(&im, "own", cases).await;
+    import_live::json::an_export_comes_back(&im, "own", &[(&mood, &["'{a,b c}'", "'{NULL}'", "'{}'"])]).await;
+    // Every label, by itself and in one array, is the one of the file: read back by its place in the type. So it is for
+    // a type of the same name in another schema of the search path, which has other labels.
+    let labels = im.sql(&format!("SELECT to_json(l)::text FROM unnest(enum_range(NULL::{s}.odd)) l ORDER BY l")).await;
+    let labels: Vec<_> = labels.iter().map(|r| r[0].clone().unwrap()).collect();
+    assert_eq!(labels.len(), 16);
+    im.sql(&format!("CREATE SCHEMA {s}_b")).await;
+    im.sql(&format!("CREATE TYPE {s}_b.odd AS ENUM ('other', 'a,b')")).await;
+    im.sql(&format!("CREATE TABLE {s}.odds (n int NOT NULL PRIMARY KEY, v {s}.odd[], w {s}_b.odd[])")).await;
+    let mut file: String =
+        (1..).zip(&labels).map(|(n, l)| format!("{{\"n\":{n},\"v\":[{l}],\"w\":[\"a,b\"]}}\n")).collect();
+    file += &format!("{{\"n\":17,\"v\":[{}],\"w\":[\"other\",\"a,b\"]}}\n", labels.join(", "));
+    let searching = imports(&url, &s, &[&format!("SET search_path = {s}_b, {s}")]);
+    for im in [&im, &searching] {
+        assert_eq!(import_live::json::import(im, "odds", &file).await, Ok(17));
+        let wrong = im
+            .sql(&format!(
+                "SELECT n FROM {s}.odds WHERE v IS DISTINCT FROM CASE WHEN n = 17 THEN enum_range(NULL::{s}.odd) \
+                 ELSE ARRAY[(enum_range(NULL::{s}.odd))[n]] END OR w[array_length(w, 1)] <> 'a,b'"
+            ))
+            .await;
+        assert!(wrong.is_empty(), "{wrong:?}");
+        im.sql(&format!("DELETE FROM {s}.odds")).await;
+    }
+    im.sql(&format!("DROP SCHEMA {s}_b CASCADE")).await;
+    // A function of the user's own that a check, a domain anywhere in a type, a default or a generated column calls may
+    // read other rows.
+    for sql in [
+        format!("CREATE FUNCTION {s}.own(p int) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT p > 0'"),
+        format!("CREATE DOMAIN {s}.checked AS int CHECK ({s}.own(VALUE))"),
+        format!("CREATE DOMAIN {s}.over_checked AS {s}.checked"),
+        format!("CREATE TYPE {s}.has_checked AS (a text, b {s}.checked[])"),
+        format!("CREATE TYPE {s}.checked_range AS RANGE (subtype = {s}.checked)"),
+    ] {
+        im.sql(&sql).await;
+    }
+    for (i, (column, calls)) in [
+        ("int CHECK (v > 0 AND length(v::text) < 9)".to_string(), false),
+        ("uuid DEFAULT gen_random_uuid()".to_string(), false),
+        (format!("{s}.pair"), false),
+        (format!("{s}.whole[]"), false),
+        ("serial".to_string(), false),
+        ("int GENERATED ALWAYS AS (n + 1) STORED".to_string(), false),
+        (format!("int CHECK ({s}.own(v))"), true),
+        (format!("{s}.checked"), true),
+        (format!("{s}.over_checked"), true),
+        (format!("{s}.checked[]"), true),
+        (format!("{s}.has_checked"), true),
+        (format!("{s}.has_checked[]"), true),
+        (format!("{s}.checked_range"), true),
+        (format!("boolean GENERATED ALWAYS AS ({s}.own(n)) STORED CHECK (v)"), true),
+        (format!("boolean DEFAULT {s}.own(1)"), true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        im.sql(&format!("CREATE TABLE {s}.calls{i} (n int NOT NULL PRIMARY KEY, v {column})")).await;
+        assert_eq!(im.facts(&format!("calls{i}")).await.unwrap().beside.checks_call, calls, "{column}");
+    }
+    // What a row without the key would get is said before anything is sent.
+    im.sql(&format!("CREATE TABLE {s}.needs (n int NOT NULL PRIMARY KEY, v {s}.over, id serial)")).await;
+    let problems = import_live::json::problems(
+        &im,
+        "needs",
+        "{\"n\":1,\"v\":\"a\",\"id\":2}\n{\"n\":2}\n{\"n\":3,\"v\":null,\"id\":3}",
+    )
+    .await;
+    use datarig_core::import::Unfit;
+    assert_eq!(problems, [(2, 1, Unfit::Missing), (2, 2, Unfit::Missing), (3, 1, Unfit::Null)]);
     import_live::json::missing_keys_are_defaults(&im, "a", "timestamptz DEFAULT now()").await;
     import_live::json::an_export_comes_back(
         &im,

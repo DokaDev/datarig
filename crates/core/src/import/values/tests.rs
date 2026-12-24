@@ -3,7 +3,7 @@ use super::super::statements::Statements;
 use super::*;
 use crate::driver::structure::{ColumnFill, RelationKind, StructureColumn, TableStructure};
 use crate::driver::text_style::{DatePart, Dated, reads_same_anywhere};
-use crate::driver::{ArrayElement, ColumnMeta, EditFormat};
+use crate::driver::{ArrayElement, Beside, ColumnMeta, EditFormat};
 use crate::edit::{TableRef, format};
 use crate::import::NotFilled;
 use crate::sql::dialect::MySqlMode;
@@ -422,6 +422,19 @@ fn a_json_value_goes_in_as_the_same_value() {
     no(PG, "jsonb", ValueKind::Json, "{\"a\":1,\"a\":2}");
     ok(PG, "integer[]", ValueKind::Array(ArrayElement::Number), "[1,2.0]", "('{1,2}')");
     ok(PG, "integer[]", ValueKind::Array(ArrayElement::Number), "\"{1,2}\"", "('{1,2}')");
+    // As a number `101` is not the bits `101`.
+    ok(PG, "bit(3)", ValueKind::Bit, "\"101\"", "('101')");
+    for (to, ty) in [(PG, "bit(3)"), (PG, "bit varying(8)"), (my(), "bit(3)")] {
+        assert_eq!(json_put(to, col("v", ty), ValueKind::Bit, "101"), Err(Unfit::BitsAsNumber), "{ty}");
+    }
+    // The driver says no kind for an array of a type of the database's own, and only one of an enum is said beside.
+    let moods = Beside { enum_arrays: vec!["v".into()], ..Beside::default() };
+    let t = target(PG.1, vec![(col("v", "mood[]"), ValueKind::Other)]).beside(&moods);
+    let (lines, _) = objects(PG, &t, 1, "{\"v\":[\"a\",\"b c\"]}");
+    assert_eq!(lines, [Some("('{a,\"b c\"}')".to_string())]);
+    for ty in ["box[]", "mood", "mood[]", "\"x[]\""] {
+        assert_eq!(json_put(PG, col("v", ty), ValueKind::Other, "[\"a\"]"), Err(Unfit::Nested), "{ty}");
+    }
     ok(my(), "tinyint(1)", Integer, "true", "(1)");
     no(my(), "tinyint", Integer, "true");
     ok(LITE, "BOOLEAN", ValueKind::Other, "false", "('0')");
@@ -515,4 +528,32 @@ fn the_first_row_is_kept_as_it_is_sent() {
     let bare = target(LITE.1, vec![(col("a", ""), ValueKind::Other), (col("b", ""), ValueKind::Other)]);
     let (_, found) = objects(LITE, &bare, 2, "{\"a\":5,\"b\":\"5\"}");
     assert_eq!(found.first, Some(vec![(0, "5".into()), (1, "'5'".into())]), "a number is asked for as one");
+}
+
+/// A row that lacks the key of a column numbered from a sequence could get the number of another row; one whose
+/// domain takes no NULL has nothing to get.
+#[test]
+fn a_missing_key_is_a_problem_where_the_table_numbers_or_the_domain_needs_a_value() {
+    for (default, problem) in [
+        (Some("nextval('t_a_seq'::regclass)"), true),
+        (Some("(NEXT VALUE FOR [dbo].[s])"), true),
+        (Some("5"), false),
+        (None, false),
+    ] {
+        let mut a = col("a", "integer");
+        a.default = default.map(str::to_string);
+        let t = target(PG.1, vec![(a, ValueKind::Integer), (col("b", "text"), ValueKind::Text)]);
+        let (_, found) = objects(PG, &t, 2, "{\"a\":2,\"b\":\"x\"}\n{\"b\":\"y\"}");
+        let why: Vec<_> = found.problems.iter().map(|p| (p.row, p.why.clone())).collect();
+        let want = if problem { vec![(2, Unfit::Missing)] } else { Vec::new() };
+        assert_eq!(why, want, "{default:?}");
+    }
+    for (default, why) in [(None, [Unfit::Missing, Unfit::Null].to_vec()), (Some("'d'"), vec![Unfit::Null])] {
+        let mut b = col("b", "need");
+        b.default = default.map(str::to_string);
+        let t = target(PG.1, vec![(col("a", "integer"), ValueKind::Integer), (b, ValueKind::Other)]);
+        let t = t.beside(&Beside { no_null: vec!["b".into()], ..Beside::default() });
+        let (_, found) = objects(PG, &t, 2, "{\"a\":1,\"b\":\"x\"}\n{\"a\":2}\n{\"a\":3,\"b\":null}");
+        assert_eq!(found.problems.iter().map(|p| p.why.clone()).collect::<Vec<_>>(), why, "{default:?}");
+    }
 }

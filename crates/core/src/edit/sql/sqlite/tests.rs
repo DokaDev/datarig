@@ -208,3 +208,28 @@ fn a_value_not_read_whole_never_finds_a_row() {
     let f = facts(&b, &name_not_whole, &none, &no, &invalid);
     assert_eq!(plan(&key, &b, &Sqlite, &f), Err(PlanError::NotWhole { row: 0, column: 1 }));
 }
+
+/// A default given in place of a value is what the library gives a row without the column (measured): a name
+/// alone is its own text there, and a comment may end the expression.
+#[test]
+fn a_default_is_written_as_the_library_reads_it() {
+    for (e, sql) in [
+        ("5", "(5)"),
+        ("'it''s'", "('it''s')"),
+        ("bare", "'bare'"),
+        ("random", "'random'"),
+        ("[a b]", "'a b'"),
+        ("`b``t`", "'b`t'"),
+        ("\"d\"\"q\"", "'d\"q'"),
+        ("TRUE", "(TRUE)"),
+        ("null", "(null)"),
+        ("current_timestamp", "(current_timestamp)"),
+        ("x'41'", "(x'41')"),
+        ("-5", "(-5)"),
+        ("random()*0+4", "(random()*0+4)"),
+        ("5 -- c", "(5 -- c\n)"),
+        ("5 /* c */", "(5 /* c */)"),
+    ] {
+        assert_eq!(default(e), sql, "{e}");
+    }
+}
