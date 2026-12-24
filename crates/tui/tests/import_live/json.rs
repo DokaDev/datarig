@@ -45,7 +45,7 @@ async fn ready(im: &Imports<'_>, name: &str, file: &str) -> (ImportPlan, Vec<Sta
     all.extend(statements.end());
     let found = checker.found;
     let filled = mapping.pairs().map(|(i, _)| i).collect();
-    (ImportPlan { filled, place: f.place, beside: f.beside, target: Arc::new(target) }, all, found)
+    (ImportPlan { filled, place: f.place, beside: f.beside, target: Arc::new(target), key: None }, all, found)
 }
 
 /// Imports the JSON file `file` into table `name`; every value must pass the checks.

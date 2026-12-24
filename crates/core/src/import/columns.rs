@@ -210,7 +210,7 @@ impl Target {
     /// The unique keys of the table, the primary one first, and which of them can be asked for: whether a row of a file
     /// whose columns go where `m` says is there already. `s` and `b`: what the table was made from. The keys that the
     /// server does not show are not among them.
-    pub fn keys_to_ask(&self, s: &TableStructure, b: &Beside, m: &Mapping, f: &dyn EditSql) -> Vec<KeyToAsk> {
+    pub fn keys_to_ask(&self, s: &TableStructure, b: &Beside, filled: &[usize], f: &dyn EditSql) -> Vec<KeyToAsk> {
         let at = |name: &String| self.columns.iter().position(|c| c.name() == name);
         // Every row is held to the key's columns as the column itself compares.
         let columns = |names: &[Option<String>]| -> Result<Vec<usize>, NotAsked> {
@@ -222,7 +222,7 @@ impl Target {
             }
             let whole: Option<Vec<usize>> = names.iter().map(|n| n.as_ref().and_then(at)).collect();
             let whole = whole.filter(|k| !k.is_empty()).ok_or(NotAsked::Expression)?;
-            if let Some(c) = whole.iter().find(|c| m.from(**c).is_none()) {
+            if let Some(c) = whole.iter().find(|c| !filled.contains(c)) {
                 return Err(NotAsked::NotFilled(*c));
             }
             match whole.iter().find(|c| !f.asks_for(&self.columns[**c].column)) {

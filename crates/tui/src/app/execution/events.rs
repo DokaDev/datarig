@@ -53,6 +53,7 @@ impl App {
             | DbEvent::Finished { .. }
             | DbEvent::Exported { .. }
             | DbEvent::ImportPrepared { .. }
+            | DbEvent::KeysAsked { .. }
             | DbEvent::ImportSearching { .. }
             | DbEvent::ImportCommitting { .. }
             | DbEvent::Imported { .. }

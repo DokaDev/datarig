@@ -69,6 +69,14 @@ impl Going {
         self.give(ImportBatch::End { rows }).await;
     }
 
+    pub async fn step(&self, s: &super::skip::Step) {
+        self.give(match s.clone() {
+            super::skip::Step::Ask(asked) => ImportBatch::Asked(asked),
+            super::skip::Step::Rows(s) => ImportBatch::Rows(s),
+        })
+        .await;
+    }
+
     async fn give(&self, batch: ImportBatch) {
         let given = tokio::time::timeout(MOST, self.rows.as_ref().unwrap().send(batch)).await;
         // Refused when the import ended: its answer says why.
@@ -248,7 +256,7 @@ impl Imports<'_> {
         }
         all.extend(statements.end());
         let filled = mapping.pairs().map(|(i, _)| i).collect();
-        let plan = ImportPlan { filled, place: f.place, beside: f.beside, target: Arc::new(target) };
+        let plan = ImportPlan { filled, place: f.place, beside: f.beside, target: Arc::new(target), key: None };
         (plan, all)
     }
 

@@ -2,7 +2,7 @@
 //! session's channels, progress and results come back as [`DbEvent`]s.
 
 use super::ddl::{DdlObject, DdlSource, ObjectKind};
-use super::import::{ImportFacts, ImportFailure, ImportPlan, ImportRows};
+use super::import::{ImportFacts, ImportFailure, ImportPlan, ImportRows, KeyQuestions};
 use super::keys::{KeyCatalog, OrderKeys};
 use super::structure::{RelationStats, TableStructure};
 use crate::engine::ServerFacts;
@@ -1075,6 +1075,19 @@ pub enum DbCommand {
         id: u64,
         table: crate::edit::TableRef,
     },
+    /// Say of the rows of a file that is checked which have their key in the table of `plan` already: each question of
+    /// `questions` is answered on its way ([`KeyQuestion::answered`](super::KeyQuestion::answered)), in a read
+    /// transaction of its own that ends with it, so that none is open while the file is read. An import asks again.
+    /// Answered with exactly one [`DbEvent::KeysAsked`] of the same `id`, once the asker is gone or at the first
+    /// question that fails.
+    ///
+    /// Like [`DbCommand::Import`] it wants a session of its own, which is set as an import's is, refuses one that is
+    /// read-only or has a transaction open, and ends after the answer.
+    AskKeys {
+        id: u64,
+        plan: Box<ImportPlan>,
+        questions: KeyQuestions,
+    },
     /// Put the rows of `rows` into the table of `plan`, all in one transaction, which is committed
     /// only after [`ImportBatch::End`](super::ImportBatch::End) and only when the server counted
     /// every row, stored what it alone can judge as it was sent, and the table is still the one
@@ -1485,6 +1498,9 @@ impl DbCommand {
                 DbEvent::Applied { id: *id, result: Err(ApplyFailure { step: None, why: ApplyError::Db(error) }) }
             }
             DbCommand::PrepareImport { id, .. } => DbEvent::ImportPrepared { id: *id, result: Err(error) },
+            DbCommand::AskKeys { id, .. } => {
+                DbEvent::KeysAsked { id: *id, result: Err(Box::new(ImportFailure::before(error.into()))) }
+            }
             DbCommand::Import { id, .. } => {
                 DbEvent::Imported { id: *id, result: Err(Box::new(ImportFailure::before(error.into()))) }
             }
@@ -2315,6 +2331,11 @@ pub enum DbEvent {
         id: u64,
         result: Result<Box<ImportFacts>, DbError>,
     },
+    /// The answer to [`DbCommand::AskKeys`] `id`: every question had its answer, or why the last one had none.
+    KeysAsked {
+        id: u64,
+        result: Result<(), Box<ImportFailure>>,
+    },
     /// [`DbCommand::Import`] `id` failed and is rolled back: no row of it is in the table. The session
     /// looks for the row the server refused ([`RowSearch`](super::RowSearch)) before it answers.
     ImportSearching {
@@ -2327,8 +2348,8 @@ pub enum DbEvent {
         id: u64,
         mark: Option<String>,
     },
-    /// The answer to [`DbCommand::Import`] `id`: how many rows are in the table, or why none is
-    /// ([`ImportFailure::left`] says where that is not certain).
+    /// The answer to [`DbCommand::Import`] `id`: how many rows went into the table, without those that were left out,
+    /// or why none did ([`ImportFailure::left`] says where that is not certain).
     Imported {
         id: u64,
         result: Result<u64, Box<ImportFailure>>,

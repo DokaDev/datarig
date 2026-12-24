@@ -177,6 +177,7 @@ fn taken(rows: &ImportRows) -> (Vec<String>, Option<u64>) {
     let start = Instant::now();
     loop {
         match rows.next_blocking(|| start.elapsed() > WAIT) {
+            Some(ImportBatch::Asked(asked)) => panic!("no key was chosen: {asked:?}"),
             Some(ImportBatch::Rows(s)) => statements.push(s.sql),
             Some(ImportBatch::End { rows }) => return (statements, Some(rows)),
             None => return (statements, None),
@@ -706,6 +707,10 @@ fn what_the_server_refused_is_on_screen_only() {
             "Row 2: the server stored another value in email than the file has.",
         ),
         (ImportError::TableChanged, "The table, or a function it calls, was changed after the file was checked"),
+        (ImportError::KeyChanged, "The key that says which rows are there already was removed or changed"),
+        (ImportError::KeyElse { row: 2, line: 3, there: false }, "Row 2 (line 3): its key was in the table when"),
+        (ImportError::KeyElse { row: 2, line: 3, there: true }, "Row 2 (line 3): its key was not in the table when"),
+        (ImportError::NoAnswer, "The server did not say for every row whether its key is in the table."),
         (ImportError::Database { got: "other".into() }, "another database: other"),
         (ImportError::SessionChanged, "another user, time zone or limit"),
         (ImportError::NoRollback("MyISAM".into()), "MyISAM"),

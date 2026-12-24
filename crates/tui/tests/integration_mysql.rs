@@ -2627,6 +2627,18 @@ async fn an_import_puts_in_every_row_or_none() {
         server: true,
     };
     import_live::run::all_or_none(&im, &words, "t_").await;
+    let drop_index = |t: &str, i: &str| format!("DROP INDEX {i} ON {t}");
+    // Each question sees the rows as they are then, and none that is not committed, whatever the session's level.
+    for (prefix, level) in [
+        ("s_", ""),
+        ("u_", "SET SESSION TRANSACTION ISOLATION LEVEL READ UNCOMMITTED"),
+        ("n_", "SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED"),
+    ] {
+        println!("{level}");
+        let startup: &[&str] = if level.is_empty() { &[] } else { &[level] };
+        let im = imports(&admin, &s, maria, startup);
+        import_live::skip::leaves_out_what_is_there(&im, &words, &drop_index, prefix).await;
+    }
 }
 
 /// The values of a JSON file (#1109). Makes schema `zz_it_json_<pid>`.
@@ -2803,6 +2815,28 @@ async fn an_import_needs_no_right_to_see_the_triggers() {
     assert_eq!(im.import("t", &rows(3)).await.expect("the rows go in"), 3);
     let sql = format!("SELECT COUNT(*), SUM(by_trigger) FROM {s}.t");
     assert_eq!(im.sql(&sql).await, [[text(3), text(9)]], "the trigger fired");
+}
+
+/// A user who may not read the table any more after the check cannot have its keys asked for (#1109). Makes schema
+/// `zz_it_noread_<pid>` and a user.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_asks_for_keys_with_the_right_to_read_only() {
+    let Some((url, admin)) = urls("an_import_asks_for_keys_with_the_right_to_read_only") else { return };
+    let maria = mariadb(&url).await;
+    let pid = std::process::id();
+    let (s, u) = (format!("zz_it_noread_{pid}"), format!("zz_n_{pid}"));
+    let make = [
+        format!("CREATE DATABASE {s} CHARACTER SET utf8mb4"),
+        format!("CREATE USER '{u}'@'%' IDENTIFIED BY 'zz-It-only-1'"),
+        // On the schema, so that the triggers can be seen: without that no key is asked for.
+        format!("GRANT SELECT, INSERT, TRIGGER ON {s}.* TO '{u}'@'%'"),
+    ];
+    let undo = [format!("DROP DATABASE IF EXISTS {s}"), format!("DROP USER IF EXISTS '{u}'@'%'")];
+    let _made = Made::make(&admin, &make, &undo).await;
+    let as_user = format!("mysql://{u}:zz-It-only-1{}", &admin[admin.rfind('@').unwrap()..]);
+    let (im, owner) = (imports(&as_user, &s, maria, &[]), imports(&admin, &s, maria, &[]));
+    let revoke = format!("REVOKE SELECT ON {s}.* FROM '{u}'@'%'");
+    import_live::skip::asks_with_the_right_to_read_only(&im, &owner, "t", &revoke).await;
 }
 
 /// A user with `SELECT`, `INSERT` and `UPDATE` on a table with triggers, but not the right to see them, edits
@@ -3026,6 +3060,8 @@ async fn an_import_asks_for_a_key_as_its_index_does() {
     let (wrong, not_asked) = live.asking_says_what_the_index_does("t", &types).await;
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     assert_eq!(not_asked, none);
+    let asked: Vec<&str> = types.iter().copied().filter(|t| !not_asked.iter().any(|n| n == t)).collect();
+    import_live::skip::every_key_is_answered(&im, "e", &asked).await;
 
     im.sql(&format!("CREATE TABLE {s}.m (a int, b varchar(9), c date, UNIQUE (c, a, b))")).await;
     im.sql(&format!("INSERT INTO {s}.m VALUES (0, 'x', '2026-01-02'), (999, 'x', '2026-01-02')")).await;

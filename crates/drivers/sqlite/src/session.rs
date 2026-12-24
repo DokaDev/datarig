@@ -366,6 +366,7 @@ fn answer(s: &mut Served<'_>, role: SessionRole, cmd: DbCommand) -> Next {
         }
         (SessionRole::Query, DbCommand::ApplyEdits { id, steps, tx }) => apply::apply(s, id, &steps, tx),
         (SessionRole::Query, DbCommand::PrepareImport { id, table }) => import::prepare(s, id, &table),
+        (SessionRole::Query, DbCommand::AskKeys { id, plan, questions }) => import::ask_keys(s, id, &plan, &questions),
         (SessionRole::Query, DbCommand::Import { id, plan, rows }) => import::import(s, id, &plan, &rows),
         (SessionRole::Query, DbCommand::CheckRepeat { id, sql }) => {
             let result = datarig_core::sql::risk::sqlite::repeatable(&sql).map_err(DbError::NotRepeatable);

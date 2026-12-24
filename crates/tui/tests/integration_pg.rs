@@ -3891,6 +3891,12 @@ async fn an_import_puts_in_every_row_or_none() {
         server: true,
     };
     import_live::run::all_or_none(&im, &words, "t_").await;
+    let drop_index = |_: &str, i: &str| format!("DROP INDEX {s}.{i}");
+    import_live::skip::leaves_out_what_is_there(&im, &words, &drop_index, "s_").await;
+    // Each question sees the rows as they are then, whatever the session's level.
+    let level = "SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ";
+    let im = imports(&url, &s, &[level]);
+    import_live::skip::leaves_out_what_is_there(&im, &words, &drop_index, "r_").await;
 }
 
 /// The values of a JSON file (#1109). Makes schema `zz_it_json_<pid>`.
@@ -4509,6 +4515,11 @@ async fn an_import_needs_no_right_to_the_whole_table() {
             "CREATE TRIGGER g BEFORE INSERT ON {s}.{t} FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()"
         )
     };
+    // Keys are asked for as long as the table may be read.
+    owner.sql(&format!("ALTER DEFAULT PRIVILEGES IN SCHEMA {s} GRANT SELECT, INSERT ON TABLES TO {user}")).await;
+    let revoke = format!("REVOKE SELECT ON {s}.r FROM {user}");
+    import_live::skip::asks_with_the_right_to_read_only(&im, &owner, "r", &revoke).await;
+    owner.sql(&format!("ALTER DEFAULT PRIVILEGES IN SCHEMA {s} REVOKE SELECT, INSERT ON TABLES FROM {user}")).await;
     let file = rows(ROWS);
     table("t").await;
     owner.sql(&format!("ALTER TABLE {s}.t ADD d int DEFAULT nextval('{s}.drawn'), ADD l int DEFAULT {s}.logs()")).await;
@@ -4811,6 +4822,8 @@ async fn an_import_asks_for_a_key_as_its_index_does() {
     let (wrong, not_asked) = live.asking_says_what_the_index_does("t", &types).await;
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     assert_eq!(not_asked, none);
+    let asked: Vec<&str> = types.iter().copied().filter(|t| !not_asked.iter().any(|n| n == t)).collect();
+    import_live::skip::every_key_is_answered(&im, "e", &asked).await;
 
     // A row of a table that inherits from it is no row of its own.
     im.sql(&format!("CREATE TABLE {s}.parent (n int PRIMARY KEY, v text)")).await;

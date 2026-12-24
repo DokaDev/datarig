@@ -4,8 +4,8 @@
 //! transaction back (a deadlock) does not stay on its own. The table is read once in the
 //! transaction, which keeps `ALTER TABLE` and `CREATE TRIGGER` away up to its end, and its structure after that, before
 //! any row is sent. A statement answered with a warning ends the import, as it ends an Apply. A
-//! table whose engine has no transactions is refused: a rollback would leave rows in it. Whatever
-//! the end, the session ends too.
+//! table whose engine has no transactions is refused: a rollback would leave rows in it. An import that leaves out
+//! the rows that are there runs at `READ COMMITTED` ([`READ_NOW`]). Whatever the end, the session ends too.
 
 use super::apply::{Ran, own, run_step, warnings};
 use super::{COMMIT, Closed, Env, Link, ROLLBACK, START, State, Stop, failure, idle};
@@ -17,7 +17,7 @@ use crate::values::column_meta;
 use datarig_core::driver::structure::TableStructure;
 use datarig_core::driver::{
     Beside, ColumnMeta, DbError, DbEvent, EditFormat, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError,
-    ImportFacts, ImportFailure, ImportPlace, ImportPlan, ImportRows, Left, RowSearch, Tried,
+    ImportFacts, ImportFailure, ImportPlace, ImportPlan, ImportRows, KeyQuestions, Left, RowSearch, Tried,
 };
 use datarig_core::edit::{TableRef, format as writer};
 use datarig_core::import::Target;
@@ -48,6 +48,11 @@ fn settings(now: &str) -> String {
          SESSION innodb_lock_wait_timeout = {wait}"
     )
 }
+
+/// Each question for a key reads the rows as they are when it is asked, and locks none: at `REPEATABLE READ` one that
+/// was deleted since the transaction began would still be there, and at `READ UNCOMMITTED` one that is never committed.
+/// It outranks what a `SET TRANSACTION` set for the next transaction.
+const READ_NOW: &str = "SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED";
 
 /// Why no import runs on this session, if none does; else the format of its statements.
 fn ready(env: &Env<'_>, s: &State) -> Result<EditFormat, DbError> {
@@ -189,6 +194,100 @@ impl From<Closed> for Stopped {
     }
 }
 
+/// Answers `AskKeys` `id`; the session ends after it.
+pub(super) async fn ask_keys(
+    conn: &mut Conn,
+    link: &mut Link,
+    env: &Env<'_>,
+    s: &mut State,
+    id: u64,
+    plan: &ImportPlan,
+    questions: &KeyQuestions,
+) -> Stop {
+    link.serving(env.events, id);
+    s.request = id;
+    env.killer.clear();
+    let ran = match ready(env, s) {
+        Ok(format) => ask_each(conn, link, env, s, format, plan, questions).await,
+        Err(e) => Err(e.into()),
+    };
+    let result = match ran {
+        Ok(()) => Ok(()),
+        Err(Stopped::Before(why)) => Err(ImportFailure::before(why)),
+        Err(Stopped::Lost(why)) => Err(ImportFailure { lost: true, ..ImportFailure::before(why) }),
+        Err(Stopped::Unknown) => Err(ImportFailure::before(DbError::CommitUnknown.into())),
+        Err(Stopped::Closed(Closed::CancelNotTaken(_))) => Err(ImportFailure::before(DbError::Cancelled.into())),
+        Err(Stopped::Closed(closed)) => return closed.into(),
+    };
+    let _ = env.events.send(DbEvent::KeysAsked { id, result: result.map_err(Box::new) });
+    Stop::Closed
+}
+
+/// Each question in a transaction of its own, in a session set as the import's is.
+async fn ask_each(
+    conn: &mut Conn,
+    link: &mut Link,
+    env: &Env<'_>,
+    s: &State,
+    format: EditFormat,
+    plan: &ImportPlan,
+    questions: &KeyQuestions,
+) -> Result<(), Stopped> {
+    set(conn, link, s, format, plan).await?;
+    let stopped = || env.asked.asked();
+    while let Some(question) = link.guard(None, questions.next(stopped)).await? {
+        own(conn, link, START).await??;
+        let answers = ask(conn, link, env, &question.rows.sql).await?;
+        own(conn, link, ROLLBACK).await??;
+        question.answered(&answers)?;
+    }
+    if stopped() || link.tainted() { Err(DbError::Cancelled.into()) } else { Ok(()) }
+}
+
+/// The server's answers to the reads `all`. One it gives with a warning is none: it may have compared something else.
+async fn ask(
+    conn: &mut Conn,
+    link: &mut Link,
+    env: &Env<'_>,
+    all: &[String],
+) -> Result<Vec<Vec<Option<String>>>, Stopped> {
+    let mut answers = Vec::new();
+    for sql in all {
+        dollars(env, sql)?;
+        env.busy.store(true, Ordering::SeqCst);
+        let ran = link.guard(Some(env.killer), read_all(conn, sql)).await;
+        idle(env, link).await;
+        let (rows, warned) = ran??;
+        if warned > 0 {
+            let shown = warnings(conn, link).await?.map_err(|e| my_error(&e)).unwrap_or_default();
+            return Err(DbError::ApplyWarnings(shown).into());
+        }
+        answers.extend(rows);
+    }
+    Ok(answers)
+}
+
+/// The rows of `sql` as texts, and how many warnings came with them.
+async fn read_all(conn: &mut Conn, sql: &str) -> Result<(Vec<Vec<Option<String>>>, u16), mysql_async::Error> {
+    let mut result = conn.query_iter(sql).await?;
+    let rows: Vec<mysql_async::Row> = result.collect().await?;
+    let warned = result.warnings();
+    result.drop_result().await?;
+    let text = |v: mysql_async::Value| match v {
+        mysql_async::Value::Bytes(b) => String::from_utf8(b).ok(),
+        mysql_async::Value::Int(n) => Some(n.to_string()),
+        mysql_async::Value::UInt(n) => Some(n.to_string()),
+        _ => None,
+    };
+    Ok((rows.into_iter().map(|r| r.unwrap().into_iter().map(text).collect()).collect(), warned))
+}
+
+/// Refuses `sql` where it is not known whether the server reads a `$` in it as a quote.
+fn dollars(env: &Env<'_>, sql: &str) -> Result<(), DbError> {
+    let unsure = crate::engine::dollar_quotes(env.facts) == DollarQuotes::NotKnown && has_dollar_opener(sql);
+    if unsure { Err(DbError::DollarQuotesUnknown) } else { Ok(()) }
+}
+
 /// Answers `Import` `id`; the session ends after it.
 pub(super) async fn import(
     conn: &mut Conn,
@@ -206,7 +305,7 @@ pub(super) async fn import(
         let _ = env.events.send(DbEvent::Imported { id, result: result.map_err(Box::new) });
         Stop::Closed
     };
-    let mut count = ImportCount::default();
+    let mut count = ImportCount::new(plan);
     let ran = match ready(env, s) {
         Ok(format) => run(conn, link, env, s, format, plan, rows, &mut count).await,
         Err(e) => return answer(Err(ImportFailure::before(e.into()))),
@@ -297,6 +396,24 @@ async fn searched(conn: &mut Conn, link: &mut Link, env: &Env<'_>, search: &mut 
     }
 }
 
+/// Looks that the session is like the one of the check, and sets it for an import of `plan`.
+async fn set(
+    conn: &mut Conn,
+    link: &mut Link,
+    s: &State,
+    format: EditFormat,
+    plan: &ImportPlan,
+) -> Result<(), Stopped> {
+    let place = link.guard(None, place(conn, s.dialect, format)).await??;
+    plan.same_place(&place.ok_or(DbError::NoResult)?)?;
+    let mode = link.guard(None, conn.query_first::<String, _>("SELECT @@SESSION.sql_mode LIMIT 1")).await??;
+    own(conn, link, &settings(&mode.unwrap_or_default())).await??;
+    if plan.key.is_some() {
+        own(conn, link, READ_NOW).await??;
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run(
     conn: &mut Conn,
@@ -308,13 +425,10 @@ async fn run(
     rows: &ImportRows,
     count: &mut ImportCount,
 ) -> Result<(), Stopped> {
-    let place = link.guard(None, place(conn, s.dialect, format)).await??;
-    plan.same_place(&place.ok_or(DbError::NoResult)?)?;
+    set(conn, link, s, format, plan).await?;
     // The server's own number for it: a proxy may have greeted with another.
     let session: Option<u64> = link.guard(None, conn.query_first("SELECT CONNECTION_ID()")).await??;
     let table = &plan.target.table;
-    let mode = link.guard(None, conn.query_first::<String, _>("SELECT @@SESSION.sql_mode LIMIT 1")).await??;
-    own(conn, link, &settings(&mode.unwrap_or_default())).await??;
     own(conn, link, START).await??;
     // Whatever it reads, the transaction holds the table's definition from here on.
     own(conn, link, &format!("SELECT 1 FROM {} LIMIT 0", writer(format).table(table))).await??;
@@ -326,14 +440,14 @@ async fn run(
     let stopped = || env.asked.asked();
     loop {
         match link.guard(None, rows.next(stopped)).await? {
+            Some(ImportBatch::Asked(asked)) => {
+                let answers = ask(conn, link, env, asked.sql()).await?;
+                count.asked(&asked, &answers)?;
+            }
             Some(ImportBatch::Rows(statement)) => {
-                if crate::engine::dollar_quotes(env.facts) == DollarQuotes::NotKnown
-                    && has_dollar_opener(&statement.sql)
-                {
-                    return Err(DbError::DollarQuotesUnknown.into());
-                }
+                dollars(env, &statement.sql)?;
                 env.busy.store(true, Ordering::SeqCst);
-                let sql = &count.sending(statement).sql;
+                let sql = &count.sending(statement)?.sql;
                 let ran = link.guard(Some(env.killer), run_step(conn, sql, false)).await;
                 idle(env, link).await;
                 let Ran { count: changed, warnings: warned, .. } =

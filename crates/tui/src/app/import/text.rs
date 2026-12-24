@@ -651,6 +651,13 @@ impl App {
                 l.fact(Label::ImportFactStored, value(&s.stored), Look::Plain);
             }
             ImportError::TableChanged => l.say(Label::ImportTableChanged, Look::Error),
+            ImportError::KeyChanged => l.say(Label::ImportKeyChanged, Look::Error),
+            ImportError::KeyElse { row, line, there } => {
+                let (row, line) = (n(*row), n(*line));
+                let said = if *there { Msg::ImportKeyCame { row, line } } else { Msg::ImportKeyGone { row, line } };
+                l.say(said, Look::Error);
+            }
+            ImportError::NoAnswer => l.say(Label::ImportKeyNoAnswer, Look::Error),
             ImportError::Database { got } => l.say(Msg::ImportOtherDatabase { got: escape_controls(got) }, Look::Error),
             ImportError::SessionChanged => l.say(Label::ImportSessionChanged, Look::Error),
             ImportError::NoRollback(engine) => {

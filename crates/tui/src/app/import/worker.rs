@@ -459,6 +459,7 @@ impl Job {
             filled: self.mapping.pairs().map(|(i, _)| i).collect(),
             place: self.place.clone(),
             beside: self.beside.clone(),
+            key: None,
         }
     }
 }

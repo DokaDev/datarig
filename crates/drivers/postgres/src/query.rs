@@ -988,6 +988,20 @@ async fn command(
                 }
             }
         }
+        // The session ends with its answer.
+        Next::Command(DbCommand::AskKeys { id, plan, questions }) => {
+            match import::ask_keys(&*client, link, env, tx, &plan, &questions).await {
+                Ok(result) => {
+                    let _ = env.events.send(DbEvent::KeysAsked { id, result: result.map_err(Box::new) });
+                    Stop::Closed
+                }
+                Err(closed) => {
+                    link.close();
+                    let cancelled = datarig_core::driver::ImportFailure::before(DbError::Cancelled.into());
+                    unanswered(env.events, closed, DbEvent::KeysAsked { id, result: Err(Box::new(cancelled)) })
+                }
+            }
+        }
         // The session ends with its answer; one the UI closed meanwhile answers nothing. Its connection is
         // closed at once then: on a line that is silent the server's answer would never come.
         Next::Command(DbCommand::Import { id, plan, rows }) => {

@@ -805,6 +805,13 @@ async fn answer(s: &mut Served, role: SessionRole, home: &str, cmd: DbCommand) -
                 () = gone => Next::End,
             }
         }
+        (SessionRole::Query, DbCommand::AskKeys { id, plan, questions }) => {
+            let gone = s.io.gone();
+            tokio::select! {
+                next = import::ask_keys(s, id, &plan, &questions) => next,
+                () = gone => Next::End,
+            }
+        }
         (SessionRole::Query, DbCommand::Import { id, plan, rows }) => {
             let gone = s.io.gone();
             tokio::select! {

@@ -2,7 +2,8 @@
 //! transaction. Every error ends it on the server (`XACT_ABORT ON`), and the next `INSERT` would
 //! then stay on its own: each statement runs only while the transaction is there (`IF @@TRANCOUNT
 //! = 1`), and gives no count otherwise. The table is read again after the first statement, whose
-//! lock keeps other sessions from changing it up to the commit. Whatever the end, `IDENTITY_INSERT`
+//! lock keeps other sessions from changing it up to the commit; an import that asks which rows are there takes that
+//! lock, and reads the table, before it asks ([`locked`]). Whatever the end, `IDENTITY_INSERT`
 //! is set off again and the session ends.
 
 use crate::connect::{Conn, db_error};
@@ -13,7 +14,7 @@ use crate::session::{Io, Next, Served, Watched, ends_session};
 use crate::values;
 use datarig_core::driver::{
     Beside, ColumnMeta, DbError, DbEvent, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts,
-    ImportFailure, ImportPlace, ImportPlan, ImportRows, Left, RowSearch, Tried,
+    ImportFailure, ImportPlace, ImportPlan, ImportRows, KeyQuestions, Left, RowSearch, Tried,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::Target;
@@ -121,6 +122,49 @@ async fn batch(conn: &mut Conn, sql: &str) -> Result<(), Error> {
     conn.simple_query(sql).await?.into_results().await.map(drop)
 }
 
+/// The options of an import's session. `ROWCOUNT` would cut a statement's rows; without `ANSI_WARNINGS` a text too long
+/// is cut.
+fn options() -> String {
+    format!(
+        "SET XACT_ABORT ON; SET ANSI_WARNINGS ON; SET NOCOUNT OFF; SET ROWCOUNT 0; SET IMPLICIT_TRANSACTIONS OFF; \
+         SET LOCK_TIMEOUT {}",
+        IMPORT_LOCK_WAIT.as_millis()
+    )
+}
+
+/// The read of no row that takes the lock on a table an `INSERT` takes, up to the transaction's end: it keeps other
+/// sessions from changing what the table is, and from none of its rows.
+fn locked(table: &TableRef) -> String {
+    format!("SELECT TOP (0) 1 FROM {} WITH (ROWLOCK, UPDLOCK, HOLDLOCK)", format(EDIT).table(table))
+}
+
+/// Answers `AskKeys` `id`, and ends the session. Each question is a statement of its own, which waits for the rows that
+/// another session has not committed.
+pub(crate) async fn ask_keys(s: &mut Served, id: u64, plan: &ImportPlan, questions: &KeyQuestions) -> Next {
+    let result = if s.read_only || s.tx_open() {
+        let error = if s.read_only { DbError::ReadWriteRefused } else { DbError::NotSupported };
+        Err(ImportFailure::before(error.into()))
+    } else {
+        let ran = ask_each(s, plan, questions).await;
+        ran.map_err(|e| ImportFailure { lost: e.lost, ..ImportFailure::before(e.why) })
+    };
+    s.io.send(DbEvent::KeysAsked { id, result: result.map_err(Box::new) });
+    Next::End
+}
+
+async fn ask_each(s: &mut Served, plan: &ImportPlan, questions: &KeyQuestions) -> Result<(), Stopped> {
+    batch(&mut s.conn, &options()).await?;
+    plan.same_place(&place(&mut s.conn).await?)?;
+    while let Some(question) = questions.next(|| s.io.stopping()).await {
+        let mut answers = Vec::new();
+        for sql in &question.rows.sql {
+            answers.extend(read_all(&mut s.conn, &s.io, sql).await?.0);
+        }
+        question.answered(&answers)?;
+    }
+    if s.io.stopping() { Err(DbError::Cancelled.into()) } else { Ok(()) }
+}
+
 /// Answers `Import` `id`, and ends the session.
 pub(crate) async fn import(s: &mut Served, id: u64, plan: &ImportPlan, rows: &ImportRows) -> Next {
     let answer = |s: &Served, result: Result<u64, ImportFailure>| {
@@ -132,7 +176,7 @@ pub(crate) async fn import(s: &mut Served, id: u64, plan: &ImportPlan, rows: &Im
         return answer(s, Err(ImportFailure::before(error.into())));
     }
     let numbered = plan.numbers().then(|| format(EDIT).table(&plan.target.table));
-    let mut count = ImportCount::default();
+    let mut count = ImportCount::new(plan);
     let stopped = match run(s, id, plan, rows, numbered.as_deref(), &mut count).await {
         Ok(()) => return answer(s, Ok(count.rows())),
         Err(stopped) => stopped,
@@ -214,23 +258,34 @@ async fn run(
     numbered: Option<&str>,
     count: &mut ImportCount,
 ) -> Result<(), Stopped> {
-    // `ROWCOUNT` would cut a statement's rows; without `ANSI_WARNINGS` a text too long is cut.
-    let start = format!(
-        "SET XACT_ABORT ON; SET ANSI_WARNINGS ON; SET NOCOUNT OFF; SET ROWCOUNT 0; SET IMPLICIT_TRANSACTIONS OFF; \
-         SET LOCK_TIMEOUT {}; BEGIN TRANSACTION",
-        IMPORT_LOCK_WAIT.as_millis()
-    );
-    batch(&mut s.conn, &start).await?;
+    batch(&mut s.conn, &format!("{}; BEGIN TRANSACTION", options())).await?;
     plan.same_place(&place(&mut s.conn).await?)?;
     if let Some(t) = numbered {
         batch(&mut s.conn, &format!("SET IDENTITY_INSERT {t} ON")).await?;
     }
     let commit = || rows.commit();
-    let mut looked = false;
+    let table = &plan.target.table;
+    let mut looked = plan.key.is_some();
+    if looked {
+        batch(&mut s.conn, &locked(table)).await?;
+        let read = structure(&mut s.conn, &table.schema, &table.name).await?;
+        count.still(plan, &read, &beside(&mut s.conn, table).await?)?;
+    }
     loop {
         match rows.next(|| s.io.stopping()).await {
+            Some(ImportBatch::Asked(asked)) => {
+                let mut answers = Vec::new();
+                for sql in asked.sql() {
+                    answers.extend(read_all(&mut s.conn, &s.io, &format!("IF @@TRANCOUNT = 1 {sql}")).await?.0);
+                }
+                // No answer: the statement did not run.
+                if answers.is_empty() {
+                    return Err(ImportError::TransactionGone.into());
+                }
+                count.asked(&asked, &answers)?;
+            }
             Some(ImportBatch::Rows(statement)) => {
-                let sql = format!("IF @@TRANCOUNT = 1 {}", count.sending(statement).sql);
+                let sql = format!("IF @@TRANCOUNT = 1 {}", count.sending(statement)?.sql);
                 let counts = counts(&mut s.conn, &s.io, &sql).await;
                 let counts =
                     counts.inspect_err(|e| count.refused(e.refused.clone(), of_a_key(e.refused.as_deref())))?;
@@ -241,7 +296,6 @@ async fn run(
                 count.answered(counts.iter().sum(), &[])?;
                 if !looked {
                     looked = true;
-                    let table = &plan.target.table;
                     let read = structure(&mut s.conn, &table.schema, &table.name).await?;
                     count.still(plan, &read, &beside(&mut s.conn, table).await?)?;
                 }
@@ -267,6 +321,12 @@ async fn run(
 
 /// Runs `sql`, unless the import is stopped first: the counts the server gave.
 async fn counts(conn: &mut Conn, io: &Io, sql: &str) -> Result<Vec<u64>, Stopped> {
+    read_all(conn, io, sql).await.map(|(_, counts)| counts)
+}
+
+/// Runs `sql`, unless it is stopped first: its rows as texts, and the counts the server gave.
+async fn read_all(conn: &mut Conn, io: &Io, sql: &str) -> Result<(Vec<Vec<Option<String>>>, Vec<u64>), Stopped> {
+    let mut rows = Vec::new();
     let cancelled = || Stopped { halt: true, ..DbError::Cancelled.into() };
     let mut stream = match io.watched(conn.simple_query(sql)).await {
         Watched::Done(stream) => stream?,
@@ -274,8 +334,9 @@ async fn counts(conn: &mut Conn, io: &Io, sql: &str) -> Result<Vec<u64>, Stopped
     };
     loop {
         match item(io, &mut stream).await {
-            Read::Got(Item::End) => return Ok(stream.take_counts()),
-            Read::Got(_) => {}
+            Read::Got(Item::End) => return Ok((rows, stream.take_counts())),
+            Read::Got(Item::Row(row)) => rows.push(row),
+            Read::Got(Item::Set(_)) => {}
             Read::Stopped => return Err(cancelled()),
             Read::Failed(e) => return Err(e.into()),
         }
