@@ -1841,3 +1841,53 @@ async fn an_import_does_not_take_a_type_that_is_only_a_name_at_its_word() {
     }
     assert!(called_the_same > 0);
 }
+
+/// Whether a row's key is there is said as the key's index says it, for every type that is asked for; and which keys are
+/// not asked for.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_asks_for_a_key_as_its_index_does() {
+    use import_live::run::text;
+    let dir = Scratch::new("import-ask");
+    let path = dir.db("CREATE TABLE start (id int)");
+    let im = imports(&path);
+    let types = [
+        "INTEGER",
+        "BIGINT",
+        "TEXT",
+        "TEXT COLLATE NOCASE",
+        "TEXT COLLATE RTRIM",
+        "VARCHAR(20)",
+        "BLOB",
+        "",
+        "ANY",
+        "NUMERIC",
+        "DECIMAL(10,2)",
+        "DATETIME",
+        "BOOLEAN",
+        "UUID",
+        "REAL",
+    ];
+    let mut live = import_live::Live::open(imports(&path).server).await;
+    let (wrong, not_asked) = live.asking_says_what_the_index_does("t", &types).await;
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    assert_eq!(not_asked, ["REAL"]);
+
+    im.sql("CREATE TABLE m (a int, b text, c text, UNIQUE (c, a, b))").await;
+    im.sql("INSERT INTO m VALUES (0, 'x', 'z'), (999, 'x', 'z')").await;
+    let many: Vec<_> = (0..1000).map(|i| vec![text(i), text("x"), text("z")]).collect();
+    let want: Vec<bool> = (0..1000).map(|i| i == 0 || i == 999).collect();
+    assert_eq!(im.there("m", &[2, 0, 1], &many).await, want);
+
+    // An index of another collation than the column's: it takes `a` beside `A`, which are the same in the column.
+    im.sql("CREATE TABLE k (a INTEGER PRIMARY KEY, b TEXT COLLATE NOCASE UNIQUE, c TEXT, d TEXT COLLATE NOCASE)").await;
+    im.sql("CREATE UNIQUE INDEX k1 ON k (d COLLATE BINARY)").await;
+    im.sql("CREATE UNIQUE INDEX k2 ON k (c COLLATE NOCASE)").await;
+    im.sql("CREATE UNIQUE INDEX k3 ON k (d DESC)").await;
+    im.sql("CREATE UNIQUE INDEX k4 ON k (c) WHERE c > 'a'").await;
+    im.sql("CREATE UNIQUE INDEX k5 ON k (lower(c))").await;
+    let want = ["Expression", "OtherRules", "OtherRules", "Partial", "a", "b", "d"];
+    assert_eq!(im.asked_keys("k", &[0, 1, 2, 3]).await, want);
+    im.sql("CREATE TRIGGER g AFTER INSERT ON k BEGIN SELECT 1; END").await;
+    let want = ["OtherRules", "OtherRules", "Partial", "Trigger", "Trigger", "Trigger", "Trigger"];
+    assert_eq!(im.asked_keys("k", &[0, 1, 2, 3]).await, want);
+}

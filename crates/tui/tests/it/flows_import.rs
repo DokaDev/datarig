@@ -552,7 +552,7 @@ fn a_commit_cannot_be_stopped_and_one_without_an_answer_is_all_or_none() {
         };
         s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
         if keyed {
-            s.says(r#"SELECT COUNT(*) FROM "shop"."users" WHERE "id" = '1';"#);
+            s.says(r#"SELECT COUNT(*) FROM "shop"."users" WHERE "id" OPERATOR(pg_catalog.=) '1';"#);
             s.says("0: none is in yet.");
             s.says("import again only once that session has ended");
         } else {
@@ -1465,7 +1465,7 @@ fn an_unknown_commit_is_asked_with_the_value_that_was_sent() {
     };
     s.db(DbEvent::ImportCommitting { id, mark: None });
     s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
-    s.says("\"id\" = '1'");
+    s.says("\"id\" OPERATOR(pg_catalog.=) '1'");
 }
 
 /// The screens of a JSON file: its format, the columns with keys that rows lack, a key that turns up late, an

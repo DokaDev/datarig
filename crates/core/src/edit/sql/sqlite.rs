@@ -16,9 +16,9 @@
 //! of one of several rows the same in every column is not offered: the library has no way to
 //! pick one in a statement, other than by the rowid.
 
-use super::{ColumnInfo, Decided, EditSql, Exactness, Inexact, Mark, Offer, Scope, Value, WhileOpen, key_now};
+use super::{ColumnInfo, Decided, EditSql, Exactness, Inexact, Mark, Offer, Scope, Value, WhileOpen, key_now, there};
 use crate::driver::ValueKind;
-use crate::driver::structure::StructureColumn;
+use crate::driver::structure::{RelationKind, StructureColumn};
 use crate::edit::plan::Where;
 use crate::edit::target::{TableColumn, TableRef};
 use crate::export::{Kind, sql_value};
@@ -196,6 +196,25 @@ impl EditSql for Sqlite {
 
     fn found_by(&self, c: &TableColumn, value: &str) -> Option<String> {
         Some(format!("{} = {value}", self.column(&c.column.name)))
+    }
+
+    /// Any but one of approximate numbers: the library compares a value with a column as it stores it there.
+    fn asks_for(&self, c: &TableColumn) -> bool {
+        c.kind != ValueKind::Float
+    }
+
+    /// `VALUES` has no limit of rows, unlike a `UNION`.
+    fn ask(
+        &self,
+        t: &TableRef,
+        _: RelationKind,
+        columns: &[&TableColumn],
+        rows: &[Vec<String>],
+    ) -> Option<Vec<String>> {
+        let from = self.table(t);
+        let row = |(i, r): (usize, &Vec<String>)| Some(format!("({i}, {})", there(self, &from, columns, r)?));
+        let rows: Option<Vec<String>> = rows.iter().enumerate().map(row).collect();
+        Some(vec![format!("VALUES {}", rows?.join(", "))])
     }
 
     fn decided(&self, t: &TableRef, key: Option<&str>, _: Option<&Mark>) -> (Option<String>, Decided) {

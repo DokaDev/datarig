@@ -435,7 +435,7 @@ pub(crate) fn structure(conn: &Connection, schema: &str, table: &str) -> Result<
         for ix in own {
             let keys = index_keys(conn, &ix.name)?;
             let text = sql_of(conn, "index", &ix.name)?.flatten();
-            list.push(index_of(&ix, &keys, text, &cols));
+            list.push(index_of(&ix, &keys, text, &cols, &defs));
         }
         // The rowid's alias is the key of the table's own b-tree: unique and never NULL (a new row
         // that leaves it out, or gives NULL, takes the next number), with no index of its own.
@@ -469,7 +469,7 @@ pub(crate) fn structure(conn: &Connection, schema: &str, table: &str) -> Result<
 
 /// An index of the structure, from its list row, its keys and its `CREATE INDEX` text (none for
 /// an automatic one).
-fn index_of(ix: &XIndex, keys: &[XKey], text: Option<String>, cols: &[XColumn]) -> Index {
+fn index_of(ix: &XIndex, keys: &[XKey], text: Option<String>, cols: &[XColumn], defs: &TableText) -> Index {
     let items = text.as_deref().map(index_items).unwrap_or_default();
     let column_of = |cid: i64| cols.iter().find(|c| c.cid == cid).map(|c| c.name.clone());
     let mut columns = Vec::new();
@@ -483,7 +483,9 @@ fn index_of(ix: &XIndex, keys: &[XKey], text: Option<String>, cols: &[XColumn]) 
             None => items.get(i).cloned().unwrap_or_else(|| "?".to_string()),
         };
         let mut option = Vec::new();
-        if let Some(c) = k.collation.as_deref().filter(|c| !c.eq_ignore_ascii_case("BINARY")) {
+        // Said only where it is not the column's own, as of every other engine. An expression has none.
+        let own = column.as_ref().map_or_else(|| Some("BINARY".to_string()), |name| defs.compares_by(name));
+        if let Some(c) = k.collation.as_deref().filter(|c| !own.is_some_and(|own| c.eq_ignore_ascii_case(&own))) {
             option.push(format!("COLLATE {c}"));
         }
         if k.desc {

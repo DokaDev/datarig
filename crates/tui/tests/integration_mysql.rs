@@ -2963,3 +2963,72 @@ async fn an_import_compares_the_keys_that_hold_for_every_row() {
     assert_eq!(im.keys_of("k").await, ["a", "b", "c,d"]);
     assert!(im.keys_of("g").await.is_empty());
 }
+
+/// Whether a row's key is there is said as the key's index says it, for every type that is asked for; and which keys are
+/// not asked for. Makes tables of schema `zz_it_ask_<pid>` and drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_asks_for_a_key_as_its_index_does() {
+    use import_live::run::text;
+    let Some((url, admin)) = urls("an_import_asks_for_a_key_as_its_index_does") else { return };
+    let maria = mariadb(&url).await;
+    let s = format!("zz_it_ask_{}", std::process::id());
+    let undo = [format!("DROP DATABASE IF EXISTS {s}")];
+    let _made = Made::make(&admin, &[format!("CREATE DATABASE {s} CHARACTER SET utf8mb4")], &undo).await;
+    let im = imports(&admin, &s, maria, &[]);
+    let nopad = if maria { "utf8mb4_nopad_bin" } else { "utf8mb4_0900_ai_ci" };
+    let nopad = format!("varchar(20) COLLATE {nopad}");
+    let mut types = vec![
+        "tinyint",
+        "smallint",
+        "mediumint",
+        "int unsigned",
+        "bigint",
+        "bigint unsigned",
+        "decimal(10,2)",
+        "varchar(20) COLLATE utf8mb4_general_ci",
+        "varchar(20) COLLATE utf8mb4_unicode_ci",
+        "varchar(20) COLLATE utf8mb4_bin",
+        &nopad,
+        "char(20) COLLATE utf8mb4_general_ci",
+        "date",
+        "datetime",
+        "datetime(6)",
+        "time(3)",
+        "year",
+        "binary(3)",
+        "varbinary(20)",
+    ];
+    if maria {
+        types.push("uuid");
+    }
+    let none = [
+        "float",
+        "double",
+        "timestamp",
+        "bit(8)",
+        "enum('a','b')",
+        "set('a','b')",
+        "varchar(20) CHARACTER SET latin1",
+        "varchar(20) CHARACTER SET euckr",
+    ];
+    types.extend(none);
+    let mut live = import_live::Live::open(import_server(&admin, &s, maria)).await;
+    let (wrong, not_asked) = live.asking_says_what_the_index_does("t", &types).await;
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    assert_eq!(not_asked, none);
+
+    im.sql(&format!("CREATE TABLE {s}.m (a int, b varchar(9), c date, UNIQUE (c, a, b))")).await;
+    im.sql(&format!("INSERT INTO {s}.m VALUES (0, 'x', '2026-01-02'), (999, 'x', '2026-01-02')")).await;
+    let many: Vec<_> = (0..1000).map(|i| vec![text(i), text("x"), text("2026-01-02")]).collect();
+    let want: Vec<bool> = (0..1000).map(|i| i == 0 || i == 999).collect();
+    assert_eq!(im.there("m", &[2, 0, 1], &many).await, want);
+
+    // The start of a text only is unique in the second.
+    im.sql(&format!(
+        "CREATE TABLE {s}.k (a int PRIMARY KEY, b varchar(9), c float, UNIQUE (b(3)), UNIQUE (c), UNIQUE (b DESC))"
+    ))
+    .await;
+    assert_eq!(im.asked_keys("k", &[0, 1, 2]).await, ["Expression", "Type(2)", "a", "b"]);
+    im.sql(&format!("CREATE TRIGGER {s}.g BEFORE INSERT ON {s}.k FOR EACH ROW SET NEW.a = NEW.a + 1")).await;
+    assert_eq!(im.asked_keys("k", &[0, 1, 2]).await[1..], ["Trigger"; 3]);
+}

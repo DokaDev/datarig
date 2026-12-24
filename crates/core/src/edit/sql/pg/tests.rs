@@ -261,3 +261,31 @@ fn a_sequence_is_moved_after_the_rows_that_came_with_numbers() {
     (c.default, c.fill) = (None, ColumnFill::IdentityAlways);
     assert_eq!(Postgres.number_after(&t, &c).as_deref(), Some(moved));
 }
+
+/// A row's key is asked for in the table alone, with the server's own operator, every row by its place.
+#[test]
+fn a_key_is_asked_for_in_the_table_itself() {
+    let col = |name: &str, ty: &str| TableColumn {
+        column: scol(name, ty),
+        kind: ValueKind::Other,
+        exact: Exactness::Exact,
+        repeated: false,
+    };
+    let (a, b) = (col("a", "integer"), col("b", "character varying(9)"));
+    let t = TableRef { schema: "s".into(), name: "t".into() };
+    let ask = |kind, columns: &[&TableColumn], rows: &[Vec<String>]| Postgres.ask(&t, kind, columns, rows);
+    let row = |v: &[&str]| v.iter().map(|v| v.to_string()).collect::<Vec<_>>();
+    let one = [row(&["'1'", "'x'"])];
+    let sql = r#"SELECT 0, pg_catalog.array_to_string(ARRAY[EXISTS (SELECT 1 FROM ONLY "s"."t" WHERE "a" OPERATOR(pg_catalog.=) '1' AND "b" OPERATOR(pg_catalog.=) 'x')], '')"#;
+    assert_eq!(ask(RelationKind::Table, &[&a, &b], &one), Some(vec![sql.to_string()]));
+    let whole = sql.replace("ONLY ", "");
+    assert_eq!(ask(RelationKind::PartitionedTable, &[&a, &b], &one), Some(vec![whole]));
+    let many = ask(RelationKind::Table, &[&a], &vec![row(&["'1'"]); 101]).unwrap();
+    assert_eq!((many.len(), many[1].starts_with("SELECT 100, ")), (2, true));
+    // A type that is not known, a row of another width, no key.
+    assert_eq!(ask(RelationKind::Table, &[&col("c", "citext")], &[row(&["'1'"])]), None);
+    assert_eq!(ask(RelationKind::Table, &[&a], &one), None);
+    assert_eq!(ask(RelationKind::Table, &[], &[vec![]]), None);
+    // The operator of an extension's type is only on the session's path.
+    assert_eq!(Postgres.found_by(&col("c", "citext"), "'x'").unwrap(), r#""c" = 'x'"#);
+}

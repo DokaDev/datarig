@@ -633,3 +633,26 @@ async fn an_any_column_is_of_no_type_in_a_strict_table_only() {
     assert_eq!(types("s").await, [Some(String::new()), Some(String::new()), None]);
     assert_eq!(types("l").await, [None, None, None]);
 }
+
+/// An index says its collation where it is not the column's own: with `BINARY` on a `NOCASE` column it takes `a` and
+/// `A`, which are the same in the column.
+#[tokio::test]
+async fn an_index_says_a_collation_that_is_not_the_columns() {
+    let dir = Scratch::new("meta-collation");
+    let path = dir.db(
+        "k.db",
+        "CREATE TABLE t(a TEXT COLLATE NOCASE UNIQUE, b TEXT);
+         CREATE UNIQUE INDEX i1 ON t(a COLLATE BINARY);
+         CREATE UNIQUE INDEX i2 ON t(b COLLATE NOCASE DESC);
+         CREATE UNIQUE INDEX i3 ON t(a DESC, b);
+         CREATE UNIQUE INDEX i4 ON t(lower(b));",
+    );
+    let (session, mut rx, ..) = meta(&profile(&path)).await;
+    let s = structure(&session, &mut rx, "t").await.unwrap();
+    let of = |name: &str| s.indexes.iter().find(|i| i.name == name).unwrap().options.join("|");
+    assert_eq!(of("sqlite_autoindex_t_1"), "", "the column's own");
+    assert_eq!(of("i1"), "COLLATE BINARY");
+    assert_eq!(of("i2"), "COLLATE NOCASE DESC");
+    assert_eq!(of("i3"), "DESC|");
+    assert_eq!(of("i4"), "");
+}

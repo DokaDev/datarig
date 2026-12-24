@@ -1,6 +1,7 @@
 //! Which columns of a table a file can fill ([`Target`]), and which column of the file goes into
 //! which of them ([`Mapping`]).
 
+use super::ask::{KeyToAsk, NotAsked};
 use crate::driver::structure::{
     ColumnFill, ForeignKey, Index, RelationKind, StructureGroup, TableStructure, Trigger, TriggerEvent,
 };
@@ -184,10 +185,7 @@ impl Target {
     /// columns alone, for every row of the table, that the file fills as `m` says. None when a trigger may give a
     /// row another key, or take the row elsewhere. `s` and `b`: what the table was made from.
     pub fn keys_filled(&self, s: &TableStructure, b: &Beside, m: &Mapping) -> Vec<Vec<usize>> {
-        // One for replicated rows only fires in a session that says it replicates (`session_replication_role`), and of a
-        // partition's it is not known whether it is one of these or off.
-        let may_fire = |t: &Trigger| t.enabled && t.events.contains(&TriggerEvent::Insert);
-        if s.hidden.contains(&StructureGroup::Triggers) || s.triggers.iter().any(may_fire) || !b.partitions.is_empty() {
+        if s.hidden.contains(&StructureGroup::Triggers) || may_fire(s, b) {
             return Vec::new();
         }
         let holds = |i: &&Index| i.unique && i.valid && i.predicate.is_none();
@@ -209,10 +207,68 @@ impl Target {
         keys.iter().enumerate().filter(|(i, k)| !spare(*i, k)).map(|(_, k)| k.clone()).collect()
     }
 
+    /// The unique keys of the table, the primary one first, and which of them can be asked for: whether a row of a file
+    /// whose columns go where `m` says is there already. `s` and `b`: what the table was made from. The keys that the
+    /// server does not show are not among them.
+    pub fn keys_to_ask(&self, s: &TableStructure, b: &Beside, m: &Mapping, f: &dyn EditSql) -> Vec<KeyToAsk> {
+        let at = |name: &String| self.columns.iter().position(|c| c.name() == name);
+        // Every row is held to the key's columns as the column itself compares.
+        let columns = |names: &[Option<String>]| -> Result<Vec<usize>, NotAsked> {
+            if s.hidden.contains(&StructureGroup::Triggers) {
+                return Err(NotAsked::TriggersHidden);
+            }
+            if may_fire(s, b) {
+                return Err(NotAsked::Trigger);
+            }
+            let whole: Option<Vec<usize>> = names.iter().map(|n| n.as_ref().and_then(at)).collect();
+            let whole = whole.filter(|k| !k.is_empty()).ok_or(NotAsked::Expression)?;
+            if let Some(c) = whole.iter().find(|c| m.from(**c).is_none()) {
+                return Err(NotAsked::NotFilled(*c));
+            }
+            match whole.iter().find(|c| !f.asks_for(&self.columns[**c].column)) {
+                Some(c) => Err(NotAsked::Type(*c)),
+                None => Ok(whole),
+            }
+        };
+        let of_index = |i: &Index| {
+            // The start of a text is written as more than the column's name.
+            let d = f.language().dialect();
+            let named = |(text, name): (&String, &Option<String>)| {
+                name.as_ref().is_none_or(|n| text == n || d.unquote(text).as_ref() == Some(n))
+            };
+            let order = |o: &String| ["", "DESC", "DESC NULLS LAST", "NULLS FIRST"].contains(&o.as_str());
+            match i {
+                _ if i.predicate.is_some() => Err(NotAsked::Partial),
+                _ if !i.valid => Err(NotAsked::NotHeld),
+                _ if i.columns.len() != i.key_columns.len() => Err(NotAsked::Expression),
+                _ if !i.columns.iter().zip(&i.key_columns).all(named) => Err(NotAsked::Expression),
+                _ if !i.options.iter().all(order) => Err(NotAsked::OtherRules),
+                _ => columns(&i.key_columns),
+            }
+        };
+        let stored = s.primary_key.iter().filter(|_| s.storage_key).map(|k| {
+            let names: Vec<_> = k.columns.iter().cloned().map(Some).collect();
+            KeyToAsk { index: None, primary: true, columns: columns(&names) }
+        });
+        let indexes = s.indexes.iter().filter(|i| i.unique);
+        let indexes =
+            indexes.map(|i| KeyToAsk { index: Some(i.name.clone()), primary: i.primary, columns: of_index(i) });
+        let mut keys: Vec<KeyToAsk> = stored.chain(indexes).collect();
+        keys.sort_by_key(|k| !k.primary);
+        keys
+    }
+
     /// Whether the table has the same columns still, so that what was chosen for them holds.
     pub fn same_columns(&self, s: &TableStructure) -> bool {
         s.columns.iter().eq(self.columns.iter().map(|c| &c.column.column))
     }
+}
+
+/// Whether a trigger of the table may fire for the rows of an import. One for replicated rows only fires in a session
+/// that says it replicates (`session_replication_role`), and of a partition's it is not known whether it is one of these
+/// or off.
+fn may_fire(s: &TableStructure, b: &Beside) -> bool {
+    s.triggers.iter().any(|t| t.enabled && t.events.contains(&TriggerEvent::Insert)) || !b.partitions.is_empty()
 }
 
 /// Whether rows can be imported into a relation of structure `s`, whatever its columns.
