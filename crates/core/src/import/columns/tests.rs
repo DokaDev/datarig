@@ -347,7 +347,7 @@ fn only_a_key_that_holds_for_every_row_is_compared() {
     let fires = with(trigger(vec![TriggerEvent::Update, TriggerEvent::Insert], true));
     assert_eq!(of(&fires), [[0]; 0]);
     let replica = Beside { replica_only: vec!["g".into()], ..Beside::default() };
-    assert_eq!(t.keys_filled(&fires, &replica, &all), [[0]]);
+    assert_eq!(t.keys_filled(&fires, &replica, &all), [[0]; 0], "a session may say that it replicates");
     let below = |enabled| Beside {
         partitions: vec![crate::driver::PartitionTrigger {
             partition: "p".into(),
@@ -359,7 +359,7 @@ fn only_a_key_that_holds_for_every_row_is_compared() {
         ..Beside::default()
     };
     assert_eq!(t.keys_filled(&keyed, &below(true), &all), [[0]; 0]);
-    assert_eq!(t.keys_filled(&keyed, &below(false), &all), [[0]]);
+    assert_eq!(t.keys_filled(&keyed, &below(false), &all), [[0]; 0], "off, or for replicated rows only");
     keyed.hidden.push(StructureGroup::Triggers);
     assert_eq!(of(&keyed), [[0]; 0]);
 }

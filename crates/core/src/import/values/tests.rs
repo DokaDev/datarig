@@ -699,3 +699,37 @@ fn a_uuid_is_one_key_in_every_way_to_write_it_only_where_the_type_is_one() {
         assert_eq!(c.done().1.is_some(), same, "{d:?} {ty}");
     }
 }
+
+/// Digits are compared as a number only where the type reads every way to write one alike.
+#[test]
+fn a_number_is_one_key_in_every_way_to_write_it_only_where_the_type_reads_it_so() {
+    use ValueKind::{Decimal, Integer};
+    let of_domain = StructureColumn { base_type: Some("oid".into()), ..col("id", "app.code") };
+    for ((d, f), column, kind, same) in [
+        (PG, col("id", "integer"), Integer, true),
+        (PG, col("id", "bigint"), Integer, true),
+        (PG, col("id", "numeric(10,2)"), Decimal, true),
+        // `070` is 56 there.
+        (PG, col("id", "oid"), Integer, false),
+        (PG, of_domain, Integer, false),
+        (PG, col("id", "money"), Decimal, false),
+        (my(), col("id", "int unsigned"), Integer, true),
+        (maria(), col("id", "decimal(10,2)"), Decimal, true),
+        (my(), col("id", "year"), Integer, false),
+        (MS, col("id", "bigint"), Integer, true),
+        (MS, col("id", "decimal(10,2)"), Decimal, true),
+        (LITE, col("id", "integer"), Integer, true),
+    ] {
+        let (sql, ty) = (format(f), column.type_name.clone());
+        let t = target(f, vec![(column, kind)]);
+        // Two that a `YEAR` takes too.
+        for (texts, same) in [(["1970", "01970"], same), (["1970", "1970"], true)] {
+            let mut c = Checker::new(d, &*sql, &t, &Mapping::by_place(1, &t), None).unwrap();
+            c = c.with_keys(Keys::new(vec![vec![0]]));
+            for (n, text) in (1..).zip(texts) {
+                assert!(c.line(&row(n, &[Some(text)])).is_some(), "{d:?} {ty} {text}: {:?}", c.found.problems);
+            }
+            assert_eq!(c.done().1.is_some(), same, "{d:?} {ty} {texts:?}");
+        }
+    }
+}

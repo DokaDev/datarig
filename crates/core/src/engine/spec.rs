@@ -685,6 +685,11 @@ pub trait InputRules: Sync {
     /// [`crate::edit::as_number`].
     fn as_number(&self, c: &TableColumn, of: Scalar, s: &str) -> Result<bool, Invalid>;
 
+    /// Whether two texts of decimal digits that are the same number are for sure the same value in the column, however
+    /// they are written (`7`, `007`, `7.0`). Not for a type that reads some of them otherwise, such as PostgreSQL's
+    /// `oid`, for which `070` is octal.
+    fn same_number(&self, c: &TableColumn) -> bool;
+
     /// Whether a column of numbers keeps `true` and `false` as 1 and 0 ([`crate::edit::is_flag`]).
     fn flag(&self, c: &TableColumn) -> bool;
 

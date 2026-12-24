@@ -184,12 +184,10 @@ impl Target {
     /// columns alone, for every row of the table, that the file fills as `m` says. None when a trigger may give a
     /// row another key, or take the row elsewhere. `s` and `b`: what the table was made from.
     pub fn keys_filled(&self, s: &TableStructure, b: &Beside, m: &Mapping) -> Vec<Vec<usize>> {
-        let fires =
-            |t: &Trigger| t.enabled && t.events.contains(&TriggerEvent::Insert) && !b.replica_only.contains(&t.name);
-        if s.hidden.contains(&StructureGroup::Triggers)
-            || s.triggers.iter().any(fires)
-            || b.partitions.iter().any(|t| t.enabled)
-        {
+        // One for replicated rows only fires in a session that says it replicates (`session_replication_role`), and of a
+        // partition's it is not known whether it is one of these or off.
+        let may_fire = |t: &Trigger| t.enabled && t.events.contains(&TriggerEvent::Insert);
+        if s.hidden.contains(&StructureGroup::Triggers) || s.triggers.iter().any(may_fire) || !b.partitions.is_empty() {
             return Vec::new();
         }
         let holds = |i: &&Index| i.unique && i.valid && i.predicate.is_none();

@@ -41,13 +41,15 @@ one that has the key. This holds for the primary key and the unique keys that th
 listed:
 
 - Whole numbers, decimals and UUIDs are the same in every way to write them (`7` and `007`), in columns of such a type
-  (SQLite: whole numbers only, as its other types keep what they are given). Texts are the same only
+  (SQLite: whole numbers only, as its other types keep what they are given). `oid`, `money` and `YEAR` are the same only
+  when they are written the same: PostgreSQL reads `070` as another `oid` than `70`. Texts are the same only
   when every character is. What the column's collation alone takes for the same, such as `a` and `A`, the server
   refuses while the rows go in, and no row is kept.
 - A key with a NULL in it is not compared. When a row of a JSON file lacks a column of a key, that key is compared for
   no row.
 - Keys of an expression or for a part of the rows, and those that are checked only at the commit, are left to the
-  server. So is every key of a table with a trigger for `INSERT`, which may change the rows.
+  server. So is every key of a table with a trigger for `INSERT`, which may change the rows, also one that fires for replicated
+  rows only.
 - A key of the table that leaves out such a row or puts it in the place of the first one (`ON CONFLICT` of SQLite,
   `IGNORE_DUP_KEY` of SQL Server) is compared like the others: an import never loses a row of the file.
 - At most 12.5 million keys are compared: the rows of the file times the keys of the table. For a larger file none is,

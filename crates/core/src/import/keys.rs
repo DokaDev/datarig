@@ -40,7 +40,7 @@ impl Compared {
         // The name of the type does not say it: SQLite keeps what a `UUID` column is given as text.
         let uuid = || edit::check_new(d, c, "-") == Err(Invalid::NotUuid);
         match c.kind {
-            ValueKind::Integer | ValueKind::Decimal => Self::Number,
+            ValueKind::Integer | ValueKind::Decimal if d.engine().spec().values.input().same_number(c) => Self::Number,
             _ if uuid() => Self::Uuid,
             _ => Self::Written,
         }

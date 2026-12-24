@@ -422,6 +422,14 @@ const MSSQL_CHECKED: &[&str] = &[
 ];
 
 impl InputRules for MssqlInput {
+    /// By name: the whole numbers and `decimal`, no other type of numbers.
+    fn same_number(&self, c: &TableColumn) -> bool {
+        matches!(
+            TypeName::read(c.column.checked_type()).name.as_str(),
+            "tinyint" | "smallint" | "int" | "bigint" | "decimal" | "numeric"
+        )
+    }
+
     /// `tinyint` 0 to 255, `smallint`, `int` and `bigint` by their widths.
     fn integer(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let ty = TypeName::read(c.column.checked_type());

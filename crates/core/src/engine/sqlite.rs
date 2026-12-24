@@ -367,6 +367,11 @@ fn says_numbers(ty: &str) -> bool {
 struct SqliteInput;
 
 impl InputRules for SqliteInput {
+    /// Where the declared type gives whole numbers: a column of any other affinity may keep the text.
+    fn same_number(&self, c: &TableColumn) -> bool {
+        c.kind == ValueKind::Integer
+    }
+
     /// A 64-bit integer.
     fn integer(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let digits = input::whole_digits(s)?;
