@@ -22,7 +22,7 @@
 "quick.keys" = "Enter 선택 · → 데이터베이스·스키마 · ← 뒤로 · ↑↓ 이동 · Esc 닫기"
 "quick.placeholder" = "프로필 이름 일부를 입력하세요"
 "quick.none" = "일치하는 프로필이 없습니다"
-"command.recover" = "닫은 콘솔 복원 (이전 실행에서 닫은 콘솔 포함)"
+"command.recover" = "닫은 콘솔 되살리기 (이전 실행 것 포함)"
 "command.nohlsearch" = "편집기 검색 강조 지우기(다음 검색 전까지)와 결과 표 검색 끝내기"
 "command.ex" = "편집기: 줄 이동 또는 :s로 치환 (Rust 정규식)"
 "command.quit" = "탭 닫기 (마지막 탭이면 종료)"
