@@ -2766,6 +2766,31 @@ async fn a_session_another_user_may_not_see_is_not_said_to_have_ended() {
     }
 }
 
+/// A user who may read and write a table with a trigger, but not see the trigger, imports a file into it
+/// (#1149). Makes schema `zz_it_notrig_<pid>` and a user.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_needs_no_right_to_see_the_triggers() {
+    use import_live::run::{rows, text};
+    let Some((url, admin)) = urls("an_import_needs_no_right_to_see_the_triggers") else { return };
+    let maria = mariadb(&url).await;
+    let pid = std::process::id();
+    let (s, u) = (format!("zz_it_notrig_{pid}"), format!("zz_t_{pid}"));
+    let make = [
+        format!("CREATE DATABASE {s} CHARACTER SET utf8mb4"),
+        format!("CREATE TABLE {s}.t (n int NOT NULL PRIMARY KEY, v varchar(40), by_trigger int)"),
+        format!("CREATE TRIGGER {s}.t_bi BEFORE INSERT ON {s}.t FOR EACH ROW SET NEW.by_trigger = NEW.n + 1"),
+        format!("CREATE USER '{u}'@'%' IDENTIFIED BY 'zz-It-only-1'"),
+        format!("GRANT SELECT, INSERT ON {s}.t TO '{u}'@'%'"),
+    ];
+    let undo = [format!("DROP DATABASE IF EXISTS {s}"), format!("DROP USER IF EXISTS '{u}'@'%'")];
+    let _made = Made::make(&admin, &make, &undo).await;
+    let as_user = format!("mysql://{u}:zz-It-only-1{}", &admin[admin.rfind('@').unwrap()..]);
+    let im = imports(&as_user, &s, maria, &[]);
+    assert_eq!(im.import("t", &rows(3)).await.expect("the rows go in"), 3);
+    let sql = format!("SELECT COUNT(*), SUM(by_trigger) FROM {s}.t");
+    assert_eq!(im.sql(&sql).await, [[text(3), text(9)]], "the trigger fired");
+}
+
 /// What a table of MySQL's or MariaDB's may do to the rows of an import: an engine without
 /// transactions, a trigger that writes to such a table, partitions, a deadlock, a session that is
 /// not strict. Makes schema `zz_it_rules_<pid>`.

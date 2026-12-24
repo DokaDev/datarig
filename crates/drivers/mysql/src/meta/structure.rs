@@ -30,7 +30,9 @@
 //!
 //! MySQL lists a table's triggers only to a user with the `TRIGGER` privilege on it: with none
 //! listed and no such grant of the user's own (`information_schema`'s privilege tables, which do
-//! not show a role's), the group is unknown ([`TableStructure::hidden`]), not empty.
+//! not show a role's), the group is unknown ([`TableStructure::hidden`]), not empty. MariaDB does
+//! the same for a user with `SELECT` alone; one who may write the table too is given every trigger
+//! without its text (`ACTION_STATEMENT` is NULL), so its definition is empty.
 //!
 //! A MySQL trigger's definition here is for display only: `ACTION_STATEMENT` has its body with
 //! the string literals' escapes undone (`'it''s'` reads `'it's'`), so the text is not SQL when a
@@ -275,7 +277,8 @@ struct RawTrigger {
     timing: String,
     event: String,
     orientation: String,
-    statement: String,
+    /// `None`: the server does not show it to this user (MariaDB without the `TRIGGER` privilege).
+    statement: Option<String>,
     /// Its place among the table's triggers of the same timing and event (1 fires first).
     #[serde(default)]
     order: u32,
@@ -485,14 +488,15 @@ pub(crate) fn model(
         let for_each_row = t.orientation == "ROW";
         // For display only: the body's literals have lost their escapes (see the module's
         // documentation).
-        let definition = format!(
-            "CREATE TRIGGER {} {} {} ON {qualified} FOR EACH {} {}",
-            d.quote_ident(&t.name),
-            timing.sql(),
-            event.sql(),
-            if for_each_row { "ROW" } else { "STATEMENT" },
-            t.statement
-        );
+        let definition = t.statement.map_or_else(String::new, |statement| {
+            format!(
+                "CREATE TRIGGER {} {} {} ON {qualified} FOR EACH {} {statement}",
+                d.quote_ident(&t.name),
+                timing.sql(),
+                event.sql(),
+                if for_each_row { "ROW" } else { "STATEMENT" },
+            )
+        });
         s.triggers.push(Trigger {
             name: t.name,
             timing,

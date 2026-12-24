@@ -5246,6 +5246,44 @@ async fn a_user_name_with_an_at_sign_finds_its_trigger_privilege() {
     assert!(s.hidden.is_empty(), "the privilege is the user's: {:?}", s.hidden);
 }
 
+/// A user who may write a table but not see its triggers (no `TRIGGER` privilege) reads its structure:
+/// MariaDB names the trigger and hides its text, MySQL lists none, so the triggers are unknown.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_table_whose_trigger_text_is_hidden_is_read() {
+    use datarig_core::driver::structure::{StructureGroup, TriggerEvent, TriggerTiming};
+    let test = "a_table_whose_trigger_text_is_hidden_is_read";
+    let Some((url, admin)) = urls(test) else { return };
+    let ddl = "CREATE TABLE {t} (id INT PRIMARY KEY, up INT, v VARCHAR(40) DEFAULT 'x', w INT AS (id + 1) STORED, \
+               CHECK (id > 0), FOREIGN KEY (up) REFERENCES {t} (id))";
+    let t = Table::make(&admin, "hidtrig", &[ddl]).await;
+    let mut a = side(&admin).await;
+    let trigger = format!("{}_bi", t.name);
+    a.query_drop(format!("CREATE TRIGGER shop.{trigger} BEFORE INSERT ON {} FOR EACH ROW SET NEW.v = 'y'", t.q()))
+        .await
+        .unwrap();
+    // The account has `SELECT` on the schema.
+    let account = Account::make(&admin, "hidtrig", "BY 'pw'").await.unwrap();
+    a.query_drop(format!("GRANT INSERT ON {} TO '{}'@'%'", t.q(), account.name)).await.unwrap();
+    let mut m = Conn::start(&as_user(&url, &account.name, "pw"), SessionRole::Meta, false, test);
+    m.wait(|e| matches!(e, DbEvent::Catalog(_)), 30).await;
+    let s = structure_of(&mut m, &t.name).await.unwrap();
+    assert_eq!((s.columns.len(), s.checks.len(), s.foreign_keys.len()), (4, 1, 1), "{s:?}");
+    if mariadb(&admin).await {
+        let [g] = &s.triggers[..] else { panic!("{:?}", s.triggers) };
+        assert_eq!((&g.name, g.timing, &g.events[..]), (&trigger, TriggerTiming::Before, &[TriggerEvent::Insert][..]));
+        assert_eq!(g.definition, "", "not made up");
+        assert!(s.hidden.is_empty(), "{:?}", s.hidden);
+    } else {
+        assert!(s.triggers.is_empty());
+        assert_eq!(s.hidden, [StructureGroup::Triggers]);
+    }
+    a.query_drop(format!("GRANT TRIGGER ON {} TO '{}'@'%'", t.q(), account.name)).await.unwrap();
+    a.disconnect().await.unwrap();
+    let s = structure_of(&mut m, &t.name).await.unwrap();
+    assert!(s.triggers[0].definition.contains("SET NEW.v = 'y'"), "{:?}", s.triggers);
+    assert!(s.hidden.is_empty(), "{:?}", s.hidden);
+}
+
 /// A user granted single columns of a table is listed only those: the table's columns are
 /// unknown, not those few, so rows that look the same are not taken to be the same. A grant on
 /// the table lists them all.

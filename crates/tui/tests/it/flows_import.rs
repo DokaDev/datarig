@@ -14,7 +14,7 @@ use datarig_core::driver::{
 };
 use datarig_core::import::StoredElse;
 use datarig_core::sql::dialect::Dialect;
-use datarig_i18n::{Label, Lang};
+use datarig_i18n::{I18n, Label, Lang, Msg};
 use datarig_tui::app::import::{Check, FileField, Focus as Focus_, Report, Shown, Step};
 use datarig_tui::app::overlay::{ConfirmAction, OverlayKind};
 use datarig_tui::app::{AppEvent, Focus};
@@ -1145,6 +1145,38 @@ fn the_review_names_the_triggers_of_the_partitions() {
     assert!(screen.contains("stamp (users_2026)"), "{screen}");
     assert!(!screen.contains("copy (") && !screen.contains("off ("), "{screen}");
     assert_eq!(s.start().1.beside, beside, "what the import is held to");
+}
+
+/// A trigger whose text the server hides from the user is named, with what is missing to see it.
+#[test]
+fn the_review_says_that_a_triggers_text_is_hidden() {
+    use datarig_core::driver::structure::{Trigger, TriggerEvent, TriggerTiming};
+    let one = |name: &str, definition: &str| Trigger {
+        name: name.into(),
+        timing: TriggerTiming::Before,
+        events: vec![TriggerEvent::Insert],
+        for_each_row: true,
+        function: String::new(),
+        enabled: true,
+        update_columns: Vec::new(),
+        condition: None,
+        definition: definition.into(),
+    };
+    for lang in [Lang::En, Lang::Ko] {
+        let mut s = shop(lang, "hidden-trigger");
+        s.file("users.csv", USERS);
+        s.h.keys("I");
+        let mut t = table();
+        t.triggers = vec![one("seen", "CREATE TRIGGER seen"), one("stamp", "")];
+        s.table_is(Ok(facts(t)));
+        s.h.type_text("~/users.csv");
+        s.h.key(KeyCode::Enter);
+        s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+        s.check();
+        let screen = s.h.screen(120, 40);
+        let said = I18n::new(lang).msg(&Msg::ImportTriggerTextHidden { name: "stamp".into() }).to_string();
+        assert!(said.contains("TRIGGER") && screen.contains(&format!("seen, {said}")), "{screen}");
+    }
 }
 
 #[test]

@@ -128,6 +128,7 @@
 "import.columns" = "테이블 열 {all}개 중 {filled}개를 파일에서 채움"
 "import.nulls" = "값 {count}개"
 "import.triggers_hidden" = "이 사용자에게는 보이지 않습니다"
+"import.trigger_text_hidden" = "{name} (TRIGGER 권한이 없어 본문이 보이지 않음)"
 "import.batches" = "SQL 문당 최대 {count}행씩 이어서 전송합니다"
 "import.all_or_none" = "모든 행이 함께 들어가거나 한 행도 들어가지 않습니다."
 "import.commits_itself" = "완료 시 자동으로 커밋합니다. 수동 커밋 모드에서도 동일합니다."
