@@ -3,6 +3,37 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.62.0 (2026-12-24)
+
+This version finds rows with the same key inside a file before an import starts, and makes SQL files from SQL Server ready to run. It also has clearer wording in the Korean UI.
+
+- **A key that is twice in the file.** The check of an import now finds rows that have the same primary key or unique key as an earlier row, and lists each with the row and the line of the first one. Until now the server refused such a file while the rows went in, and no row was kept. Only what is certain is listed: texts that only the column's collation takes for the same (`a` and `A`) are still left to the server, and so is every key of a table with a trigger for `INSERT`. See [Import a file](https://dokadev.github.io/datarig/guide/import.html).
+- **SQL Server, export from the explorer.** Exporting a table there as SQL `INSERT` or `UPDATE` was refused for every table since 0.54.0. It works now.
+- **SQL Server, identity columns.** An exported `INSERT` file of a table with an identity column can be run as it is: it turns `IDENTITY_INSERT` on for the table and off again at the end. If you add these two lines to such files by a script, it can leave them out now. The user who runs the file needs the `ALTER` right on the table.
+
+Rows whose key is in the table already are not skipped yet: such a row still stops the import, with no row kept.
+
+The Korean UI has new wording for safety warnings, editing, import, actions, keys, menus, settings, tips and updates. Thanks to @Ogunaru for this (#1120, #1143, #1146).
+
+### Added
+
+- Import: the check finds rows of the file that have the same primary key or unique key as an earlier row, before
+  anything is written, and names both rows with their lines. Until now the server refused such a file while the rows
+  went in. Whole numbers, decimals and UUIDs are the same key in every way to write them, every other value only when
+  it is written the same.
+
+### Changed
+
+- Korean UI: revised wording for safety warnings, cell editing, import, actions, keyboard help, menus, settings, tips and
+  update notices.
+- SQL Server: an exported SQL `INSERT` file of a table with an identity column can be run as it is. It turns
+  `IDENTITY_INSERT` on for the table first and off at the end. A copy as `INSERT` says that the server needs this.
+
+### Fixed
+
+- SQL Server: tables are exported from the explorer as SQL `INSERT` and `UPDATE`. Every table was refused with "a column
+  is computed", also one without such a column. An export as SQL from a table's tab was right.
+
 ## 0.61.0 (2026-12-24)
 
 This version imports JSON files into a table, on PostgreSQL, MySQL, MariaDB, SQL Server and SQLite: press `I` on the table in the explorer, as for a CSV file. When a server refuses a row of an import, the report now names that row when it can be sure. And on SQLite, JSON exports write numbers as numbers, so **a script that reads those files may need a change**. It also fixes a case on SQLite where the grid stored another value than the default you asked for.

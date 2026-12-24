@@ -1,1 +1,0 @@
-- Revised Korean UI phrasing for actions, keyboard help, menus, and command-line descriptions.

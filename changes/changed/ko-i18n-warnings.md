@@ -1,1 +1,0 @@
-- Revised Korean UI terminology and phrasing for safety warnings, cell editing, and CSV/TSV import.
