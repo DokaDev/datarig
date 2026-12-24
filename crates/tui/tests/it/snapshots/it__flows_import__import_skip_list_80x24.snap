@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_import.rs
+expression: "s.h.screen(w, h).replace(&home, \"~\")"
+---
+╭ Explorer ────────────╮ 1 console 1 ×  +                                       
+│ ╭ Import into shop.users · 2 of 3 Columns ─────────────────────────────────╮─╮
+│▾│                                                                          │ │
+│ │ Table column  Type    From the file  First value                         │e│
+│ │ ──────────────────────────────────────────────────────────────────────── │ │
+│ │ id            bigint  id             1                                   │ │
+│ │ email         text    email          a@x                                 │ │
+│ │ name          text    name           Ann                                 │ │
+│ │ ╭ If a key is there already ───────────────────────────────────────────╮ │ │
+│ │ │ › type to filter                                                     │ │ │
+│ │ │                                                                      │ │ │
+│ │ │ Stop the import                                                      │ │ │
+│ │ │ Skip the row, by id (primary key)                                    │ │ │
+│ │ │ Skip the row, by email (unique)                                      │ │t│
+│ │ ╰──────────────────────────────── Enter pick · ↑↓ select · Esc cancel ─╯ │ │
+│ │ 1  │ a@x   │ Ann  │ NULL                                                 │ │
+│ │ 2  │ b@x   │ Bo   │ ''                                                   │ │
+│ │ 3  │ c@x   │ Cy   │ cc                                                   │t│
+│ │                                                                          │ │
+│ │                  Check the file       Back       Cancel                  │ │
+│ ╰───────────────────────────────────── Enter choose · Tab next · Esc back ─╯ │
+│                      ││                                                      │
+╰──────────────────────╯╰──────────────────────────────────────────────────────╯
+ NORMAL  local-pg │ Connected to local-pg                                    EN

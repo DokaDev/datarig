@@ -4,8 +4,8 @@
 import: the rows of a CSV, TSV or JSON file go into that table. Either **every row of the file goes in, or
 none does**, and a value is **stored as the file has it, or refused** with its row and column.
 
-It does not make a table, and it does not change or skip rows that are there: a key that is taken
-stops the import, with no row kept.
+It does not make a table, and it does not change rows that are there. A key that is taken stops the import, with no
+row kept, unless you choose to [skip such rows](#skip-rows-that-are-there).
 
 ## The three steps
 
@@ -61,6 +61,39 @@ To name both rows, datarig reads the file a second time, only when there seem to
 Without a problem you see the review: warnings first, if there are any, then the connection, its environment,
 the table, the user and the time zone of the session, the table's triggers and the start of the first statement. Only `y` imports;
 `Enter` and `Esc` go back.
+
+## Skip rows that are there
+
+In the second step, **If a key is there already** says what becomes of a row whose key is in the table: `Stop the import`,
+which is the default, or `Skip the row, by …` one of the table's unique keys. `Tab` goes there, `Enter` lists the keys.
+
+- A row is skipped when a row of the table has its key. **Only the key is compared.** The other columns of such a row are
+  neither compared nor changed, also when the file has other values for them.
+- The check looks the keys up and writes nothing. The review then says how many rows go in, how many are skipped and by
+  which key, and names the first of them: the row of the file, and its key in brackets.
+- The keys are looked up once more while the rows go in. If the answer for one of them is another one by then, because
+  somebody added or deleted a row, the import stops with no row kept. Check the file again.
+- **A row that another unique key refuses stops the import.** With `id` chosen, a row with a new `id` and an `email` that
+  is taken is not skipped: the server refuses it, and no row is kept. The review names these other keys.
+- Every row needs a value for the key. One without is listed as a problem, and so is a key that is twice in the file.
+- When all rows are there, there is nothing to import, and the import does not start.
+
+The list has only keys that say for sure which rows are there. When there is none, the reason is in the same place. A
+key cannot be chosen when:
+
+- the file does not fill all its columns;
+- the table has a trigger for `INSERT`, which may change the key, or you may not see its triggers;
+- it is on an expression or the start of a text, holds for some of the rows only, is checked only at the commit, or
+  compares otherwise than its column does;
+- a column of it has a type for which a query and the key may not agree, such as a `FLOAT`.
+
+Two limits:
+
+- A row that is **deleted by somebody else after its key was looked up the second time** stays skipped. The table then has
+  neither the old row nor the one of the file.
+- A MySQL server with `binlog_format=STATEMENT` refuses such an import, with no row kept. On MySQL, MariaDB and
+  PostgreSQL it runs at the isolation level `READ COMMITTED`, whatever the session's level is, to see what others have
+  committed; and MySQL writes no rows at that level into a log of statements.
 
 ## JSON files
 
@@ -170,7 +203,7 @@ commit it. Do not import the file again before that is decided. The report has a
 | Server | The query |
 |---|---|
 | PostgreSQL | says what became of the transaction: `committed`, `aborted`, or `in progress`, which is not decided yet. |
-| MySQL, MariaDB, SQL Server | counts the rows with the key of the file's first row, and waits while it is not decided. An error, such as a lock timeout, means the same. |
+| MySQL, MariaDB, SQL Server | counts the rows with the key of the first row that was sent, and waits while it is not decided. An error, such as a lock timeout, means the same. |
 | MySQL, MariaDB, when the file fills no unique key | says whether the import's session is still open. NULL means that this user cannot tell, as it may see its own sessions only: run it as the user of the import. |
 | SQL Server, when the file fills no unique key | reads the whole table, which may take long, and answers only once it is decided. |
 
@@ -181,7 +214,7 @@ a `real` of SQL Server, whose stored value may be another one than a query compa
 Without a unique key nothing stops the file from going in twice. Except on PostgreSQL the query then says only when it is
 decided, so look for the rows of the file in the table before you import it again.
 
-The Messages keep the name of the file, the table, the count of rows and the time, never a value of the file.
+The Messages keep the name of the file, the table, the counts of rows and the time, never a value of the file.
 
 ## Not possible
 

@@ -1,0 +1,44 @@
+---
+source: crates/tui/tests/it/flows_import.rs
+expression: "s.h.screen(w, h).replace(&home, \"~\")"
+---
+╭ Explorer ──────────────────╮ 1 console 1 ×  +                                                                         
+│  ＋ New connection         │╭ Query · console 1 ─────────────────────────────────────────────────────────────────────╮
+│▾ Connections 1             ││ local-pg / datarig  127.0.0.1:55432                        Space c s switch connection │
+│  ▾ ●   local-pg            ││  1 -- datarig 🐘  Ctrl+E: run the statement under the cursor                           │
+│    ▾ datarig default       ││  2▎SELECT * FROM shop.users WHERE id <= 8;                                             │
+│      ▸ analytics           ││  3                                                                                     │
+│      ▸ public              ││  4 SELECT u.name, o.status, o.total_amount                                             │
+│      ▾ shop                ││  5 FROM shop.orders o                                                                  │
+│        ▾ Tables            ││  6 JOIN shop.users u ON u.id = o.user_id                                               │
+│          ▸ users           ││  7 WHERE o.status = 'paid';                                                            │
+│        ▾ Views             ││  8                                                                                     │
+│          ▸ totals          ││  9 SELECT * FROM analytics.events;                                                     │
+│         ╭ Import into shop.users ──────────────────────────────────────────────────────────────────────────╮         │
+│         │                                                                                                  │         │
+│         │ 1,846 rows of users.csv imported into shop.users · 0ms                                           │         │
+│         │ 154 rows were skipped: their key (id) was there already. Their other columns were not compared   │─────────╯
+│         │ or changed.                                                                                      │─────────╮
+│         │                                                                                                  │         │
+│         │ The table's sequence did not move, so the next row may get a number that is taken. To move it,   │         │
+│         │ run:                                                                                             │         │
+│         │                                                                                                  │         │
+│         │   SELECT pg_catalog.setval(pg_catalog.pg_get_serial_sequence('"shop"."users"', 'id'), (SELECT    │         │
+│         │   max("id") FROM "shop"."users"));                                                               │         │
+│         │                                                                                                  │         │
+│         │                                            [ Close ]                                             │         │
+│         ╰────────────────────────────────────────────────────────── j/k scroll · c copy · Enter/Esc close ─╯         │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
+ NORMAL  local-pg │ 1,846 rows of users.csv imported into shop.users, 154 skipped · 0ms                              EN

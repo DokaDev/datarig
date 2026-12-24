@@ -233,10 +233,42 @@ impl Import {
         }
     }
 
-    /// Every row was checked and none has a problem: `y` imports.
+    /// Every row was checked, none has a problem, and there are some to go in: `y` imports.
     pub fn ready(&self) -> bool {
-        let fine = |c: &Arc<Checked>| c.found.problem_count == 0 && c.whole.rows > 0;
+        let fine = |c: &Arc<Checked>| c.found.problem_count == 0 && c.new_rows() > 0;
         self.step == Step::Check && self.checked().is_some_and(fine)
+    }
+
+    /// Every row was checked, and the keys of all of them are in the table: there is nothing to import.
+    pub fn all_there(&self) -> bool {
+        let there = |c: &Arc<Checked>| c.found.problem_count == 0 && c.whole.rows > 0 && c.new_rows() == 0;
+        self.step == Step::Check && self.checked().is_some_and(there)
+    }
+
+    /// The unique keys of the table, and which of them can say whether a row of the file is there.
+    pub(super) fn keys(&self) -> Vec<KeyToAsk> {
+        let (Table::Ready(facts, target), Some(mapping)) = (&self.about, &self.mapping) else { return Vec::new() };
+        let filled: Vec<usize> = mapping.pairs().map(|(k, _)| k).collect();
+        target.keys_to_ask(&facts.structure, &facts.beside, &filled, &*format(facts.place.format))
+    }
+
+    /// The keys to choose from: one for the same columns as another says the same.
+    pub fn keys_to_choose(&self) -> Vec<KeyToAsk> {
+        let mut out: Vec<KeyToAsk> = Vec::new();
+        for k in self.keys() {
+            if k.columns.is_ok() && out.iter().all(|o| o.columns != k.columns) {
+                out.push(k);
+            }
+        }
+        out
+    }
+
+    /// A key that can say no more which rows are there is not left chosen without a word.
+    fn hold_key(&mut self) {
+        if self.by.as_ref().is_some_and(|k| k.columns.is_err() || !self.keys().contains(k)) {
+            self.by = None;
+            self.error.get_or_insert(Notice::new(Label::ImportKeyDropped, Level::Warning));
+        }
     }
 
     fn go_to(&mut self, step: Step, focus: Focus) {
@@ -555,6 +587,7 @@ impl App {
                     i.check = None;
                     i.go_to(Step::Columns, Focus::List);
                     i.error = Some(Notice::new(Label::ImportTableOther, Level::Warning));
+                    i.hold_key();
                 }
                 return;
             }
@@ -647,6 +680,7 @@ impl App {
                         let some = i.mapping.as_ref().is_some_and(|m| m.pairs().next().is_some());
                         let focus = if whole && some { Focus::Button(0) } else { Focus::List };
                         i.go_to(Step::Columns, focus);
+                        i.hold_key();
                     }
                 }
             },
@@ -692,6 +726,7 @@ impl App {
         {
             i.twice.retain(|s| s.column != column);
             i.error = None;
+            i.hold_key();
         }
     }
 
@@ -699,6 +734,7 @@ impl App {
     pub fn import_leave_out(&mut self, by: Option<KeyToAsk>) {
         if let Some(i) = self.import.as_deref_mut().filter(|i| i.step == Step::Columns) {
             i.by = by;
+            i.error = None;
         }
     }
 
@@ -739,11 +775,9 @@ impl App {
             None => {}
         }
         // The key that was chosen may not be there any more, or the file not fill it now.
-        let filled: Vec<usize> = mapping.pairs().map(|(k, _)| k).collect();
-        let keys = target.keys_to_ask(&facts.structure, &facts.beside, &filled, &*format(facts.place.format));
-        if i.by.as_ref().is_some_and(|k| k.columns.is_err() || !keys.contains(k)) {
-            i.error = Some(Notice::new(Label::ImportKeyChanged, Level::Error));
-            return;
+        if i.by.as_ref().is_some_and(|k| k.columns.is_err() || !i.keys().contains(k)) {
+            i.error = None;
+            return i.hold_key();
         }
         let job = Job::new(facts, target, mapping, i.by.clone());
         let (path, seen) = (path.clone(), Seen::new(options.clone(), head));
@@ -808,7 +842,7 @@ impl App {
         let run = Run {
             started: now,
             sent: 0,
-            total: checked.whole.rows,
+            total: checked.new_rows(),
             committing: false,
             commit_at: None,
             mark: None,
@@ -898,6 +932,9 @@ impl App {
                 i.go_to(Step::Columns, Focus::List);
                 i.error = Some(Notice::new(Label::ImportFileOther, Level::Warning));
                 self.import_map();
+                if let Some(i) = self.import.as_deref_mut() {
+                    i.hold_key();
+                }
             }
             News::Late { .. } if i.step != Step::Check => {}
             News::Late { keys, row } => {
@@ -969,7 +1006,12 @@ impl App {
         let Some(i) = self.import.as_deref_mut() else { return };
         let elapsed = i.run.as_ref().map(|r| now.saturating_duration_since(r.started)).unwrap_or_default();
         let (table, file) = (crate::text::escape_controls(&i.name()), crate::text::escape_controls(&i.file()));
+        let skipped = i.checked().map_or(0, |c| c.there.count());
         let said = match &report {
+            Report::Done { rows } if skipped > 0 => {
+                let skipped = datarig_i18n::fmt_count(skipped);
+                Notice::new(Msg::ImportDoneSkipped { count: *rows, skipped, table, file, elapsed }, Level::Success)
+            }
             Report::Done { rows } => {
                 Notice::new(Msg::ImportDone { count: *rows, table, file, elapsed }, Level::Success)
             }
@@ -1124,6 +1166,7 @@ impl App {
             matches!(
                 m,
                 Msg::ImportDone { .. }
+                    | Msg::ImportDoneSkipped { .. }
                     | Msg::ImportStopped { .. }
                     | Msg::ImportFailed { .. }
                     | Msg::ImportUnknown { .. }

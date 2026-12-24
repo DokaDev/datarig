@@ -97,6 +97,16 @@ pub struct Found {
     pub keys_left_out: bool,
 }
 
+/// What [`Found`] counts of the values that go in, of one row.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Says {
+    nulls: u64,
+    unsure: Vec<Unsure>,
+    unsure_count: u64,
+    missing: Vec<(usize, u64)>,
+    wrapped: u64,
+}
+
 /// The rows with a key of an earlier one ([`Checker::twice`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Twice {
@@ -137,6 +147,8 @@ pub struct Line {
     pub(super) back: Vec<Sent>,
     /// Its value for each column of [`Checker::by_key`], as SQL.
     key: Vec<String>,
+    /// What the review says of its values, where the row may still be left out ([`Found::goes_in`]).
+    says: Option<Box<Says>>,
 }
 
 impl Line {
@@ -241,7 +253,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Rows are left out by the key on the table's columns `key`: every one has to have a value for each, and
-    /// [`Line::by_key`] has them.
+    /// [`Line::by_key`] has them. What the review counts of its values is then with each row ([`Found::goes_in`]).
     pub fn by_key(mut self, key: &[usize]) -> Self {
         self.left_out_by = key.to_vec();
         self
@@ -288,11 +300,24 @@ impl<'a> Checker<'a> {
 
     /// `row` as SQL, or `None` when it has a problem, which [`Checker::found`] then has.
     pub fn line(&mut self, row: &Row) -> Option<Line> {
-        self.written(row.number, row.line, |c| {
-            // The reader gives every row the width of the first line.
-            let shown = row.values.get(c.from).and_then(Option::as_deref);
-            Given { value: Ok(shown.map_or(Put::Null, |t| Put::Text(t.into()))), shown, line: row.line }
+        self.of_row(|checker| {
+            checker.written(row.number, row.line, |c| {
+                // The reader gives every row the width of the first line.
+                let shown = row.values.get(c.from).and_then(Option::as_deref);
+                Given { value: Ok(shown.map_or(Put::Null, |t| Put::Text(t.into()))), shown, line: row.line }
+            })
         })
+    }
+
+    /// `written` writes a row. Where the row may be left out, what it adds to the counts of the review goes with it.
+    fn of_row(&mut self, written: impl FnOnce(&mut Self) -> Option<Line>) -> Option<Line> {
+        if self.left_out_by.is_empty() {
+            return written(self);
+        }
+        let before = self.found.says(Says::default());
+        let line = written(self);
+        let says = self.found.says(before);
+        line.map(|line| Line { says: (says != Says::default()).then(|| Box::new(says)), ..line })
     }
 
     /// [`Checker::line`] for an object of a JSON file, whose keys are the file's columns.
@@ -301,16 +326,19 @@ impl<'a> Checker<'a> {
             let late = o.members.iter().find(|m| m.key >= self.width);
             self.found.late = late.map(|m| LateKey { key: m.key, row: o.number, line: m.line });
         }
-        let strings = self.columns.iter().filter(|c| c.json).filter_map(|c| o.get(c.from));
-        self.found.wrapped += strings.filter(|m| m.kind == json::Kind::String && wrapped(&o.text(m))).count() as u64;
-        let d = self.d;
-        self.written(o.number, o.line, |c| match o.get(c.from) {
-            None => Given { value: Ok(Put::Default), shown: None, line: o.line },
-            Some(m) => Given {
-                value: put(d, c.column, (c.json, c.flag, c.of.enum_array), o, m),
-                shown: Some(o.raw(m)),
-                line: m.line,
-            },
+        self.of_row(|checker| {
+            let strings = checker.columns.iter().filter(|c| c.json).filter_map(|c| o.get(c.from));
+            let is_wrapped = |m: &&json::Member| m.kind == json::Kind::String && wrapped(&o.text(m));
+            checker.found.wrapped += strings.filter(is_wrapped).count() as u64;
+            let d = checker.d;
+            checker.written(o.number, o.line, |c| match o.get(c.from) {
+                None => Given { value: Ok(Put::Default), shown: None, line: o.line },
+                Some(m) => Given {
+                    value: put(d, c.column, (c.json, c.flag, c.of.enum_array), o, m),
+                    shown: Some(o.raw(m)),
+                    line: m.line,
+                },
+            })
         })
     }
 
@@ -337,7 +365,7 @@ impl<'a> Checker<'a> {
                     continue;
                 }
                 Ok(Put::Default) => {
-                    self.found.lacks(c.at);
+                    self.found.lacks(c.at, 1);
                     (Value::Default, Sent::Default)
                 }
                 Ok(Put::Number(n)) => {
@@ -422,7 +450,7 @@ impl<'a> Checker<'a> {
                 self.clashes.push(problem((row, at), column, shown.as_deref(), why));
             }
         }
-        Some(Line { row, line, sql, back, key })
+        Some(Line { row, line, sql, back, key, says: None })
     }
 }
 
@@ -440,6 +468,29 @@ impl Found {
         self.more_problems |= twice.more;
     }
 
+    /// Count what `line`, which is not left out, says of its values.
+    pub fn goes_in(&mut self, line: &mut Line) {
+        let Some(says) = line.says.take() else { return };
+        self.nulls += says.nulls;
+        self.unsure_count += says.unsure_count;
+        self.wrapped += says.wrapped;
+        self.unsure.extend(says.unsure);
+        self.unsure.truncate(MOST_EXAMPLES);
+        says.missing.into_iter().for_each(|(c, n)| self.lacks(c, n));
+    }
+
+    /// Put `of` in the place of the counts of the values, and take them.
+    fn says(&mut self, of: Says) -> Says {
+        let Says { nulls, unsure, unsure_count, missing, wrapped } = of;
+        Says {
+            nulls: std::mem::replace(&mut self.nulls, nulls),
+            unsure: std::mem::replace(&mut self.unsure, unsure),
+            unsure_count: std::mem::replace(&mut self.unsure_count, unsure_count),
+            missing: std::mem::replace(&mut self.missing, missing),
+            wrapped: std::mem::replace(&mut self.wrapped, wrapped),
+        }
+    }
+
     fn problem(&mut self, at: (u64, u64), column: Option<usize>, text: Option<&str>, why: Unfit) {
         self.problem_count += 1;
         if self.problems.len() < MOST_PROBLEMS {
@@ -447,11 +498,11 @@ impl Found {
         }
     }
 
-    /// An object lacks the key for column `column`.
-    fn lacks(&mut self, column: usize) {
+    /// `rows` more objects lack the key for column `column`.
+    fn lacks(&mut self, column: usize, rows: u64) {
         match self.missing.iter_mut().find(|(c, _)| *c == column) {
-            Some((_, n)) => *n += 1,
-            None => self.missing.push((column, 1)),
+            Some((_, n)) => *n += rows,
+            None => self.missing.push((column, rows)),
         }
     }
 

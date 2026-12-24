@@ -3062,6 +3062,7 @@ async fn an_import_asks_for_a_key_as_its_index_does() {
     assert_eq!(not_asked, none);
     let asked: Vec<&str> = types.iter().copied().filter(|t| !not_asked.iter().any(|n| n == t)).collect();
     import_live::skip::every_key_is_answered(&im, "e", &asked).await;
+    import_live::skip::a_zero_is_a_key_like_another(&im, "zero").await;
 
     im.sql(&format!("CREATE TABLE {s}.m (a int, b varchar(9), c date, UNIQUE (c, a, b))")).await;
     im.sql(&format!("INSERT INTO {s}.m VALUES (0, 'x', '2026-01-02'), (999, 'x', '2026-01-02')")).await;

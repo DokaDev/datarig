@@ -1,0 +1,44 @@
+---
+source: crates/tui/tests/it/flows_import.rs
+expression: "s.h.screen(w, h).replace(&home, \"~\")"
+---
+╭ Explorer ──────────────────╮ 1 console 1 ×  +                                                                         
+│  ＋ New connection         │╭ Query · console 1 ─────────────────────────────────────────────────────────────────────╮
+│▾ Connections 1             ││ local-pg / datarig  127.0.0.1:55432                        Space c s switch connection │
+│  ▾ ●   local-pg            ││  1 -- datarig 🐘  Ctrl+E: run the statement under the cursor                           │
+│    ▾ datarig default       ││  2▎SELECT * FROM shop.users WHERE id <= 8;                                             │
+│      ▸ analytics           ││  3                                                                                     │
+│      ▸ public              ││  4 SELECT u.name, o.status, o.total_amount                                             │
+│      ▾ shop                ││  5 FROM shop.orders o                                                                  │
+│        ▾ Tables            ││  6 JOIN shop.users u ON u.id = o.user_id                                               │
+│         ╭ Import into shop.users · 2 of 3 Columns ─────────────────────────────────────────────────────────╮         │
+│        ▾│                                                                                                  │         │
+│         │ Table column  Type    From the file  First value                                                 │         │
+│         │ ──────────────────────────────────────────────────────────────────────────────────────────────── │         │
+│         │ id            bigint  id             1                                                           │         │
+│         │ email         text    email          a@x                                                         │         │
+│         │ name          text    name           Ann                                                         │         │
+│         │ nickname    ╭ If a key is there already ───────────────────────────────────────────╮             │         │
+│         │ profile     │ › type to filter                                                     │             │         │
+│         │             │                                                                      │             │         │
+│         │ If a key is │ Stop the import                                                      │             │         │
+│         │             │ Skip the row, by id (primary key)                                    │             │         │
+│         │ The first ro│ Skip the row, by email (unique)                                      │             │         │
+│         │ id │ email │╰──────────────────────────────── Enter pick · ↑↓ select · Esc cancel ─╯             │         │
+│         │ 1  │ a@x   │ Ann  │ NULL                                                                         │         │
+│         │ 2  │ b@x   │ Bo   │ ''                                                                           │         │
+│         │ 3  │ c@x   │ Cy   │ cc                                                                           │         │
+│         │                                                                                                  │         │
+│         │                              Check the file       Back       Cancel                              │         │
+│         ╰───────────────────────────────────────────────────────────── Enter choose · Tab next · Esc back ─╯         │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
+ NORMAL  local-pg │ Connected to local-pg                                                                            EN

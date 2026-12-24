@@ -3320,6 +3320,7 @@ async fn an_import_asks_for_a_key_as_its_index_does() {
         assert_eq!(not_asked, ["real", "float", "datetimeoffset", "sql_variant"]);
         let asked: Vec<&str> = types.iter().copied().filter(|t| !not_asked.iter().any(|n| n == t)).collect();
         import_live::skip::every_key_is_answered(&im, &format!("{p}e"), &asked).await;
+        import_live::skip::an_index_that_ignores_duplicates(&im, &format!("{p}dup")).await;
 
         // Values of one list: none is rounded for the others.
         let d = format!("{p}d");

@@ -11,9 +11,8 @@ expression: "s.h.screen(w, h).replace(&home, \"~\")"
 │      ▸ public              ││  4 SELECT u.name, o.status, o.total_amount                                             │
 │      ▾ shop                ││  5 FROM shop.orders o                                                                  │
 │        ▾ Tables            ││  6 JOIN shop.users u ON u.id = o.user_id                                               │
-│          ▸ users           ││  7 WHERE o.status = 'paid';                                                            │
-│        ▾╭ Import into shop.users · 2 of 3 Columns ─────────────────────────────────────────────────────────╮         │
-│         │                                                                                                  │         │
+│         ╭ Import into shop.users · 2 of 3 Columns ─────────────────────────────────────────────────────────╮         │
+│        ▾│                                                                                                  │         │
 │         │ Table column  Type    From the file  First value                                                 │         │
 │         │ ──────────────────────────────────────────────────────────────────────────────────────────────── │         │
 │         │ id            bigint  id             1                                                           │         │
@@ -22,6 +21,8 @@ expression: "s.h.screen(w, h).replace(&home, \"~\")"
 │         │ nickname      text    nickname       NULL                                                        │         │
 │         │ profile       jsonb   (default: '{}'::jsonb)                                                     │         │
 │         │                                                                                                  │         │
+│         │ If a key is there already  Stop the import ▾                                                     │         │
+│         │                                                                                                  │         │
 │         │ The first rows by the table's columns                                                            │         │
 │         │ id │ email │ name │ nickname                                                                     │         │
 │         │ 1  │ a@x   │ Ann  │ NULL                                                                         │         │
@@ -29,8 +30,7 @@ expression: "s.h.screen(w, h).replace(&home, \"~\")"
 │         │ 3  │ c@x   │ Cy   │ cc                                                                           │         │
 │         │                                                                                                  │         │
 │         │                            [ Check the file ]     Back       Cancel                              │         │
-│         ╰────────────────────────────────────── j/k row · Enter choose · Space skip · Tab next · Esc back ─╯         │
-│                            ││                                                                                        │
+│         ╰─────────────────────────────── j/k row · Enter choose · Space skip column · Tab next · Esc back ─╯         │
 │                            ││                                                                                        │
 │                            ││                                                                                        │
 │                            ││                                                                                        │

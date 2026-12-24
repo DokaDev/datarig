@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_import.rs
+expression: "s.h.screen(w, h).replace(&home, \"~\")"
+---
+╭ Explorer ────────────╮ 1 console 1 ×  +                                       
+│  ＋ New connection   │╭ Query · console 1 ───────────────────────────────────╮
+│▾ Connections 1       ││ local-pg / datarig  127.0.0.1:55432                  │
+│  ▾ ●   local-pg      ││  1 -- datarig 🐘  Ctrl+E: run the statement under the│
+│    ▾ datarig default ││  2▎SELECT * FROM shop.users WHERE id <= 8;           │
+│      ▸ analytics     ││  3                                                   │
+│      ▸ public        ││  4 SELECT u.name, o.status, o.total_amount           │
+│ ╭ Import into shop.users · 3 of 3 Check ───────────────────────────────────╮ │
+│ │                                                                          │ │
+│ │ Nothing to import: the keys (id) of all 3 rows are in shop.users         │ │
+│ │ already.                                                                 │ │
+│ │ Only the keys were compared. Whether the other columns are the same was  │ │
+│ │ not looked at.                                                           │ │
+│ │                                                                          │t│
+│ │                                 [ Back ]                                 │ │
+│ ╰───────────────────────────────────────────────────────── Enter/Esc back ─╯ │
+│                      ││ 14                                                   │
+│                      ││ 15 SELECT $$a body; with a semicolon$$ AS dollar, 'it│
+│                      ││ 16                                                   │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+╰──────────────────────╯╰──────────────────────────────────────────────────────╯
+ NORMAL  local-pg │ Connected to local-pg                                    EN

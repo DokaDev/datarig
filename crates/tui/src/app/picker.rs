@@ -117,6 +117,7 @@ impl Picker {
                 super::import::Choice::Delimiter => Label::ImportFieldDelimiter,
                 super::import::Choice::Null => Label::ImportFieldNull,
                 super::import::Choice::Column(_) => Label::ImportHeadFrom,
+                super::import::Choice::Key => Label::ImportFieldKey,
             },
             Picker::SessionTest { .. } => Label::TestSessionPick,
             Picker::Session { field, .. } => field.label(),

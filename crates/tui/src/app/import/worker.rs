@@ -10,8 +10,8 @@ use datarig_core::edit::format;
 use datarig_core::fault::Fault;
 use datarig_core::import::json::{Form, NotRead, Object, Objects, WhyNot};
 use datarig_core::import::{
-    Charset, Checker, Format, Found, KeyToAsk, Keys, Line, MAX_ROW_BYTES, Mapping, ReadError, Reader, Row, Statements,
-    Twice, Whole, Why,
+    Charset, Checker, Format, Found, KeyToAsk, Keys, Line, MAX_ROW_BYTES, MOST_SHOWN, Mapping, ReadError, Reader, Row,
+    Statements, Twice, Whole, Why,
 };
 use std::collections::VecDeque;
 use std::fs::File;
@@ -227,6 +227,15 @@ impl Record {
         }
     }
 
+    /// The start of its text in the file's columns `from`.
+    fn texts(&self, from: &[usize]) -> Vec<String> {
+        let text = |k: usize| match self {
+            Record::Row(r) => r.values.get(k).and_then(Option::as_deref),
+            Record::Object(o) => o.get(k).map(|m| o.raw(m)),
+        };
+        from.iter().map(|k| text(*k).unwrap_or_default().chars().take(MOST_SHOWN).collect()).collect()
+    }
+
     fn shown(&self) -> Vec<Shown> {
         match self {
             Record::Row(r) => r.values.iter().map(|v| v.clone().map_or(Shown::Null, Shown::Text)).collect(),
@@ -254,10 +263,22 @@ pub struct Checked {
     /// The rows that are in the table already, and the first that is not, when the import leaves the others out.
     pub there: RowsThere,
     pub(super) first_new: Option<KeyRow>,
+    /// The first [`SKIPPED_SHOWN`] of those that are there: their numbers, and the file's text for each column of the key.
+    pub skipped: Vec<(u64, Vec<String>)>,
     /// The start of the first statement, and how many rows a full one has at most.
     pub example: String,
     pub batch: u64,
 }
+
+impl Checked {
+    /// How many rows go in.
+    pub fn new_rows(&self) -> u64 {
+        self.whole.rows.saturating_sub(self.there.count())
+    }
+}
+
+/// The most rows left out that are named on the review, which has a line for them.
+const SKIPPED_SHOWN: usize = 40;
 
 /// The rows of a statement on its way, and the lines they are on: `(first, last, lines)`.
 pub(super) type OnTheWay = Arc<Mutex<VecDeque<(u64, u64, (u64, u64))>>>;
@@ -459,8 +480,12 @@ impl Job {
     fn checker<'a>(&'a self, sql: &'a dyn datarig_core::edit::EditSql) -> Result<Checker<'a>, FileError> {
         let checker = Checker::new(self.place.dialect, sql, &self.target, &self.mapping, self.place.most_bytes);
         let checker = checker.map_err(|_| FileError::Internal)?;
-        let key = self.by.as_ref().and_then(|k| k.columns.as_deref().ok());
-        Ok(if let Some(key) = key { checker.by_key(key) } else { checker })
+        Ok(if let Some(key) = self.key() { checker.by_key(key) } else { checker })
+    }
+
+    /// The table's columns of the key by which rows are left out.
+    fn key(&self) -> Option<&[usize]> {
+        self.by.as_ref().and_then(|k| k.columns.as_deref().ok())
     }
 
     /// Rows that are in the table are left out.
@@ -563,15 +588,25 @@ pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, asker: Optio
         };
         let mut waiting = Waiting::new(job)?;
         let (mut there, mut first_new) = (RowsThere::default(), None);
+        // The file's columns of the key, and the text the waiting rows have for them, until enough are to be shown.
+        let key: Vec<usize> = job.key().unwrap_or_default().iter().filter_map(|c| job.mapping.from(*c)).collect();
+        let (mut texts, mut skipped) = (VecDeque::new(), Vec::new());
         // The rows of a question that are not in the table.
-        let mut asked = |(question, lines): Part| -> Result<Vec<Line>, FileError> {
+        let mut asked = |(question, lines): Part, texts: &mut VecDeque<(u64, Vec<String>)>| {
             let said = asker.as_ref().and_then(|a| a.ask_blocking(question)).ok_or(FileError::NotAsked)?;
             let (old, new): (Vec<_>, Vec<_>) = lines.into_iter().zip(said).partition(|(_, is_there)| *is_there);
             old.iter().for_each(|(line, _)| there.add(line.number()));
+            let last = old.iter().chain(&new).map(|(line, _)| line.number()).max().unwrap_or(0);
+            while let Some((row, text)) = texts.pop_front_if(|(row, _)| *row <= last) {
+                if skipped.len() < SKIPPED_SHOWN && there.has(row) {
+                    skipped.push((row, text));
+                }
+            }
             let new: Vec<Line> = new.into_iter().map(|(line, _)| line).collect();
             first_new = first_new.take().or(new.first().map(Line::by_key));
-            Ok(new)
+            Ok::<_, FileError>((new, skipped.len() < SKIPPED_SHOWN))
         };
+        let mut names_more = true;
         let mut said = Instant::now();
         let mut seen_rows = seen.rows.iter();
         while let Some(record) = reader.next() {
@@ -583,8 +618,16 @@ pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, asker: Optio
             match (&mut waiting, line) {
                 // A file with a problem is not imported: its rows are only looked at from there on.
                 (Some(w), Some(line)) if checker.found.problem_count == 0 => {
+                    if names_more {
+                        texts.push_back((line.number(), record.texts(&key)));
+                    }
                     if let Some(part) = w.push(line)? {
-                        asked(part)?.into_iter().for_each(|line| goes(line, &mut first));
+                        let (new, more) = asked(part, &mut texts)?;
+                        names_more = more;
+                        for mut line in new {
+                            checker.found.goes_in(&mut line);
+                            goes(line, &mut first);
+                        }
                     }
                 }
                 (None, Some(line)) => goes(line, &mut first),
@@ -610,7 +653,10 @@ pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, asker: Optio
         if checker.found.problem_count == 0
             && let Some(part) = waiting.as_mut().map(Waiting::end).transpose()?.flatten()
         {
-            asked(part)?.into_iter().for_each(|line| goes(line, &mut first));
+            for mut line in asked(part, &mut texts)?.0 {
+                checker.found.goes_in(&mut line);
+                goes(line, &mut first);
+            }
         }
         if let Some(statement) = first.and_then(|mut s| s.end()) {
             (example, batch) = (statement.sql.chars().take(EXAMPLE).collect(), statement.rows);
@@ -628,6 +674,7 @@ pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, asker: Optio
             found,
             there,
             first_new,
+            skipped,
             example,
             batch,
         })))
@@ -709,6 +756,7 @@ pub(super) fn send(
         let mut statements = Statements::new(&checker, &job.target);
         let mut lines = VecDeque::new();
         let mut said = Instant::now();
+        let mut sent = 0;
         let mut hand = |statement: datarig_core::import::Statement, lines: &mut VecDeque<u64>| {
             let (first, last, rows) = (statement.first, statement.last, statement.rows);
             let of: Vec<u64> = lines.drain(..(rows as usize).min(lines.len())).collect();
@@ -720,9 +768,10 @@ pub(super) fn send(
                 }
             }
             let taken = tx.blocking_send(ImportBatch::Rows(statement)).is_ok();
+            sent += rows;
             if taken && said.elapsed() >= EVERY {
                 said = Instant::now();
-                t.say(News::Sent(last));
+                t.say(News::Sent(sent));
             }
             taken
         };
@@ -774,7 +823,7 @@ pub(super) fn send(
         }
         // The session passes the gate itself, once the server put the last row in.
         let _ = tx.blocking_send(ImportBatch::End { rows: checked.whole.rows });
-        t.say(News::Sent(checked.whole.rows));
+        t.say(News::Sent(checked.new_rows()));
         Ok(())
     };
     // Said before the statements end, so that it is known when the session's answer comes.

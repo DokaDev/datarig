@@ -419,3 +419,40 @@ pub async fn asks_with_the_right_to_read_only(im: &Imports<'_>, owner: &Imports<
     assert!(matches!(failure.why, ImportError::Db(DbError::Server(_))), "{failure:?}");
     assert_eq!(owner.rows_in(name).await, 1);
 }
+
+/// `0` for a column that numbers its rows is the number 0, for the question as for the INSERT.
+pub async fn a_zero_is_a_key_like_another(im: &Imports<'_>, name: &str) {
+    let of = im.named(name);
+    im.sql(&format!("CREATE TABLE {of} (n int NOT NULL AUTO_INCREMENT PRIMARY KEY, v varchar(40))")).await;
+    let mut conn = im.session().await;
+    conn.must("SET SESSION sql_mode = CONCAT(@@sql_mode, ',NO_AUTO_VALUE_ON_ZERO')").await;
+    conn.must(&format!("INSERT INTO {of} (n, v) VALUES (0, 'before'), (5, 'before')")).await;
+    let file: Vec<Values> = [0, 5, 7].map(|n| vec![text(n), text("file")]).into();
+    let (plan, steps) = im.checked(name, &file).await;
+    assert_eq!(im.go(plan, &steps, 3).await, Ok(1));
+    let all = im.sql(&format!("SELECT n, v FROM {of} ORDER BY n")).await;
+    assert_eq!(all, [[text(0), text("before")], [text(5), text("before")], [text(7), text("file")]]);
+    // Without it there, 0 goes in as 0.
+    im.sql(&format!("DELETE FROM {of} WHERE n = 0")).await;
+    let (plan, steps) = im.checked(name, &file).await;
+    assert_eq!(im.go(plan, &steps, 3).await, Ok(1));
+    assert_eq!(numbers(&im.sql(&format!("SELECT n FROM {of} ORDER BY n")).await), [0, 5, 7]);
+}
+
+/// SQL Server: an index that ignores duplicate keys drops a row without an error. As the chosen key it is asked for like
+/// another; as another one it makes the server count less than was sent, and no row is kept.
+pub async fn an_index_that_ignores_duplicates(im: &Imports<'_>, name: &str) {
+    let of = im.named(name);
+    let ignore = "WITH (IGNORE_DUP_KEY = ON)";
+    im.sql(&format!("CREATE TABLE {of} (n int NOT NULL PRIMARY KEY {ignore}, v varchar(40) NOT NULL UNIQUE {ignore})"))
+        .await;
+    im.sql(&format!("INSERT INTO {of} (n, v) VALUES (1, 'a'), (2, 'b')")).await;
+    let row = |n: u64, v: &str| vec![text(n), text(v)];
+    let (plan, steps) = im.checked(name, &[row(1, "x"), row(3, "c"), row(2, "y"), row(4, "d")]).await;
+    assert_eq!(im.go(plan, &steps, 4).await, Ok(2));
+    assert_eq!(im.rows_in(name).await, 4);
+    let (plan, steps) = im.checked(name, &[row(1, "x"), row(5, "a"), row(6, "e")]).await;
+    let failure = im.go(plan, &steps, 3).await.expect_err("a row was dropped");
+    assert_eq!(failure.why, ImportError::Rows { sent: 2, answered: 1 });
+    assert_eq!(im.rows_in(name).await, 4, "no row of the file is kept");
+}

@@ -6,7 +6,8 @@ use datarig_core::driver::structure::{StructureGroup, TriggerEvent};
 use datarig_core::edit::WhileOpen;
 use datarig_core::import::json::{NotRead, WhyNot};
 use datarig_core::import::{
-    CHOICES, Charset, MAX_COLUMNS, MAX_ROW_BYTES, NotFilled, Problem, ReadError, Script, TargetColumn, Unfit, Why,
+    CHOICES, Charset, KeyToAsk, MAX_COLUMNS, MAX_ROW_BYTES, NotAsked, NotFilled, Problem, ReadError, Script,
+    TargetColumn, Unfit, Why,
 };
 
 /// How a line is drawn.
@@ -21,6 +22,8 @@ pub enum Look {
     Code,
     /// The environment, in its color.
     Environment,
+    /// Items, a line break between two: as many as fit on one line.
+    Items,
 }
 
 /// A line of the review or of the report (an empty one is a blank line).
@@ -324,8 +327,12 @@ impl App {
         let mut l = Lines { app: self, out: Vec::new() };
         let Some(i) = self.import() else { return l.out };
         let (Table::Ready(facts, t), Some(c), Some(m)) = (&i.about, i.checked(), &i.mapping) else { return l.out };
-        let (rows, found, sql) = (c.whole.rows, &c.found, format(facts.place.format));
-        l.say(Msg::ImportReady { count: rows }, Look::Good);
+        let (rows, found, sql) = (c.new_rows(), &c.found, format(facts.place.format));
+        let by = i.by.as_ref();
+        match by {
+            Some(k) => self.import_skips(&mut l, k, c),
+            None => l.say(Msg::ImportReady { count: rows }, Look::Good),
+        }
         self.import_missing_keys(&mut l, t, m, &found.missing);
         if found.wrapped > 0 {
             l.say(Msg::ImportWrapped { count: found.wrapped }, Look::Warning);
@@ -348,7 +355,17 @@ impl App {
         if found.keys_left_out {
             l.say(Label::ImportKeysLeftOut, Look::Plain);
         }
-        l.say(Label::ImportAllOrNone, Look::Plain);
+        if by.is_some() {
+            l.say(Label::ImportKeysAgain, Look::Plain);
+            let others = self.import_other_keys();
+            if !others.is_empty() {
+                let names = clip(&others.join("; "), VALUE_W);
+                l.say(Msg::ImportOtherKeys { names }, Look::Plain);
+            }
+            l.say(Msg::ImportAllOrNoneOf { count: rows }, Look::Plain);
+        } else {
+            l.say(Label::ImportAllOrNone, Look::Plain);
+        }
         l.say(Label::ImportCommitsItself, Look::Plain);
         l.blank();
         l.fact(Label::ImportFactConnection, escape_controls(&i.connection), Look::Plain);
@@ -369,10 +386,24 @@ impl App {
             [escape_controls(&i.file()), crate::text::human_bytes(c.whole.bytes)]
                 .into_iter()
                 .chain(c.layout.charset().name().map(str::to_string))
+                .chain(by.map(|_| self.text_of(Msg::ImportFileRows { count: c.whole.rows })))
                 .collect::<Vec<_>>()
                 .join(" · "),
             Look::Plain,
         );
+        if let Some(k) = by {
+            l.fact(Label::ImportFactSkippedBy, self.import_key_name(k), Look::Plain);
+        }
+        if !c.skipped.is_empty() {
+            let value = |v: &String| clip_escaped(&self.import_value(Some(v)), VALUE_W);
+            let row = |(row, key): &(u64, Vec<String>)| {
+                let key = key.iter().map(value).collect::<Vec<_>>().join(", ");
+                format!("{} ({key})", datarig_i18n::fmt_count(*row))
+            };
+            let more = (c.there.count() > c.skipped.len() as u64).then(|| "…".to_string());
+            let rows: Vec<String> = c.skipped.iter().map(row).chain(more).collect();
+            l.fact(Label::ImportFactSkipped, rows.join("\n"), Look::Items);
+        }
         let filled = m.pairs().count();
         l.fact(
             Label::ImportFactColumns,
@@ -425,6 +456,115 @@ impl App {
             },
             Look::Plain,
         );
+        l.out
+    }
+
+    /// What becomes of a row whose key is there: it stops the import, or is left out by `by`.
+    pub fn import_if_there(&self, by: Option<&KeyToAsk>) -> String {
+        match by {
+            None => self.text_of(Label::ImportIfThereStop),
+            Some(k) => self.text_of(Msg::ImportIfThereSkip { key: self.import_key_name(k) }),
+        }
+    }
+
+    /// The columns of key `k`.
+    fn import_key_columns(&self, k: &KeyToAsk) -> String {
+        let columns = k.columns.as_deref().unwrap_or_default();
+        clip(&columns.iter().map(|c| self.import_table_column(*c)).collect::<Vec<_>>().join(", "), VALUE_W)
+    }
+
+    /// Key `k`: its columns, and whether it is the primary one.
+    fn import_key_name(&self, k: &KeyToAsk) -> String {
+        let columns = self.import_key_columns(k);
+        self.text_of(match k.primary {
+            true => Msg::ImportKeyPrimary { columns },
+            false => Msg::ImportKeyUnique { columns },
+        })
+    }
+
+    /// Why no key can say which rows are there.
+    pub fn import_no_key(&self) -> String {
+        let Some(i) = self.import() else { return String::new() };
+        let why: Vec<NotAsked> = i.keys().into_iter().filter_map(|k| k.columns.err()).collect();
+        // What another choice of the columns changes is said first.
+        let first = why.iter().find(|w| matches!(w, NotAsked::NotFilled(_))).or(why.first());
+        let hidden = |g: &StructureGroup| {
+            matches!(g, StructureGroup::PrimaryKey | StructureGroup::Indexes | StructureGroup::UniqueConstraints)
+        };
+        let m = match first {
+            None if matches!(&i.about, Table::Ready(f, _) if f.structure.hidden.iter().any(hidden)) => {
+                Label::ImportNoKeyHidden.into()
+            }
+            None => Label::ImportNoKeyNone.into(),
+            Some(NotAsked::Trigger) => Label::ImportNoKeyTrigger.into(),
+            Some(NotAsked::TriggersHidden) => Label::ImportNoKeyTriggersHidden.into(),
+            Some(NotAsked::Expression) => Label::ImportNoKeyExpression.into(),
+            Some(NotAsked::Partial) => Label::ImportNoKeyPartial.into(),
+            Some(NotAsked::NotHeld) => Label::ImportNoKeyNotHeld.into(),
+            Some(NotAsked::OtherRules) => Label::ImportNoKeyOtherRules.into(),
+            Some(NotAsked::NotFilled(c)) => Msg::ImportNoKeyNotFilled { column: self.import_table_column(*c) },
+            Some(NotAsked::Type(c)) => Msg::ImportNoKeyType { column: self.import_table_column(*c) },
+        };
+        self.text_of(m)
+    }
+
+    /// The columns of each other unique key that the file fills, in whole or in part: a row whose key is new may still
+    /// be refused by one.
+    fn import_other_keys(&self) -> Vec<String> {
+        let Some(i) = self.import() else { return Vec::new() };
+        let (Table::Ready(facts, t), Some(m), Some(by)) = (&i.about, &i.mapping, &i.by) else { return Vec::new() };
+        let chosen = by.columns.as_deref().unwrap_or_default();
+        let filled = |name: &String| m.pairs().any(|(c, _)| t.columns[c].name() == name);
+        let mut out = Vec::new();
+        for k in i.keys().iter().filter(|k| *k != by) {
+            // Two rows with the same values in more columns have them in the chosen ones too.
+            if k.columns.as_ref().is_ok_and(|c| chosen.iter().all(|k| c.contains(k))) {
+                continue;
+            }
+            let index = facts.structure.indexes.iter().find(|x| Some(&x.name) == k.index.as_ref());
+            let names = match index {
+                Some(x) if x.key_columns.iter().all(|c| c.as_ref().is_some_and(|c| !filled(c))) => continue,
+                Some(x) => {
+                    let name = |(text, column): (&String, &Option<String>)| column.clone().unwrap_or(text.clone());
+                    x.columns.iter().zip(&x.key_columns).map(name).collect()
+                }
+                None => match &facts.structure.primary_key {
+                    Some(p) if p.columns.iter().any(filled) => p.columns.clone(),
+                    _ => continue,
+                },
+            };
+            let names = escape_controls(&names.join(", "));
+            if !out.contains(&names) {
+                out.push(names);
+            }
+        }
+        out
+    }
+
+    /// What an import by key `k` does with the rows of the file: how many go in, how many are left out and why, and
+    /// that nothing else of these is looked at.
+    fn import_skips(&self, l: &mut Lines, k: &KeyToAsk, c: &Checked) {
+        let (columns, table) = (self.import_key_columns(k), self.import().map(Import::name).unwrap_or_default());
+        let table = escape_controls(&table);
+        l.say(Label::ImportFits, Look::Good);
+        let new = self.text_of(Msg::ImportGoIn { count: c.new_rows() });
+        let count = c.there.count();
+        if count == 0 {
+            return l.text(format!("{new} {}", self.text_of(Msg::ImportNoneThere { columns, table })), Look::Plain);
+        }
+        l.text(format!("{new} {}", self.text_of(Msg::ImportSkipped { count, columns, table })), Look::Plain);
+        l.say(Label::ImportOnlyKey, Look::Plain);
+    }
+
+    /// What is said when the keys of all rows are in the table.
+    pub fn import_all_there(&self) -> Vec<Say> {
+        let mut l = Lines { app: self, out: Vec::new() };
+        if let Some((i, c)) = self.import().and_then(|i| Some((i, i.checked()?))) {
+            let columns = i.by.as_ref().map(|k| self.import_key_columns(k)).unwrap_or_default();
+            let table = escape_controls(&i.name());
+            l.say(Msg::ImportAllThere { count: c.whole.rows, columns, table }, Look::Plain);
+            l.say(Label::ImportOnlyKeys, Look::Muted);
+        }
         l.out
     }
 
@@ -521,6 +661,10 @@ impl App {
             Report::Done { rows } => {
                 let (file, elapsed) = (escape_controls(&i.file()), e.elapsed);
                 l.say(Msg::ImportDone { count: *rows, table, file, elapsed }, Look::Good);
+                let skipped = i.checked().map_or(0, |c| c.there.count());
+                if let Some(k) = i.by.as_ref().filter(|_| skipped > 0) {
+                    l.say(Msg::ImportWereSkipped { count: skipped, columns: self.import_key_columns(k) }, Look::Plain);
+                }
                 l.blank();
                 if self.import_shown_in_tab(i) {
                     l.say(Label::ImportReadAgain, Look::Plain);
