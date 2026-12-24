@@ -203,6 +203,7 @@ impl App {
             (Unfit::KeyTwice { row, line, .. }, _) => {
                 Msg::ImportWhyKeyTwice { row: datarig_i18n::fmt_count(*row), line: datarig_i18n::fmt_count(*line) }
             }
+            (Unfit::NoKey, _) => Label::ImportWhyNoKey.into(),
         };
         self.text_of(m)
     }
@@ -228,6 +229,7 @@ impl App {
             FileError::NotAFile => self.text_of(Label::ImportNotAFile),
             FileError::Read(e) => self.import_unread(e),
             FileError::Changed => self.text_of(Label::ImportFileChanged),
+            FileError::NotAsked => self.text_of(Label::ImportNotAsked),
             FileError::Internal => self.text_of(Label::ImportFileInternal),
         }
     }
@@ -481,17 +483,25 @@ impl App {
         let indexes =
             s.indexes.iter().filter(held).filter_map(|i| i.key_columns.iter().cloned().collect::<Option<Vec<_>>>());
         let keys = s.primary_key.iter().map(|k| k.columns.clone()).chain(indexes);
-        // The condition of a column the first row fills, where one finds that row for sure.
+        // The first row that was sent, where rows were left out: only by its key.
+        let by = i.by.as_ref().and_then(|k| k.columns.as_ref().ok());
+        let sent = by.zip(c.first_new.as_ref()).map(|(k, row)| -> Vec<_> { k.iter().copied().zip(&row.key).collect() });
+        let first: Vec<(usize, &String)> = match by {
+            Some(_) => sent.unwrap_or_default(),
+            None => c.found.first.iter().flatten().map(|(c, v)| (*c, v)).collect(),
+        };
+        // The condition of a column that row fills, where one finds that row for sure.
         let part = |name: &String| {
             let at = t.columns.iter().position(|c| c.name() == name)?;
-            let (_, value) = c.found.first.as_ref()?.iter().find(|(c, _)| *c == at)?;
+            let (_, value) = first.iter().find(|(c, _)| *c == at)?;
             Some(sql.found_by(&t.columns[at].column, value))
         };
         let filled: Vec<Vec<Option<String>>> =
             keys.filter(|k| !k.is_empty()).filter_map(|k| k.iter().map(part).collect()).collect();
         // A trigger may give the row another key than the file has.
         let kept = !s.hidden.contains(&StructureGroup::Triggers)
-            && !s.triggers.iter().any(|t| t.enabled && t.events.contains(&TriggerEvent::Insert));
+            && !s.triggers.iter().any(|t| t.enabled && t.events.contains(&TriggerEvent::Insert))
+            && facts.beside.partitions.is_empty();
         let sure = filled.iter().filter(|_| kept).find_map(|k| k.iter().cloned().collect::<Option<Vec<_>>>());
         let key = sure.map(|k| k.join(" AND "));
         let user = facts.place.user.as_deref();
@@ -609,6 +619,15 @@ impl App {
         if cleanup {
             l.say(Label::ImportDeadRows, Look::Muted);
         }
+    }
+
+    /// Why the server did not say which rows of the file that was checked are in the table.
+    pub fn import_not_asked(&self) -> Vec<Say> {
+        let mut l = Lines { app: self, out: Vec::new() };
+        if let Some(f) = self.import().and_then(|i| i.not_asked.as_deref()) {
+            self.import_failure(&mut l, f, None, None);
+        }
+        l.out
     }
 
     fn import_failure(&self, l: &mut Lines, f: &ImportFailure, source: Option<&FileError>, lines: Option<(u64, u64)>) {

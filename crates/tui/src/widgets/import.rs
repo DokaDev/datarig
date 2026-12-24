@@ -654,6 +654,7 @@ fn body(app: &App, i: &Import, w: usize) -> Vec<Drawn> {
                 if let FileError::Read(e) = e {
                     out.extend(near(app, e, w));
                 }
+                out.extend(wrapped(app, i, &app.import_not_asked(), w));
                 out
             }
             Some(Check::Done(c)) if c.whole.rows == 0 => {

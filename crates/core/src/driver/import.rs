@@ -6,7 +6,7 @@
 mod asked;
 mod search;
 
-pub use asked::{AskedRows, KeyAsker, KeyQuestion, KeyQuestions, KeyRow, KeyRows, key_channel};
+pub use asked::{AskedRows, KeyAsker, KeyBatches, KeyQuestion, KeyQuestions, KeyRow, KeyRows, RowsThere, key_channel};
 pub use search::{RowSearch, SEARCH_WAIT, Tried};
 
 use super::structure::{TableStructure, TriggerEvent};

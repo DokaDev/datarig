@@ -3,13 +3,15 @@
 //! Nothing of the file but what is shown on screen leaves these.
 
 use super::*;
-use datarig_core::driver::{Beside, ImportBatch, ImportGate, ImportPlan};
+use datarig_core::driver::{
+    Beside, ImportBatch, ImportGate, ImportPlan, KeyAsker, KeyBatches, KeyRow, KeyRows, RowsThere,
+};
 use datarig_core::edit::format;
 use datarig_core::fault::Fault;
 use datarig_core::import::json::{Form, NotRead, Object, Objects, WhyNot};
 use datarig_core::import::{
-    Charset, Checker, Format, Found, Keys, Line, MAX_ROW_BYTES, Mapping, ReadError, Reader, Row, Statements, Twice,
-    Whole, Why,
+    Charset, Checker, Format, Found, KeyToAsk, Keys, Line, MAX_ROW_BYTES, Mapping, ReadError, Reader, Row, Statements,
+    Twice, Whole, Why,
 };
 use std::collections::VecDeque;
 use std::fs::File;
@@ -90,6 +92,8 @@ pub enum FileError {
     Read(Unread),
     /// It is not the file that was checked any more.
     Changed,
+    /// The session that says which rows are in the table ended: it says why ([`DbEvent::KeysAsked`]).
+    NotAsked,
     /// The worker ended without an answer.
     Internal,
 }
@@ -216,13 +220,6 @@ impl<R: Read> Rows<R> {
 }
 
 impl Record {
-    fn line(&self) -> u64 {
-        match self {
-            Record::Row(r) => r.line,
-            Record::Object(o) => o.line,
-        }
-    }
-
     fn put(&self, c: &mut Checker) -> Option<Line> {
         match self {
             Record::Row(r) => c.line(r),
@@ -254,6 +251,9 @@ pub struct Checked {
     pub layout: Layout,
     pub whole: Whole,
     pub found: Found,
+    /// The rows that are in the table already, and the first that is not, when the import leaves the others out.
+    pub there: RowsThere,
+    pub(super) first_new: Option<KeyRow>,
     /// The start of the first statement, and how many rows a full one has at most.
     pub example: String,
     pub batch: u64,
@@ -444,13 +444,28 @@ pub(super) struct Job {
     beside: Beside,
     /// The unique keys the file fills ([`Target::keys_filled`]).
     keys: Vec<Vec<usize>>,
+    /// The key by which a row that is in the table is left out.
+    by: Option<KeyToAsk>,
 }
 
 impl Job {
-    pub(super) fn new(facts: &ImportFacts, target: &Arc<Target>, mapping: &Mapping) -> Self {
+    pub(super) fn new(facts: &ImportFacts, target: &Arc<Target>, mapping: &Mapping, by: Option<KeyToAsk>) -> Self {
         let (place, beside) = (facts.place.clone(), facts.beside.clone());
         let keys = target.keys_filled(&facts.structure, &beside, mapping);
-        Self { target: target.clone(), mapping: mapping.clone(), place, beside, keys }
+        Self { target: target.clone(), mapping: mapping.clone(), place, beside, keys, by }
+    }
+
+    /// The checker of its rows.
+    fn checker<'a>(&'a self, sql: &'a dyn datarig_core::edit::EditSql) -> Result<Checker<'a>, FileError> {
+        let checker = Checker::new(self.place.dialect, sql, &self.target, &self.mapping, self.place.most_bytes);
+        let checker = checker.map_err(|_| FileError::Internal)?;
+        let key = self.by.as_ref().and_then(|k| k.columns.as_deref().ok());
+        Ok(if let Some(key) = key { checker.by_key(key) } else { checker })
+    }
+
+    /// Rows that are in the table are left out.
+    pub(super) fn leaves_out(&self) -> bool {
+        self.by.is_some()
     }
 
     pub(super) fn plan(&self) -> ImportPlan {
@@ -459,7 +474,7 @@ impl Job {
             filled: self.mapping.pairs().map(|(i, _)| i).collect(),
             place: self.place.clone(),
             beside: self.beside.clone(),
-            key: None,
+            key: self.by.clone(),
         }
     }
 }
@@ -480,9 +495,52 @@ impl Seen {
     }
 }
 
-/// Read the whole file at `path` and check every value, until `stop`. A file whose start is
+/// The rows of a reading that leaves some out, until they are a full question: both readings ask for the same rows
+/// together.
+struct Waiting {
+    plan: ImportPlan,
+    batches: KeyBatches,
+    lines: VecDeque<Line>,
+}
+
+/// The rows of a question, and what is sent of them.
+type Part = (KeyRows, Vec<Line>);
+
+impl Waiting {
+    /// `None`: the import leaves no row out.
+    fn new(job: &Job) -> Result<Option<Self>, FileError> {
+        let plan = job.plan();
+        if plan.key.is_none() {
+            return Ok(None);
+        }
+        let batches = KeyBatches::new(&plan).ok_or(FileError::Internal)?;
+        Ok(Some(Self { plan, batches, lines: VecDeque::new() }))
+    }
+
+    /// Add the next row. The question before it, when it is full.
+    fn push(&mut self, line: Line) -> Result<Option<Part>, FileError> {
+        let full = self.batches.push(line.by_key());
+        let part = self.part(full);
+        self.lines.push_back(line);
+        part
+    }
+
+    fn end(&mut self) -> Result<Option<Part>, FileError> {
+        let last = self.batches.end();
+        self.part(last)
+    }
+
+    fn part(&mut self, rows: Option<Vec<KeyRow>>) -> Result<Option<Part>, FileError> {
+        let Some(rows) = rows else { return Ok(None) };
+        let question = self.plan.ask(&rows).ok_or(FileError::Internal)?;
+        Ok(Some((question, self.lines.drain(..rows.len()).collect())))
+    }
+}
+
+/// Read the whole file at `path` and check every value, until `stop`. `asker`: the session that says which rows are in
+/// the table, for a job that leaves them out. A file whose start is
 /// not the one that was `seen` is not checked: its values could go into the wrong columns.
-pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, stop: &ImportGate) {
+pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, asker: Option<KeyAsker>, stop: &ImportGate) {
     let read = || {
         let (file, _) = open(path)?;
         let sql = format(job.place.format);
@@ -490,14 +548,30 @@ pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, stop: &Impor
         if !seen.layout.is_json() && reader.names() != seen.names.as_deref() {
             return Ok(Seeing::Other);
         }
-        let mut checker = Checker::new(job.place.dialect, &*sql, &job.target, &job.mapping, job.place.most_bytes)
-            .map_err(|_| FileError::Internal)?;
+        let mut checker = job.checker(&*sql)?;
         if !job.keys.is_empty() {
             checker = checker.with_keys(Keys::new(job.keys.clone()));
         }
         // The first statement, kept to show how the rows are sent.
         let mut first = Some(Statements::new(&checker, &job.target));
         let (mut example, mut batch) = (String::new(), 0);
+        let mut goes = |line: Line, first: &mut Option<Statements>| {
+            if let Some(statement) = first.as_mut().and_then(|s| s.push(line)) {
+                (example, batch) = (statement.sql.chars().take(EXAMPLE).collect(), statement.rows);
+                *first = None;
+            }
+        };
+        let mut waiting = Waiting::new(job)?;
+        let (mut there, mut first_new) = (RowsThere::default(), None);
+        // The rows of a question that are not in the table.
+        let mut asked = |(question, lines): Part| -> Result<Vec<Line>, FileError> {
+            let said = asker.as_ref().and_then(|a| a.ask_blocking(question)).ok_or(FileError::NotAsked)?;
+            let (old, new): (Vec<_>, Vec<_>) = lines.into_iter().zip(said).partition(|(_, is_there)| *is_there);
+            old.iter().for_each(|(line, _)| there.add(line.number()));
+            let new: Vec<Line> = new.into_iter().map(|(line, _)| line).collect();
+            first_new = first_new.take().or(new.first().map(Line::by_key));
+            Ok(new)
+        };
         let mut said = Instant::now();
         let mut seen_rows = seen.rows.iter();
         while let Some(record) = reader.next() {
@@ -506,11 +580,15 @@ pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, stop: &Impor
                 return Ok(Seeing::Other);
             }
             let line = record.put(&mut checker);
-            if let (Some(s), Some(line)) = (first.as_mut(), line)
-                && let Some(statement) = s.push(line)
-            {
-                (example, batch) = (statement.sql.chars().take(EXAMPLE).collect(), statement.rows);
-                first = None;
+            match (&mut waiting, line) {
+                // A file with a problem is not imported: its rows are only looked at from there on.
+                (Some(w), Some(line)) if checker.found.problem_count == 0 => {
+                    if let Some(part) = w.push(line)? {
+                        asked(part)?.into_iter().for_each(|line| goes(line, &mut first));
+                    }
+                }
+                (None, Some(line)) => goes(line, &mut first),
+                (Some(_), Some(_)) | (_, None) => {}
             }
             if said.elapsed() >= EVERY {
                 said = Instant::now();
@@ -529,6 +607,11 @@ pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, stop: &Impor
         if let Some(late) = checker.found.late {
             return Ok(Seeing::Late { keys: names.to_vec(), row: late.row });
         }
+        if checker.found.problem_count == 0
+            && let Some(part) = waiting.as_mut().map(Waiting::end).transpose()?.flatten()
+        {
+            asked(part)?.into_iter().for_each(|line| goes(line, &mut first));
+        }
         if let Some(statement) = first.and_then(|mut s| s.end()) {
             (example, batch) = (statement.sql.chars().take(EXAMPLE).collect(), statement.rows);
         }
@@ -538,7 +621,16 @@ pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, stop: &Impor
             found.add(twice(&t, &file, seen, job, stop, keys, whole)?);
         }
         let file = Arc::new(file);
-        Ok(Seeing::Same(Box::new(Checked { file, layout: seen.layout.clone(), whole, found, example, batch })))
+        Ok(Seeing::Same(Box::new(Checked {
+            file,
+            layout: seen.layout.clone(),
+            whole,
+            found,
+            there,
+            first_new,
+            example,
+            batch,
+        })))
     };
     let news = match read() {
         Ok(Seeing::Same(checked)) => News::Checked(Ok(*checked)),
@@ -612,8 +704,8 @@ pub(super) fn send(
         let sql = format(job.place.format);
         let changed = |_| FileError::Changed;
         let mut reader = Rows::new(file, &checked.layout).map_err(changed)?;
-        let mut checker = Checker::new(job.place.dialect, &*sql, &job.target, &job.mapping, job.place.most_bytes)
-            .map_err(|_| FileError::Internal)?;
+        let mut checker = job.checker(&*sql)?;
+        let mut waiting = Waiting::new(job)?;
         let mut statements = Statements::new(&checker, &job.target);
         let mut lines = VecDeque::new();
         let mut said = Instant::now();
@@ -634,16 +726,38 @@ pub(super) fn send(
             }
             taken
         };
+        // Whether the session takes more.
+        let mut goes = |line: Line, lines: &mut VecDeque<u64>, statements: &mut Statements| {
+            lines.push_back(line.line());
+            statements.push(line).is_none_or(|statement| hand(statement, lines))
+        };
+        // Asked for again before those that were not there go in, which are these. `None`: the session ended.
+        let again = |(question, part): Part| -> Result<Option<Vec<Line>>, FileError> {
+            let there: Vec<bool> = part.iter().map(|l| checked.there.has(l.number())).collect();
+            let new = part.into_iter().zip(&there).filter(|(_, there)| !**there).map(|(line, _)| line).collect();
+            let asked = question.told(there).ok_or(FileError::Internal)?;
+            Ok(tx.blocking_send(ImportBatch::Asked(asked)).is_ok().then_some(new))
+        };
         while let Some(record) = reader.next() {
             if gate.stopped() {
                 return Ok(());
             }
-            let record = record.map_err(changed)?;
-            let line = record.put(&mut checker).ok_or(FileError::Changed)?;
-            lines.push_back(record.line());
-            if let Some(statement) = statements.push(line)
-                && !hand(statement, &mut lines)
-            {
+            let line = record.map_err(changed)?.put(&mut checker).ok_or(FileError::Changed)?;
+            let part = match &mut waiting {
+                Some(w) => w.push(line)?,
+                None if goes(line, &mut lines, &mut statements) => None,
+                None => return Ok(()),
+            };
+            if let Some(part) = part {
+                let Some(new) = again(part)? else { return Ok(()) };
+                if !new.into_iter().all(|line| goes(line, &mut lines, &mut statements)) {
+                    return Ok(());
+                }
+            }
+        }
+        if let Some(part) = waiting.as_mut().map(Waiting::end).transpose()?.flatten() {
+            let Some(new) = again(part)? else { return Ok(()) };
+            if !new.into_iter().all(|line| goes(line, &mut lines, &mut statements)) {
                 return Ok(());
             }
         }

@@ -10,9 +10,10 @@ use common::*;
 use datarig_core::driver::structure::{ColumnFill, Rule, TableStructure, TriggerEvent};
 use datarig_core::driver::{
     Beside, ColumnMeta, DbCommand, DbError, DbEvent, EditFormat, ImportBatch, ImportError, ImportFacts, ImportFailure,
-    ImportPlace, ImportPlan, ImportRows, Left, PartitionTrigger,
+    ImportPlace, ImportPlan, ImportRows, KeyQuestions, Left, PartitionTrigger,
 };
-use datarig_core::import::StoredElse;
+use datarig_core::edit::format;
+use datarig_core::import::{KeyToAsk, StoredElse, Target};
 use datarig_core::sql::dialect::Dialect;
 use datarig_i18n::{I18n, Label, Lang, Msg};
 use datarig_tui::app::import::{Check, FileField, Focus as Focus_, Report, Shown, Step};
@@ -1583,4 +1584,224 @@ fn a_table_with_a_trigger_takes_a_key_that_is_twice_in_the_file() {
     s.columns(fires, "twice.csv", "id,email,name\n1,a@x,Ann\n1,b@x,Bo\n");
     s.check();
     assert!(s.h.app.import().unwrap().ready());
+}
+
+/// The key on `id` of `shop.users`, which is of structure `t`.
+fn by_id(t: &TableStructure) -> KeyToAsk {
+    let (f, sql) = (facts(t.clone()), format(EditFormat::Postgres));
+    let table = datarig_core::edit::TableRef { schema: "shop".into(), name: "users".into() };
+    let target = Target::new(table, t, &f.columns, &*sql).unwrap();
+    let keys = target.keys_to_ask(t, &f.beside, &[0, 1, 2, 3], &*sql);
+    keys.into_iter().find(|k| k.columns == Ok(vec![0])).expect("a key on id")
+}
+
+impl Shop {
+    /// The check starts, for an import that leaves out the rows whose `id` is there: its id, its plan and its questions.
+    fn asks(&mut self, name: &str, text: &str) -> (u64, Box<ImportPlan>, KeyQuestions) {
+        self.columns(table(), name, text);
+        self.h.app.import_leave_out(Some(by_id(&table())));
+        self.h.key(KeyCode::Enter);
+        assert_eq!(self.step(), Some(Step::Check));
+        self.sent("the questions", |c| match c {
+            DbCommand::AskKeys { id, plan, questions } => Some((id, plan, questions)),
+            _ => None,
+        })
+    }
+
+    /// The file is checked, and those of its rows are there that `there` says, by their numbers.
+    fn check_beside(&mut self, name: &str, text: &str, there: &dyn Fn(u64) -> bool) {
+        let (id, plan, questions) = self.asks(name, text);
+        assert_eq!(plan.key, Some(by_id(&table())));
+        let start = Instant::now();
+        let mut row = 0;
+        while let Some(q) = questions.next_blocking(|| start.elapsed() > WAIT) {
+            let rows = q.rows.sql.iter().map(|s| s.matches("EXISTS").count()).sum::<usize>();
+            let said = (0..rows).map(|_| {
+                row += 1;
+                if there(row) { 't' } else { 'f' }
+            });
+            q.answered(&[vec![Some("0".into()), Some(said.collect())]]).unwrap();
+        }
+        self.db(DbEvent::KeysAsked { id, result: Ok(()) });
+        self.until("the check", |h| h.app.import().unwrap().checked().is_some());
+    }
+}
+
+/// What an import that leaves rows out gives the session: a letter for each batch, and the statements.
+fn asked_and_sent(rows: &ImportRows) -> (String, Vec<String>, Option<u64>) {
+    let (mut order, mut statements) = (String::new(), Vec::new());
+    let start = Instant::now();
+    loop {
+        match rows.next_blocking(|| start.elapsed() > WAIT) {
+            Some(ImportBatch::Asked(_)) => order.push('?'),
+            Some(ImportBatch::Rows(s)) => {
+                order.push('+');
+                statements.push(s.sql);
+            }
+            Some(ImportBatch::End { rows }) => return (order, statements, Some(rows)),
+            None => return (order, statements, None),
+        }
+    }
+}
+
+/// The rows that are in the table are left out wherever they are in the file, and the others go in, each after it was
+/// asked for again; the end says all rows of the file.
+#[test]
+fn the_rows_that_are_there_are_left_out() {
+    let into = r#"INSERT INTO "shop"."users" ("id", "email", "name", "nickname") VALUES "#;
+    let all = ["('1', 'a@x', 'Ann', NULL)", "('2', 'b@x', 'Bo', '')", "('3', 'c@x', 'Cy', 'cc')"];
+    for there in [&[1][..], &[2], &[3], &[1, 3], &[], &[1, 2, 3]] {
+        let mut s = shop(Lang::En, "leaves-out");
+        s.check_beside("users.csv", USERS, &|row| there.contains(&row));
+        let checked = s.h.app.import().unwrap().checked().unwrap().clone();
+        assert_eq!(checked.there.count(), there.len() as u64);
+        assert!((1..=3).all(|row| checked.there.has(row) == there.contains(&row)));
+        let (id, plan, rows) = s.start();
+        assert_eq!(plan.key, Some(by_id(&table())));
+        let (order, statements, end) = asked_and_sent(&rows);
+        let new: Vec<&str> = (1..).zip(all).filter(|(n, _)| !there.contains(n)).map(|(_, r)| r).collect();
+        let want: Vec<String> = if new.is_empty() { vec![] } else { vec![format!("{into}{}", new.join(", "))] };
+        assert_eq!(statements, want);
+        assert_eq!((order.as_str(), end), (if new.is_empty() { "?" } else { "?+" }, Some(3)), "{there:?}");
+        commits(&mut s, id, &rows);
+        s.db(DbEvent::Imported { id, result: Ok(new.len() as u64) });
+        let report = &s.h.app.import().unwrap().ended.as_ref().unwrap().report;
+        assert!(matches!(report, Report::Done { rows } if *rows == new.len() as u64));
+    }
+}
+
+/// Over several questions and statements, both readings ask for the same rows together, and a statement goes only after
+/// all its rows were asked for.
+#[test]
+fn many_rows_are_asked_for_before_they_go_in() {
+    let mut text = String::from("id,email,name\n");
+    (1..=5_500).for_each(|n| text += &format!("{n},e{n}@x,n{n}\n"));
+    let mut s = shop(Lang::En, "many-out");
+    // The first 1,500 rows, every third after them, and the last are there.
+    let there = |row: u64| row <= 1_500 || row.is_multiple_of(3) || row == 5_500;
+    s.check_beside("many.csv", &text, &there);
+    let new: Vec<u64> = (1..=5_500).filter(|n| !there(*n)).collect();
+    assert_eq!(s.h.app.import().unwrap().checked().unwrap().there.count(), 5_500 - new.len() as u64);
+    let (_, _, rows) = s.start();
+    let (order, statements, end) = asked_and_sent(&rows);
+    assert_eq!(end, Some(5_500));
+    let sent: Vec<u64> = statements
+        .iter()
+        .flat_map(|s| s.split("('").skip(1).map(|r| r.split('\'').next().unwrap().parse().unwrap()).collect::<Vec<_>>())
+        .collect();
+    assert_eq!(sent, new);
+    assert!(order.starts_with("??") && order.matches('?').count() == 6, "{order}");
+}
+
+/// The session that is asked ends without every answer: why is said, and nothing can start.
+#[test]
+fn a_check_whose_rows_are_not_asked_for_says_why() {
+    for lost in [false, true] {
+        let mut s = shop(Lang::En, "not-asked");
+        let (id, _, questions) = s.asks("users.csv", USERS);
+        drop(questions);
+        if lost {
+            s.db(DbEvent::Lost { error: DbError::Closed });
+        } else {
+            let failure = ImportFailure::before(DbError::Server(server("permission denied for table users")).into());
+            s.db(DbEvent::KeysAsked { id, result: Err(Box::new(failure)) });
+        }
+        s.until("the check", |h| matches!(h.app.import().unwrap().check, Some(Check::Failed(_))));
+        s.says("The server did not say which rows are in the table already");
+        s.says(if lost { "The connection was lost" } else { "permission denied for table users" });
+        s.h.keys("y");
+        assert_eq!(s.step(), Some(Step::Check));
+        assert!(s.h.sent().is_empty());
+    }
+}
+
+/// Back at the columns the session that was asked is closed, and the next check asks another one.
+#[test]
+fn a_check_that_is_left_asks_no_more() {
+    let mut s = shop(Lang::En, "left");
+    let (_, _, questions) = s.asks("users.csv", USERS);
+    s.h.key(KeyCode::Enter);
+    assert_eq!(s.step(), Some(Step::Columns));
+    let asked = s.h.app.import().unwrap().session_now().1;
+    drop(questions);
+    s.h.key(KeyCode::Tab);
+    s.h.key(KeyCode::Enter);
+    assert_eq!(s.step(), Some(Step::Check));
+    assert_ne!(s.h.app.import().unwrap().session_now().1, asked);
+    s.sent("the questions", |c| matches!(c, DbCommand::AskKeys { .. }).then_some(()));
+}
+
+/// A row without a value in the key cannot be told from those that are there: it is named, and nothing starts. The
+/// columns may not leave the key out either.
+#[test]
+fn a_key_needs_a_value_in_every_row() {
+    let mut s = shop(Lang::En, "no-key");
+    let mut t = table();
+    t.columns[0].not_null = false;
+    t.primary_key = None;
+    s.columns(t.clone(), "users.csv", "id,email,name\n1,a@x,Ann\n,b@x,Bo\n");
+    s.h.app.import_leave_out(Some(by_id(&t)));
+    s.h.key(KeyCode::Enter);
+    let (id, questions) = s.sent("the questions", |c| match c {
+        DbCommand::AskKeys { id, questions, .. } => Some((id, questions)),
+        _ => None,
+    });
+    assert!(questions.next_blocking(|| false).is_none(), "a file with a problem is not asked for");
+    s.db(DbEvent::KeysAsked { id, result: Ok(()) });
+    s.until("the check", |h| h.app.import().unwrap().checked().is_some());
+    let found = &s.h.app.import().unwrap().checked().unwrap().found;
+    let problems: Vec<_> = found.problems.iter().map(|p| (p.row, p.line, p.column)).collect();
+    assert_eq!(problems, [(2, 3, Some(0))]);
+    s.says("no value for the key by which rows that are there are skipped");
+
+    let mut s = shop(Lang::En, "key-left");
+    s.columns(table(), "users.csv", USERS);
+    let mut other = by_id(&table());
+    other.index = Some("gone".into());
+    s.h.app.import_leave_out(Some(other));
+    s.h.key(KeyCode::Enter);
+    assert_eq!(s.step(), Some(Step::Columns));
+    s.says("The key that says which rows are there already was removed or changed");
+}
+
+/// What became of an import is asked by the first row that was sent, not by one that was there before it; and by none
+/// where a partition's trigger may have given it another key.
+#[test]
+fn what_became_of_it_is_asked_by_a_row_that_was_sent() {
+    let unknown = |s: &mut Shop, id: u64| {
+        let failure =
+            ImportFailure { left: Left::Unknown, lost: true, ..ImportFailure::before(DbError::Closed.into()) };
+        s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
+    };
+    let mut s = shop(Lang::En, "sent-first");
+    s.check_beside("users.csv", USERS, &|row| row == 1);
+    let (id, _, rows) = s.start();
+    assert_eq!(asked_and_sent(&rows).2, Some(3));
+    assert!(rows.commit().is_ok());
+    s.db(DbEvent::ImportCommitting { id, mark: None });
+    unknown(&mut s, id);
+    s.says(r#"SELECT COUNT(*) FROM "shop"."users" WHERE "id" OPERATOR(pg_catalog.=) '2';"#);
+
+    let mut s = shop(Lang::En, "partition-trigger");
+    s.file("users.csv", USERS);
+    s.h.keys("I");
+    let partition = PartitionTrigger {
+        partition: "users_1".into(),
+        name: "g".into(),
+        own: true,
+        enabled: true,
+        definition: "CREATE TRIGGER g".into(),
+    };
+    let beside = Beside { partitions: vec![partition], ..Beside::default() };
+    s.table_is(Ok(ImportFacts { beside, ..facts(table()) }));
+    s.h.type_text("~/users.csv");
+    s.h.key(KeyCode::Enter);
+    s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+    s.check();
+    let (id, _, rows) = s.start();
+    assert!(taken(&rows).1.is_some());
+    assert!(rows.commit().is_ok());
+    s.db(DbEvent::ImportCommitting { id, mark: None });
+    unknown(&mut s, id);
+    s.says("No query tells which.");
 }

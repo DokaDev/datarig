@@ -7,7 +7,8 @@
 //! closes.
 //!
 //! The table is read by a short session of its own ([`DbCommand::PrepareImport`]), which ends with
-//! the answer. The file is read twice: the check reads all of it and writes nothing; the second
+//! the answer. An import that leaves out the rows that are in the table asks for their keys while the file is
+//! checked, in another one ([`DbCommand::AskKeys`]). The file is read twice: the check reads all of it and writes nothing; the second
 //! reading, after `y`, sends the same rows ([`worker::send`]) to another session of its own, in one
 //! transaction ([`DbCommand::Import`]). It commits only when that reading gave the very bytes of the
 //! check and the server counted every row. The import commits by itself, also where a tab commits
@@ -27,10 +28,10 @@ pub use worker::{Checked, DELIMITERS, FileError, Head, ImportEvent, Layout, PREV
 use super::*;
 use datarig_core::driver::structure::TriggerEvent;
 use datarig_core::driver::{
-    DbError, ImportError, ImportFacts, ImportFailure, ImportGate, ImportPlace, Left, import_channel,
+    DbError, ImportError, ImportFacts, ImportFailure, ImportGate, ImportPlace, Left, import_channel, key_channel,
 };
 use datarig_core::edit::{TableRef, format};
-use datarig_core::import::{Mapping, NotATarget, NotReady, Target};
+use datarig_core::import::{KeyToAsk, Mapping, NotATarget, NotReady, Target};
 use datarig_core::profile::ConnectionConfig;
 use std::sync::Arc;
 use worker::{Job, News, OnTheWay, Options, Out, Seen, Teller};
@@ -150,7 +151,11 @@ pub struct Import {
     mapped: Option<(Option<Vec<String>>, usize)>,
     /// The table's columns that several columns of the file are named like.
     pub twice: Vec<datarig_core::import::SameName>,
+    /// The key by which a row that is in the table already is left out; `None`: every row goes in.
+    pub by: Option<KeyToAsk>,
     pub check: Option<Check>,
+    /// Why the session of the check did not say which rows are there.
+    pub not_asked: Option<Box<ImportFailure>>,
     checking: ImportGate,
     pub run: Option<Run>,
     pub ended: Option<Ended>,
@@ -239,6 +244,21 @@ impl Import {
         (self.at, self.top, self.shown) = (0, 0, 0);
         self.error = None;
         self.hits.clear();
+    }
+
+    /// Its session says which rows of the file that is checked are in the table.
+    fn asking(&self) -> bool {
+        self.by.is_some() && matches!(self.check, Some(Check::Reading { .. })) && self.session.is_some()
+    }
+
+    /// The check, if one runs, is over, and so is the session it asks.
+    fn stop_check(&mut self) {
+        self.checking.stop();
+        if self.asking()
+            && let Some(s) = self.session.take()
+        {
+            s.close();
+        }
     }
 
     fn work(&mut self) -> u64 {
@@ -389,7 +409,9 @@ impl App {
             mapping: None,
             mapped: None,
             twice: Vec::new(),
+            by: None,
             check: None,
+            not_asked: None,
             checking: ImportGate::default(),
             run: None,
             ended: None,
@@ -583,7 +605,7 @@ impl App {
             Step::File => self.close_import(),
             Step::Columns => i.go_to(Step::File, Focus::Button(0)),
             Step::Check => {
-                i.checking.stop();
+                i.stop_check();
                 i.check = None;
                 i.go_to(Step::Columns, Focus::List);
             }
@@ -673,6 +695,13 @@ impl App {
         }
     }
 
+    /// Leave out the rows whose key `by` is in the table already; `None`: every row goes in.
+    pub fn import_leave_out(&mut self, by: Option<KeyToAsk>) {
+        if let Some(i) = self.import.as_deref_mut().filter(|i| i.step == Step::Columns) {
+            i.by = by;
+        }
+    }
+
     /// Check every row of the file: nothing is written.
     pub(super) fn import_check(&mut self) {
         let out = self.import_out();
@@ -709,10 +738,34 @@ impl App {
             }
             None => {}
         }
-        let job = Job::new(facts, target, mapping);
+        // The key that was chosen may not be there any more, or the file not fill it now.
+        let filled: Vec<usize> = mapping.pairs().map(|(k, _)| k).collect();
+        let keys = target.keys_to_ask(&facts.structure, &facts.beside, &filled, &*format(facts.place.format));
+        if i.by.as_ref().is_some_and(|k| k.columns.is_err() || !keys.contains(k)) {
+            i.error = Some(Notice::new(Label::ImportKeyChanged, Level::Error));
+            return;
+        }
+        let job = Job::new(facts, target, mapping, i.by.clone());
         let (path, seen) = (path.clone(), Seen::new(options.clone(), head));
+        i.stop_check();
+        i.not_asked = None;
+        let asker = if job.leaves_out() {
+            let opened = self.import_session();
+            let Some(i) = self.import.as_deref_mut() else { return };
+            if let Err(n) = opened {
+                i.error = Some(n);
+                return;
+            }
+            let (asker, questions) = key_channel();
+            if let Some(s) = &i.session {
+                s.send(DbCommand::AskKeys { id: i.id, plan: Box::new(job.plan()), questions });
+            }
+            Some(asker)
+        } else {
+            None
+        };
+        let Some(i) = self.import.as_deref_mut() else { return };
         let gate = ImportGate::default();
-        i.checking.stop();
         i.checking = gate.clone();
         let work = i.work();
         let teller = Teller { out, import: i.id, work, last: Some(News::Checked(Err(FileError::Internal))) };
@@ -721,7 +774,7 @@ impl App {
         // One that does not start says so as it ends.
         let _ = std::thread::Builder::new()
             .name("datarig-import".into())
-            .spawn(move || worker::check(teller, &path, &seen, &job, &gate));
+            .spawn(move || worker::check(teller, &path, &seen, &job, asker, &gate));
     }
 
     /// `y` on the review: every row, or none, on a session of its own.
@@ -746,7 +799,7 @@ impl App {
         else {
             return;
         };
-        let job = Job::new(facts, target, mapping);
+        let job = Job::new(facts, target, mapping, i.by.clone());
         let gate = ImportGate::default();
         let (tx, rows) = import_channel(gate.clone());
         if let Some(s) = &i.session {
@@ -783,6 +836,14 @@ impl App {
         let id = self.import().map(|i| i.id);
         match ev {
             DbEvent::ImportPrepared { id: of, result } if Some(of) == id => self.import_prepared(result),
+            DbEvent::KeysAsked { id: of, result } if Some(of) == id && !self.importing() => {
+                if let Some(i) = self.import.as_deref_mut() {
+                    if let Some(s) = i.session.take() {
+                        s.close();
+                    }
+                    i.not_asked = result.err();
+                }
+            }
             // Every statement went well: from here on nothing stops it.
             DbEvent::ImportCommitting { id: of, mark } if Some(of) == id => {
                 if let Some(i) = self.import.as_deref_mut()
@@ -804,6 +865,9 @@ impl App {
                     // An import says itself what a connection lost under it left: this one never began.
                     let failure = ImportFailure { lost: true, ..ImportFailure::before(ImportError::Db(error)) };
                     self.import_answered(Err(Box::new(failure)));
+                } else if let Some(i) = self.import.as_deref_mut().filter(|i| i.asking()) {
+                    let failure = ImportFailure { lost: true, ..ImportFailure::before(ImportError::Db(error)) };
+                    (i.not_asked, i.session) = (Some(Box::new(failure)), None);
                 } else if self.import().is_some_and(|i| matches!(i.about, Table::Reading)) {
                     self.import_prepared(Err(error));
                 }
