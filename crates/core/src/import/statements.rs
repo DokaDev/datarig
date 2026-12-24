@@ -9,20 +9,33 @@ use crate::driver::ArrayElement;
 /// longer row has one of its own.
 pub const STATEMENT_BYTES: usize = 512 << 10;
 
-/// One `INSERT` of consecutive rows of the file.
+/// One `INSERT` of rows of the file, in its order. Rows between them may have been left out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Statement {
     pub sql: String,
-    /// The number of its first row, from 1, and how many it has.
+    /// The numbers of its first and its last row in the file, from 1, and how many it has.
     pub first: u64,
+    pub last: u64,
     pub rows: u64,
+    /// No row was sent before it.
+    pub starts: bool,
     /// The table's columns the statement answers, and the text sent for each, a row each.
     pub back: Vec<usize>,
     sent: Vec<Vec<Sent>>,
     /// Where the first row starts in `sql`.
     head: usize,
-    /// Where each row ends in `sql`, and the line of the file it starts on.
-    ends: Vec<(usize, u64)>,
+    /// Its rows, in order.
+    places: Vec<Place>,
+}
+
+/// Where a row of a [`Statement`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Place {
+    /// Where it ends in the statement.
+    end: usize,
+    /// Its number, and the line of the file it starts on.
+    row: u64,
+    line: u64,
 }
 
 /// What was sent for a value the server alone can judge.
@@ -68,20 +81,20 @@ pub struct StoredElse {
 impl Statement {
     /// The statement of its first `n` rows only.
     pub(crate) fn first_rows(&self, n: usize) -> Option<String> {
-        let (end, last) = (self.ends.get(n.checked_sub(1)?)?.0, self.ends.last()?.0);
+        let (end, last) = (self.places.get(n.checked_sub(1)?)?.end, self.places.last()?.end);
         Some(format!("{}{}", &self.sql[..end], &self.sql[last..]))
     }
 
     /// The statement of its row `i` alone, from 0.
     pub(crate) fn row_alone(&self, i: usize) -> Option<String> {
-        let (end, last) = (self.ends.get(i)?.0, self.ends.last()?.0);
-        let from = if i == 0 { self.head } else { self.ends.get(i - 1)?.0 + BETWEEN.len() };
+        let (end, last) = (self.places.get(i)?.end, self.places.last()?.end);
+        let from = if i == 0 { self.head } else { self.places.get(i - 1)?.end + BETWEEN.len() };
         Some(format!("{}{}{}", &self.sql[..self.head], &self.sql[from..end], &self.sql[last..]))
     }
 
     /// The number and the line of its row `i`, from 0.
     pub(crate) fn place(&self, i: usize) -> Option<(u64, u64)> {
-        self.ends.get(i).map(|(_, line)| (self.first + i as u64, *line))
+        self.places.get(i).map(|p| (p.row, p.line))
     }
 
     /// Whether the server stored the values it alone can judge as they were sent. `stored`: the
@@ -92,7 +105,7 @@ impl Statement {
             for (k, (&column, sent)) in self.back.iter().zip(sent).enumerate() {
                 let got = stored.get(i).and_then(|r| r.get(k));
                 if !got.is_some_and(|got| sent.is(got)) {
-                    let row = self.first + i as u64;
+                    let row = self.places.get(i).map_or(self.first, |p| p.row);
                     return Err(StoredElse { row, column, sent: sent.text(), stored: got.cloned().flatten() });
                 }
             }
@@ -112,6 +125,8 @@ pub struct Statements {
     most_rows: usize,
     most_bytes: usize,
     open: Option<Statement>,
+    /// A row came already.
+    started: bool,
 }
 
 impl Statements {
@@ -120,7 +135,7 @@ impl Statements {
         let (head, tail) = c.around(t).unwrap_or_default();
         let (back, most_rows) = (c.read_back(), c.most_rows());
         let most_bytes = c.most_bytes().map_or(STATEMENT_BYTES, |most| most.min(STATEMENT_BYTES));
-        Self { head, tail, back, most_rows, most_bytes, open: None }
+        Self { head, tail, back, most_rows, most_bytes, open: None, started: false }
     }
 
     /// Add the next row. The statement before it, when that one is full.
@@ -136,20 +151,23 @@ impl Statements {
                 s.sql.push_str(&line.sql);
                 s.rows += 1;
                 s.sent.push(line.back);
-                s.ends.push((s.sql.len(), line.line));
+                s.last = line.row;
+                s.places.push(Place { end: s.sql.len(), row: line.row, line: line.line });
             }
             None => {
                 let sql = format!("{}{}", self.head, line.sql);
                 let back = self.back.clone();
-                let ends = vec![(sql.len(), line.line)];
+                let places = vec![Place { end: sql.len(), row: line.row, line: line.line }];
                 self.open = Some(Statement {
                     sql,
                     head: self.head.len(),
                     first: line.row,
+                    last: line.row,
                     rows: 1,
+                    starts: !std::mem::replace(&mut self.started, true),
                     back,
                     sent: vec![line.back],
-                    ends,
+                    places,
                 });
             }
         }

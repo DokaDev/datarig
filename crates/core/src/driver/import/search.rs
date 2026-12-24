@@ -51,7 +51,7 @@ impl RowSearch {
     pub(super) fn new(statement: Statement, words: String) -> Option<Self> {
         let refused = usize::try_from(statement.rows).ok().filter(|n| *n > 1)?;
         let until = Instant::now() + SEARCH_WAIT;
-        let alone = (statement.first == 1).then_some(true);
+        let alone = statement.starts.then_some(true);
         let (taken, again, all_taken, given_up) = (0, false, false, false);
         Some(Self { statement, words, taken, refused, again, all_taken, alone, given_up, until })
     }

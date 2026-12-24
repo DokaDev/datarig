@@ -47,10 +47,15 @@ pub(super) fn plan(fill: ColumnFill) -> ImportPlan {
 
 /// One statement of `n` rows.
 pub(super) fn statement(p: &ImportPlan, n: u64) -> Statement {
+    statement_of(p, &(1..=n).collect::<Vec<_>>())
+}
+
+/// One statement of the rows `numbers` of the file, each on the line of its number.
+pub(super) fn statement_of(p: &ImportPlan, numbers: &[u64]) -> Statement {
     let sql = format(p.place.format);
     let mut checker = Checker::new(p.place.dialect, &*sql, &p.target, &Mapping::by_place(2, &p.target), None).unwrap();
     let mut all = Statements::new(&checker, &p.target);
-    for i in 1..=n {
+    for &i in numbers {
         let row = Row { number: i, line: i, values: vec![Some(i.to_string()), None] };
         assert!(all.push(checker.line(&row).unwrap()).is_none());
     }
@@ -177,4 +182,29 @@ fn a_stop_and_the_commit_exclude_each_other() {
     let (_tx, rows) = import_channel(gate.clone());
     assert_eq!(rows.commit(), Ok(()));
     assert!(!gate.stop() && gate.committing() && !gate.stopped());
+}
+
+/// Rows between those of a statement may have been left out: what is said of a row is its number in the file.
+#[test]
+fn a_row_keeps_its_number_when_rows_before_it_are_left_out() {
+    let p = plan(ColumnFill::Default);
+    let whole = statement_of(&p, &[2, 5, 9]);
+    assert_eq!((whole.first, whole.last, whole.rows, whole.starts), (2, 9, 3, true));
+    let mut c = ImportCount::default();
+    c.still(&p, &structure(ColumnFill::Default), &p.beside).unwrap();
+    c.sending(whole);
+    // The first statement has no rows before it, whatever number its first row has.
+    c.refused(Some("key".into()), Some(false));
+    let failure = c.failed(ImportError::TransactionGone, Left::Nothing);
+    assert_eq!((failure.at, failure.row), (Some((2, 9)), None));
+    let mut search = c.search().expect("a search");
+    // Rows 2 and 5 are taken, 9 is not.
+    while let Some(sql) = search.next() {
+        let refused = sql.contains("(9,");
+        search.answer(if refused { Tried::Refused("key".into()) } else { Tried::Taken });
+    }
+    assert_eq!(search.found(), Some((9, 9)));
+    c.sending(statement_of(&p, &[7]));
+    let failure = c.failed(ImportError::TransactionGone, Left::Nothing);
+    assert_eq!((failure.at, failure.row), (Some((7, 7)), Some((7, 7))));
 }

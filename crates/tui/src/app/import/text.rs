@@ -612,8 +612,8 @@ impl App {
                 match (f.row, f.at, lines) {
                     _ if f.lost => l.say(Label::ImportLost, Look::Error),
                     (Some((row, line)), ..) => l.say(Msg::ImportRefusedRow { row: n(row), line: n(line) }, Look::Error),
-                    (_, Some((first, rows)), Some((a, b))) => l.say(
-                        Msg::ImportRefusedRows { first: n(first), last: n(first + rows - 1), from: n(a), to: n(b) },
+                    (_, Some((first, last)), Some((a, b))) => l.say(
+                        Msg::ImportRefusedRows { first: n(first), last: n(last), from: n(a), to: n(b) },
                         Look::Error,
                     ),
                     _ => l.say(Label::ImportStoppedBy, Look::Error),

@@ -260,7 +260,7 @@ impl ImportCount {
     /// same; only the first statement has no rows before it.
     pub fn refused(&mut self, words: Option<String>, key: Option<bool>) {
         self.of_key = words.is_some() && key.is_some();
-        let first = self.at.as_ref().is_some_and(|s| s.first == 1);
+        let first = self.at.as_ref().is_some_and(|s| s.starts);
         self.refused = words.filter(|_| first || key.is_none_or(|said| said && self.keys_said));
     }
 
@@ -306,7 +306,7 @@ impl ImportCount {
         let row = at.filter(|s| s.rows == 1).and_then(|s| s.place(0));
         ImportFailure {
             why,
-            at: at.map(|s| (s.first, s.rows)),
+            at: at.map(|s| (s.first, s.last)),
             row,
             taken_alone: false,
             key: self.of_key,
@@ -320,7 +320,7 @@ impl ImportCount {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImportFailure {
     pub why: ImportError,
-    /// The rows of the statement it stopped at, when it did at one: the first, and how many.
+    /// The rows of the statement it stopped at, when it did at one: the first and the last.
     pub at: Option<(u64, u64)>,
     /// The one row of them the server refused, and its line, where that is known.
     pub row: Option<(u64, u64)>,

@@ -273,7 +273,7 @@ fn a_stop_is_asked_about_and_leaves_no_row() {
     assert_eq!(taken(&rows).1, None);
     let failure = ImportFailure {
         why: DbError::Cancelled.into(),
-        at: Some((1_001, 1_000)),
+        at: Some((1_001, 2_000)),
         row: None,
         taken_alone: false,
         key: false,
