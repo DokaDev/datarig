@@ -1735,6 +1735,10 @@ async fn the_explorer_exports_tables_as_a_table_tab_does() {
     let id = first(&app);
     app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
     pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    let kept = KeptClipboard::default();
+    let open = kept.clone();
+    app.set_clipboard(Arc::new(move || Ok(Box::new(open.clone()) as Box<dyn datarig_tui::clipboard::SystemClipboard>)));
+    app.set_env_lookup(Arc::new(|_: &str| None));
     let dir = std::env::temp_dir().join(format!("datarig-tui-mssql-tables-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -1830,20 +1834,29 @@ async fn the_explorer_exports_tables_as_a_table_tab_does() {
                  OR (SELECT COUNT(*) FROM zz_exptab.{table}) <> (SELECT COUNT(*) FROM zz_exptab.zz_was) \
                  THROW 50000, 'other rows', 1"
             );
-            // The server takes the numbers of an identity column only when it is told to.
-            let run_again = match (format, *table) {
-                (ExportFormat::SqlInsert, "zz_i") => format!(
-                    "SET IDENTITY_INSERT zz_exptab.zz_i ON;\n{job_file}\nSET IDENTITY_INSERT zz_exptab.zz_i OFF"
-                ),
-                _ => job_file,
-            };
+            // The server takes the numbers of an identity column only when it is told to, for one table at a time.
+            let switch = |on: &str| job_file.contains(&format!("SET IDENTITY_INSERT [zz_exptab].[zz_i] {on};\n"));
+            let numbered = format == ExportFormat::SqlInsert && *table == "zz_i";
+            assert_eq!([switch("ON"), switch("OFF")], [numbered; 2], "{table} as {name}");
+            // A copy goes among other statements: it has neither, and says what the server needs.
+            if format == ExportFormat::SqlInsert {
+                command(&mut app, "copy insert all");
+                let copied = kept.0.lock().unwrap().last().cloned().unwrap_or_default();
+                assert!(copied.starts_with("INSERT INTO ") && !copied.contains("IDENTITY_INSERT"), "{copied}");
+                let said = app.transient.as_ref().map(|(n, _)| n.render(&app.i18n).to_string()).unwrap_or_default();
+                assert_eq!(
+                    said.contains("run SET IDENTITY_INSERT [zz_exptab].[zz_i] ON;"),
+                    numbered,
+                    "{table}: {said}"
+                );
+            }
             setup(
                 &url,
                 &[
                     "DROP TABLE IF EXISTS zz_exptab.zz_was",
                     &format!("SELECT * INTO zz_exptab.zz_was FROM zz_exptab.{table}"),
                     &change,
-                    &run_again,
+                    &job_file,
                     &differ,
                 ],
             )

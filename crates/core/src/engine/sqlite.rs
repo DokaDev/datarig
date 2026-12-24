@@ -314,6 +314,11 @@ impl ValueRules for SqliteValues {
         ""
     }
 
+    /// None: see [`ValueRules::insert_overriding`].
+    fn identity_switch(&self, _: &str) -> Option<[String; 2]> {
+        None
+    }
+
     /// No: the library has no type of a time with a time zone.
     fn zoned_literal(&self, _: &ServerFacts) -> Support {
         Fact::No(Why::NotOnEngine)

@@ -723,6 +723,11 @@ impl ValueRules for PgValues {
         if overriding { " OVERRIDING SYSTEM VALUE" } else { "" }
     }
 
+    /// None: see [`ValueRules::insert_overriding`].
+    fn identity_switch(&self, _: &str) -> Option<[String; 2]> {
+        None
+    }
+
     /// On every version (a `timestamp with time zone` is written as shown, with its offset).
     fn zoned_literal(&self, _: &ServerFacts) -> Support {
         Fact::Known(())

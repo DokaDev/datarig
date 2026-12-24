@@ -357,9 +357,14 @@ impl ValueRules for MssqlValues {
     }
 
     /// None: an identity column takes a value only under `SET IDENTITY_INSERT … ON`, a statement
-    /// of its own.
+    /// of its own ([`Self::identity_switch`]).
     fn insert_overriding(&self, _: bool) -> &'static str {
         ""
+    }
+
+    /// A session has it on for one table at a time: left on, it would keep the file of the next table out.
+    fn identity_switch(&self, table: &str) -> Option<[String; 2]> {
+        Some(["ON", "OFF"].map(|on| format!("SET IDENTITY_INSERT {table} {on};")))
     }
 
     /// Yes: a `datetimeoffset` literal with its offset after it is that instant, on every

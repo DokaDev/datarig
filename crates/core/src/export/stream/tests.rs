@@ -611,6 +611,28 @@ fn sql_files_end_every_statement_and_the_file_with_a_line_break() {
     );
 }
 
+/// SQL Server takes the numbers of an identity column only between two statements of their own: a file has them
+/// around all its rows, once, and a file without a row has none.
+#[test]
+fn a_file_of_an_identity_column_tells_sql_server_first() {
+    let cols = [Column { name: "id", kind: Kind::Number }];
+    let rows: Vec<Row> = vec![vec![Some("1")], vec![Some("2")], vec![Some("3")]];
+    let file = |d: Dialect, overriding: bool, rows: &[Row]| {
+        let target = Target::Table { schema: "s", name: "t]x", columns: vec!["id"], overriding };
+        let mut w = TextWriter::new(Format::Sql(d, target), &cols, Vec::new()).trailing_newline(true).identity_switch();
+        w.begin().unwrap();
+        rows.chunks(2).for_each(|r| w.rows(r).unwrap());
+        w.end().unwrap();
+        String::from_utf8(w.into_inner()).unwrap()
+    };
+    let inserts = file(Dialect::Mssql, false, &rows);
+    assert_eq!(inserts.lines().count(), 3);
+    let [on, off] = ["ON", "OFF"].map(|s| format!("SET IDENTITY_INSERT [s].[t]]x] {s};\n"));
+    assert_eq!(file(Dialect::Mssql, true, &rows), format!("{on}{inserts}{off}"));
+    assert_eq!(file(Dialect::Mssql, true, &[]), "");
+    assert!(!file(Dialect::Postgres, true, &rows).contains("IDENTITY_INSERT"));
+}
+
 #[test]
 fn tsv_files_are_the_copy_text_and_a_line_break() {
     let cols = columns();

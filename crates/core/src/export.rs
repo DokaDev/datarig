@@ -144,6 +144,16 @@ pub enum Target<'a> {
     Unknown,
 }
 
+impl Target<'_> {
+    /// The statements to run before and after the `INSERT`s, where the server needs any for an identity column
+    /// they write.
+    pub fn identity_switch(&self, d: Dialect) -> Option<[String; 2]> {
+        let Target::Table { schema, name, overriding: true, .. } = self else { return None };
+        let table = format!("{}.{}", d.force_quote_ident(schema), d.force_quote_ident(name));
+        d.engine().spec().values.identity_switch(&table)
+    }
+}
+
 /// The placeholder for a table that is not known.
 pub const TABLE_PLACEHOLDER: &str = "<table>";
 

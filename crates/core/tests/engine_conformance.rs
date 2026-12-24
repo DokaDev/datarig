@@ -756,6 +756,9 @@ fn value_rules_write_sql_on_every_engine() {
         assert_eq!(float, if column == 1 { Err("f Float".to_string()) } else { Ok(()) }, "{id:?}");
         let overriding = [values.insert_overriding(true), values.insert_overriding(false)];
         assert_eq!(overriding, if pg { [" OVERRIDING SYSTEM VALUE", ""] } else { ["", ""] }, "{id:?}");
+        let switch = values.identity_switch("[s].[t]").map(|s| s.join(" "));
+        let on_and_off = "SET IDENTITY_INSERT [s].[t] ON; SET IDENTITY_INSERT [s].[t] OFF;";
+        assert_eq!(switch.as_deref(), (column == 3).then_some(on_and_off), "{id:?}");
     }
 }
 
