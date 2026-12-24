@@ -1,1 +1,0 @@
-- Revised Korean UI phrasing for connections, engine checks, and transactions.
