@@ -5284,6 +5284,72 @@ async fn a_table_whose_trigger_text_is_hidden_is_read() {
     assert!(s.hidden.is_empty(), "{:?}", s.hidden);
 }
 
+/// A user with a privilege on the table alone reads the foreign keys, the checks and the JSON columns
+/// an administrator reads: MariaDB keeps the keys' rules and the checks from such a user in
+/// `information_schema`. A user of single columns, to whom MariaDB shows them nowhere and MySQL not the
+/// keys of the other columns, has the group unknown, not empty. The key catalogue has the keys' columns all along.
+#[tokio::test(flavor = "multi_thread")]
+async fn constraints_are_read_with_a_privilege_on_the_table_alone() {
+    use datarig_core::driver::keys::Links;
+    use datarig_core::driver::structure::StructureGroup::{CheckConstraints, Columns, ForeignKeys};
+    let test = "constraints_are_read_with_a_privilege_on_the_table_alone";
+    let Some((url, admin)) = urls(test) else { return };
+    let t = Table::make(
+        &admin,
+        "hidcon",
+        &["CREATE TABLE {t} (id INT PRIMARY KEY, up INT, down INT, doc JSON, \
+           note VARCHAR(20) DEFAULT 'CHECK (' COMMENT 'it''s, ) \\\\' CHECK (note <> 'a''b),'), \
+           CONSTRAINT zz_up FOREIGN KEY (up) REFERENCES {t} (id) ON DELETE CASCADE, \
+           CONSTRAINT zz_down FOREIGN KEY (down) REFERENCES {t} (id) ON DELETE SET NULL ON UPDATE NO ACTION, \
+           CONSTRAINT zz_id CHECK (id > 0 OR id IN (-1, -2)))"],
+    )
+    .await;
+    let mut a = side(&admin).await;
+    let maria = is_mariadb(&mut a).await;
+    let keys_of = async |m: &mut Conn| {
+        m.session.send(DbCommand::LoadTableKeys { id: 1, schema: "shop".into(), table: t.name.clone() });
+        match m.wait(|e| matches!(e, DbEvent::TableKeys { id: 1, .. }), 15).await {
+            DbEvent::TableKeys { result, .. } => result.expect("the keys"),
+            _ => unreachable!(),
+        }
+    };
+    let mut m = Conn::start(&admin, SessionRole::Meta, false, test);
+    m.wait(|e| matches!(e, DbEvent::Keys(_)), 30).await;
+    let (whole, whole_keys) = (structure_of(&mut m, &t.name).await.unwrap(), keys_of(&mut m).await);
+    assert_eq!((whole.foreign_keys.len(), whole.checks.len()), (2, if maria { 3 } else { 2 }), "{whole:?}");
+    assert!(whole.hidden.is_empty(), "{:?}", whole.hidden);
+
+    let name = format!("zz_it_hidcon_{}", std::process::id());
+    let _drop = Cleanup { url: admin.clone(), sql: format!("DROP USER IF EXISTS '{name}'@'%'") };
+    a.query_drop(format!("DROP USER IF EXISTS '{name}'@'%'")).await.unwrap();
+    a.query_drop(format!("CREATE USER '{name}'@'%' IDENTIFIED BY 'pw'")).await.unwrap();
+    for grant in ["SELECT", "INSERT", "SELECT, INSERT, UPDATE, DELETE"] {
+        a.query_drop(format!("GRANT {grant} ON {} TO '{name}'@'%'", t.q())).await.unwrap();
+        let mut m = Conn::start(&as_user(&url, &name, "pw"), SessionRole::Meta, false, test);
+        let DbEvent::Keys(k) = m.wait(|e| matches!(e, DbEvent::Keys(_)), 30).await else { unreachable!() };
+        let s = structure_of(&mut m, &t.name).await.unwrap();
+        assert_eq!((&s.foreign_keys, &s.checks), (&whole.foreign_keys, &whole.checks), "{grant}");
+        assert!(!s.hidden.contains(&ForeignKeys) && !s.hidden.contains(&CheckConstraints), "{grant}: {:?}", s.hidden);
+        assert_eq!(keys_of(&mut m).await, whole_keys, "{grant}");
+        let k = k.unwrap();
+        let Links::Read(links) = k.links() else { panic!("the links were read") };
+        let mut names: Vec<_> = links.iter().filter_map(|l| l.name.as_deref()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["zz_down", "zz_up"], "{grant}");
+        a.query_drop(format!("REVOKE {grant} ON {} FROM '{name}'@'%'", t.q())).await.unwrap();
+    }
+
+    a.query_drop(format!("GRANT SELECT (id, up) ON {} TO '{name}'@'%'", t.q())).await.unwrap();
+    a.disconnect().await.unwrap();
+    let mut m = Conn::start(&as_user(&url, &name, "pw"), SessionRole::Meta, false, test);
+    m.wait(|e| matches!(e, DbEvent::Catalog(_)), 30).await;
+    let s = structure_of(&mut m, &t.name).await.unwrap();
+    assert!(s.hidden.contains(&Columns), "{:?}", s.hidden);
+    // `down`'s key is not listed to it on either server.
+    assert_eq!((s.hidden.contains(&ForeignKeys), s.foreign_keys.len()), (true, 0));
+    assert_eq!((s.hidden.contains(&CheckConstraints), s.checks.len()), (maria, if maria { 0 } else { 2 }));
+}
+
 /// A user granted single columns of a table is listed only those: the table's columns are
 /// unknown, not those few, so rows that look the same are not taken to be the same. A grant on
 /// the table lists them all.

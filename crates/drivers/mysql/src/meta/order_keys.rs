@@ -14,7 +14,10 @@
 //! `NOT NULL`, an `INVISIBLE` column, which `SELECT *` leaves out), `KEY_COLUMN_USAGE` (the
 //! columns of its foreign keys) and, on MariaDB, `CHECK_CONSTRAINTS` (a JSON column is a
 //! `LONGTEXT` with a check of its own). `COLUMNS` lists only the columns the user has a privilege
-//! on.
+//! on. MariaDB lists no check to a user whose privileges are on the table alone: only then, and only
+//! for a table with a `LONGTEXT` column, a second statement (`SHOW CREATE TABLE`) is asked for them. It
+//! opens the table, so it can wait on another session's lock on it as long as the session's
+//! `lock_wait_timeout`; the keys come without the checks then.
 
 use crate::engine::Family;
 use datarig_core::driver::DbError;
@@ -43,14 +46,15 @@ WHERE u.TABLE_SCHEMA = {schema} AND u.TABLE_NAME = {table} AND u.REFERENCED_TABL
 /// with a column's name, place, type, whether it takes NULL and its extra (`INVISIBLE`, …); or
 /// `F` with a column of a foreign key in the fourth place; or, where the family reads them
 /// ([`Family::json_checks`]), `J` with a check's name, its level and its clause in the second,
-/// fifth and sixth places.
+/// fifth and sixth places, and `S` when the user's own grants surely list the checks.
 type RawRow = (String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
 
 /// The statement for `schema.table` on a server of family `f`, the names written as `d` reads
 /// literals.
 pub(crate) fn statement(f: &dyn Family, d: Dialect, schema: &str, table: &str) -> String {
+    let granted = super::structure::schema_granted("0", d, schema);
     let (schema, table) = (d.quote_literal(schema), d.quote_literal(table));
-    let json = super::fill(f.json_checks(), &[("schema", &schema), ("table", &table)]);
+    let json = super::fill(f.json_checks(), &[("schema", &schema), ("table", &table), ("schema_granted", &granted)]);
     super::fill(SQL, &[("schema", &schema), ("table", &table), ("json", &json)])
 }
 
@@ -135,7 +139,7 @@ pub(crate) fn json_check(check: Option<&str>, level: Option<&str>, clause: Optio
 }
 
 /// `name` as MariaDB writes it in a check's clause: in backticks, a backtick doubled.
-fn quoted(name: &str) -> String {
+pub(super) fn quoted(name: &str) -> String {
     format!("`{}`", name.replace('`', "``"))
 }
 
@@ -174,7 +178,17 @@ fn columns_of(
     Some(placed.into_iter().map(|(_, c)| c).collect())
 }
 
-/// Read the keys of `schema.table` in one round trip.
+/// Whether a column of `rows` may be a JSON document whose check the server keeps from the user: a
+/// `LONGTEXT`, on a server that has such checks, with none listed and no grant that surely lists them.
+fn json_unsure(f: &dyn Family, rows: &[RawRow]) -> bool {
+    !f.json_checks().is_empty()
+        && !rows.iter().any(|r| matches!(r.0.as_str(), "J" | "S"))
+        && rows.iter().any(|r| r.0 == "C" && r.3.as_deref().is_some_and(|t| t.starts_with("longtext")))
+}
+
+/// Read the keys of `schema.table` in one round trip, or two when a column may be JSON and the server
+/// keeps the checks from the user ([`json_unsure`]): `SHOW CREATE TABLE` has them. A column whose
+/// check cannot be read stays text.
 pub(crate) async fn load_order_keys(
     conn: &mut Conn,
     f: &dyn Family,
@@ -182,7 +196,16 @@ pub(crate) async fn load_order_keys(
     schema: &str,
     table: &str,
 ) -> Result<OrderKeys, DbError> {
-    let rows: Vec<RawRow> = super::rows_of(conn, statement(f, d, schema, table)).await?;
+    let mut rows: Vec<RawRow> = super::rows_of(conn, statement(f, d, schema, table)).await?;
+    if json_unsure(f, &rows) {
+        // The keys are read all the same behind a lock the second statement gave up on.
+        let shown = match super::show_create::read(conn, schema, table).await {
+            Err(DbError::Locked) => None,
+            shown => shown?,
+        };
+        let own = shown.into_iter().flat_map(|s| s.checks).filter(|c| c.of_column);
+        rows.extend(own.map(|c| ("J".into(), Some(c.name), None, None, Some("Column".into()), Some(c.clause))));
+    }
     keys_of(rows)
 }
 
