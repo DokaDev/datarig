@@ -91,9 +91,9 @@ Two limits:
 
 - A row that is **deleted by somebody else after its key was looked up the second time** stays skipped. The table then has
   neither the old row nor the one of the file.
-- A MySQL server with `binlog_format=STATEMENT` refuses such an import, with no row kept. On MySQL, MariaDB and
-  PostgreSQL it runs at the isolation level `READ COMMITTED`, whatever the session's level is, to see what others have
-  committed; and MySQL writes no rows at that level into a log of statements.
+- A MySQL or MariaDB server with `binlog_format=STATEMENT` refuses such an import, with no row kept. On MySQL, MariaDB
+  and PostgreSQL it runs at the isolation level `READ COMMITTED`, whatever the session's level is, to see what others have
+  committed; and MySQL and MariaDB write no rows at that level into a log of statements.
 
 ## JSON files
 
