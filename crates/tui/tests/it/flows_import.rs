@@ -1805,3 +1805,40 @@ fn what_became_of_it_is_asked_by_a_row_that_was_sent() {
     unknown(&mut s, id);
     s.says("No query tells which.");
 }
+
+/// Rows with a large value each do not wait for their answer in their thousands: a question has as many as are 4 MiB
+/// together, in both readings.
+#[test]
+fn rows_with_large_values_are_asked_for_a_few_at_a_time() {
+    let large = "x".repeat(1 << 20);
+    let mut text = String::from("id,email,name\n");
+    (1..=10).for_each(|n| text += &format!("{n},e{n}@x,{large}\n"));
+    let mut s = shop(Lang::En, "large");
+    // Rows 1 and 5 are there.
+    s.check_beside("large.csv", &text, &|row| row == 1 || row == 5);
+    let (_, _, rows) = s.start();
+    let start = Instant::now();
+    let (mut questions, mut waiting, mut most, mut sent) = (Vec::new(), 0_usize, 0, 0);
+    loop {
+        match rows.next_blocking(|| start.elapsed() > WAIT) {
+            Some(ImportBatch::Asked(asked)) => {
+                let n = asked.sql().iter().map(|s| s.matches("EXISTS").count()).sum::<usize>();
+                questions.push(n);
+                waiting += n;
+                most = most.max(waiting);
+            }
+            Some(ImportBatch::Rows(s)) => {
+                sent += s.rows;
+                waiting = waiting.saturating_sub(s.rows as usize);
+            }
+            Some(ImportBatch::End { rows }) => {
+                assert_eq!(rows, 10);
+                break;
+            }
+            None => panic!("no end"),
+        }
+    }
+    assert_eq!(questions, [3, 3, 3, 1], "a row is a little over 1 MiB");
+    assert_eq!(sent, 8);
+    assert!(most <= 6, "{most} rows on their way");
+}
