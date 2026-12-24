@@ -241,6 +241,33 @@ impl EditSql for Mssql {
         super::plain_rows(self, t, columns, back)
     }
 
+    /// The server makes the values a column has in the rows of a list one type, which is that of the numbers written
+    /// bare: `N'+0.25'` beside `1.5` is rounded to `0.3`. So a number is made one of the column's type first, but for
+    /// one of digits alone that the column's own type has the places for: such ones have a type together that holds
+    /// each of them. (Made so for all of them, the rows take twice the time.)
+    fn among_rows(&self, c: &TableColumn, value: String) -> String {
+        let ty = c.column.checked_type();
+        let places = match base(c).as_str() {
+            "tinyint" | "smallint" | "int" | "bigint" => Some(0),
+            "money" | "smallmoney" => Some(4),
+            "decimal" | "numeric" => {
+                let scale = ty.split_once(',').and_then(|(_, s)| s.trim_end_matches(')').trim().parse().ok());
+                Some(scale.unwrap_or(0))
+            }
+            // Beside a longer one an approximate number would be rounded as a decimal one.
+            "float" | "real" => None,
+            _ => return value,
+        };
+        let (whole, part) = value.split_once('.').unwrap_or((&value, ""));
+        let digits = |t: &str| t.bytes().all(|b| b.is_ascii_digit());
+        let plain = digits(whole.strip_prefix('-').unwrap_or(whole)) && digits(part);
+        if ["NULL", "DEFAULT"].contains(&value.as_str()) || (plain && places.is_some_and(|n: usize| part.len() <= n)) {
+            value
+        } else {
+            format!("CAST({value} AS {ty})")
+        }
+    }
+
     /// Measured: 1,000, the most the server takes (error 10738), go in at a third of the speed.
     fn most_rows(&self) -> usize {
         100

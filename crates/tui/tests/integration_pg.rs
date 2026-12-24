@@ -3800,6 +3800,7 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
         "\"char\"",
     ];
     let mut wrong = live.taken_values_are_kept("t", &types, &|ty, _| ty.ends_with(".price")).await;
+    wrong.extend(live.kept_beside_any_other("b", &types).await);
     let (pairs, both) = (format!("{pair}[]"), format!("ARRAY['(2026-01-02,x)', NULL]::{pair}[]"));
     let both = [both.as_str()];
     let cases: [(&str, &[&str]); 20] = [

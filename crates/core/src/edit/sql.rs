@@ -175,6 +175,12 @@ pub trait EditSql {
     /// rows' order; `None` when there are some and the format has no such answer.
     fn insert_rows(&self, t: &TableRef, columns: &[&TableColumn], back: &[&TableColumn]) -> Option<(String, String)>;
 
+    /// `value` of column `c`, as [`EditSql::value`] writes it, for one of several rows ([`EditSql::insert_rows`]), where
+    /// a server may read it otherwise beside the values of the other rows.
+    fn among_rows(&self, _: &TableColumn, value: String) -> String {
+        value
+    }
+
     /// The most rows such a statement has: the server takes no more, or takes them slower.
     fn most_rows(&self) -> usize;
 

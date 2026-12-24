@@ -76,6 +76,8 @@ const TEXTS: &[&str] = &[
     "-0.0",
     "1",
     "+1",
+    "+0.25",
+    "+1.2345",
     "007",
     "-1",
     "2",
@@ -568,6 +570,112 @@ impl<'a> Live<'a> {
         }
         assert!(all_compared > 0, "no type has a unique index");
         wrong
+    }
+
+    /// Every value the checks take for a column of each of `types` is stored as it is alone when another is in the same
+    /// statement: beside NULL, and beside values that are written in other ways. A server may bring the values a column
+    /// has in all rows of a statement to one type first. What is not so, in words.
+    pub async fn kept_beside_any_other(&mut self, prefix: &str, types: &[&str]) -> Vec<String> {
+        let mut wrong = Vec::new();
+        for (i, ty) in types.iter().enumerate() {
+            let name = format!("{prefix}{i}");
+            let target = self.target(&name, ty).await;
+            let of = self.sql.table(&target.table);
+            let number = matches!(
+                target.columns[1].column.kind,
+                ValueKind::Integer | ValueKind::Decimal | ValueKind::Float | ValueKind::Bool
+            );
+            let sql = format(self.server.format);
+            let d = self.server.d;
+            let new = || Checker::new(d, &*sql, &target, &Mapping::by_place(2, &target), None);
+            if target.columns[1].takes().is_err() {
+                self.drop(&name).await;
+                continue;
+            }
+            let checker = new().unwrap();
+            let line = |n: usize, text: Option<&str>| {
+                let mut c = new().unwrap();
+                let values = vec![Some(n.to_string()), text.map(str::to_string)];
+                let line = c.line(&Row { number: 1, line: 1, values })?;
+                let written = c.found.first.unwrap().get(1).map_or("NULL".into(), |(_, v)| v.clone());
+                Some((line, written))
+            };
+            // Alone, NULL among them; one that the server refuses is not of this test.
+            let mut all: Vec<(Option<&str>, String)> = Vec::new();
+            for text in [None].into_iter().chain(TEXTS.iter().map(|t| Some(*t))) {
+                let Some((l, written)) = line(all.len(), text) else { continue };
+                if self.query.run(&one(&checker, &target, l).sql).await.is_ok() {
+                    all.push((text, written));
+                }
+            }
+            let alone = self.shown_from(&name, ty, 0, all.len()).await;
+            self.query.must(&format!("DELETE FROM {of}")).await;
+            // The shortest and the longest of each way to write one; of other values than numbers a few.
+            let shape = |w: &str| {
+                let mut out = String::new();
+                for c in w.chars().map(|c| if c.is_ascii_digit() { '9' } else { c }) {
+                    if c != '9' || !out.ends_with('9') {
+                        out.push(c);
+                    }
+                }
+                out
+            };
+            let mut by_length: Vec<usize> = (0..all.len()).collect();
+            by_length.sort_by_key(|k| all[*k].1.len());
+            let mut beside: Vec<usize> = Vec::new();
+            for order in [by_length.clone(), by_length.into_iter().rev().collect()] {
+                let mut shapes: Vec<String> = Vec::new();
+                for k in order {
+                    let s = shape(&all[k].1);
+                    if !shapes.contains(&s) && (number || shapes.len() < 4) {
+                        shapes.push(s);
+                        beside.push(k);
+                    }
+                }
+            }
+            beside.extend(all.iter().position(|(t, _)| t.is_none()));
+            beside.sort_unstable();
+            beside.dedup();
+            let pairs: Vec<(usize, usize)> =
+                beside.iter().flat_map(|b| (0..all.len()).map(move |k| (*b, k))).filter(|(b, k)| b != k).collect();
+            let said = |k: usize| all[k].0.map_or("NULL".to_string(), |t| format!("{t:?}"));
+            let mut failed = Vec::new();
+            for (at, (b, k)) in pairs.iter().enumerate() {
+                let mut two = Statements::new(&checker, &target);
+                assert!(two.push(line(2 * at, all[*b].0).unwrap().0).is_none());
+                assert!(two.push(line(2 * at + 1, all[*k].0).unwrap().0).is_none());
+                if let Err(e) = self.query.run(&two.end().unwrap().sql).await {
+                    wrong.push(format!("{ty}: {} beside {}: refused: {e:.200}", said(*k), said(*b)));
+                    failed.push(at);
+                }
+            }
+            let mut stored = Vec::new();
+            for from in (0..2 * pairs.len()).step_by(500) {
+                stored.extend(self.shown_from(&name, ty, from, 500).await);
+            }
+            let kept: Vec<&(usize, usize)> =
+                pairs.iter().enumerate().filter(|(at, _)| !failed.contains(at)).map(|(_, p)| p).collect();
+            assert_eq!(stored.len(), 2 * kept.len(), "{ty}");
+            for ((b, k), two) in kept.into_iter().zip(stored.chunks(2)) {
+                for (k, b, row) in [(b, k, &two[0]), (k, b, &two[1])] {
+                    if row[1] != alone[*k][1] {
+                        let (was, is) = (&alone[*k][1], &row[1]);
+                        wrong.push(format!("{ty}: {} beside {}: {is:?}, alone {was:?}", said(*k), said(*b)));
+                    }
+                }
+            }
+            println!("{ty}: {} values, each beside {}", all.len(), beside.len());
+            self.drop(&name).await;
+        }
+        wrong
+    }
+
+    /// Up to `count` rows of table `name` from number `from` on.
+    async fn shown_from(&mut self, name: &str, ty: &str, from: usize, count: usize) -> Rows {
+        let t = self.sql.table(&self.table(name));
+        let v = if ty == "float" && self.server.single_is_shown_short { "v + 0e0" } else { "v" };
+        let to = from + count;
+        self.query.must(&format!("SELECT n, {v} FROM {t} WHERE n >= {from} AND n < {to} ORDER BY n")).await
     }
 
     /// Two of `texts` that the check of a file calls the same key in the column `v` of table `name` are refused by a

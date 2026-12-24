@@ -305,7 +305,7 @@ impl<'a> Checker<'a> {
                     if let Some(keys) = &mut self.keys {
                         keys.value(c.at, c.compared, n, n);
                     }
-                    cells.push(n.to_string());
+                    cells.push(self.sql.among_rows(c.column, n.to_string()));
                     if server {
                         back.push(Sent::Default);
                     }
@@ -333,7 +333,7 @@ impl<'a> Checker<'a> {
                 (Some(keys), Value::Null) => keys.null(c.at),
                 (Some(_), Value::Default) | (None, _) => {}
             }
-            cells.push(cell);
+            cells.push(self.sql.among_rows(c.column, cell));
             if server {
                 back.push(sent);
             }
