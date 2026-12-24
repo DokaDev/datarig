@@ -30,7 +30,7 @@
 
 use super::{ColumnInfo, Decided, EditSql, Exactness, Inexact, Mark, Offer, Scope, Value, WhileOpen};
 use crate::driver::ValueKind;
-use crate::driver::structure::StructureColumn;
+use crate::driver::structure::{RelationKind, StructureColumn};
 use crate::edit::plan::Where;
 use crate::edit::target::{TableColumn, TableRef};
 use crate::export::{Kind, iso_date_time, sql_value};
@@ -46,6 +46,27 @@ const BINARY: &str = "Latin1_General_100_BIN2";
 const HINT: &str = " WITH (UPDLOCK, ROWLOCK)";
 
 pub struct Mssql;
+
+/// The types of a key that is asked for, beside texts ([`EditSql::asks_for`]).
+const ASKED: &[&str] = &[
+    "tinyint",
+    "smallint",
+    "int",
+    "bigint",
+    "bit",
+    "decimal",
+    "numeric",
+    "money",
+    "smallmoney",
+    "date",
+    "time",
+    "datetime2",
+    "datetime",
+    "smalldatetime",
+    "uniqueidentifier",
+    "binary",
+    "varbinary",
+];
 
 /// Column types (as the catalogue names them, without their length) whose values, as the
 /// result shows them, compare equal only to themselves.
@@ -290,6 +311,51 @@ impl EditSql for Mssql {
             }
             _ => Some(format!("{col} = {value}")),
         }
+    }
+
+    fn asks_for(&self, c: &TableColumn) -> bool {
+        let base = base(c);
+        let text = ["char", "varchar", "nchar", "nvarchar"].contains(&base.as_str());
+        !c.column.unpadded && if text { c.column.collation.is_some() } else { ASKED.contains(&base.as_str()) }
+    }
+
+    /// A list of values: an `EXISTS` for each of a thousand rows takes seconds, or more stack than the server has. A
+    /// column of the list is of one type for all its rows, which would round some of them, so each value is made one of
+    /// the table's column first, as [`EditSql::found_by`] does. The hint reads no row that is not committed, whatever
+    /// the session's isolation level.
+    fn ask(
+        &self,
+        t: &TableRef,
+        _: RelationKind,
+        columns: &[&TableColumn],
+        rows: &[Vec<String>],
+    ) -> Option<Vec<String>> {
+        if columns.is_empty() || !columns.iter().all(|c| self.asks_for(c)) {
+            return None;
+        }
+        let value = |(c, v): (&&TableColumn, &String)| {
+            let ty = c.column.checked_type();
+            match &c.column.collation {
+                Some(k) => format!("CAST({v} COLLATE {0} AS {ty}) COLLATE {0}", k.name),
+                None => format!("CAST({v} AS {ty})"),
+            }
+        };
+        let row = |(i, r): (usize, &Vec<String>)| {
+            let same = r.len() == columns.len();
+            same.then(|| format!("({i}, {})", columns.iter().zip(r).map(value).collect::<Vec<_>>().join(", ")))
+        };
+        let rows: Option<Vec<String>> = rows.iter().enumerate().map(row).collect();
+        let names: Vec<String> = (0..columns.len()).map(|i| format!("k{i}")).collect();
+        let key: Vec<String> =
+            columns.iter().zip(&names).map(|(c, k)| format!("t.{} = v.{k}", self.column(&c.column.name))).collect();
+        Some(vec![format!(
+            "SELECT v.n, CASE WHEN EXISTS (SELECT 1 FROM {} AS t WITH (READCOMMITTEDLOCK) WHERE {}) THEN 1 ELSE 0 END \
+             FROM (VALUES {}) AS v(n, {})",
+            self.table(t),
+            key.join(" AND "),
+            rows?.join(", "),
+            names.join(", ")
+        )])
     }
 
     /// The hint makes the read wait also where the database reads row versions.

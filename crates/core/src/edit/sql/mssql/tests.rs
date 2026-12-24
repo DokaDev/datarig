@@ -432,3 +432,33 @@ fn a_number_among_rows_is_of_its_columns_type() {
         assert_eq!(among(ty, value), value, "{ty}");
     }
 }
+
+/// Every value of the list a key is asked for with is made one of the column's type and collation first.
+#[test]
+fn the_values_of_a_question_are_of_the_columns_types() {
+    let col = |name: &str, ty: &str, collation: Option<&str>| {
+        let mut column = scol(name, ty);
+        column.collation = collation.map(|name| crate::driver::structure::Collation {
+            name: name.into(),
+            charset: None,
+            deterministic: false,
+        });
+        TableColumn { column, kind: ValueKind::Other, exact: Exactness::Exact, repeated: false }
+    };
+    let (a, b) = (col("a", "decimal(9,2)", None), col("b", "varchar(9)", Some("Latin1_General_CI_AS")));
+    let t = TableRef { schema: "s".into(), name: "t".into() };
+    let ask = |columns: &[&TableColumn], rows: &[Vec<String>]| Mssql.ask(&t, RelationKind::Table, columns, rows);
+    let rows = [vec!["1.5".to_string(), "N'x'".to_string()], vec!["2".to_string(), "N'y'".to_string()]];
+    let text = |v: &str| format!("CAST({v} COLLATE Latin1_General_CI_AS AS varchar(9)) COLLATE Latin1_General_CI_AS");
+    let sql = format!(
+        "SELECT v.n, CASE WHEN EXISTS (SELECT 1 FROM [s].[t] AS t WITH (READCOMMITTEDLOCK) \
+         WHERE t.[a] = v.k0 AND t.[b] = v.k1) THEN 1 ELSE 0 END \
+         FROM (VALUES (0, CAST(1.5 AS decimal(9,2)), {}), (1, CAST(2 AS decimal(9,2)), {})) AS v(n, k0, k1)",
+        text("N'x'"),
+        text("N'y'")
+    );
+    assert_eq!(ask(&[&a, &b], &rows), Some(vec![sql]));
+    assert_eq!(ask(&[&a], &rows), None, "a row of another width");
+    assert_eq!(ask(&[&col("c", "varchar(9)", None)], &[vec!["N'x'".into()]]), None, "a collation that is not known");
+    assert_eq!(ask(&[&col("c", "float", None)], &[vec!["1".into()]]), None);
+}

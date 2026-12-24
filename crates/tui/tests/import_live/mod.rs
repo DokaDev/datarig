@@ -5,12 +5,13 @@
 
 #![allow(dead_code)]
 
+pub mod ask;
 pub mod hung;
 pub mod json;
 pub mod round;
 pub mod run;
 
-use datarig_core::driver::structure::TableStructure;
+use datarig_core::driver::structure::{RelationKind, TableStructure};
 use datarig_core::driver::{
     ColumnMeta, ConnectOptions, DbCommand, DbEvent, Driver, EditFormat, PagingMode, Session, SessionRole, TxRule,
     ValueKind,

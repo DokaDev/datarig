@@ -4769,3 +4769,101 @@ async fn an_import_compares_the_keys_that_hold_for_every_row() {
     im.sql(&format!("ALTER TABLE {s}.p1 ENABLE REPLICA TRIGGER g")).await;
     assert!(im.keys_of("p").await.is_empty());
 }
+
+/// Whether a row's key is there is said as the key's index says it: for every type that is asked for, and where the
+/// table's rows or the session's operators are others than the index has. Makes tables of schema `zz_it_ask_<pid>` and
+/// drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_asks_for_a_key_as_its_index_does() {
+    use import_live::run::text;
+    let Some(url) = pg_url("an_import_asks_for_a_key_as_its_index_does") else { return };
+    let s = format!("zz_it_ask_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    let im = imports(&url, &s, &[]);
+    im.sql(&format!("CREATE SCHEMA {s}")).await;
+    im.sql(&format!("CREATE COLLATION {s}.ci (provider = icu, locale = 'und-u-ks-level2', deterministic = false)"))
+        .await;
+    im.sql(&format!("CREATE DOMAIN {s}.code AS varchar(20)")).await;
+    im.sql(&format!("CREATE TYPE {s}.mood AS ENUM ('a', 'ABC', 'abc')")).await;
+    let own = [format!("varchar(20) COLLATE {s}.ci"), format!("{s}.code"), format!("{s}.mood")];
+    let mut types = vec![
+        "smallint",
+        "integer",
+        "bigint",
+        "numeric",
+        "numeric(10,2)",
+        "boolean",
+        "text",
+        "varchar(20)",
+        "char(20)",
+        "uuid",
+        "date",
+        "time",
+        "timestamp",
+        "timestamp(3)",
+        "bytea",
+        "text COLLATE \"C\"",
+    ];
+    types.extend(own.iter().map(String::as_str));
+    let none = ["real", "double precision", "oid", "timestamptz", "timetz", "interval", "money", "inet", "jsonb"];
+    types.extend(none);
+    let mut live = import_live::Live::open(imports(&url, &s, &[]).server).await;
+    let (wrong, not_asked) = live.asking_says_what_the_index_does("t", &types).await;
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+    assert_eq!(not_asked, none);
+
+    // A row of a table that inherits from it is no row of its own.
+    im.sql(&format!("CREATE TABLE {s}.parent (n int PRIMARY KEY, v text)")).await;
+    im.sql(&format!("CREATE TABLE {s}.child () INHERITS ({s}.parent)")).await;
+    im.sql(&format!("INSERT INTO {s}.child VALUES (1, 'x')")).await;
+    im.sql(&format!("INSERT INTO {s}.parent VALUES (2, 'x')")).await;
+    let two = [vec![text(1), text("y")], vec![text(2), text("y")]];
+    assert_eq!(im.there("parent", &[0], &two).await, [false, true]);
+    // One of a partition is.
+    im.sql(&format!("CREATE TABLE {s}.p (n int PRIMARY KEY, v text) PARTITION BY RANGE (n)")).await;
+    im.sql(&format!("CREATE TABLE {s}.p1 PARTITION OF {s}.p FOR VALUES FROM (0) TO (9)")).await;
+    im.sql(&format!("INSERT INTO {s}.p VALUES (2, 'x')")).await;
+    assert_eq!(im.there("p", &[0], &two).await, [false, true]);
+
+    // An operator of the user's own on the search path is not the index's.
+    im.sql(&format!(
+        "CREATE FUNCTION {s}.ci(varchar, varchar) RETURNS bool LANGUAGE sql IMMUTABLE \
+         AS 'SELECT pg_catalog.lower($1) OPERATOR(pg_catalog.=) pg_catalog.lower($2)'"
+    ))
+    .await;
+    im.sql(&format!("CREATE OPERATOR {s}.= (LEFTARG = varchar, RIGHTARG = varchar, FUNCTION = {s}.ci)")).await;
+    im.sql(&format!("CREATE TABLE {s}.o (n int, v varchar(9) PRIMARY KEY)")).await;
+    im.sql(&format!("INSERT INTO {s}.o VALUES (1, 'A')")).await;
+    let path = imports(&url, &s, &[&format!("SET search_path TO {s}")]);
+    let cases = [vec![text(1), text("a")], vec![text(1), text("A")]];
+    assert_eq!(path.there("o", &[1], &cases).await, [false, true]);
+
+    // A key of several columns: all of them. Over a hundred rows.
+    im.sql(&format!("CREATE TABLE {s}.m (a int, b varchar(9), c date, UNIQUE (c, a, b))")).await;
+    im.sql(&format!("INSERT INTO {s}.m SELECT i, 'x', '2026-01-02' FROM generate_series(0, 998, 3) i")).await;
+    let row = |i: i32| vec![text(i), text("x"), text("2026-01-02")];
+    let many: Vec<_> = (0..1000).map(row).collect();
+    let want: Vec<bool> = (0..1000).map(|i| i % 3 == 0 && i < 999).collect();
+    assert_eq!(im.there("m", &[2, 0, 1], &many).await, want);
+    assert_eq!(im.there("m", &[2, 0, 1], &[vec![text(3), text("y"), text("2026-01-02")]]).await, [false]);
+
+    // Which keys are asked for, and why another is not.
+    im.sql(&format!(
+        "CREATE TABLE {s}.k (a int PRIMARY KEY, b int UNIQUE DEFERRABLE, c int, d text, e real UNIQUE, UNIQUE (c, d))"
+    ))
+    .await;
+    im.sql(&format!("CREATE UNIQUE INDEX ON {s}.k (c) WHERE c > 0")).await;
+    im.sql(&format!("CREATE UNIQUE INDEX ON {s}.k (lower(d))")).await;
+    im.sql(&format!("CREATE UNIQUE INDEX ON {s}.k (d COLLATE \"C\")")).await;
+    im.sql(&format!("CREATE UNIQUE INDEX ON {s}.k (d text_pattern_ops)")).await;
+    im.sql(&format!("CREATE UNIQUE INDEX ON {s}.k (d DESC)")).await;
+    let all = [0, 1, 2, 3, 4];
+    let want = ["Expression", "NotHeld", "OtherRules", "OtherRules", "Partial", "Type(4)", "a", "c,d", "d"];
+    assert_eq!(im.asked_keys("k", &all).await, want);
+    let part = im.asked_keys("k", &[0, 2]).await;
+    assert_eq!(part.iter().filter(|k| *k == "NotFilled(3)").count(), 2, "{part:?}");
+    // A trigger that may fire: none of them.
+    im.sql(&format!("CREATE FUNCTION {s}.f() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$")).await;
+    im.sql(&format!("CREATE TRIGGER g BEFORE INSERT ON {s}.o FOR EACH ROW EXECUTE FUNCTION {s}.f()")).await;
+    assert_eq!(im.asked_keys("o", &[0, 1]).await, ["Trigger"]);
+}

@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::driver::ValueKind;
-use crate::driver::structure::StructureColumn;
+use crate::driver::structure::{RelationKind, StructureColumn};
 use crate::sql::dialect::{Dialect, Language};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,6 +226,14 @@ impl EditSql for Fake {
 
     fn found_by(&self, c: &TableColumn, value: &str) -> Option<String> {
         Some(format!("{} = {value}", c.column.name))
+    }
+
+    fn asks_for(&self, _: &TableColumn) -> bool {
+        false
+    }
+
+    fn ask(&self, _: &TableRef, _: RelationKind, _: &[&TableColumn], _: &[Vec<String>]) -> Option<Vec<String>> {
+        None
     }
 
     fn decided(&self, _: &TableRef, _: Option<&str>, _: Option<&Mark>) -> (Option<String>, Decided) {

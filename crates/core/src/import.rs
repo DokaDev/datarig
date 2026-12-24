@@ -16,6 +16,7 @@
 //! * An empty line is a row of one empty value, so a file of more columns refuses it. A paste
 //!   takes it for a row of empty values.
 
+mod ask;
 mod charset;
 mod columns;
 pub mod json;
@@ -23,6 +24,7 @@ mod keys;
 mod statements;
 mod values;
 
+pub use ask::{KeyToAsk, NotAsked, answered};
 pub use charset::{CHOICES, Charset, Script};
 pub use columns::{Mapping, NotATarget, NotFilled, SameName, Target, TargetColumn};
 pub use keys::Keys;

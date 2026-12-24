@@ -11,9 +11,9 @@
 //! (`'a'` is `'a '`) makes another row match; only in a character set that converts one to one
 //! ([`ONE_TO_ONE`]). One of several rows the same in every column is the first `LIMIT 1` finds.
 
-use super::{ColumnInfo, Decided, EditSql, Exactness, Inexact, Mark, Offer, Scope, Value, WhileOpen};
+use super::{ColumnInfo, Decided, EditSql, Exactness, Inexact, Mark, Offer, Scope, Value, WhileOpen, there};
 use crate::driver::MySqlEdit;
-use crate::driver::structure::StructureColumn;
+use crate::driver::structure::{RelationKind, StructureColumn};
 use crate::edit::plan::Where;
 use crate::edit::target::{TableColumn, TableRef};
 use crate::export::{Kind, sql_value};
@@ -61,6 +61,23 @@ impl Family for MySql {
         crate::driver::EditFormat::MySql(self.0)
     }
 }
+
+/// The types of a key that is asked for, beside texts ([`EditSql::asks_for`]).
+const ASKED: &[&str] = &[
+    "tinyint",
+    "smallint",
+    "mediumint",
+    "int",
+    "bigint",
+    "decimal",
+    "date",
+    "datetime",
+    "time",
+    "year",
+    "binary",
+    "varbinary",
+    "uuid",
+];
 
 /// Column types (the first word of `COLUMN_TYPE`) whose values, as the result shows them,
 /// compare equal only to themselves.
@@ -269,6 +286,33 @@ impl<F: Family> EditSql for F {
     fn found_by(&self, c: &TableColumn, value: &str) -> Option<String> {
         let sure = !matches!(base(&c.column).as_str(), "float" | "set" | "timestamp" | "json");
         sure.then(|| format!("{} = {value}", self.column(&c.column.name)))
+    }
+
+    /// A text the column's character set does not have would be compared in another one's rules, so only a set that has
+    /// every text is asked for.
+    fn asks_for(&self, c: &TableColumn) -> bool {
+        let base = base(&c.column);
+        match base.as_str() {
+            "char" | "varchar" => {
+                let charset = c.column.collation.as_ref().and_then(|k| k.charset.as_deref());
+                charset.is_some_and(|cs| cs.eq_ignore_ascii_case("utf8mb4"))
+            }
+            base => ASKED.contains(&base),
+        }
+    }
+
+    /// The condition that finds a row is an `EXISTS` of its own for each.
+    fn ask(
+        &self,
+        t: &TableRef,
+        _: RelationKind,
+        columns: &[&TableColumn],
+        rows: &[Vec<String>],
+    ) -> Option<Vec<String>> {
+        let from = self.table(t);
+        let row = |(i, r): (usize, &Vec<String>)| Some(format!("SELECT {i}, {}", there(self, &from, columns, r)?));
+        let rows: Option<Vec<String>> = rows.iter().enumerate().map(row).collect();
+        Some(vec![rows?.join(" UNION ALL ")])
     }
 
     /// `mark`: the connection's id, which the server gives to no other one until it is started again. A locking

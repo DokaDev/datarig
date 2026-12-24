@@ -12,8 +12,8 @@
 //! the same in every column is picked by its physical place, `(tableoid, ctid)`, which holds
 //! across partitions and inheritance.
 
-use super::{ColumnInfo, Decided, EditSql, Exactness, Inexact, Mark, Offer, Scope, Value, WhileOpen, key_now};
-use crate::driver::structure::{ColumnFill, StructureColumn};
+use super::{ColumnInfo, Decided, EditSql, Exactness, Inexact, Mark, Offer, Scope, Value, WhileOpen, key_now, there};
+use crate::driver::structure::{ColumnFill, RelationKind, StructureColumn};
 use crate::edit::plan::Where;
 use crate::edit::target::{TableColumn, TableRef};
 use crate::sql::dialect::{Dialect, Language};
@@ -48,6 +48,36 @@ const EXACT: &[&str] = &[
     "bit varying",
 ];
 
+/// The types of a key that is asked for ([`EditSql::asks_for`]), named as in [`EXACT`]. Not among them: an `oid` (it
+/// reads `070` as another number), a type whose text a setting of the session decides, an approximate number.
+const ASKED: &[&str] = &[
+    "smallint",
+    "integer",
+    "bigint",
+    "numeric",
+    "boolean",
+    "text",
+    "character varying",
+    "character",
+    "uuid",
+    "date",
+    "time without time zone",
+    "timestamp without time zone",
+    "bytea",
+];
+
+/// How many rows one statement asks for.
+const ASKED_AT_ONCE: usize = 100;
+
+/// Type `ty` without its modifier, wherever it is (`timestamp(3) without time zone`).
+fn unmodified(ty: &str) -> String {
+    let base = match (ty.find('('), ty.find(')')) {
+        (Some(a), Some(b)) if a < b => format!("{}{}", &ty[..a], &ty[b + 1..]),
+        _ => ty.to_string(),
+    };
+    base.trim().to_string()
+}
+
 impl Postgres {
     /// `w`, or the one row it picks among several the same.
     fn scoped(&self, t: &TableRef, w: &Where, scope: Scope) -> String {
@@ -77,12 +107,8 @@ impl EditSql for Postgres {
     /// (domains, extension types like `citext`) are not.
     fn exactness(&self, c: &ColumnInfo) -> Exactness {
         let ty = c.column.type_name.as_str();
-        // Without its modifier, wherever it is (`timestamp(3) without time zone`).
-        let base = match (ty.find('('), ty.find(')')) {
-            (Some(a), Some(b)) if a < b => format!("{}{}", &ty[..a], &ty[b + 1..]),
-            _ => ty.to_string(),
-        };
-        let base = base.trim();
+        let base = unmodified(ty);
+        let base = base.as_str();
         if !c.column.enum_labels.is_empty() || EXACT.contains(&base) || (base == "numeric" && ty.contains(',')) {
             return Exactness::Exact;
         }
@@ -193,10 +219,34 @@ impl EditSql for Postgres {
         WhileOpen::SameKeys { cleanup: true }
     }
 
-    /// A time without a zone in a column that has one is of the session's.
+    /// A time without a zone in a column that has one is of the session's. A type of an extension has an operator of
+    /// its own, which only the session's `search_path` finds.
     fn found_by(&self, c: &TableColumn, value: &str) -> Option<String> {
         let sure = c.kind != crate::driver::ValueKind::TimestampTz;
-        sure.then(|| format!("{} = {value}", self.column(&c.column.name)))
+        let eq = if self.asks_for(c) { EQ } else { "=" };
+        sure.then(|| format!("{} {eq} {value}", self.column(&c.column.name)))
+    }
+
+    fn asks_for(&self, c: &TableColumn) -> bool {
+        !c.column.enum_labels.is_empty() || ASKED.contains(&unmodified(c.column.checked_type()).as_str())
+    }
+
+    /// Without `ONLY` the rows of the tables that inherit from it would be there too, whose keys are not its own.
+    /// A hundred rows a statement: the plan of a longer one takes longer than its rows.
+    fn ask(
+        &self,
+        t: &TableRef,
+        kind: RelationKind,
+        columns: &[&TableColumn],
+        rows: &[Vec<String>],
+    ) -> Option<Vec<String>> {
+        let only = if kind == RelationKind::PartitionedTable { "" } else { "ONLY " };
+        let from = format!("{only}{}", self.table(t));
+        let statement = |(i, rows): (usize, &[Vec<String>])| {
+            let rows: Option<Vec<String>> = rows.iter().map(|r| there(self, &from, columns, r)).collect();
+            Some(format!("SELECT {}, pg_catalog.array_to_string(ARRAY[{}], '')", i * ASKED_AT_ONCE, rows?.join(", ")))
+        };
+        rows.chunks(ASKED_AT_ONCE).enumerate().map(statement).collect()
     }
 
     /// `mark`: the transaction's id.

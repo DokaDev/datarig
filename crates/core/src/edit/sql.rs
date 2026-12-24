@@ -17,7 +17,7 @@ pub use sqlite::Sqlite;
 use super::plan::Where;
 use super::target::{TableColumn, TableRef};
 use crate::driver::ValueKind;
-use crate::driver::structure::StructureColumn;
+use crate::driver::structure::{RelationKind, StructureColumn};
 use crate::sql::dialect::Language;
 
 /// A way of finding a row of a table again ([`EditSql::offers`]).
@@ -198,6 +198,22 @@ pub trait EditSql {
     /// session. Measured for the values an import takes.
     fn found_by(&self, c: &TableColumn, value: &str) -> Option<String>;
 
+    /// Whether [`EditSql::ask`] says of column `c` just what a unique index of it does: an allowlist of the types that
+    /// were compared with the index, value by value, on the engine's servers. What it does not know is not asked for.
+    fn asks_for(&self, c: &TableColumn) -> bool;
+
+    /// The reads that say which of `rows` have their key in `t` already: `columns` are the key's, and a row is a value
+    /// for each, as [`EditSql::value`] writes it. Every row is answered, those without the key too: an answer is the
+    /// place of its first row, from 0, and a `1` or `t` for a row that is there, a `0` or `f` for one that is not, for
+    /// that row and those after it ([`crate::import::answered`]). `None`: a column is not one it asks for.
+    fn ask(
+        &self,
+        t: &TableRef,
+        kind: RelationKind,
+        columns: &[&TableColumn],
+        rows: &[Vec<String>],
+    ) -> Option<Vec<String>>;
+
     /// The query that says what became of an import into `t` whose commit had no answer, and how its answer is
     /// read. `key`: the condition that finds the file's first row by a unique key, when it fills one; `mark`:
     /// what the driver said of the transaction, and who the import's user was. The server may still hold it open and commit it later, so a row
@@ -251,6 +267,15 @@ pub enum WhileOpen {
     TableReads,
     /// From writing anything in the database.
     EveryWrite,
+}
+
+/// `EXISTS` for the rows of `from` with the key `row` ([`EditSql::found_by`] for each of `columns`).
+fn there(f: &dyn EditSql, from: &str, columns: &[&TableColumn], row: &[String]) -> Option<String> {
+    if columns.is_empty() || columns.len() != row.len() || !columns.iter().all(|c| f.asks_for(c)) {
+        return None;
+    }
+    let key: Option<Vec<String>> = columns.iter().zip(row).map(|(c, v)| f.found_by(c, v)).collect();
+    Some(format!("EXISTS (SELECT 1 FROM {from} WHERE {})", key?.join(" AND ")))
 }
 
 /// [`EditSql::insert_rows`] for a format that answers no column of the rows.

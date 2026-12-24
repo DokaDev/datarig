@@ -3231,3 +3231,72 @@ async fn an_import_keeps_numbers_that_are_written_in_several_ways() {
     };
     dropped_after(&url, &p, test).await;
 }
+
+/// Whether a row's key is there is said as the key's index says it, for every type that is asked for; and which keys are
+/// not asked for. Makes tables `dbo.zz_ask_…` and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_asks_for_a_key_as_its_index_does() {
+    use import_live::run::text;
+    let Some(url) = url("an_import_asks_for_a_key_as_its_index_does") else { return };
+    let _schema = SCHEMA.write().await;
+    let p = format!("zz_ask_{}_", std::process::id());
+    let test = async {
+        let im = imports(&url);
+        let types = [
+            "tinyint",
+            "smallint",
+            "int",
+            "bigint",
+            "bit",
+            "decimal(10,2)",
+            "numeric(38,20)",
+            "money",
+            "smallmoney",
+            "date",
+            "time(3)",
+            "datetime2",
+            "datetime",
+            "smalldatetime",
+            "uniqueidentifier",
+            "binary(3)",
+            "varbinary(20)",
+            "varchar(20) COLLATE SQL_Latin1_General_CP1_CI_AS",
+            "varchar(20) COLLATE Latin1_General_CI_AI",
+            "varchar(20) COLLATE Korean_Wansung_CI_AS",
+            "varchar(20) COLLATE Latin1_General_100_CI_AS_SC_UTF8",
+            "varchar(20) COLLATE Latin1_General_100_BIN2",
+            "char(20) COLLATE SQL_Latin1_General_CP1_CI_AS",
+            "nvarchar(20)",
+            "nvarchar(20) COLLATE Japanese_CI_AS",
+            "nchar(20) COLLATE Turkish_CI_AS",
+            "real",
+            "float",
+            "datetimeoffset",
+            "sql_variant",
+        ];
+        let mut live = import_live::Live::open(imports(&url).server).await;
+        let (wrong, not_asked) = live.asking_says_what_the_index_does(&format!("{p}t"), &types).await;
+        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+        assert_eq!(not_asked, ["real", "float", "datetimeoffset", "sql_variant"]);
+
+        // Values of one list: none is rounded for the others.
+        let d = format!("{p}d");
+        im.sql(&format!("CREATE TABLE dbo.{d} (n int, v decimal(38,20) PRIMARY KEY)")).await;
+        im.sql(&format!("INSERT INTO dbo.{d} VALUES (1, 0.33333333333333333333), (1, 0.1)")).await;
+        let row = |v: &str| vec![text(1), text(v)];
+        let three = [row("0.33333333333333333333"), row("123456789012345678"), row("0.10000000000000000001")];
+        assert_eq!(im.there(&d, &[1], &three).await, [true, false, false]);
+        // `+0.25` is text in the statement: beside `1.5` it would be read as 0.3, which is there.
+        let r = format!("{p}r");
+        im.sql(&format!("CREATE TABLE dbo.{r} (n int, v decimal(10,2) PRIMARY KEY)")).await;
+        im.sql(&format!("INSERT INTO dbo.{r} VALUES (1, 0.30)")).await;
+        assert_eq!(im.there(&r, &[1], &[row("+0.25"), row("1.5"), row("+0.3")]).await, [false, false, true]);
+
+        let k = format!("{p}k");
+        im.sql(&format!("CREATE TABLE dbo.{k} (a int PRIMARY KEY, b nvarchar(9), c float UNIQUE, UNIQUE (b DESC, a))"))
+            .await;
+        im.sql(&format!("CREATE UNIQUE INDEX i ON dbo.{k} (b) WHERE a > 0")).await;
+        assert_eq!(im.asked_keys(&k, &[0, 1, 2]).await, ["Partial", "Type(2)", "a", "b,a"]);
+    };
+    dropped_after(&url, &p, test).await;
+}
