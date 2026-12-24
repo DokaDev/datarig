@@ -259,7 +259,7 @@ pub struct Checked {
     pub batch: u64,
 }
 
-/// The rows of a statement on its way, and the lines they are on: `(first, rows, lines)`.
+/// The rows of a statement on its way, and the lines they are on: `(first, last, lines)`.
 pub(super) type OnTheWay = Arc<Mutex<VecDeque<(u64, u64, (u64, u64))>>>;
 
 /// Where a worker sends its events, and that it sends its last one even when it panics.
@@ -617,10 +617,10 @@ pub(super) fn send(
         let mut lines = VecDeque::new();
         let mut said = Instant::now();
         let mut hand = |statement: datarig_core::import::Statement, lines: &mut VecDeque<u64>| {
-            let (first, rows) = (statement.first, statement.rows);
+            let (first, last, rows) = (statement.first, statement.last, statement.rows);
             let of: Vec<u64> = lines.drain(..(rows as usize).min(lines.len())).collect();
             if let (Ok(mut w), Some(a), Some(b)) = (ways.lock(), of.first(), of.last()) {
-                w.push_back((first, rows, (*a, *b)));
+                w.push_back((first, last, (*a, *b)));
                 // The channel holds two, and one is at the server.
                 while w.len() > 5 {
                     w.pop_front();
@@ -629,7 +629,7 @@ pub(super) fn send(
             let taken = tx.blocking_send(ImportBatch::Rows(statement)).is_ok();
             if taken && said.elapsed() >= EVERY {
                 said = Instant::now();
-                t.say(News::Sent(first + rows - 1));
+                t.say(News::Sent(last));
             }
             taken
         };

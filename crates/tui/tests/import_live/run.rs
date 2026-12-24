@@ -503,7 +503,7 @@ pub async fn all_or_none(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
     let got = im.run(plan.clone(), &statements).await;
     let failure = im.nothing_in(&t, got).await;
     assert!(matches!(failure.why, ImportError::Db(DbError::Server(_))), "{failure:?}");
-    assert_eq!(failure.at, Some((last.first, last.rows)));
+    assert_eq!(failure.at, Some((last.first, last.last)));
     let kept = im.sql(&format!("SELECT v FROM {}", im.named(&t))).await;
     assert_eq!(kept, [[text("before")]], "the row that was there");
 
@@ -821,7 +821,7 @@ async fn the_refused_row(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
     let said = im.server.format != EditFormat::Sqlite;
     let run = async |file: &[Vec<Option<String>>]| {
         let (failure, searched) = whole(im, &t, file).await;
-        assert_eq!(failure.at, Some((first, rows)), "{failure:?}");
+        assert_eq!(failure.at, Some((first, first + rows - 1)), "{failure:?}");
         assert!(!failure.lost);
         (failure, searched)
     };
@@ -892,7 +892,7 @@ async fn the_refused_row(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
     let mut chain: Vec<_> = (1..=ROWS).map(|i| vec![text(i), text("v"), text(i - 1)]).collect();
     chain[last as usize - 1][2] = text(-1);
     let (failure, searched) = whole(im, &t, &chain).await;
-    assert_eq!((failure.at, failure.row, searched), (Some((first, rows)), None, false), "{failure:?}");
+    assert_eq!((failure.at, failure.row, searched), (Some((first, first + rows - 1)), None, false), "{failure:?}");
     let mut early = chain.clone();
     early[4][2] = text(-1);
     let (failure, searched) = whole(im, &t, &early).await;
@@ -922,7 +922,11 @@ async fn the_refused_row(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
             (file[at][1], file[at][2]) = (text(a), text(u));
         }
         let (failure, _) = whole(im, &t, &file).await;
-        assert_eq!((failure.at, failure.row), (Some((first, rows)), None), "{unique} {held:?}: {failure:?}");
+        assert_eq!(
+            (failure.at, failure.row),
+            (Some((first, first + rows - 1)), None),
+            "{unique} {held:?}: {failure:?}"
+        );
         assert!(failure.key, "{failure:?}");
         im.sql(&format!("DROP TABLE {of}")).await;
     }
@@ -939,7 +943,7 @@ async fn the_refused_row(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
         chain[first as usize + 6][2] = text(3);
         chain[first as usize + 32][2] = text(-1);
         let (failure, searched) = whole(im, &t, &chain).await;
-        assert_eq!((failure.at, failure.row, searched), (Some((first, rows)), None, false), "{failure:?}");
+        assert_eq!((failure.at, failure.row, searched), (Some((first, first + rows - 1)), None, false), "{failure:?}");
         im.sql(&format!("DROP TABLE {of}")).await;
         im.sql(&drop(&f)).await;
     }

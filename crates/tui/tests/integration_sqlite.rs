@@ -1593,7 +1593,7 @@ async fn an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none(
     .await;
     let failure = im.nothing_in("rolls", im.import("rolls", &file).await).await;
     assert!(matches!(failure.why, ImportError::Db(DbError::Server(_))), "{failure:?}");
-    assert_eq!(failure.at, Some((1001, 1000)));
+    assert_eq!(failure.at, Some((1001, 2000)));
 
     im.sql("CREATE TABLE replaces (n int NOT NULL UNIQUE ON CONFLICT REPLACE, v text)").await;
     im.sql("INSERT INTO replaces VALUES (5, 'before')").await;

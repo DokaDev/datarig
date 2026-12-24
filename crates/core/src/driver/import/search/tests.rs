@@ -1,4 +1,4 @@
-use super::super::tests::{plan, statement, structure};
+use super::super::tests::{plan, statement, statement_of, structure};
 use super::super::{Beside, ImportCount, ImportError, Left, PartitionTrigger, TableStructure};
 use super::*;
 use crate::driver::structure::{
@@ -77,8 +77,8 @@ fn later(rows: u64) -> RowSearch {
     let p = plan(ColumnFill::Default);
     let mut c = ImportCount::default();
     c.still(&p, &structure(ColumnFill::Default), &p.beside).unwrap();
-    let mut s = statement(&p, rows);
-    s.first = 101;
+    let mut s = statement_of(&p, &(101..=100 + rows).collect::<Vec<_>>());
+    s.starts = false;
     c.sending(s);
     c.refused(Some("key 7".into()), None);
     c.search().unwrap()
@@ -89,8 +89,8 @@ fn later(rows: u64) -> RowSearch {
 #[test]
 fn a_row_of_a_later_statement_is_named_when_it_is_refused_alone() {
     for (bad, alone, row) in [
-        (1, refused("key 7"), Some((101, 1))),
-        (60, refused("key 7"), Some((160, 60))),
+        (1, refused("key 7"), Some((101, 101))),
+        (60, refused("key 7"), Some((160, 160))),
         (60, Tried::Taken, None),
         (60, refused("key 8"), None),
         (60, Tried::Failed, None),
@@ -168,7 +168,7 @@ fn a_search_needs_a_refused_row_among_others() {
         let s = TableStructure { indexes: indexes.to_vec(), ..structure(ColumnFill::Default) };
         c.still(&p, &s, &p.beside).unwrap();
         let mut s = statement(&p, 5);
-        s.first = first;
+        (s.first, s.starts) = (first, first == 1);
         c.sending(s);
         c.refused(Some("the key is taken".into()), Some(said));
         assert_eq!(c.search().is_some(), searched, "{first} {said} {indexes:?}");
