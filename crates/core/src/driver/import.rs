@@ -3,20 +3,23 @@
 //!
 //! [`DbCommand::Import`]: super::DbCommand::Import
 
+mod asked;
 mod search;
 
+pub use asked::{AskedRows, KeyAsker, KeyQuestion, KeyQuestions, KeyRow, KeyRows, key_channel};
 pub use search::{RowSearch, SEARCH_WAIT, Tried};
 
 use super::structure::{TableStructure, TriggerEvent};
 use super::{ColumnMeta, DbError, EditFormat};
 use crate::edit::format;
-use crate::import::{Statement, StoredElse, Target};
+use crate::import::{KeyToAsk, Statement, StoredElse, Target};
 use crate::sql::dialect::Dialect;
+use asked::Incoming;
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
-use tokio::sync::Mutex;
-use tokio::sync::mpsc::{Receiver, Sender, channel, error::TryRecvError};
+use tokio::sync::mpsc::{Sender, channel};
 
 /// How long an import waits for a lock another session holds.
 pub const IMPORT_LOCK_WAIT: Duration = Duration::from_secs(5);
@@ -108,6 +111,9 @@ pub struct ImportPlan {
     pub place: ImportPlace,
     /// As it was at the check ([`ImportFacts::beside`]).
     pub beside: Beside,
+    /// The unique key by which a row that is in the table already is left out, one of
+    /// [`Target::keys_to_ask`]; `None`: every row goes in.
+    pub key: Option<KeyToAsk>,
 }
 
 impl ImportPlan {
@@ -118,10 +124,19 @@ impl ImportPlan {
 
     /// Whether the table, read again as `s` and `beside` inside the import's transaction, is the one
     /// the rows were checked against. A rule for `INSERT`, on or off, may put the rows elsewhere, as
-    /// many as were sent: none may be there.
+    /// many as were sent: none may be there. The key that says which rows are left out has to be there as it was.
     pub fn still(&self, s: &TableStructure, beside: &Beside) -> Result<(), ImportError> {
-        let same = self.target.still(s, &*format(self.place.format)) && *beside == self.beside;
-        if same && s.rules_for(TriggerEvent::Insert).next().is_none() { Ok(()) } else { Err(ImportError::TableChanged) }
+        let sql = format(self.place.format);
+        let same = self.target.still(s, &*sql) && *beside == self.beside;
+        if !same || s.rules_for(TriggerEvent::Insert).next().is_some() {
+            return Err(ImportError::TableChanged);
+        }
+        match &self.key {
+            Some(k) if k.columns.is_err() || !self.target.keys_to_ask(s, beside, &self.filled, &*sql).contains(k) => {
+                Err(ImportError::KeyChanged)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Whether the session, which has `now`, is as the one the rows were checked for.
@@ -136,8 +151,11 @@ impl ImportPlan {
 /// What the reader of the file sends the session.
 #[derive(Debug)]
 pub enum ImportBatch {
+    /// The next rows by their key, for a plan that has one: they are asked for again before those of them that are not
+    /// there go in, and any other answer than at the check ends the import.
+    Asked(AskedRows),
     Rows(Statement),
-    /// The file was read to its end and is the one that was checked: these many rows in all. Only
+    /// The file was read to its end and is the one that was checked: these many rows in all, with those left out. Only
     /// after it does the session commit.
     End {
         rows: u64,
@@ -147,7 +165,7 @@ pub enum ImportBatch {
 /// The session's end of the statements ([`import_channel`]). A clone reads from the same end.
 #[derive(Clone, Debug)]
 pub struct ImportRows {
-    rows: Arc<Mutex<Receiver<ImportBatch>>>,
+    rows: Incoming<ImportBatch>,
     gate: ImportGate,
 }
 
@@ -184,7 +202,7 @@ impl ImportGate {
 /// [`ImportBatch::End`] makes the session roll back. The session passes `gate` right before its commit.
 pub fn import_channel(gate: ImportGate) -> (Sender<ImportBatch>, ImportRows) {
     let (tx, rx) = channel(ON_THE_WAY);
-    (tx, ImportRows { rows: Arc::new(Mutex::new(rx)), gate })
+    (tx, ImportRows { rows: Incoming::new(rx), gate })
 }
 
 impl ImportRows {
@@ -195,25 +213,12 @@ impl ImportRows {
 
     /// The next batch; `None` when there is none, or `stop` says so meanwhile.
     pub async fn next(&self, stop: impl Fn() -> bool) -> Option<ImportBatch> {
-        let mut rows = self.rows.lock().await;
-        while !stop() {
-            if let Ok(batch) = tokio::time::timeout(LOOK, rows.recv()).await {
-                return batch.filter(|_| !stop());
-            }
-        }
-        None
+        self.rows.next(stop).await
     }
 
     /// [`ImportRows::next`] for a session on a thread of its own.
     pub fn next_blocking(&self, stop: impl Fn() -> bool) -> Option<ImportBatch> {
-        while !stop() {
-            match self.rows.try_lock().map(|mut rows| rows.try_recv()) {
-                Ok(Ok(batch)) => return Some(batch),
-                Ok(Err(TryRecvError::Disconnected)) => return None,
-                Ok(Err(TryRecvError::Empty)) | Err(_) => std::thread::sleep(Duration::from_millis(1)),
-            }
-        }
-        None
+        self.rows.next_blocking(stop)
     }
 }
 
@@ -234,12 +239,35 @@ pub struct ImportCount {
     alone: Option<bool>,
     /// What the server calls a key that is taken is that key and no other ([`Target::keys_said`]).
     keys_said: bool,
+    /// The plan has a key: the rows by their numbers that were asked for and go in next, in order, and how many were
+    /// left out.
+    due: Option<VecDeque<u64>>,
+    left_out: u64,
 }
 
 impl ImportCount {
-    /// `s` goes to the server now.
-    pub fn sending(&mut self, s: Statement) -> &Statement {
-        self.at.insert(s)
+    pub fn new(plan: &ImportPlan) -> Self {
+        Self { due: plan.key.as_ref().map(|_| VecDeque::new()), ..Self::default() }
+    }
+
+    /// `s` goes to the server now. Its rows are the next of those that were asked for, when the plan has a key: none
+    /// goes in before it was, and none is passed over.
+    pub fn sending(&mut self, s: Statement) -> Result<&Statement, ImportError> {
+        if let Some(due) = &mut self.due
+            && !(0..s.rows).all(|i| s.place(i as usize).is_some_and(|(row, _)| due.pop_front() == Some(row)))
+        {
+            return Err(ImportError::Source);
+        }
+        Ok(self.at.insert(s))
+    }
+
+    /// The server gave `answers` for `asked`, inside the import's transaction.
+    pub fn asked(&mut self, asked: &AskedRows, answers: &[Vec<Option<String>>]) -> Result<(), ImportError> {
+        let due = self.due.as_mut().ok_or(ImportError::Source)?;
+        let (new, left_out) = asked.again(answers)?;
+        due.extend(new);
+        self.left_out += left_out;
+        Ok(())
     }
 
     /// [`ImportPlan::still`] for the table as it is behind the lock that keeps it so.
@@ -290,11 +318,13 @@ impl ImportCount {
         Ok(())
     }
 
-    /// The file ended after `rows` rows: they are the ones that were sent.
+    /// The file ended after `rows` rows: they are the ones that were sent and those that were left out.
     pub fn end(&self, rows: u64) -> Result<(), ImportError> {
-        if self.rows == rows { Ok(()) } else { Err(ImportError::Source) }
+        let none_due = self.due.as_ref().is_none_or(VecDeque::is_empty);
+        if none_due && self.rows + self.left_out == rows { Ok(()) } else { Err(ImportError::Source) }
     }
 
+    /// The rows that went in.
     pub fn rows(&self) -> u64 {
         self.rows
     }
@@ -372,6 +402,13 @@ pub enum ImportError {
     StoredElse(StoredElse),
     /// The table is not the one the rows were checked against.
     TableChanged,
+    /// The key by which rows are left out is not in the table any more, or is another one.
+    KeyChanged,
+    /// At the check the key of this row, on this line, was in the table and now is not, or the other way round:
+    /// `there` says which it is now.
+    KeyElse { row: u64, line: u64, there: bool },
+    /// The server did not say of every row, once, whether its key is there.
+    NoAnswer,
     /// The session is in database `got`, not in the one of the table.
     Database { got: String },
     /// The session is not as the one the rows were checked for ([`ImportPlace`]): another user, time

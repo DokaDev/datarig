@@ -2666,6 +2666,16 @@ async fn an_import_puts_in_every_row_or_none() {
             server: true,
         };
         import_live::run::all_or_none(&im, &words, &p).await;
+        let drop_index = |t: &str, i: &str| format!("DROP INDEX {i} ON {t}");
+        import_live::skip::leaves_out_what_is_there(&im, &words, &drop_index, &format!("{p}s_")).await;
+        // A row that is not committed is waited for, whatever the session's level.
+        let level = datarig_core::driver::SessionStatement {
+            sql: "SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED".into(),
+            per_transaction: None,
+            identity: false,
+        };
+        let dirty = import_live::run::Imports { startup: vec![level], ..imports(&url) };
+        import_live::skip::leaves_out_what_is_there(&dirty, &words, &drop_index, &format!("{p}u_")).await;
         // A function of the user's own may read other rows, whatever calls it.
         let own = format!("dbo.{p}own");
         im.sql(&format!("CREATE FUNCTION {own} (@p int) RETURNS int WITH SCHEMABINDING AS BEGIN RETURN @p END")).await;
@@ -3232,6 +3242,34 @@ async fn an_import_keeps_numbers_that_are_written_in_several_ways() {
     dropped_after(&url, &p, test).await;
 }
 
+/// A user who may not read the table any more after the check cannot have its keys asked for (#1109). Makes database
+/// `zz_it_noread_<pid>` and a login (`DATARIG_TEST_MSSQL_ADMIN_URL`) and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_asks_for_keys_with_the_right_to_read_only() {
+    let test = "an_import_asks_for_keys_with_the_right_to_read_only";
+    if url(test).is_none() {
+        return;
+    }
+    let Some(admin) = std::env::var("DATARIG_TEST_MSSQL_ADMIN_URL").ok().filter(|v| !v.is_empty()) else {
+        let _ = writeln!(std::io::stderr(), "SKIPPED {test}: DATARIG_TEST_MSSQL_ADMIN_URL is unset");
+        return;
+    };
+    let s = format!("zz_it_noread_{}", std::process::id());
+    // The database goes first, and with it the sessions of that login.
+    let _login = Undo(admin.clone(), vec![format!("IF SUSER_ID(N'{s}') IS NOT NULL DROP LOGIN {s}")]);
+    let _drop = DropDatabases(admin.clone(), vec![s.clone()]);
+    let login = format!("CREATE LOGIN {s} WITH PASSWORD = N'Zz-noread-1x', CHECK_POLICY = OFF");
+    setup(&admin, &[&format!("CREATE DATABASE [{s}]"), &login]).await;
+    let of_admin = in_database(&admin, &s);
+    let grant = format!("GRANT SELECT, INSERT ON SCHEMA::dbo TO {s}");
+    setup(&of_admin, &[&format!("CREATE USER {s} FOR LOGIN {s}"), &grant]).await;
+    let (scheme, _) = of_admin.split_once("//").expect("a scheme");
+    let theirs = format!("{scheme}//{s}:Zz-noread-1x@{}", of_admin.rsplit_once('@').unwrap().1);
+    let (im, owner) = (imports(&theirs), imports(&of_admin));
+    let revoke = format!("REVOKE SELECT ON SCHEMA::dbo FROM {s}");
+    import_live::skip::asks_with_the_right_to_read_only(&im, &owner, "t", &revoke).await;
+}
+
 /// Whether a row's key is there is said as the key's index says it, for every type that is asked for; and which keys are
 /// not asked for. Makes tables `dbo.zz_ask_…` and drops them.
 #[tokio::test(flavor = "multi_thread")]
@@ -3278,6 +3316,8 @@ async fn an_import_asks_for_a_key_as_its_index_does() {
         let (wrong, not_asked) = live.asking_says_what_the_index_does(&format!("{p}t"), &types).await;
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
         assert_eq!(not_asked, ["real", "float", "datetimeoffset", "sql_variant"]);
+        let asked: Vec<&str> = types.iter().copied().filter(|t| !not_asked.iter().any(|n| n == t)).collect();
+        import_live::skip::every_key_is_answered(&im, &format!("{p}e"), &asked).await;
 
         // Values of one list: none is rounded for the others.
         let d = format!("{p}d");

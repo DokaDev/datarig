@@ -10,8 +10,9 @@ pub mod structure;
 pub mod text_style;
 
 pub use import::{
-    Beside, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure, ImportGate,
-    ImportPlace, ImportPlan, ImportRows, Left, PartitionTrigger, RowSearch, SEARCH_WAIT, Tried, import_channel,
+    AskedRows, Beside, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure, ImportGate,
+    ImportPlace, ImportPlan, ImportRows, KeyAsker, KeyQuestion, KeyQuestions, KeyRow, KeyRows, Left, PartitionTrigger,
+    RowSearch, SEARCH_WAIT, Tried, import_channel, key_channel,
 };
 pub use keys::{KeyCatalog, KeyMarks};
 pub use protocol::{
@@ -585,6 +586,7 @@ impl DbCommand {
                 | DbCommand::Export { .. }
                 | DbCommand::ApplyEdits { .. }
                 | DbCommand::PrepareImport { .. }
+                | DbCommand::AskKeys { .. }
                 | DbCommand::Import { .. }
         )
     }
@@ -612,6 +614,9 @@ impl DbCommand {
                 DbEvent::Applied { id: *id, result: Err(ApplyFailure { step: None, why: ApplyError::Db(error) }) }
             }
             DbCommand::PrepareImport { id, .. } => DbEvent::ImportPrepared { id: *id, result: Err(error) },
+            DbCommand::AskKeys { id, .. } => {
+                DbEvent::KeysAsked { id: *id, result: Err(Box::new(ImportFailure::before(error.into()))) }
+            }
             DbCommand::Import { id, .. } => {
                 DbEvent::Imported { id: *id, result: Err(Box::new(ImportFailure::before(error.into()))) }
             }

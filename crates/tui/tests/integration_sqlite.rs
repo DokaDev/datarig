@@ -1463,6 +1463,8 @@ async fn an_import_puts_in_every_row_or_none() {
         server: false,
     };
     import_live::run::all_or_none(&im, &words, "t_").await;
+    let drop_index = |_: &str, i: &str| format!("DROP INDEX {i}");
+    import_live::skip::leaves_out_what_is_there(&im, &words, &drop_index, "s_").await;
 }
 
 /// The values of a JSON file (#1109).
@@ -1871,6 +1873,8 @@ async fn an_import_asks_for_a_key_as_its_index_does() {
     let (wrong, not_asked) = live.asking_says_what_the_index_does("t", &types).await;
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     assert_eq!(not_asked, ["REAL"]);
+    let asked: Vec<&str> = types.iter().copied().filter(|t| !not_asked.iter().any(|n| n == t)).collect();
+    import_live::skip::every_key_is_answered(&im, "e", &asked).await;
 
     im.sql("CREATE TABLE m (a int, b text, c text, UNIQUE (c, a, b))").await;
     im.sql("INSERT INTO m VALUES (0, 'x', 'z'), (999, 'x', 'z')").await;

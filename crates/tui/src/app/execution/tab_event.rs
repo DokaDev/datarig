@@ -488,6 +488,7 @@ impl App {
             DbEvent::TxEnded { .. } => None,
             // An import has a session of its own, which no tab holds.
             DbEvent::ImportPrepared { .. }
+            | DbEvent::KeysAsked { .. }
             | DbEvent::ImportSearching { .. }
             | DbEvent::ImportCommitting { .. }
             | DbEvent::Imported { .. } => None,

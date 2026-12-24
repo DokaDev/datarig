@@ -459,6 +459,8 @@ fn the_values_of_a_question_are_of_the_columns_types() {
     );
     assert_eq!(ask(&[&a, &b], &rows), Some(vec![sql]));
     assert_eq!(ask(&[&a], &rows), None, "a row of another width");
+    let null = [rows[0].clone(), vec!["1".into(), "NULL".into()]];
+    assert_eq!(ask(&[&a, &b], &null), None, "the index takes one NULL, which no `=` finds");
     assert_eq!(ask(&[&col("c", "varchar(9)", None)], &[vec!["N'x'".into()]]), None, "a collation that is not known");
     assert_eq!(ask(&[&col("c", "float", None)], &[vec!["1".into()]]), None);
 }

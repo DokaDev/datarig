@@ -13,7 +13,7 @@ use crate::session::{Next, Served};
 use crate::values;
 use datarig_core::driver::{
     Beside, DbError, DbEvent, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure,
-    ImportPlace, ImportPlan, ImportRows, Left, RowSearch, Tried,
+    ImportPlace, ImportPlan, ImportRows, KeyQuestions, Left, RowSearch, Tried,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::Target;
@@ -59,6 +59,45 @@ fn place(s: &Served<'_>) -> Result<ImportPlace, DbError> {
     })
 }
 
+/// Answers `AskKeys` `id`, and ends the session. A question is one read, which holds the file only while it runs.
+pub(crate) fn ask_keys(s: &mut Served<'_>, id: u64, plan: &ImportPlan, questions: &KeyQuestions) -> Next {
+    let result = if s.read_only {
+        Err(DbError::ReadWriteRefused.into())
+    } else if !s.conn.is_autocommit() {
+        Err(DbError::NotSupported.into())
+    } else {
+        ask_each(s, plan, questions)
+    };
+    let result = result.map_err(|why| Box::new(ImportFailure::before(why)));
+    s.send(DbEvent::KeysAsked { id, result });
+    Next::End
+}
+
+fn ask_each(s: &Served<'_>, plan: &ImportPlan, questions: &KeyQuestions) -> Result<(), ImportError> {
+    plan.same_place(&place(s)?)?;
+    s.conn.busy_timeout(IMPORT_LOCK_WAIT).map_err(db_error)?;
+    let stopped = || s.mark.asked() || s.dropped();
+    while let Some(question) = questions.next_blocking(stopped) {
+        let answers = ask(s.conn, &question.rows.sql)?;
+        question.answered(&answers)?;
+    }
+    if stopped() { Err(DbError::Cancelled.into()) } else { Ok(()) }
+}
+
+/// The library's answers to the reads `all`.
+fn ask(conn: &Connection, all: &[String]) -> Result<Vec<Vec<Option<String>>>, DbError> {
+    let text = |r: &rusqlite::Row<'_>, i: usize| r.get::<_, Option<i64>>(i).map(|n| n.map(|n| n.to_string()));
+    let mut answers = Vec::new();
+    for sql in all {
+        let mut read = conn.prepare(sql).map_err(db_error)?;
+        let rows = read.query_map([], |r| Ok(vec![text(r, 0)?, text(r, 1)?])).map_err(db_error)?;
+        for row in rows {
+            answers.push(row.map_err(db_error)?);
+        }
+    }
+    Ok(answers)
+}
+
 /// Answers `Import` `id`, and ends the session.
 pub(crate) fn import(s: &mut Served<'_>, id: u64, plan: &ImportPlan, rows: &ImportRows) -> Next {
     let result = if s.read_only {
@@ -66,7 +105,7 @@ pub(crate) fn import(s: &mut Served<'_>, id: u64, plan: &ImportPlan, rows: &Impo
     } else if !s.conn.is_autocommit() {
         Err(ImportFailure::before(DbError::NotSupported.into()))
     } else {
-        let mut count = ImportCount::default();
+        let mut count = ImportCount::new(plan);
         run(s, id, plan, rows, &mut count).map(|()| count.rows()).map_err(|why| {
             // Fails when the library rolled back already.
             let _ = s.conn.execute_batch("ROLLBACK");
@@ -149,8 +188,9 @@ fn run(
     let commit = || rows.commit();
     loop {
         match rows.next_blocking(stopped) {
+            Some(ImportBatch::Asked(asked)) => count.asked(&asked, &ask(s.conn, asked.sql())?)?,
             Some(ImportBatch::Rows(statement)) => {
-                let changed = s.conn.execute(&count.sending(statement).sql, []).map_err(|e| {
+                let changed = s.conn.execute(&count.sending(statement)?.sql, []).map_err(|e| {
                     count.refused(refusal(&e), of_a_key(&e));
                     db_error(e)
                 })?;

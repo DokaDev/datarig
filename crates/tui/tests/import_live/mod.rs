@@ -10,6 +10,7 @@ pub mod hung;
 pub mod json;
 pub mod round;
 pub mod run;
+pub mod skip;
 
 use datarig_core::driver::structure::{RelationKind, TableStructure};
 use datarig_core::driver::{

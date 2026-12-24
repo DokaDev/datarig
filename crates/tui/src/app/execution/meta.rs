@@ -482,6 +482,7 @@ impl App {
             | DbEvent::Autocommit(_)
             | DbEvent::Isolation(_)
             | DbEvent::ImportPrepared { .. }
+            | DbEvent::KeysAsked { .. }
             | DbEvent::ImportSearching { .. }
             | DbEvent::ImportCommitting { .. }
             | DbEvent::Imported { .. }

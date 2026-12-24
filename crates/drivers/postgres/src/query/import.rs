@@ -16,7 +16,7 @@ use crate::route::Held;
 use datarig_core::driver::structure::RelationKind;
 use datarig_core::driver::{
     Beside, DbError, DbEvent, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure,
-    ImportPlace, ImportPlan, ImportRows, Left, PartitionTrigger, RowSearch, Tried,
+    ImportPlace, ImportPlan, ImportRows, KeyQuestions, Left, PartitionTrigger, RowSearch, Tried,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::Target;
@@ -240,6 +240,53 @@ impl From<Closed> for Stopped {
     }
 }
 
+/// The answer to `AskKeys`; the session ends after it.
+pub(super) async fn ask_keys(
+    client: &Client,
+    link: &mut Link,
+    env: &Env<'_>,
+    tx: &Tx,
+    plan: &ImportPlan,
+    questions: &KeyQuestions,
+) -> Result<Result<(), ImportFailure>, Closed> {
+    if env.read_only || tx.block || tx.unsure {
+        let error = if env.read_only { DbError::ReadWriteRefused } else { DbError::NotSupported };
+        return Ok(Err(ImportFailure::before(error.into())));
+    }
+    match ask_each(client, link, env, plan, questions).await {
+        Ok(()) => Ok(Ok(())),
+        Err(Stopped::Closed(closed)) => Err(closed),
+        Err(Stopped::Unknown) => Ok(Err(ImportFailure::before(DbError::CommitUnknown.into()))),
+        // The server ends the transaction as the connection ends.
+        Err(Stopped::Before(why)) => Ok(Err(ImportFailure::before(why))),
+        Err(Stopped::Lost(why)) => Ok(Err(ImportFailure { lost: true, ..ImportFailure::before(why) })),
+    }
+}
+
+/// Each question in a read transaction of its own, set as the import's is.
+async fn ask_each(
+    client: &Client,
+    link: &mut Link,
+    env: &Env<'_>,
+    plan: &ImportPlan,
+    questions: &KeyQuestions,
+) -> Result<(), Stopped> {
+    let wait = format!("SET LOCAL lock_timeout = {}", IMPORT_LOCK_WAIT.as_millis());
+    let mut begin = vec![BEGIN_OWN_READ.to_string(), wait.clone()];
+    begin.extend(env.each_tx.iter().cloned());
+    begin.extend([wait, STYLES.to_string(), NAMES.to_string()]);
+    let begin = begin.join("; ");
+    let stopped = || env.cancel.asked();
+    while let Some(question) = link.guard(None, questions.next(stopped)).await? {
+        let named = link.guard(Some(env.token), client.simple_query(&begin)).await??;
+        plan.same_place(&place(named))?;
+        let sql = format!("{}; COMMIT", question.rows.sql.join("; "));
+        let (answers, _) = answer(link.guard(Some(env.token), client.simple_query(&sql)).await??);
+        question.answered(&answers)?;
+    }
+    if stopped() { Err(DbError::Cancelled.into()) } else { Ok(()) }
+}
+
 /// The answer to `Import`; the session ends after it.
 pub(super) async fn import(
     client: &Client,
@@ -254,7 +301,7 @@ pub(super) async fn import(
         let error = if env.read_only { DbError::ReadWriteRefused } else { DbError::NotSupported };
         return Ok(Err(ImportFailure::before(error.into())));
     }
-    let mut count = ImportCount::default();
+    let mut count = ImportCount::new(plan);
     match run(client, link, env, id, plan, rows, &mut count).await {
         Ok(()) => Ok(Ok(count.rows())),
         Err(Stopped::Closed(closed)) => Err(closed),
@@ -332,6 +379,12 @@ fn plan_of(plan: &ImportPlan) -> String {
     format!("EXPLAIN INSERT INTO {table} ({columns}) OVERRIDING SYSTEM VALUE VALUES ({nulls})")
 }
 
+/// How the import's transaction begins. With a key each question is to see the rows as they are when it is asked, not as
+/// they were when the transaction began, whatever the session's isolation level.
+fn begin_of(plan: &ImportPlan) -> &'static str {
+    if plan.key.is_some() { "BEGIN ISOLATION LEVEL READ COMMITTED" } else { "BEGIN" }
+}
+
 /// The start of the transaction for a user who may insert into some columns of the table only, and so may not
 /// lock it: planning an `INSERT` like the import's takes the same lock for as long, and runs nothing. The partitions
 /// stay unlocked; their triggers are compared once more before the commit. The plan takes a snapshot first,
@@ -344,7 +397,7 @@ async fn lock_as_insert(
 ) -> Result<Vec<SimpleQueryMessage>, Stopped> {
     link.guard(None, client.batch_execute("ROLLBACK")).await??;
     let wait = format!("SET LOCAL lock_timeout = {}", IMPORT_LOCK_WAIT.as_millis());
-    let mut begin = vec!["BEGIN".to_string(), wait.clone()];
+    let mut begin = vec![begin_of(plan).to_string(), wait.clone()];
     begin.extend(env.each_tx.iter().cloned());
     begin.extend([wait, plan_of(plan)]);
     link.guard(Some(env.token), client.batch_execute(&begin.join("; "))).await??;
@@ -371,7 +424,7 @@ async fn run(
     // structure read after it is then the one it guards.
     let only = if plan.target.kind == RelationKind::PartitionedTable { "" } else { "ONLY " };
     let lock = format!("LOCK TABLE {only}{} IN ROW EXCLUSIVE MODE", format(plan.place.format).table(table));
-    let mut begin = vec!["BEGIN".to_string(), wait.clone(), lock];
+    let mut begin = vec![begin_of(plan).to_string(), wait.clone(), lock];
     begin.extend(env.each_tx.iter().cloned());
     begin.extend([wait.clone(), NAMES.to_string()]);
     let begun = match link.guard(Some(env.token), client.simple_query(&begin.join("; "))).await? {
@@ -395,9 +448,14 @@ async fn run(
     loop {
         let stopped = || env.cancel.asked();
         match link.guard(None, rows.next(stopped)).await? {
+            Some(ImportBatch::Asked(asked)) => {
+                let sql = asked.sql().join("; ");
+                let (answers, _) = answer(link.guard(Some(env.token), client.simple_query(&sql)).await??);
+                count.asked(&asked, &answers)?;
+            }
             Some(ImportBatch::Rows(statement)) => {
                 read_back |= !statement.back.is_empty();
-                let sql = &count.sending(statement).sql;
+                let sql = &count.sending(statement)?.sql;
                 let ran = link.guard(Some(env.token), client.simple_query(sql)).await?;
                 let (stored, n) = answer(ran.inspect_err(|e| count.refused(refusal(e), of_a_key(e)))?);
                 count.answered(n, &stored)?;

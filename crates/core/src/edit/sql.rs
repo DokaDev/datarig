@@ -205,7 +205,8 @@ pub trait EditSql {
     /// The reads that say which of `rows` have their key in `t` already: `columns` are the key's, and a row is a value
     /// for each, as [`EditSql::value`] writes it. Every row is answered, those without the key too: an answer is the
     /// place of its first row, from 0, and a `1` or `t` for a row that is there, a `0` or `f` for one that is not, for
-    /// that row and those after it ([`crate::import::answered`]). `None`: a column is not one it asks for.
+    /// that row and those after it ([`crate::import::answered`]). `None`: a column is not one it asks for, or a row has no value
+    /// for it.
     fn ask(
         &self,
         t: &TableRef,
@@ -269,9 +270,16 @@ pub enum WhileOpen {
     EveryWrite,
 }
 
+/// Whether `row` can be asked for by the key of `columns`: a value for each, none of them NULL. No NULL equals another,
+/// but a unique index may hold that it does (SQL Server's, PostgreSQL's `NULLS NOT DISTINCT`).
+fn askable(f: &dyn EditSql, columns: &[&TableColumn], row: &[String]) -> bool {
+    let value = |v: &String| !["NULL", "DEFAULT"].contains(&v.as_str());
+    !columns.is_empty() && columns.len() == row.len() && columns.iter().all(|c| f.asks_for(c)) && row.iter().all(value)
+}
+
 /// `EXISTS` for the rows of `from` with the key `row` ([`EditSql::found_by`] for each of `columns`).
 fn there(f: &dyn EditSql, from: &str, columns: &[&TableColumn], row: &[String]) -> Option<String> {
-    if columns.is_empty() || columns.len() != row.len() || !columns.iter().all(|c| f.asks_for(c)) {
+    if !askable(f, columns, row) {
         return None;
     }
     let key: Option<Vec<String>> = columns.iter().zip(row).map(|(c, v)| f.found_by(c, v)).collect();

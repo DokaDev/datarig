@@ -302,6 +302,7 @@ pub(crate) async fn meta_loop(client: Client, mut link: Link, events: UnboundedS
                 // The monitor has a session of its own; the app asks a query session whose
                 // server session it is, and imports on one.
                 cmd @ (DbCommand::PrepareImport { .. }
+                | DbCommand::AskKeys { .. }
                 | DbCommand::Import { .. }
                 | DbCommand::MonitorTick { .. }
                 | DbCommand::MonitorQueryText { .. }

@@ -13,7 +13,7 @@ use std::sync::Arc;
 fn search_in(p: &ImportPlan, s: &TableStructure, beside: &Beside, rows: u64) -> Option<RowSearch> {
     let mut c = ImportCount::default();
     c.still(p, s, beside).unwrap();
-    c.sending(statement(p, rows));
+    c.sending(statement(p, rows)).unwrap();
     c.refused(Some("key 7".into()), None);
     assert!(!c.unread());
     c.search()
@@ -79,7 +79,7 @@ fn later(rows: u64) -> RowSearch {
     c.still(&p, &structure(ColumnFill::Default), &p.beside).unwrap();
     let mut s = statement_of(&p, &(101..=100 + rows).collect::<Vec<_>>());
     s.starts = false;
-    c.sending(s);
+    c.sending(s).unwrap();
     c.refused(Some("key 7".into()), None);
     c.search().unwrap()
 }
@@ -144,11 +144,11 @@ fn a_search_needs_a_refused_row_among_others() {
     let p = plan(ColumnFill::Default);
     let mut c = ImportCount::default();
     c.still(&p, &structure(ColumnFill::Default), &p.beside).unwrap();
-    c.sending(statement(&p, 5));
+    c.sending(statement(&p, 5)).unwrap();
     assert!(!c.unread() && c.search().is_none());
     // Nor is there one before the table was read.
     let mut c = ImportCount::default();
-    c.sending(statement(&p, 5));
+    c.sending(statement(&p, 5)).unwrap();
     c.refused(Some("key 7".into()), None);
     assert!(c.unread());
     assert_eq!(c.failed(ImportError::Db(DbError::Closed), Left::Nothing).row, None);
@@ -169,13 +169,13 @@ fn a_search_needs_a_refused_row_among_others() {
         c.still(&p, &s, &p.beside).unwrap();
         let mut s = statement(&p, 5);
         (s.first, s.starts) = (first, first == 1);
-        c.sending(s);
+        c.sending(s).unwrap();
         c.refused(Some("the key is taken".into()), Some(said));
         assert_eq!(c.search().is_some(), searched, "{first} {said} {indexes:?}");
         assert!(c.failed(ImportError::Db(DbError::Closed), Left::Nothing).key);
     }
     let mut c = ImportCount::default();
-    c.sending(statement(&p, 1));
+    c.sending(statement(&p, 1)).unwrap();
     assert_eq!(c.failed(ImportError::Db(DbError::Closed), Left::Nothing).row, Some((1, 1)));
 }
 

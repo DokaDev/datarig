@@ -1,5 +1,5 @@
 use super::*;
-use crate::driver::structure::{ColumnFill, RelationKind, Rule, StructureColumn, TriggerEvent};
+use crate::driver::structure::{ColumnFill, Index, RelationKind, Rule, StructureColumn, TriggerEvent};
 use crate::driver::{DbCommand, DbEvent, ValueKind};
 use crate::edit::TableRef;
 use crate::import::{Checker, Mapping, Row, Statements};
@@ -42,6 +42,7 @@ pub(super) fn plan(fill: ColumnFill) -> ImportPlan {
             time_zone: Some("UTC".into()),
         },
         beside: Beside { which: Some("1".into()), ..Beside::default() },
+        key: None,
     }
 }
 
@@ -123,7 +124,7 @@ fn a_plan_numbers_only_when_the_file_fills_the_numbered_column() {
 fn rows_count_once_the_server_counted_them() {
     let s = statement(&plan(ColumnFill::Default), 3);
     let mut c = ImportCount::default();
-    c.sending(s);
+    c.sending(s).unwrap();
     let short = ImportError::Rows { sent: 3, answered: 2 };
     assert_eq!(c.answered(2, &[]), Err(short.clone()));
     assert_eq!(c.rows(), 0);
@@ -192,7 +193,7 @@ fn a_row_keeps_its_number_when_rows_before_it_are_left_out() {
     assert_eq!((whole.first, whole.last, whole.rows, whole.starts), (2, 9, 3, true));
     let mut c = ImportCount::default();
     c.still(&p, &structure(ColumnFill::Default), &p.beside).unwrap();
-    c.sending(whole);
+    c.sending(whole).unwrap();
     // The first statement has no rows before it, whatever number its first row has.
     c.refused(Some("key".into()), Some(false));
     let failure = c.failed(ImportError::TransactionGone, Left::Nothing);
@@ -204,7 +205,131 @@ fn a_row_keeps_its_number_when_rows_before_it_are_left_out() {
         search.answer(if refused { Tried::Refused("key".into()) } else { Tried::Taken });
     }
     assert_eq!(search.found(), Some((9, 9)));
-    c.sending(statement_of(&p, &[7]));
+    c.sending(statement_of(&p, &[7])).unwrap();
     let failure = c.failed(ImportError::TransactionGone, Left::Nothing);
     assert_eq!((failure.at, failure.row), (Some((7, 7)), Some((7, 7))));
+}
+
+/// A plan that leaves out the rows whose `id` is there, and the table's structure with that key.
+fn by_id() -> (ImportPlan, TableStructure) {
+    let mut s = structure(ColumnFill::Default);
+    s.indexes = vec![Index {
+        name: "k".into(),
+        columns: vec!["id".into()],
+        options: vec![String::new()],
+        include: Vec::new(),
+        key_columns: vec![Some("id".into())],
+        include_columns: Vec::new(),
+        unique: true,
+        method: String::new(),
+        predicate: None,
+        primary: false,
+        constraint: false,
+        valid: true,
+        definition: String::new(),
+    }];
+    let mut p = plan(ColumnFill::Default);
+    let keys = p.target.keys_to_ask(&s, &p.beside, &p.filled, &*format(EditFormat::Sqlite));
+    assert_eq!(keys[0].columns, Ok(vec![0]));
+    p.key = keys.into_iter().next();
+    (p, s)
+}
+
+fn asked(p: &ImportPlan, numbers: &[u64]) -> KeyRows {
+    let rows: Vec<_> = numbers.iter().map(|&n| KeyRow { row: n, line: n + 1, key: vec![n.to_string()] }).collect();
+    p.ask(&rows).unwrap()
+}
+
+fn said(rows: &str) -> Vec<Vec<Option<String>>> {
+    vec![vec![Some("0".into()), Some(rows.into())]]
+}
+
+#[test]
+fn a_plan_holds_while_its_key_is_there_as_it_was() {
+    let (p, s) = by_id();
+    assert_eq!(p.still(&s, &p.beside), Ok(()));
+    let with = |change: fn(&mut Index)| {
+        let mut s = s.clone();
+        change(&mut s.indexes[0]);
+        p.still(&s, &p.beside)
+    };
+    let changes: [fn(&mut Index); 5] = [
+        |i| i.unique = false,
+        |i| i.valid = false,
+        |i| i.predicate = Some("id > 1".into()),
+        |i| i.name = "other".into(),
+        |i| (i.columns, i.key_columns) = (vec!["v".into()], vec![Some("v".into())]),
+    ];
+    for change in changes {
+        assert_eq!(with(change), Err(ImportError::KeyChanged));
+    }
+    assert_eq!(p.still(&structure(ColumnFill::Default), &p.beside), Err(ImportError::KeyChanged));
+    let without = ImportPlan { key: None, ..p.clone() };
+    assert_eq!(without.still(&structure(ColumnFill::Default), &p.beside), Ok(()));
+    assert_eq!(without.ask(&[]), None);
+    for key in [vec![], vec!["NULL".to_string()], vec!["DEFAULT".to_string()]] {
+        assert_eq!(p.ask(&[KeyRow { row: 1, line: 1, key }]), None);
+    }
+}
+
+/// A row goes in only once it was asked for, and one that is due is never passed over.
+#[test]
+fn the_rows_that_are_not_there_go_in_and_no_others() {
+    let (p, _) = by_id();
+    let question = asked(&p, &[1, 2, 3, 4]).told(vec![true, false, true, false]).unwrap();
+    let begun = || {
+        let mut c = ImportCount::new(&p);
+        c.asked(&question, &said("1010")).unwrap();
+        c
+    };
+    let mut c = begun();
+    assert_eq!(c.end(2), Err(ImportError::Source), "two are due");
+    assert!(c.sending(statement_of(&p, &[2, 4])).is_ok());
+    c.answered(2, &[]).unwrap();
+    assert_eq!((c.rows(), c.end(4), c.end(5)), (2, Ok(()), Err(ImportError::Source)));
+    assert_eq!(c.sending(statement_of(&p, &[5])).err(), Some(ImportError::Source), "not asked for");
+    for wrong in [&[1, 2][..], &[4], &[4, 2], &[2, 3]] {
+        assert_eq!(begun().sending(statement_of(&p, wrong)).err(), Some(ImportError::Source), "{wrong:?}");
+    }
+    // All of them there: nothing goes in.
+    let all = asked(&p, &[1, 2]).told(vec![true, true]).unwrap();
+    let mut c = ImportCount::new(&p);
+    c.asked(&all, &said("11")).unwrap();
+    assert_eq!((c.rows(), c.end(2)), (0, Ok(())));
+    // A plan without a key asks nothing.
+    let mut c = ImportCount::new(&plan(ColumnFill::Default));
+    assert_eq!(c.asked(&all, &said("11")), Err(ImportError::Source));
+}
+
+#[test]
+fn another_answer_than_at_the_check_names_the_row() {
+    let (p, _) = by_id();
+    let question = asked(&p, &[7, 8, 9]).told(vec![true, false, true]).unwrap();
+    let again = |answers: &[Vec<Option<String>>]| ImportCount::new(&p).asked(&question, answers);
+    assert_eq!(again(&said("101")), Ok(()));
+    assert_eq!(again(&said("001")), Err(ImportError::KeyElse { row: 7, line: 8, there: false }));
+    assert_eq!(again(&said("111")), Err(ImportError::KeyElse { row: 8, line: 9, there: true }));
+    for none in [said("10"), said("1011"), said("1x1"), Vec::new()] {
+        assert_eq!(again(&none), Err(ImportError::NoAnswer), "{none:?}");
+    }
+    assert_eq!(asked(&p, &[7, 8]).told(vec![true]), None);
+}
+
+/// The reader has its answers in turn, and none once the session is gone.
+#[tokio::test]
+async fn a_check_asks_until_the_session_or_the_reader_is_gone() {
+    let (p, _) = by_id();
+    let (asker, questions) = key_channel();
+    let (rows, reader) = (asked(&p, &[1, 2]), asker.clone());
+    let reads = tokio::task::spawn_blocking(move || (reader.ask_blocking(rows.clone()), reader.ask_blocking(rows)));
+    questions.next(|| false).await.unwrap().answered(&said("10")).unwrap();
+    let bad = questions.next(|| false).await.unwrap();
+    assert_eq!(bad.answered(&said("1")), Err(ImportError::NoAnswer));
+    assert_eq!(reads.await.unwrap(), (Some(vec![true, false]), None));
+    assert!(questions.next(|| true).await.is_none(), "stopped");
+    drop(asker);
+    assert!(questions.next(|| false).await.is_none() && questions.next_blocking(|| false).is_none());
+    let (asker, questions) = key_channel();
+    drop(questions);
+    assert_eq!(asker.ask(asked(&p, &[1])).await, None);
 }

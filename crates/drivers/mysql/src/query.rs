@@ -756,6 +756,9 @@ pub(crate) async fn query_loop(
                 })
             }
             // The session ends with its answer.
+            Next::Command(DbCommand::AskKeys { id, plan, questions }) => {
+                Err(import::ask_keys(&mut conn, &mut link, &env, &mut s, id, &plan, &questions).await)
+            }
             Next::Command(DbCommand::Import { id, plan, rows }) => {
                 Err(import::import(&mut conn, &mut link, &env, &mut s, id, &plan, &rows).await)
             }
@@ -823,6 +826,7 @@ fn user_text(cmd: &DbCommand) -> Vec<&str> {
         DbCommand::ApplyEdits { steps, .. } => steps.iter().map(|s| s.sql.as_str()).collect(),
         // The statements of an import come later: it looks at each.
         DbCommand::PrepareImport { .. }
+        | DbCommand::AskKeys { .. }
         | DbCommand::Import { .. }
         | DbCommand::EndTx { .. }
         | DbCommand::FetchMore { .. }
@@ -864,6 +868,7 @@ fn user_written(cmd: &DbCommand) -> Vec<&str> {
         | DbCommand::Export { .. }
         | DbCommand::ApplyEdits { .. }
         | DbCommand::PrepareImport { .. }
+        | DbCommand::AskKeys { .. }
         | DbCommand::Import { .. }
         | DbCommand::EndTx { .. }
         | DbCommand::FetchMore { .. }
@@ -946,10 +951,12 @@ fn unanswered(events: &UnboundedSender<DbEvent>, c: DbCommand, error: &DbError) 
             let why = datarig_core::driver::ApplyError::Db(error.clone());
             DbEvent::Applied { id, result: Err(datarig_core::driver::ApplyFailure { step: None, why }) }
         }
-        c @ (DbCommand::PrepareImport { .. } | DbCommand::Import { .. }) => match c.unsent(error.clone(), false) {
-            Some(answer) => answer,
-            None => return,
-        },
+        c @ (DbCommand::PrepareImport { .. } | DbCommand::AskKeys { .. } | DbCommand::Import { .. }) => {
+            match c.unsent(error.clone(), false) {
+                Some(answer) => answer,
+                None => return,
+            }
+        }
         DbCommand::Judged { command, .. } => return unanswered(events, *command, error),
         // Nothing to answer: a page of a result that is gone, a close of one.
         _ => return,

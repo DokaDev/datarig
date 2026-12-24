@@ -330,9 +330,6 @@ impl EditSql for Mssql {
         columns: &[&TableColumn],
         rows: &[Vec<String>],
     ) -> Option<Vec<String>> {
-        if columns.is_empty() || !columns.iter().all(|c| self.asks_for(c)) {
-            return None;
-        }
         let value = |(c, v): (&&TableColumn, &String)| {
             let ty = c.column.checked_type();
             match &c.column.collation {
@@ -341,8 +338,8 @@ impl EditSql for Mssql {
             }
         };
         let row = |(i, r): (usize, &Vec<String>)| {
-            let same = r.len() == columns.len();
-            same.then(|| format!("({i}, {})", columns.iter().zip(r).map(value).collect::<Vec<_>>().join(", ")))
+            super::askable(self, columns, r)
+                .then(|| format!("({i}, {})", columns.iter().zip(r).map(value).collect::<Vec<_>>().join(", ")))
         };
         let rows: Option<Vec<String>> = rows.iter().enumerate().map(row).collect();
         let names: Vec<String> = (0..columns.len()).map(|i| format!("k{i}")).collect();

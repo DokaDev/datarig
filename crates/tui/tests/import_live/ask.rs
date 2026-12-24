@@ -206,16 +206,12 @@ impl Imports<'_> {
         let f = self.facts(name).await.unwrap_or_else(|e| panic!("{name}: {e:?}"));
         let sql = format(f.place.format);
         let target = Target::new(self.table(name), &f.structure, &f.columns, &*sql).unwrap();
-        let mut m = Mapping::by_place(target.columns.len(), &target);
-        for i in (0..target.columns.len()).filter(|i| !filled.contains(i)) {
-            m.set(i, None, &target);
-        }
         let shown = |k: datarig_core::import::KeyToAsk| match k.columns {
             Ok(c) => c.iter().map(|c| target.columns[*c].name()).collect::<Vec<_>>().join(","),
             Err(why) => format!("{why:?}"),
         };
         let mut keys: Vec<String> =
-            target.keys_to_ask(&f.structure, &f.beside, &m, &*sql).into_iter().map(shown).collect();
+            target.keys_to_ask(&f.structure, &f.beside, filled, &*sql).into_iter().map(shown).collect();
         keys.sort();
         keys
     }
