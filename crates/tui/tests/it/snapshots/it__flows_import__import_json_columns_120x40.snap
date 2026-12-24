@@ -8,16 +8,17 @@ expression: "s.h.screen(w, h).replace(&home, \"~\")"
 │  ▾ ●   local-pg            ││  1 -- datarig 🐘  Ctrl+E: run the statement under the cursor                           │
 │    ▾ datarig default       ││  2▎SELECT * FROM shop.users WHERE id <= 8;                                             │
 │      ▸ analytics           ││  3                                                                                     │
-│      ▸ public              ││  4 SELECT u.name, o.status, o.total_amount                                             │
-│      ▾ s╭ Import into shop.users · 2 of 3 Columns ─────────────────────────────────────────────────────────╮         │
-│        ▾│                                                                                                  │         │
-│         │ Table column  Type    From the file  First value                                                 │         │
-│        ▾│ ──────────────────────────────────────────────────────────────────────────────────────────────── │         │
-│         │ id            bigint  id             1                                                           │         │
+│      ▸ p╭ Import into shop.users · 2 of 3 Columns ─────────────────────────────────────────────────────────╮         │
+│      ▾ s│                                                                                                  │         │
+│        ▾│ Table column  Type    From the file  First value                                                 │         │
+│         │ ──────────────────────────────────────────────────────────────────────────────────────────────── │         │
+│        ▾│ id            bigint  id             1                                                           │         │
 │         │ email         text    email          1@x                                                         │         │
 │         │ name          text    name           Ann 1                                                       │         │
 │         │ nickname      text    nickname       NULL                                                        │         │
 │         │ profile       jsonb   profile        {"k": [1, 1.50]}                                            │         │
+│         │                                                                                                  │         │
+│         │ If a key is there already  Stop the import ▾                                                     │         │
 │         │                                                                                                  │         │
 │         │ In brackets: what the table gives a row that lacks the key                                       │         │
 │         │                                                                                                  │         │
@@ -33,8 +34,7 @@ expression: "s.h.screen(w, h).replace(&home, \"~\")"
 │         │ 8  │ 8@x   │ Ann 8  │ NULL     │ {"k": [8, 1.50]}                                                │         │
 │         │                                                                                                  │         │
 │         │                            [ Check the file ]     Back       Cancel                              │         │
-│         ╰────────────────────────────────────── j/k row · Enter choose · Space skip · Tab next · Esc back ─╯         │
-│                            ││                                                                                        │
+│         ╰─────────────────────────────── j/k row · Enter choose · Space skip column · Tab next · Esc back ─╯         │
 │                            ││                                                                                        │
 │                            ││                                                                                        │
 │                            ││                                                                                        │

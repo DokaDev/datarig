@@ -1,0 +1,44 @@
+---
+source: crates/tui/tests/it/flows_import.rs
+expression: "s.h.screen(w, h).replace(&home, \"~\")"
+---
+╭ Explorer ──────────────────╮ 1 console 1 ×  +                                                                         
+│  ＋ New connection         │╭ Query · console 1 ─────────────────────────────────────────────────────────────────────╮
+│▾ Connections 1             ││ local-pg / datarig  127.0.0.1:55432                        Space c s switch connection │
+│  ▾ ●   local-pg            ││  1 -- datarig 🐘  Ctrl+E: run the statement under the cursor                           │
+│    ▾ dat╭ Import into shop.users · 3 of 3 Check ───────────────────────────────────────────────────────────╮         │
+│      ▸ a│                                                                                                  │         │
+│      ▸ p│ Every value can be stored as it is.                                                              │         │
+│      ▾ s│ 1,846 rows go in. 154 rows are skipped: their key (id) is in shop.users already.                 │         │
+│        ▾│ Of a skipped row only the key is compared. Its other columns are neither compared nor changed.   │         │
+│         │ The file gives numbers the table's sequence would give: the sequence does not move. The report   │         │
+│        ▾│ shows the statement that moves it.                                                               │         │
+│         │ The keys are looked up once more as the rows go in. If any of them has changed, no row is kept.  │         │
+│         │ A row that another unique key refuses (email) stops the import.                                  │         │
+│         │ All 1,846 rows go in together, or none do.                                                       │         │
+│         │ The import commits by itself at the end, also where you commit by hand.                          │         │
+│         │                                                                                                  │         │
+│         │ Connection    local-pg                                                                           │         │
+│         │ Table         datarig / shop.users                                                               │         │
+│         │ Session       user app_user · time zone Asia/Seoul                                               │         │
+│         │ File          users.csv · 42 KB · 2,000 rows                                                     │         │
+│         │ Skipped by    id (primary key)                                                                   │         │
+│         │ Skipped rows  3 (7), 16 (20), 29 (33), 42 (46), 55 (59), 68 (72), 81 (85), 94 (98), 107 (111), … │         │
+│         │ Columns       4 of the table's 5 from the file                                                   │         │
+│         │ NULL          1,846 values                                                                       │         │
+│         │                                                                                                  │         │
+│         │   INSERT INTO "shop"."users" ("id", "email", "name", "nickname") VALUES ('5', 'e1@x', 'Ann 1',   │         │
+│         │   NULL), ('6', 'e2@x', 'Ann 2', NULL), ('8', 'e4@x', 'Ann 4', NULL),…                            │         │
+│         │ and so on, up to 1,000 rows a statement                                                          │         │
+│         │                                                                                                  │         │
+│         │ While it runs, other sessions can read and write the table; one that writes a key of these rows  │         │
+│         │ waits, and the server cannot clean up dead rows.                                                 │         │
+│         │                                                                                                  │         │
+│         │                                 [ Back ]     Import 1,846 rows                                   │         │
+│         ╰───────────────────────────────────────────────────────── y import · j/k scroll · Enter/Esc back ─╯         │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
+ NORMAL  local-pg │ Connected to local-pg                                                                            EN

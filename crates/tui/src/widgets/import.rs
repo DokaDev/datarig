@@ -31,7 +31,7 @@ fn on(fg: Color) -> Style {
 fn look(app: &App, l: Look, i: &Import) -> Style {
     let th = theme::cur();
     match l {
-        Look::Plain => on(th.fg),
+        Look::Plain | Look::Items => on(th.fg),
         Look::Muted => on(th.fg_muted),
         Look::Good => on(level_color(Level::Success)),
         Look::Warning => on(level_color(Level::Warning)),
@@ -56,12 +56,28 @@ fn wrapped(app: &App, i: &Import, says: &[Say], w: usize) -> Vec<Drawn> {
             None => (0, String::new()),
         };
         let style = look(app, s.look, i);
-        for (k, line) in wrap_words(&s.text, w.saturating_sub(at)).into_iter().enumerate() {
+        let lines = match s.look {
+            Look::Items => vec![items(&s.text, w.saturating_sub(at))],
+            _ => wrap_words(&s.text, w.saturating_sub(at)),
+        };
+        for (k, line) in lines.into_iter().enumerate() {
             let lead = if k == 0 { first.clone() } else { " ".repeat(at) };
             out.push(vec![(lead, on(theme::cur().fg_muted)), (line, style)]);
         }
     }
     out
+}
+
+/// As many of the lines of `text` as fit side by side in `w` columns, with `…` for the others.
+fn items(text: &str, w: usize) -> String {
+    let all: Vec<&str> = text.lines().collect();
+    let whole = all.join(", ");
+    if width(&whole) <= w {
+        return whole;
+    }
+    let shown = |n: usize| format!("{}, …", all[..n].join(", "));
+    let n = (1..all.len()).take_while(|n| width(&shown(*n)) <= w).last();
+    n.map_or_else(|| clip(&whole, w), shown)
 }
 
 /// Draw `line` at (x, y) in at most `w` columns.
@@ -120,7 +136,9 @@ fn title(app: &App, i: &Import) -> Localized {
 fn keys(i: &Import) -> Label {
     match i.step {
         Step::File => Label::ImportKeysFile,
+        Step::Columns if i.focus == Focus::Key => Label::ImportKeysKey,
         Step::Columns => Label::ImportKeysColumns,
+        Step::Check if i.all_there() => Label::ImportKeysAllThere,
         Step::Check if i.ready() => Label::ImportKeysReview,
         Step::Check if i.checked().is_some() => Label::ImportKeysProblems,
         Step::Check => Label::ImportKeysCheck,
@@ -178,12 +196,15 @@ pub(crate) fn draw_import(app: &mut App, area: Rect, buf: &mut Buffer) -> Option
         Step::Columns => {
             let all = column_lines(app, i, iw);
             let (head, notes) = (2, column_notes(app, i, iw));
-            let room = most.saturating_sub(head + notes.len() + 1).max(1);
+            let (key, choose) = key_lines(app, i, iw);
+            let room = most.saturating_sub(head + key.len() + 1 + notes.len() + 1).max(1);
             let n = all.len().min(room);
-            let rest = most.saturating_sub(head + n + notes.len() + 2);
+            let rest = most.saturating_sub(head + n + key.len() + 1 + notes.len() + 2);
             let sent = if rest >= 5 { sent_preview(app, i, iw, rest.min(11) - 1) } else { Vec::new() };
             let rows = head
                 + n
+                + key.len()
+                + 1
                 + notes.len()
                 + usize::from(!notes.is_empty())
                 + if sent.is_empty() { 0 } else { sent.len() + 1 };
@@ -208,6 +229,14 @@ pub(crate) fn draw_import(app: &mut App, area: Rect, buf: &mut Buffer) -> Option
             scroll = Some((top, n));
             let blank = [Vec::new()];
             let gap = |some: bool| blank.iter().take(usize::from(some));
+            y += 1;
+            if choose {
+                hits.push((Rect::new(inner.x, y, inner.width, key.len() as u16), Hit::Key));
+            }
+            for line in &key {
+                draw(buf, x, y, iw, line);
+                y += 1;
+            }
             for line in gap(!notes.is_empty()).chain(&notes).chain(gap(!sent.is_empty())).chain(&sent) {
                 draw(buf, x, y, iw, line);
                 y += 1;
@@ -492,6 +521,27 @@ fn column_lines(app: &App, i: &Import, w: usize) -> Vec<Drawn> {
     t.columns.iter().enumerate().map(line).collect()
 }
 
+/// What becomes of a row whose key is there, and whether there is a choice.
+fn key_lines(app: &App, i: &Import, w: usize) -> (Vec<Drawn>, bool) {
+    let th = theme::cur();
+    let label = app.i18n.label(Label::ImportFieldKey);
+    let at = width(&label) + 2;
+    let choose = !i.keys_to_choose().is_empty();
+    let focused = i.focus == Focus::Key;
+    let label_style = if focused { on(th.accent).add_modifier(Modifier::BOLD) } else { on(th.fg_muted) };
+    let label = (fit(&label, at, Align::Left), label_style);
+    let value = app.import_if_there(i.by.as_ref());
+    if choose {
+        let bg = if focused { th.selection } else { Style::new().bg(th.surface_alt) };
+        let value = format!("{} ▾ ", clip(&value, w.saturating_sub(at + 3)));
+        return (vec![vec![label, (value, Style::new().fg(th.fg).patch(bg))]], true);
+    }
+    let text = format!("{value} ({})", app.import_no_key());
+    let lines = wrap_words(&text, w.saturating_sub(at)).into_iter().enumerate();
+    let lead = |k: usize| if k == 0 { label.clone() } else { (" ".repeat(at), label_style) };
+    (lines.map(|(k, t)| vec![lead(k), (t, on(th.fg_dim))]).collect(), false)
+}
+
 /// What there is to say under the columns.
 fn column_notes(app: &App, i: &Import, w: usize) -> Vec<Drawn> {
     let mut says: Vec<(String, Level)> = Vec::new();
@@ -660,6 +710,7 @@ fn body(app: &App, i: &Import, w: usize) -> Vec<Drawn> {
             Some(Check::Done(c)) if c.whole.rows == 0 => {
                 notes(vec![(app.i18n.label(Label::ImportNoRows).to_string(), Level::Error)], w)
             }
+            Some(Check::Done(_)) if i.all_there() => wrapped(app, i, &app.import_all_there(), w),
             Some(Check::Done(_)) => {
                 let mut out = notes(i.error.iter().map(|n| (n.render(&app.i18n).to_string(), n.level)).collect(), w);
                 out.extend(wrapped(app, i, &app.import_review(), w));

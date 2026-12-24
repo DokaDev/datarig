@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_import.rs
+expression: "s.h.screen(w, h).replace(&home, \"~\")"
+---
+╭ Explorer ────────────╮ 1 console 1 ×  +                                       
+│  ＋ New connection   │╭ Query · console 1 ───────────────────────────────────╮
+│▾ Connections 1       ││ local-pg / datarig  127.0.0.1:55432                  │
+│  ▾ ●   local-pg      ││  1 -- datarig 🐘  Ctrl+E: run the statement under the│
+│ ╭ Import into shop.users ──────────────────────────────────────────────────╮ │
+│ │                                                                          │ │
+│ │ 1,846 rows of users.csv imported into shop.users · 0ms                   │ │
+│ │ 154 rows were skipped: their key (id) was there already. Their other     │ │
+│ │ columns were not compared or changed.                                    │ │
+│ │                                                                          │─╯
+│ │ The table's sequence did not move, so the next row may get a number that │─╮
+│ │ is taken. To move it, run:                                               │ │
+│ │                                                                          │ │
+│ │   SELECT                                                                 │ │
+│ │   pg_catalog.setval(pg_catalog.pg_get_serial_sequence('"shop"."users"',  │4│
+│ │   'id'), (SELECT max("id") FROM "shop"."users"));                        │ │
+│ │                                                                          │ │
+│ │                                [ Close ]                                 │ │
+│ ╰────────────────────────────────── j/k scroll · c copy · Enter/Esc close ─╯ │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+╰──────────────────────╯╰──────────────────────────────────────────────────────╯
+ NORMAL  local-pg │ 1,846 rows of users.csv imported into shop.users… · :msg EN

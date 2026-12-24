@@ -139,6 +139,16 @@ impl Shop {
         self.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
     }
 
+    /// From the columns to the button that checks the file.
+    fn focus_check(&mut self) {
+        for _ in 0..2 {
+            if self.h.app.import().unwrap().focus != Focus_::Button(0) {
+                self.h.key(KeyCode::Tab);
+            }
+        }
+        assert_eq!(self.h.app.import().unwrap().focus, Focus_::Button(0));
+    }
+
     /// The file is checked to its end.
     fn check(&mut self) {
         self.h.key(KeyCode::Enter);
@@ -206,7 +216,7 @@ fn a_file_goes_through_the_steps_into_the_table() {
     // Enter is no answer: back to the columns.
     s.h.key(KeyCode::Enter);
     assert_eq!(s.step(), Some(Step::Columns));
-    s.h.key(KeyCode::Tab);
+    s.focus_check();
     s.check();
     let (id, plan, rows) = s.start();
     assert_eq!(plan.filled, [0, 1, 2, 3]);
@@ -811,7 +821,7 @@ fn a_file_whose_columns_changed_before_a_check_shows_them_again() {
         let want = if header { [(0, 0), (1, 2), (2, 1)] } else { [(0, 0), (1, 1), (2, 2)] };
         assert_eq!(pairs, want, "header {header}");
         // Looked at, it is the file that is checked.
-        s.h.key(KeyCode::Tab);
+        s.focus_check();
         s.check();
         assert!(s.h.app.import().unwrap().ready(), "header {header}, again {again}");
     }
@@ -830,13 +840,13 @@ fn a_correction_below_the_rows_shown_is_checked_at_once() {
     s.h.key(KeyCode::Esc);
     let few: String = people(true, false, "14").split_inclusive('\n').take(4).collect();
     s.file("users.csv", &few);
-    s.h.key(KeyCode::Tab);
+    s.focus_check();
     s.h.key(KeyCode::Enter);
     s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
     s.says("The file has changed since: look at the columns again");
     // Wrong in another way: why is said where the file is chosen.
     s.file("users.csv", "id,email\n1\n");
-    s.h.key(KeyCode::Tab);
+    s.focus_check();
     s.h.key(KeyCode::Enter);
     s.until("the file's step", |h| h.app.import().unwrap().step == Step::File);
     s.says("Line 2: 1 values, where the first line has 2");
@@ -912,7 +922,7 @@ fn columns_are_chosen_and_names_that_are_twice_show_their_place() {
     s.says("Several columns of the file are named name (columns 4, 5): choose one");
     s.says("code (column 6), code (column 7)");
     // Without the name the check does not start.
-    s.h.key(KeyCode::Tab);
+    s.focus_check();
     s.h.key(KeyCode::Enter);
     assert_eq!(s.step(), Some(Step::Columns));
     s.says("1 column needs a value and gets none: name");
@@ -1364,14 +1374,14 @@ fn a_key_that_turns_up_late_is_shown_before_anything_is_written() {
     s.h.key(KeyCode::Down);
     s.h.key(KeyCode::Char(' '));
     assert_eq!(s.h.app.import().unwrap().mapping.as_ref().unwrap().from(1), None);
-    s.h.key(KeyCode::Tab);
+    s.focus_check();
     s.h.key(KeyCode::Enter);
     s.until("the columns again", |h| h.app.import().unwrap().step == Step::Columns);
     s.says("3 more keys turned up, the first in row 120: other, nickname, name. Choose where they go, or leave");
     let i = s.h.app.import().unwrap();
     let m = i.mapping.as_ref().unwrap();
     assert_eq!([0, 1, 2, 3, 4].map(|c| m.from(c)), [Some(0), None, Some(4), Some(3), None]);
-    s.h.key(KeyCode::Tab);
+    s.focus_check();
     s.check();
     assert!(s.h.app.import().unwrap().ready());
     s.says("149 rows lack the key \"name\" and get NULL");
@@ -1416,7 +1426,7 @@ fn very_many_late_keys_are_counted() {
     let screen = s.h.screen(80, 24);
     assert!(screen.contains("key 104") && !screen.contains("key 105 \\nx"), "{screen}");
     s.says("Choose where they go, or leave them out, then check again.");
-    s.h.key(KeyCode::Tab);
+    s.focus_check();
     s.check();
     assert!(s.h.app.import().unwrap().ready());
 }
@@ -1504,7 +1514,7 @@ fn json_screens(lang: Lang) {
     s.h.key(KeyCode::Enter);
     s.until("the columns again", |h| h.app.import().unwrap().error.is_some());
     shot(&mut s, "late_key");
-    s.h.key(KeyCode::Tab);
+    s.focus_check();
     s.check();
     shot(&mut s, "review");
     let _ = std::fs::remove_dir_all(&s.home);
@@ -1650,7 +1660,7 @@ fn asked_and_sent(rows: &ImportRows) -> (String, Vec<String>, Option<u64>) {
 fn the_rows_that_are_there_are_left_out() {
     let into = r#"INSERT INTO "shop"."users" ("id", "email", "name", "nickname") VALUES "#;
     let all = ["('1', 'a@x', 'Ann', NULL)", "('2', 'b@x', 'Bo', '')", "('3', 'c@x', 'Cy', 'cc')"];
-    for there in [&[1][..], &[2], &[3], &[1, 3], &[], &[1, 2, 3]] {
+    for there in [&[1][..], &[2], &[3], &[1, 3], &[]] {
         let mut s = shop(Lang::En, "leaves-out");
         s.check_beside("users.csv", USERS, &|row| there.contains(&row));
         let checked = s.h.app.import().unwrap().checked().unwrap().clone();
@@ -1660,9 +1670,8 @@ fn the_rows_that_are_there_are_left_out() {
         assert_eq!(plan.key, Some(by_id(&table())));
         let (order, statements, end) = asked_and_sent(&rows);
         let new: Vec<&str> = (1..).zip(all).filter(|(n, _)| !there.contains(n)).map(|(_, r)| r).collect();
-        let want: Vec<String> = if new.is_empty() { vec![] } else { vec![format!("{into}{}", new.join(", "))] };
-        assert_eq!(statements, want);
-        assert_eq!((order.as_str(), end), (if new.is_empty() { "?" } else { "?+" }, Some(3)), "{there:?}");
+        assert_eq!(statements, [format!("{into}{}", new.join(", "))]);
+        assert_eq!((order.as_str(), end), ("?+", Some(3)), "{there:?}");
         commits(&mut s, id, &rows);
         s.db(DbEvent::Imported { id, result: Ok(new.len() as u64) });
         let report = &s.h.app.import().unwrap().ended.as_ref().unwrap().report;
@@ -1724,7 +1733,7 @@ fn a_check_that_is_left_asks_no_more() {
     assert_eq!(s.step(), Some(Step::Columns));
     let asked = s.h.app.import().unwrap().session_now().1;
     drop(questions);
-    s.h.key(KeyCode::Tab);
+    s.focus_check();
     s.h.key(KeyCode::Enter);
     assert_eq!(s.step(), Some(Step::Check));
     assert_ne!(s.h.app.import().unwrap().session_now().1, asked);
@@ -1761,7 +1770,244 @@ fn a_key_needs_a_value_in_every_row() {
     s.h.app.import_leave_out(Some(other));
     s.h.key(KeyCode::Enter);
     assert_eq!(s.step(), Some(Step::Columns));
-    s.says("The key that says which rows are there already was removed or changed");
+    s.says(
+        "The key by which rows were to be skipped can no longer be used, so a key that is there stops the import again",
+    );
+    assert_eq!(s.h.app.import().unwrap().by, None);
+}
+
+/// The columns of [`table`] with file `users.csv`, the keys on what becomes of a row whose key is there.
+fn on_the_key(s: &mut Shop, structure: TableStructure) {
+    s.columns(structure, "users.csv", USERS);
+    // From the button, back over what lies between.
+    s.h.key(KeyCode::BackTab);
+    assert_eq!(s.h.app.import().unwrap().focus, Focus_::Key);
+}
+
+/// The key is chosen in a row of the second step: a row that is there stops the import unless another is chosen, by the
+/// keys, by the arrows or by the mouse.
+#[test]
+fn the_key_is_chosen_with_the_columns() {
+    let by = |s: &Shop| s.h.app.import().unwrap().by.as_ref().map(|k| k.columns.clone().unwrap());
+    let mut s = shop(Lang::En, "choose");
+    on_the_key(&mut s, table());
+    s.says("If a key is there already Stop the import ▾");
+    s.says("Enter choose · Tab next · Esc back");
+    assert_eq!(by(&s), None);
+    s.h.key(KeyCode::Enter);
+    for part in ["Stop the import", "Skip the row, by id (primary key)", "Skip the row, by email (unique)"] {
+        s.says(part);
+    }
+    s.h.key(KeyCode::Down);
+    s.h.key(KeyCode::Enter);
+    assert_eq!(by(&s), Some(vec![0]));
+    s.says("If a key is there already Skip the row, by id (primary key) ▾");
+    s.h.key(KeyCode::Right);
+    s.h.key(KeyCode::Right);
+    assert_eq!(by(&s), Some(vec![1]), "the last one");
+    s.h.key(KeyCode::Left);
+    s.h.key(KeyCode::Left);
+    assert_eq!(by(&s), None);
+    s.h.key(KeyCode::Right);
+    // A key whose column the file does not fill any more is given up, and that is said.
+    s.h.keys("k");
+    s.h.key(KeyCode::Home);
+    s.h.keys(" ");
+    assert_eq!(by(&s), None);
+    s.says("can no longer be used");
+    s.says("If a key is there already Stop the import ▾");
+    let screen = s.screen();
+    let (y, line) = screen.lines().enumerate().find(|(_, l)| l.contains("If a key is there")).unwrap();
+    let x = line.split("If a key").next().unwrap().chars().count();
+    s.h.mouse(MouseEventKind::Down(MouseButton::Left), x as u16 + 30, y as u16);
+    s.says("Skip the row, by email (unique)");
+}
+
+/// Where no key can say which rows are there, the row says why, and there is nothing to choose.
+#[test]
+fn without_a_key_to_ask_for_the_reason_is_said() {
+    type Change = fn(&mut TableStructure);
+    let cases: [(Change, &str); 5] = [
+        (
+            |t| {
+                *t = users_structure();
+                t.triggers[0].enabled = true;
+            },
+            "a trigger of the table may change the keys",
+        ),
+        (|t| t.hidden.push(datarig_core::driver::structure::StructureGroup::Triggers), "triggers are not visible"),
+        (|t| t.indexes.clear(), "the table has no unique key"),
+        (
+            |t| {
+                t.indexes.clear();
+                t.hidden.push(datarig_core::driver::structure::StructureGroup::Indexes);
+            },
+            "the table's keys are not visible to this user",
+        ),
+        (
+            |t| t.indexes.iter_mut().for_each(|i| i.predicate = Some("id > 0".into())),
+            "the unique key holds for some rows only",
+        ),
+    ];
+    for (change, why) in cases {
+        let mut s = shop(Lang::En, "no-choice");
+        let mut t = table();
+        change(&mut t);
+        s.columns(t, "users.csv", USERS);
+        s.says(&format!("If a key is there already Stop the import ({}", if why.contains("trig") { "" } else { why }));
+        s.says(why);
+        s.h.key(KeyCode::BackTab);
+        assert_eq!(s.h.app.import().unwrap().focus, Focus_::List);
+    }
+    let mut s = shop(Lang::En, "not-filled");
+    let mut t = table();
+    t.indexes.retain(|i| i.primary);
+    s.columns(t, "no-id.csv", "email,name\na@x,Ann\n");
+    s.says("Stop the import (the file does not fill id, which is in the key)");
+}
+
+/// What the review says of the rows that are left out, on the smallest screen without scrolling: how many go in, how many
+/// do not, by which key, and that nothing else of them is looked at. Then the report, and the one line of the Messages.
+#[test]
+fn the_review_and_the_report_say_what_is_left_out() {
+    let mut s = shop(Lang::En, "left-out");
+    let mut text = String::from("id,email,name,nickname\n");
+    (1..=2_000).for_each(|n| text += &format!("{n},e{n}@x,secret{n},\n"));
+    s.check_beside("users.csv", &text, &|row| row % 13 == 3);
+    let there = (1..=2_000).filter(|n| n % 13 == 3).count();
+    let new = datarig_i18n::fmt_count(2_000 - there as u64);
+    let words = |screen: String| {
+        let line = |l: &str| l.split(['│', '║']).nth(2).unwrap_or_default().trim().to_string();
+        screen.lines().map(line).collect::<Vec<_>>().join(" ")
+    };
+    let small = words(s.h.screen(80, 24));
+    for part in [
+        &format!("{new} rows go in. {there} rows are skipped: their key (id) is in shop.users already."),
+        "Of a skipped row only the key is compared. Its other columns are neither compared nor changed.",
+        "If any of them has changed, no row is kept.",
+        "A row that another unique key refuses (email) stops the import.",
+        &format!("Import {new} rows"),
+    ] {
+        assert!(small.contains(part), "{part}\n{}", s.h.screen(80, 24));
+    }
+    s.says(&format!("All {new} rows go in together, or none do."));
+    s.says("2,000 rows Skipped by id (primary key) Skipped rows 3 (3), 16 (16), 29 (29)");
+    s.says(&format!("NULL {new} values"));
+    let (id, _, rows) = s.start();
+    assert_eq!(s.h.app.import().unwrap().run.as_ref().unwrap().total, 2_000 - there as u64);
+    assert!(asked_and_sent(&rows).2.is_some());
+    commits(&mut s, id, &rows);
+    s.db(DbEvent::Imported { id, result: Ok(2_000 - there as u64) });
+    s.says(&format!("{new} rows of users.csv imported into shop.users"));
+    s.says(&format!("{there} rows were skipped: their key (id) was there already."));
+    let messages = s.messages();
+    let said = format!("{new} rows of users.csv imported into shop.users, {there} skipped");
+    assert!(messages.len() == 1 && messages[0].starts_with(&said), "{messages:?}");
+}
+
+/// Every row is there: that is said, and nothing can start.
+#[test]
+fn an_import_whose_rows_are_all_there_does_not_start() {
+    let mut s = shop(Lang::En, "all-there");
+    s.check_beside("users.csv", USERS, &|_| true);
+    s.says("Nothing to import: the keys (id) of all 3 rows are in shop.users already.");
+    s.says("Whether the other columns are the same was not looked at.");
+    let i = s.h.app.import().unwrap();
+    assert!(!i.ready() && i.all_there());
+    assert_eq!(s.h.app.import_buttons().len(), 1);
+    s.h.keys("y");
+    assert_eq!(s.step(), Some(Step::Check));
+    assert!(s.h.sent().is_empty());
+    s.h.key(KeyCode::Enter);
+    assert_eq!(s.step(), Some(Step::Columns));
+}
+
+/// The rows that are named fit on one line, each whole; their text is the file's, and no control character is drawn.
+#[test]
+fn the_rows_left_out_are_named_on_one_line() {
+    let mut s = shop(Lang::En, "named");
+    let text = "id,email,name\n1,a@x,Ann\n+2,b@x,Bo\n3,c@x,Cy\n";
+    s.check_beside("users.csv", text, &|row| row >= 2);
+    s.says("Skipped rows 2 (+2), 3 (3) Columns");
+    let mut s = shop(Lang::En, "named-long");
+    let mut t = table();
+    t.indexes.retain(|i| !i.primary);
+    s.columns(t.clone(), "users.csv", "id,email,name\n1,\"a\tb\",Ann\n2,b@x,Bo\n");
+    let keys = s.h.app.import().unwrap().keys_to_choose();
+    s.h.app.import_leave_out(keys.into_iter().next());
+    s.h.key(KeyCode::Enter);
+    let (id, questions) = s.sent("the questions", |c| match c {
+        DbCommand::AskKeys { id, questions, .. } => Some((id, questions)),
+        _ => None,
+    });
+    let q = questions.next_blocking(|| false).unwrap();
+    q.answered(&[vec![Some("0".into()), Some("tf".into())]]).unwrap();
+    s.db(DbEvent::KeysAsked { id, result: Ok(()) });
+    s.until("the check", |h| h.app.import().unwrap().checked().is_some());
+    s.says("1 row goes in. 1 row is skipped: its key (email) is in shop.users already.");
+    assert!(!s.screen().contains("a\tb"));
+}
+
+/// The screens of an import that leaves rows out: the choice, its list, the review, all rows there, and the report.
+fn skip_screens(lang: Lang) {
+    let shot = |s: &mut Shop, name: &str| {
+        s.h.app.transient = None;
+        for (w, h) in [(120, 40), (80, 24)] {
+            let home = s.home.display().to_string();
+            if lang == Lang::En {
+                remember_english(&format!("import_skip_{name}_en_{w}x{h}"), s.h.draw(w, h).backend().buffer());
+                insta::assert_snapshot!(format!("import_skip_{name}_{w}x{h}"), s.h.screen(w, h).replace(&home, "~"));
+            } else {
+                check_localized(&format!("import_skip_{name}_ko_{w}x{h}"), lang, s.h.draw(w, h).backend().buffer());
+            }
+        }
+    };
+    let tag = if lang == Lang::En { "skip-en" } else { "skip-ko" };
+    let mut s = shop(lang, tag);
+    on_the_key(&mut s, table());
+    s.h.key(KeyCode::Enter);
+    s.h.key(KeyCode::Down);
+    shot(&mut s, "list");
+    s.h.key(KeyCode::Enter);
+    shot(&mut s, "chosen");
+    let _ = std::fs::remove_dir_all(&s.home);
+
+    let mut s = shop(lang, tag);
+    let mut text = String::from("id,email,name,nickname\n");
+    (1..=2_000).for_each(|n| text += &format!("{},e{n}@x,Ann {n},\n", n + 4));
+    s.check_beside("users.csv", &text, &|row| row % 13 == 3);
+    shot(&mut s, "review");
+    let (id, _, rows) = s.start();
+    assert!(asked_and_sent(&rows).2.is_some());
+    commits(&mut s, id, &rows);
+    s.db(DbEvent::Imported { id, result: Ok(1_846) });
+    s.h.advance(Duration::from_secs(10));
+    shot(&mut s, "report");
+    let _ = std::fs::remove_dir_all(&s.home);
+
+    let mut s = shop(lang, tag);
+    s.check_beside("users.csv", USERS, &|_| true);
+    shot(&mut s, "all_there");
+    let _ = std::fs::remove_dir_all(&s.home);
+
+    let mut s = shop(lang, tag);
+    let mut t = users_structure();
+    t.triggers[0].enabled = true;
+    s.columns(t, "users.csv", USERS);
+    shot(&mut s, "no_key");
+    let _ = std::fs::remove_dir_all(&s.home);
+}
+
+#[test]
+fn the_screens_of_rows_left_out_fit_in_english() {
+    skip_screens(Lang::En);
+}
+
+#[test]
+fn the_screens_of_rows_left_out_fit_in_korean() {
+    // What the Korean screens are held to is what the English ones show.
+    skip_screens(Lang::En);
+    skip_screens(Lang::Ko);
 }
 
 /// What became of an import is asked by the first row that was sent, not by one that was there before it; and by none

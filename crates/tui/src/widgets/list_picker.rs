@@ -331,12 +331,13 @@ impl<T: Clone + PartialEq> ListPicker<T> {
         let inner = modal(rect, title, footer, buf);
         let iw = inner.width as usize;
         let base = Style::new().bg(th.surface);
-        // The hints in a column after the widest label with its badge (at most half the box, so
-        // a narrow one still shows some of them); the marks before the labels, when there are.
+        // The hints in a column after the widest label with its badge (at most half the box where
+        // there are any, so a narrow one still shows some of them); the marks before the labels, when there are.
         let marks = self.entries.iter().any(|e| e.mark.is_some());
         let badge_w = |e: &Entry<T>| e.badge.as_ref().map_or(0, |(b, _)| width(b) + 1);
-        let label_w =
-            self.entries.iter().map(|e| width(&e.label) + badge_w(e)).max().unwrap_or(0).min(iw.saturating_sub(6) / 2);
+        let hints = self.entries.iter().any(|e| !e.hint.is_empty() || !e.hint_tones.is_empty());
+        let most = if hints { iw.saturating_sub(6) / 2 } else { iw.saturating_sub(2) };
+        let label_w = self.entries.iter().map(|e| width(&e.label) + badge_w(e)).max().unwrap_or(0).min(most);
         put(buf, inner.x + 1, inner.y, "›", 1, base.fg(th.accent).add_modifier(Modifier::BOLD));
         if note == 1 {
             put(buf, inner.x + 1, inner.y + 2, none, iw.saturating_sub(2), base.fg(th.fg_dim));

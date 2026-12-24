@@ -762,3 +762,35 @@ fn a_row_has_its_key() {
     drop(lines);
     assert_eq!(c.found.problems[0].why, Unfit::NoKey);
 }
+
+/// Where rows may be left out, what the review counts of their values is counted for those that go in alone.
+#[test]
+fn the_review_counts_the_values_that_go_in() {
+    let sql = format(my().1);
+    let mut j = col("j", "json");
+    j.default = Some("'{}'".into());
+    let columns =
+        vec![(col("n", "int"), ValueKind::Integer), (j, ValueKind::Json), (col("t", "text"), ValueKind::Text)];
+    let t = target(my().1, columns);
+    let unsure = "[126.97806930541992]";
+    let rows = [[Some("1"), Some(unsure), None], [Some("2"), Some(unsure), None], [Some("3"), Some("{}"), None]];
+    for out in [&[][..], &[1], &[2, 3], &[1, 2, 3]] {
+        let mut c = Checker::new(my().0, &*sql, &t, &Mapping::by_place(3, &t), None).unwrap().by_key(&[0]);
+        let mut lines: Vec<Line> = (1..).zip(&rows).map(|(n, r)| c.line(&row(n, r)).unwrap()).collect();
+        assert_eq!((c.found.nulls, c.found.unsure_count), (0, 0), "not known yet");
+        lines.iter_mut().filter(|l| !out.contains(&l.number())).for_each(|l| c.found.goes_in(l));
+        let named: Vec<u64> = [1, 2].into_iter().filter(|n| !out.contains(n)).collect();
+        assert_eq!(c.found.nulls, 3 - out.len() as u64, "{out:?}");
+        assert_eq!(c.found.unsure_count, named.len() as u64);
+        assert_eq!(c.found.unsure.iter().map(|u| u.row).collect::<Vec<_>>(), named);
+    }
+
+    let json = r#"[{"n": 1, "j": "[1]"}, {"n": 2}, {"n": 3, "j": "[1]", "t": "x"}]"#;
+    let mut objects = json::Objects::new(json.as_bytes(), super::super::Charset::default());
+    let names = ["n".to_string(), "j".into(), "t".into()];
+    let mut c = Checker::new(my().0, &*sql, &t, &Mapping::by_name(&names, &t).unwrap(), None).unwrap().by_key(&[0]);
+    let mut lines: Vec<Line> = objects.by_ref().map(|o| c.object(&o.unwrap()).unwrap()).collect();
+    assert_eq!((c.found.wrapped, c.found.missing.len()), (0, 0));
+    lines[1..].iter_mut().for_each(|l| c.found.goes_in(l));
+    assert_eq!((c.found.wrapped, &c.found.missing[..]), (1, &[(1, 1), (2, 1)][..]));
+}

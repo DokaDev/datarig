@@ -32,6 +32,8 @@ pub enum Focus {
     Field(FileField),
     /// The columns, or the problems.
     List,
+    /// What becomes of a row whose key is there.
+    Key,
     Button(usize),
 }
 
@@ -45,6 +47,8 @@ pub enum Hit {
     Browse,
     /// A row of the list.
     Row(usize),
+    /// What becomes of a row whose key is there.
+    Key,
 }
 
 /// What a list of the import picks.
@@ -56,6 +60,8 @@ pub enum Choice {
     Null,
     /// The file's column for this column of the table.
     Column(usize),
+    /// The key by which a row that is there is left out, or that it stops the import.
+    Key,
 }
 
 /// What is NULL in the file.
@@ -193,9 +199,10 @@ impl App {
                 [Label::DialogButtonCheckFile, Label::DialogButtonBack, Label::DialogButtonCancel].map(label).into()
             }
             Step::Check if i.ready() => {
-                let count = i.checked().map_or(0, |c| c.whole.rows);
+                let count = i.checked().map_or(0, |c| c.new_rows());
                 vec![label(Label::DialogButtonBack), self.i18n.msg(&Msg::ImportButton { count })]
             }
+            Step::Check if i.all_there() => vec![label(Label::DialogButtonBack)],
             Step::Check if matches!(i.check, Some(Check::Reading { .. })) => vec![label(Label::DialogButtonStop)],
             Step::Check => {
                 [Label::DialogButtonBack, Label::DialogButtonCheckAgain, Label::DialogButtonCancel].map(label).into()
@@ -309,7 +316,8 @@ impl App {
         let Some(i) = self.import.as_deref_mut() else { return };
         let mut all: Vec<Focus> = match i.step {
             Step::File => i.form.fields().into_iter().map(Focus::Field).collect(),
-            Step::Columns => vec![Focus::List],
+            Step::Columns if i.keys_to_choose().is_empty() => vec![Focus::List],
+            Step::Columns => vec![Focus::List, Focus::Key],
             _ => Vec::new(),
         };
         // The review starts with `y` only.
@@ -372,6 +380,12 @@ impl App {
                 }));
                 (v, i.mapping.as_ref().and_then(|m| m.from(c)).map_or(0, |k| k + 1))
             }
+            Choice::Key => {
+                let keys = i.keys_to_choose();
+                let all = std::iter::once(None).chain(keys.iter().map(Some));
+                let all = all.enumerate().map(|(n, k)| Entry::new(n, self.import_if_there(k), String::new()));
+                (all.collect(), keys.iter().position(|k| Some(k) == i.by.as_ref()).map_or(0, |n| n + 1))
+            }
         }
     }
 
@@ -401,6 +415,10 @@ impl App {
         let Some(i) = self.import.as_deref_mut() else { return };
         match what {
             Choice::Column(c) => return self.import_set(c, k.checked_sub(1)),
+            Choice::Key => {
+                let by = k.checked_sub(1).and_then(|k| i.keys_to_choose().into_iter().nth(k));
+                return self.import_leave_out(by);
+            }
             Choice::Format => i.form.json = Some((k == 1, i.form.ending())),
             Choice::Charset => i.form.charset = charsets().get(k).copied().unwrap_or_default(),
             Choice::Delimiter => {
@@ -442,15 +460,22 @@ impl App {
         if d == 0 {
             return self.import_open_list(what);
         }
-        let (entries, at) = self.import_choices(what);
-        let next = at as isize + d;
-        if next >= 0 && (next as usize) < entries.len() {
-            self.import_choose(what, next as usize);
+        if self.import_choose_next(what, d) {
             // Stepping through the values stays on the field.
             if let Some(i) = self.import.as_deref_mut() {
                 i.focus = Focus::Field(f);
             }
         }
+    }
+
+    /// Choose what is `d` further on in the list of `what`. `false`: it ends there.
+    fn import_choose_next(&mut self, what: Choice, d: isize) -> bool {
+        let (entries, at) = self.import_choices(what);
+        let next = at.checked_add_signed(d).filter(|k| *k < entries.len());
+        if let Some(k) = next {
+            self.import_choose(what, k);
+        }
+        next.is_some()
     }
 
     /// The cursor of the list, or the text shown, `d` rows on.
@@ -496,6 +521,8 @@ impl App {
             KeyCode::PageUp => self.import_scroll(-page),
             KeyCode::Home => self.import_scroll(isize::MIN / 2),
             KeyCode::End if step == Step::Columns || step == Step::Check => self.import_scroll(isize::MAX / 2),
+            KeyCode::Left if focus == Focus::Key => drop(self.import_choose_next(Choice::Key, -1)),
+            KeyCode::Right if focus == Focus::Key => drop(self.import_choose_next(Choice::Key, 1)),
             KeyCode::Tab | KeyCode::Right | KeyCode::Down => self.import_step_focus(1),
             KeyCode::BackTab | KeyCode::Left | KeyCode::Up => self.import_step_focus(-1),
             KeyCode::Enter | KeyCode::Char(' ') if !repeat => match focus {
@@ -507,6 +534,7 @@ impl App {
                         _ => self.import_open_list(Choice::Column(at)),
                     }
                 }
+                Focus::Key => self.import_open_list(Choice::Key),
                 Focus::Button(b) => self.import_press(b),
                 Focus::Field(_) => {}
             },
@@ -579,6 +607,10 @@ impl App {
             Some(Hit::Value(f)) => {
                 i.focus = Focus::Field(f);
                 self.import_field_key(f, 0);
+            }
+            Some(Hit::Key) => {
+                i.focus = Focus::Key;
+                self.import_open_list(Choice::Key);
             }
             Some(Hit::Browse) => self.open_import_file_pick(),
             // A row's click selects it; one on the row the cursor is on opens its list.

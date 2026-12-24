@@ -8,8 +8,10 @@
 "import.step_columns" = "Columns"
 "import.step_check" = "Check"
 "import.keys_file" = "Tab/↑↓ field · ←→ change · Ctrl+O browse · Enter next · Esc cancel"
-"import.keys_columns" = "j/k row · Enter choose · Space skip · Tab next · Esc back"
+"import.keys_columns" = "j/k row · Enter choose · Space skip column · Tab next · Esc back"
+"import.keys_key" = "Enter choose · Tab next · Esc back"
 "import.keys_check" = "Esc back"
+"import.keys_all_there" = "Enter/Esc back"
 "import.keys_problems" = "j/k move · c copy the list · Tab next · Esc back"
 "import.keys_review" = "y import · j/k scroll · Enter/Esc back"
 "import.keys_run" = "Esc hide · Ctrl+C stop"
@@ -77,6 +79,22 @@
 "import.places_differ" = "The file has another number of columns than the table: choose where each goes"
 "import.same_name" = "Several columns of the file are named {name} (columns {columns}): choose one"
 "import.left_out" = { one = "Not imported: {count} column of the file: {names}", other = "Not imported: {count} columns of the file: {names}" }
+"import.field_key" = "If a key is there already"
+"import.if_there_stop" = "Stop the import"
+"import.if_there_skip" = "Skip the row, by {key}"
+"import.key_primary" = "{columns} (primary key)"
+"import.key_unique" = "{columns} (unique)"
+"import.key_dropped" = "The key by which rows were to be skipped can no longer be used, so a key that is there stops the import again"
+"import.no_key_none" = "the table has no unique key"
+"import.no_key_hidden" = "the table's keys are not visible to this user"
+"import.no_key_trigger" = "a trigger of the table may change the keys"
+"import.no_key_triggers_hidden" = "the table's triggers are not visible to this user"
+"import.no_key_expression" = "the unique key is not on whole columns"
+"import.no_key_partial" = "the unique key holds for some rows only"
+"import.no_key_not_held" = "the unique key does not hold after every statement"
+"import.no_key_other_rules" = "the unique key compares otherwise than its column"
+"import.no_key_not_filled" = "the file does not fill {column}, which is in the key"
+"import.no_key_type" = "keys of the type of {column} cannot be looked up for sure"
 "import.checking" = "Reading every row: {read} of {size}"
 "import.checking_keys" = "Two rows seem to have the same key. Reading the file again: {read} of {size}"
 "import.checking_note" = "Every value is checked first. Nothing is written yet."
@@ -108,6 +126,15 @@
 "import.too_long" = "Line {line}: the row has more than {most}"
 "import.too_long_quote" = "Line {line}: the row has more than {most}; a quote opened on line {quote} was probably never closed"
 "import.ready" = { one = "Every value can be stored as it is. {count} row is ready.", other = "Every value can be stored as it is. {count} rows are ready." }
+"import.fits" = "Every value can be stored as it is."
+"import.go_in" = { one = "{count} row goes in.", other = "{count} rows go in." }
+"import.skipped" = { one = "{count} row is skipped: its key ({columns}) is in {table} already.", other = "{count} rows are skipped: their key ({columns}) is in {table} already." }
+"import.none_there" = "No row is skipped: none of the keys ({columns}) is in {table}."
+"import.only_key" = "Of a skipped row only the key is compared. Its other columns are neither compared nor changed."
+"import.keys_again" = "The keys are looked up once more as the rows go in. If any of them has changed, no row is kept."
+"import.other_keys" = "A row that another unique key refuses ({names}) stops the import."
+"import.all_there" = { one = "Nothing to import: the key ({columns}) of the {count} row is in {table} already.", other = "Nothing to import: the keys ({columns}) of all {count} rows are in {table} already." }
+"import.only_keys" = "Only the keys were compared. Whether the other columns are the same was not looked at."
 "import.many_rows" = "More than a million rows in one transaction: until it ends the server keeps its locks and its log for all of them."
 "import.many_rows_memory" = "This server keeps a lock for each new row in its memory: one with little of it can run out."
 "import.unsure" = { one = "MySQL may change the last digit of {count} number in a json column:", other = "MySQL may change the last digit of {count} numbers in json columns, for example:" }
@@ -120,6 +147,8 @@
 "import.fact_session" = "Session"
 "import.fact_file" = "File"
 "import.fact_columns" = "Columns"
+"import.fact_skipped_by" = "Skipped by"
+"import.fact_skipped" = "Skipped rows"
 "import.fact_left_out" = "Not imported"
 "import.fact_null" = "NULL"
 "import.fact_triggers" = "Triggers"
@@ -129,10 +158,12 @@
 "import.time_zone" = "time zone {zone}"
 "import.columns" = "{filled} of the table's {all} from the file"
 "import.nulls" = { one = "{count} value", other = "{count} values" }
+"import.file_rows" = { one = "{count} row", other = "{count} rows" }
 "import.triggers_hidden" = "not visible to this user"
 "import.trigger_text_hidden" = "{name} (its text is not visible without the TRIGGER privilege)"
 "import.batches" = { one = "and so on, {count} row a statement", other = "and so on, up to {count} rows a statement" }
 "import.all_or_none" = "All rows go in together, or none do."
+"import.all_or_none_of" = { one = "The {count} row goes in whole, or not at all.", other = "All {count} rows go in together, or none do." }
 "import.commits_itself" = "The import commits by itself at the end, also where you commit by hand."
 "import.open_same_keys" = "While it runs, other sessions can read and write the table; one that writes a key of these rows waits."
 "import.open_same_keys_cleanup" = "While it runs, other sessions can read and write the table; one that writes a key of these rows waits, and the server cannot clean up dead rows."
@@ -148,6 +179,8 @@
 "import.status" = "Importing into {table} {percent}%"
 "import.status_short" = "Import {percent}%"
 "import.done" = { one = "{count} row of {file} imported into {table} · {elapsed}", other = "{count} rows of {file} imported into {table} · {elapsed}" }
+"import.done_skipped" = { one = "{count} row of {file} imported into {table}, {skipped} skipped · {elapsed}", other = "{count} rows of {file} imported into {table}, {skipped} skipped · {elapsed}" }
+"import.were_skipped" = { one = "{count} row was skipped: its key ({columns}) was there already. Its other columns were not compared or changed.", other = "{count} rows were skipped: their key ({columns}) was there already. Their other columns were not compared or changed." }
 "import.stopped" = "Import of {file} into {table} stopped: no row was kept · {elapsed}"
 "import.failed" = "Import of {file} into {table} failed: no row was kept · {elapsed}"
 "import.unknown" = "Import of {file} into {table}: not known whether it was committed · {elapsed}"
@@ -159,8 +192,8 @@
 "import.unknown_either" = { one = "Either the {count} row is in the table, or it is not.", other = "Either all {count} rows are in the table, or none is." }
 "import.unknown_look" = "Before you import the file again, run this:"
 "import.unknown_status" = "“committed”: every row is in. “aborted”: none is, and you can import again. “in progress”: not decided yet, the server may still commit. Ask again later."
-"import.unknown_waits" = "It counts the rows with the key of the file's first row. 1: every row is in. 0: none is, and you can import again. While it waits, or when it ends with an error such as a lock timeout, it is not decided: the server may still commit."
-"import.unknown_now" = "It counts the rows with the key of the file's first row. 1: every row is in. 0: none is in yet. The server may still have the import's session open and commit it, so import again only once that session has ended."
+"import.unknown_waits" = "It counts the rows with the key of the first row that was sent. 1: every row is in. 0: none is, and you can import again. While it waits, or when it ends with an error such as a lock timeout, it is not decided: the server may still commit."
+"import.unknown_now" = "It counts the rows with the key of the first row that was sent. 1: every row is in. 0: none is in yet. The server may still have the import's session open and commit it, so import again only once that session has ended."
 "import.unknown_session" = "1: the import's session is still open, and the server may still commit. 0: it has ended. The outcome is decided then, but this does not say which it is. NULL: this user cannot tell, so run it as the user of the import."
 "import.unknown_waits_only" = "It reads the whole table, which may take long, and waits while it is not decided: the server may still commit. Once it gives a number, whatever it is, the outcome is decided. An error, such as a lock timeout, says nothing."
 "import.unknown_no_key" = "No query tells which. The server may still have the import's session open and commit it."
@@ -179,7 +212,7 @@
 "import.lost" = "The connection was lost before every row was in:"
 "import.lost_again" = "Nothing was wrong with the file or the table. Import again once the server can be reached."
 "import.other_count" = "{sent} rows were sent, and the server says it stored {answered}."
-"import.other_count_why" = "A trigger or a rule of the table may have left some out or added others."
+"import.other_count_why" = "A trigger or a rule of the table may have left some out or added others, or an index that ignores duplicate keys left some out."
 "import.stored_else" = "Row {row}: the server stored another value in {column} than the file has."
 "import.table_changed" = "The table, or a function it calls, was changed after the file was checked: check it again."
 "import.key_changed" = "The key that says which rows are there already was removed or changed after the file was checked: check it again."
