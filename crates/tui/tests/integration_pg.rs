@@ -4727,27 +4727,36 @@ async fn an_import_compares_the_keys_that_hold_for_every_row() {
     assert_eq!(replica.import("g", &two).await, Ok(2));
     assert!(replica.keys_of("g").await.is_empty() && im.keys_of("g").await.is_empty());
 
-    // A leading 0 of an `oid` makes it octal: `070` is 56. A decimal number has no such thing.
+    // A leading 0 makes an `oid` octal, `070` is 56 there, so such a number is refused (#1148). A decimal number has
+    // no such thing, and `007` is 7 in both.
     let digits = [vec![text("70"), text("x")], vec![text("070"), text("y")]];
+    let sevens = [vec![text("7"), text("x")], vec![text("007"), text("y")]];
     let same = [vec![text("70"), text("x")], vec![text("70"), text("y")]];
     // Under a domain, and under a domain over it, the values are read the same way.
     for (name, of) in [("code", "oid".to_string()), ("codes", format!("{s}.code")), ("number", "int".into())] {
         im.sql(&format!("CREATE DOMAIN {s}.{name} AS {of}")).await;
     }
     im.sql(&format!("CREATE DOMAIN {s}.numbers AS {s}.number")).await;
-    for (name, ty, twice) in [
-        ("o", "oid".to_string(), false),
-        ("od", format!("{s}.code"), false),
-        ("odd", format!("{s}.codes"), false),
-        ("i", "int".into(), true),
-        ("id", format!("{s}.number"), true),
-        ("idd", format!("{s}.numbers"), true),
+    for (name, ty, octal) in [
+        ("o", "oid".to_string(), true),
+        ("od", format!("{s}.code"), true),
+        ("odd", format!("{s}.codes"), true),
+        ("i", "int".into(), false),
+        ("id", format!("{s}.number"), false),
+        ("idd", format!("{s}.numbers"), false),
     ] {
         im.sql(&format!("CREATE TABLE {s}.{name} (n {ty} PRIMARY KEY, v text)")).await;
-        assert_eq!(im.same_key(name, &digits, 0).await, Some(twice), "{ty}");
+        // `None`: the check takes one of the two for no row.
+        assert_eq!(im.same_key(name, &digits, 0).await, (!octal).then_some(true), "{ty}");
+        // The check compares the texts of an `oid` only, and leaves the same number written otherwise to the server.
+        assert_eq!(im.same_key(name, &sevens, 0).await, Some(!octal), "{ty}");
         assert_eq!(im.same_key(name, &same, 0).await, Some(true), "{ty}");
-        let got = im.import(name, &digits).await;
-        assert_eq!(got.is_err(), twice, "{ty}: {got:?}");
+        for file in [&sevens, &same] {
+            let got = im.import(name, file).await;
+            assert!(got.is_err(), "{ty}: {got:?}");
+        }
+        assert_eq!(im.import(name, &sevens[1..]).await, Ok(1), "{ty}");
+        assert_eq!(im.sql(&format!("SELECT n FROM {s}.{name}")).await, [[text(7)]], "{ty}");
     }
 
     // A trigger of a partition alone.
