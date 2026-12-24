@@ -266,6 +266,8 @@ pub struct TextWriter<'a, W: Write> {
     /// before it is not its end.
     empty_line: bool,
     trailing_newline: bool,
+    /// What `INSERT`s of an identity column need before and after them ([`TextWriter::identity_switch`]).
+    switch: Option<[String; 2]>,
     indent: Option<Indenter>,
     /// The keys of a JSON Lines object.
     names: Vec<String>,
@@ -286,6 +288,7 @@ impl<'a, W: Write> TextWriter<'a, W> {
             lines: false,
             empty_line: false,
             trailing_newline: false,
+            switch: None,
             indent,
             names,
             damaged: 0,
@@ -297,6 +300,14 @@ impl<'a, W: Write> TextWriter<'a, W> {
     /// before that line would be taken for the end of the text.
     pub fn trailing_newline(mut self, on: bool) -> Self {
         self.trailing_newline = on;
+        self
+    }
+
+    /// Write what the server needs before and after `INSERT`s of an identity column
+    /// ([`Target::identity_switch`]): a file is run as a whole, a copy goes among other statements. Without a row
+    /// there is neither.
+    pub fn identity_switch(mut self) -> Self {
+        self.switch = if let Format::Sql(d, target) = &self.format { target.identity_switch(*d) } else { None };
         self
     }
 
@@ -423,6 +434,9 @@ impl<W: Write> RowSink for TextWriter<'_, W> {
             }
             Format::Sql(d, target) => {
                 let part = sql_insert(*d, target, columns, rows);
+                if let Some([on, _]) = self.switch.clone().filter(|_| first) {
+                    self.line(&on)?;
+                }
                 self.line(&part)?;
             }
             Format::Update(d, target) => {
@@ -455,6 +469,11 @@ impl<W: Write> RowSink for TextWriter<'_, W> {
             Format::Json | Format::JsonPretty => self.put("\n]")?,
             Format::Html => self.raw(HTML_END)?,
             Format::Xml => self.raw(XML_END)?,
+            Format::Sql(..) if self.rows > 0 => {
+                if let Some([_, off]) = self.switch.clone() {
+                    self.line(&off)?;
+                }
+            }
             _ => {}
         }
         if let Some(ind) = self.indent.as_mut() {

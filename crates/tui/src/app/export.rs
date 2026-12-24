@@ -2339,7 +2339,7 @@ fn write(
     let out = BufWriter::with_capacity(BUFFER, file);
     let (stopped, rows, ended, bytes, damaged, sheets) = match format {
         Some(format) => {
-            let mut w = TextWriter::new(format, &written, out).trailing_newline(true);
+            let mut w = TextWriter::new(format, &written, out).trailing_newline(true).identity_switch();
             let stopped = fill(&mut w, spec, source, ctl, &mut progress, &io);
             let rows = w.rows_written();
             // The format is ended whatever stopped it: the rows so far make a file that reads.

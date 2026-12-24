@@ -608,6 +608,8 @@ impl App {
         }
         // Generated columns left out of an SQL INSERT copy.
         let mut skipped = String::new();
+        // What the server has to be told before it takes the copied statements.
+        let mut switch = None;
         // `:copy insert` of rows that are not a projection of that table: said after the copy.
         let mut as_is = None;
         // The columns an SQL INSERT copy wrote (generated ones and those not of the table left
@@ -866,6 +868,7 @@ impl App {
                         columns: written.iter().map(|w| w.1).collect(),
                         overriding,
                     };
+                    switch = target.identity_switch(d);
                     let cells = match sql_cells(true) {
                         Ok(c) => c,
                         Err(r) => return self.flash(self.not_whole(&r)),
@@ -957,6 +960,11 @@ impl App {
         self.flash(done);
         if !skipped.is_empty() {
             self.flash(Notice::new(Msg::CopyGeneratedSkipped { columns: skipped }, Level::Info));
+        }
+        if let Some([on, _]) = switch {
+            let needs = Notice::new(Msg::CopyIdentitySwitch { on: on.trim_end_matches(';').into() }, Level::Info);
+            self.show_status(needs.clone());
+            self.flash(needs);
         }
         if let Some(table) = as_is {
             let warning = Notice::new(Msg::CopyIntoAsIs { table }, Level::Warning);

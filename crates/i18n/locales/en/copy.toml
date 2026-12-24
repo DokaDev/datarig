@@ -65,6 +65,7 @@
 "copy.into.failed" = "Not copied: {reason}"
 "copy.into.as_is" = "The rows are copied as-is; they may not exist in {table}"
 "copy.generated_skipped" = "Left out the generated columns {columns}: the database computes them again"
+"copy.identity_switch" = "Before these rows, run {on}; after them, the same with OFF"
 "copy.register_too_many" = "Not kept for {key}: more than {max} rows, the most a paste takes"
 "copy.register_not_whole" = "Not kept for {key}: column “{column}” {reason}"
 "copy.register_too_large" = "Not kept for {key}: more than {max} of values"

@@ -267,6 +267,11 @@ pub trait ValueRules: Sync {
     /// identity column the server generates (`overriding`): empty where none is needed.
     fn insert_overriding(&self, overriding: bool) -> &'static str;
 
+    /// The statements to run before and after `INSERT`s that write the values of an identity column of `table`
+    /// (quoted, with its schema), where the server takes these only in a session that was told to; `None` where it
+    /// needs none.
+    fn identity_switch(&self, table: &str) -> Option<[String; 2]>;
+
     /// Whether the server of `f` reads a value of a time with a time zone written as text with
     /// its offset after it (`'2024-01-01 10:00:00+02:00'`) as that instant, so that copy as SQL
     /// and an SQL export may write it so ([`SqlCells::literal`]).

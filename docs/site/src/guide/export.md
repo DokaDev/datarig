@@ -38,9 +38,10 @@ status.
 
 ### SQL
 
-- SQL Server takes the numbers of an identity column only when it is told to. Before you run an `INSERT` file of a table
-  that has one, run `SET IDENTITY_INSERT [schema].[table] ON` in the same session, and the same with `OFF` after it. So it
-  is for rows copied as `INSERT`. An `UPDATE` file needs nothing.
+- SQL Server takes the numbers of an identity column only when it is told to. An `INSERT` file of a table that has one
+  starts with `SET IDENTITY_INSERT [schema].[table] ON` and ends with the same and `OFF`: run the whole file in one
+  session, as a user with the `ALTER` right on the table. Rows copied as `INSERT` do not have these two, and datarig
+  says so when it copies them. An `UPDATE` file needs nothing.
 
 ### CSV and TSV
 

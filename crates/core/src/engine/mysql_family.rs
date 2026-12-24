@@ -575,6 +575,11 @@ impl ValueRules for FamilyValues {
         ""
     }
 
+    /// None: see [`ValueRules::insert_overriding`].
+    fn identity_switch(&self, _: &str) -> Option<[String; 2]> {
+        None
+    }
+
     /// From [`FamilyValues::offsets_since`] on, on a server of the engine whose version is
     /// known; never on a server the facts name as another engine. A version that is not known
     /// is not taken as new enough.
