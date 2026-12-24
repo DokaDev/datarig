@@ -3,6 +3,66 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.61.0 (2026-12-24)
+
+This version imports JSON files into a table, on PostgreSQL, MySQL, MariaDB, SQL Server and SQLite: press `I` on the table in the explorer, as for a CSV file. When a server refuses a row of an import, the report now names that row when it can be sure. And on SQLite, JSON exports write numbers as numbers, so **a script that reads those files may need a change**. It also fixes a case on SQLite where the grid stored another value than the default you asked for.
+
+What to check, if you used an earlier version:
+
+- **Worth checking on SQLite**, if you set a cell to its default in the grid (`Space d D`) with 0.44.0 or later. When the default is a word without single quotes, such as `DEFAULT active` or `DEFAULT "active"`, and the table has a column of that name, the cell got the value of that column in its row, and not the word `active`. To find such cells, look at the table's `CREATE TABLE` for a default like this. If the column `state` has it, `SELECT * FROM t WHERE state IS active` lists the rows where both columns have the same value: a cell that you set to its default is among them, unless one of the two was changed since. Rows that you added were right.
+- **An import whose outcome was not known**, on MySQL, MariaDB or SQL Server with 0.60. When the connection was lost during the commit, the query in the report could give a wrong answer for some keys: 0 ("none is") although every row was in, with a `FLOAT`, `SET`, `TIMESTAMP`, `real` or binary key, or a trigger that changes the key; and 1 although no row was in, on SQL Server with a `varchar` key of some collations. If you went by such an answer, look at the table once more.
+
+About JSON files:
+
+- **An array of objects, or an object on each line** (JSON Lines). The keys are matched with the columns by name, and you can change where each one goes. As with CSV, every value is checked before anything is written, and then every row goes in, or none does.
+- **A key that a row lacks** gives it the column's default, or NULL without one. The review says for each key how many rows that is, before you start. Where the column needs a value, or the table numbers its rows, it is a problem and nothing starts.
+- **A key that turns up late** in the file is shown to you with the columns again, before anything is written.
+- **Numbers keep every digit.** Arrays and objects go into `json` columns, and arrays into PostgreSQL arrays too, also of an enum, but not of a domain or a composite type.
+- **A file that is not JSON** is refused with its row, line and character, and the text around that place. Nothing is repaired.
+
+What it does not do: put the keys of an object inside a row into columns of their own, tell `null` in JSON from NULL in a `json` column (both become NULL), take an object of more than 16 MB, make a table from a file, or skip or update rows whose key is there already. See [JSON files](https://dokadev.github.io/datarig/guide/import.html#json-files).
+
+The refused row: the server takes many rows in one statement, so until now the report could only say that it was one of up to 1,000. Once the import is rolled back, datarig looks for the row in transactions that are rolled back as well, for at most 10 seconds. Where it could name a wrong row, it names the rows of the statement as before: for a table with a trigger, a foreign key to itself or a check that calls a function of your own, and often for a key that is taken after the first 1,000 rows (SQL Server: 100). On SQLite that is so for every such key.
+
+If you use JSON from SQLite in a script: a number in a `NUMERIC`, `DECIMAL`, `BOOLEAN`, `BLOB`, `ANY` or untyped column was written as the string `"5"`, and is now the number `5`. A `BOOLEAN` column gives the `1` and `0` it holds. Text is always a string, also when it reads as a number. This is so in JSON, indented JSON, JSON Lines and Copy as JSON. Columns declared `INTEGER` or `REAL` have not changed, and nothing changes on the other databases.
+
+The Korean UI has clearer and more even wording: one word for each thing, and the right particle after `datarig`. Thanks to @Ogunaru for this (#1118).
+
+### Added
+
+- [Import](https://dokadev.github.io/datarig/guide/import.html#json-files) JSON files into a table: an array of
+  objects, or an object on each line. The keys are matched with the columns, and every value is checked before
+  anything is written, as for CSV files. A key that a row lacks gives it the column's default, and the review says how
+  many rows that is. Numbers keep every digit, arrays and objects go into `json` columns, and arrays into PostgreSQL
+  arrays.
+
+### Changed
+
+- When the server refuses a row of an [import](https://dokadev.github.io/datarig/guide/import.html), the report names
+  that row and its line, and no longer up to 1,000 rows of which it is one. Where another row could be meant, it still
+  names the rows of the statement: for a table with a trigger, a foreign key to itself or a check that calls a function
+  of your own, and often for a key that is taken after the first 1,000 rows (SQL Server: 100).
+- Unified UI terminology in most of the Korean UI (`column`, `statement`, `grid`, `filter`, `fetch`, `secrets file`) and fixed Korean particle agreement after `datarig`.
+- SQLite: JSON, JSON Lines and Copy as JSON write each value as what the file holds. A number in a `NUMERIC`,
+  `DECIMAL`, `BOOLEAN`, `BLOB`, `ANY` or untyped column is a JSON number (`5`), no longer the string `"5"`, and text
+  that reads as a number (`'5'`) is always a string. A script that reads such values as strings needs a change.
+
+### Fixed
+
+- The check of an [import](https://dokadev.github.io/datarig/guide/import.html) finds a row without a value for a
+  PostgreSQL domain that takes no NULL. The server refused it only once the import ran.
+- **Worth checking.** SQLite: setting a cell to its default in the grid could store the value of another column of the row,
+  when the default is a word without single quotes (`DEFAULT active`, `DEFAULT "active"`) and a column has that name. The
+  default is the word itself, and is stored so now. So it was since 0.44.0. Without such a column a bare word was refused.
+- When a connection is lost during the commit of an import, the query of the report could answer 0, "none is, and you can
+  import again", although every row was in the table: with a unique key that is a `FLOAT`, `SET` or `TIMESTAMP` of MySQL
+  and MariaDB, a `real` of SQL Server or a binary column, or with a trigger that changes the key. On SQL Server it could
+  also answer 1 although no row was in: with a `varchar` key of some collations, when the table has `ss` and the file `ß`.
+  The query now looks for the value as it was sent and as the key compares it, and does not go by a key that may still
+  miss the row.
+- SQLite: a statement that you stop just as the library begins to read a table is said to be cancelled, and no longer
+  to have failed with `interrupted`.
+
 ## 0.60.2 (2026-12-23)
 
 This version fixes one bug on SQL Server with a backslash right before a line break. An edit or a delete in the grid could reach another row: the one that is the same apart from the backslash and the line break. And such a text was stored without them. Both were said to be done. If you use SQL Server, please read what is worth checking. The other databases are not affected.

@@ -1,1 +1,0 @@
-- Unified UI terminology in most of the Korean UI (`column`, `statement`, `grid`, `filter`, `fetch`, `secrets file`) and fixed Korean particle agreement after `datarig`.
