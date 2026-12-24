@@ -4139,6 +4139,25 @@ async fn the_values_of_a_json_file_are_stored_as_they_are() {
         ],
     )
     .await;
+    // The app shows these at the offset of this computer's time zone, whatever the session's is (#1123): one of
+    // the two sessions has another.
+    let zones = ["SET TimeZone = 'Asia/Tokyo'", "SET TimeZone = 'America/St_Johns'"];
+    let sessions = zones.map(|zone| imports(&url, &s, &[zone]));
+    let array = "ARRAY['2026-01-02 03:04:05.6+00'::timestamptz, 'infinity', NULL, '0044-03-15 00:00+00 BC', '1900-01-01 00:00+00']";
+    let range = "tstzrange('2026-01-02 03:04:05+00', 'infinity')";
+    import_live::json::an_export_at_another_offset_comes_back(
+        &sessions,
+        "o",
+        &[
+            ("timestamptz[]", &[array, "NULL"]),
+            ("timestamptz(3)[]", &["ARRAY[ARRAY['2026-01-02 03:04:05.678+00'::timestamptz]]"]),
+            ("tstzrange", &[range, "'empty'"]),
+            ("tstzrange[]", &[&format!("ARRAY[{range}]")]),
+            ("timestamptz", &["'2026-01-02 03:04:05.678+00'"]),
+        ],
+        ("timestamptz(0)[]", "{\"2026-01-02 12:04:05.6+09\"}"),
+    )
+    .await;
 }
 
 /// A line that hangs, and one that does not (#1106). Makes schema `zz_it_hung_<pid>`.
