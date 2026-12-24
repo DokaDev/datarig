@@ -200,16 +200,8 @@ impl App {
             (Unfit::Element, _) => Label::ImportWhyElement.into(),
             (Unfit::BitsAsNumber, _) => Label::ImportWhyBits.into(),
             (Unfit::RowTooLong { most }, _) => Msg::ImportWhyRowLong { size: crate::text::human_bytes(*most as u64) },
-            (Unfit::KeyTwice { columns, row, line }, _) => {
-                let (row, line) = (datarig_i18n::fmt_count(*row), datarig_i18n::fmt_count(*line));
-                // A key of one column is named in the problem's own place.
-                match &columns[..] {
-                    [_] => Msg::ImportWhyKeyTwice { row, line },
-                    _ => {
-                        let names: Vec<String> = columns.iter().map(|c| self.import_table_column(*c)).collect();
-                        Msg::ImportWhyKeysTwice { names: names.join(", "), row, line }
-                    }
-                }
+            (Unfit::KeyTwice { row, line, .. }, _) => {
+                Msg::ImportWhyKeyTwice { row: datarig_i18n::fmt_count(*row), line: datarig_i18n::fmt_count(*line) }
             }
         };
         self.text_of(m)
@@ -217,8 +209,12 @@ impl App {
 
     /// Row, line, column and value of problem `p`.
     pub fn import_problem(&self, p: &Problem) -> [String; 4] {
-        let column = p.column.map(|c| self.import_table_column(c)).unwrap_or_default();
-        let value = if p.column.is_some() { self.import_value(p.value.as_deref()) } else { String::new() };
+        let columns = match &p.why {
+            Unfit::KeyTwice { columns, .. } => &columns[..],
+            _ => p.column.as_slice(),
+        };
+        let column = columns.iter().map(|c| self.import_table_column(*c)).collect::<Vec<_>>().join(", ");
+        let value = if columns.is_empty() { String::new() } else { self.import_value(p.value.as_deref()) };
         [datarig_i18n::fmt_count(p.row), datarig_i18n::fmt_count(p.line), column, value]
     }
 

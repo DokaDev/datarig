@@ -53,7 +53,8 @@ pub struct Problem {
     pub line: u64,
     /// The table's column, from 0; `None` when it is the whole row.
     pub column: Option<usize>,
-    /// The file's text for it, at most [`MOST_SHOWN`] characters.
+    /// The file's text for it, at most [`MOST_SHOWN`] characters; for a key ([`Unfit::KeyTwice`]) that of each of
+    /// its columns, with commas between.
     pub value: Option<String>,
     pub why: Unfit,
 }
@@ -346,15 +347,25 @@ impl<'a> Checker<'a> {
             return None;
         }
         if let Some(keys) = &mut self.keys {
+            let of = |k: usize| self.columns.iter().find(|c| c.at == k).map(&given);
             // A key of one column is where its value is.
-            let of = |k: &[usize]| self.columns.iter().find(|c| k == [c.at]).map(&given);
-            let clashes = keys.end(row, |k| of(k).map_or(line, |g| g.line));
+            let at = |k: &[usize]| if let [c] = *k { of(c).map_or(line, |g| g.line) } else { line };
+            let clashes = keys.end(row, at);
             for clash in clashes.into_iter().take(MOST_PROBLEMS - self.clashes.len()) {
-                let given = of(&clash.columns);
-                let (at, shown) = (given.as_ref().map_or(line, |g| g.line), given.and_then(|g| g.shown));
-                let column = if let [c] = clash.columns[..] { Some(c) } else { None };
+                let at = at(&clash.columns);
+                let (column, shown) = match clash.columns[..] {
+                    [c] => (Some(c), of(c).and_then(|g| g.shown).map(Cow::Borrowed)),
+                    _ => {
+                        let shown = clash.columns.iter().map(|c| match of(*c).and_then(|g| g.shown) {
+                            None | Some("") => "''",
+                            // More is not shown of all of them.
+                            Some(t) => t.char_indices().nth(MOST_SHOWN).map_or(t, |(end, _)| &t[..end]),
+                        });
+                        (None, Some(Cow::Owned(shown.collect::<Vec<_>>().join(", "))))
+                    }
+                };
                 let why = Unfit::KeyTwice { columns: clash.columns, row: clash.row, line: clash.line };
-                self.clashes.push(problem((row, at), column, shown, why));
+                self.clashes.push(problem((row, at), column, shown.as_deref(), why));
             }
         }
         Some(Line { row, line, sql, back })

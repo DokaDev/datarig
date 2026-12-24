@@ -90,7 +90,6 @@
 "import.why_json" = "not valid JSON"
 "import.why_row_long" = "the row is longer than the {size} of a statement the server takes"
 "import.why_key_twice" = "row {row}, line {line}, has the same key"
-"import.why_keys_twice" = "row {row}, line {line}, has the same key ({names})"
 "import.not_opened" = "The file could not be opened: {error}"
 "import.not_a_file" = "This is not a file: a folder, a pipe or a device is not read"
 "import.file_changed" = "The file is not the one that was checked any more: check it again"

@@ -1509,11 +1509,16 @@ fn a_key_that_is_twice_in_the_file_names_both_rows() {
     assert_eq!((i.checked().unwrap().found.problem_count, i.ready()), (2, false));
     s.says("Nothing was written. 2 problems were found:");
     s.says("row 1, line 2, has the same key");
-    s.says("row 1, line 2, has the same key (name, nickname)");
+    s.says("5 7 name, nickname Ann, an row 1, line 2, has the same key");
     let clip = FakeClipboard::attach(&mut s.h, false, &[]);
     s.h.keys("c");
     let copied = clip.last().unwrap();
-    assert!(copied.starts_with("4\t6\tid\t01\trow 1, line 2, has the same key\n5\t7\t\t\trow 1, line 2,"), "{copied}");
+    assert!(
+        copied.starts_with(
+            "4\t6\tid\t01\trow 1, line 2, has the same key\n5\t7\tname, nickname\tAnn, an\trow 1, line 2,"
+        ),
+        "{copied}"
+    );
     s.h.keys("y");
     assert_eq!(s.step(), Some(Step::Check));
     assert!(s.h.sent().is_empty());

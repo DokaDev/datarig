@@ -1749,3 +1749,28 @@ async fn an_import_compares_the_keys_that_hold_for_every_row() {
     // The first row is gone when the second comes.
     assert!(im.keys_of("g").await.is_empty());
 }
+
+/// A key whose own conflict clause would put a row in the place of another, or leave it out, is looked at as every
+/// other. No row is lost without the check either: the import's statements do not follow such a clause.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_loses_no_row_to_a_conflict_clause() {
+    use import_live::run::{rows, text};
+    let dir = Scratch::new("import-conflict");
+    let im = imports(&dir.db("CREATE TABLE start (id int)"));
+    for (name, columns) in [
+        ("a", "n INTEGER PRIMARY KEY ON CONFLICT REPLACE, v text"),
+        ("b", "n INTEGER PRIMARY KEY ON CONFLICT IGNORE, v text"),
+        ("c", "n text PRIMARY KEY ON CONFLICT REPLACE, v text"),
+        ("d", "n text PRIMARY KEY ON CONFLICT IGNORE, v text"),
+        ("e", "n int UNIQUE ON CONFLICT REPLACE, v text"),
+        ("f", "n int UNIQUE ON CONFLICT IGNORE, v text"),
+    ] {
+        im.sql(&format!("CREATE TABLE {name} ({columns})")).await;
+        im.sql(&format!("INSERT INTO {name} VALUES (0, 'before')")).await;
+        assert_eq!(im.keys_of(name).await, ["n"], "{columns}");
+        let mut twice = rows(9);
+        twice.push(vec![text(9), text("again")]);
+        im.nothing_in(name, im.import(name, &twice).await).await;
+        assert_eq!(im.import(name, &rows(9)).await, Ok(9), "{columns}");
+    }
+}

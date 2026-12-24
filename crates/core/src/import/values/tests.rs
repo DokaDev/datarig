@@ -610,7 +610,7 @@ fn two_rows_of_a_file_with_the_same_key_are_both_named() {
     let clash = |row: u64, columns: &[usize], value: Option<&str>| Problem {
         row,
         line: row + 1,
-        column: value.map(|_| columns[0]),
+        column: (columns.len() == 1).then(|| columns[0]),
         value: value.map(str::to_string),
         why: Unfit::KeyTwice { columns: columns.to_vec(), row: 1, line: 2 },
     };
@@ -619,10 +619,15 @@ fn two_rows_of_a_file_with_the_same_key_are_both_named() {
     assert!(matches!(found[0], Problem { row: 2, column: Some(0), why: Unfit::Invalid(_), .. }));
     let want = [clash(3, &[2], Some("ann")), clash(4, &[0], Some("1")), clash(5, &[1], Some(&u.to_uppercase()))];
     assert_eq!(found[1..], want);
-    // A key of several columns has no place of its own.
+    // Of a key of several columns every value is shown, and all of them together are cut like one.
     let rows = [row(1, &[Some("1"), Some(u), Some("a")]), row(2, &[Some("1"), Some(u), Some("b")])];
-    assert_eq!(twice(&t, &[&[0, 1]], &rows), [clash(2, &[0, 1], None)]);
+    assert_eq!(twice(&t, &[&[0, 1]], &rows), [clash(2, &[0, 1], Some(&format!("1, {u}")))]);
     assert_eq!(twice(&t, &[&[0, 2]], &rows), []);
+    let long = "\u{d55c}".repeat(MOST_SHOWN + 1);
+    let rows = [1, 2].map(|n| row(n, &[Some("1"), None, Some(&long)]));
+    assert_eq!(twice(&t, &[&[0, 2]], &rows)[0].value.as_ref().unwrap().chars().count(), MOST_SHOWN);
+    let rows = [1, 2].map(|n| row(n, &[Some("1"), None, Some("")]));
+    assert_eq!(twice(&t, &[&[0, 2]], &rows), [clash(2, &[0, 2], Some("1, ''"))]);
 }
 
 /// The first are kept, and no more are looked for then.

@@ -47,6 +47,8 @@ listed:
   no row.
 - Keys of an expression or for a part of the rows, and those that are checked only at the commit, are left to the
   server. So is every key of a table with a trigger for `INSERT`, which may change the rows.
+- A key of the table that leaves out such a row or puts it in the place of the first one (`ON CONFLICT` of SQLite,
+  `IGNORE_DUP_KEY` of SQL Server) is compared like the others: an import never loses a row of the file.
 - At most 12.5 million keys are compared: the rows of the file times the keys of the table. For a larger file none is,
   and the review says so.
 

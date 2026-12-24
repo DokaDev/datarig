@@ -89,7 +89,6 @@
 "import.why_json" = "유효한 JSON이 아닙니다"
 "import.why_row_long" = "행이 서버가 허용하는 SQL 문 크기 한도({size})를 초과합니다"
 "import.why_key_twice" = "{row}행({line}번째 줄)과 키가 같습니다"
-"import.why_keys_twice" = "{row}행({line}번째 줄)과 키({names})가 같습니다"
 "import.not_opened" = "파일을 열지 못했습니다: {error}"
 "import.not_a_file" = "일반 파일이 아닙니다: 폴더, 파이프, 장치는 읽지 않습니다"
 "import.file_changed" = "검사 이후 파일이 바뀌었습니다: 다시 검사하세요"

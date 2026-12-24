@@ -2771,6 +2771,8 @@ async fn an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none(
 
         im.new_table(&format!("{p}skips")).await;
         im.sql(&format!("CREATE UNIQUE INDEX u ON dbo.{p}skips (v) WITH (IGNORE_DUP_KEY = ON)")).await;
+        // The server leaves the second row out: the check names it before anything is sent.
+        assert_eq!(im.keys_of(&format!("{p}skips")).await, ["n", "v"]);
         let mut twice = rows(9);
         twice.push(vec![text(10), text("row 9")]);
         let failure = im.nothing_in(&format!("{p}skips"), im.import(&format!("{p}skips"), &twice).await).await;

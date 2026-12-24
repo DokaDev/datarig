@@ -19,10 +19,10 @@ expression: "s.h.screen(w, h).replace(&home, \"~\")"
 │         │                                                                                                  │         │
 │         │ Nothing was written. 1 problem was found:                                                        │         │
 │         │                                                                                                  │         │
-│         │ Row  Line  Table column  Value  Why                                                              │         │
-│         │   3     4                       row 1, line 2, has the same key (id, email)                      │         │
+│         │ Row  Line  Table column  Value   Why                                                             │         │
+│         │   3     4  id, email     1, a@x  row 1, line 2, has the same key                                 │         │
 │         │                                                                                                  │         │
-│         │ row 1, line 2, has the same key (id, email)                                                      │         │
+│         │ row 1, line 2, has the same key                                                                  │         │
 │         │ 3 rows read. Correct the file, or change the columns or the options, then check again.           │         │
 │         │                                                                                                  │         │
 │         │                             [ Back ]     Check again       Cancel                                │         │
