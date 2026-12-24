@@ -3,6 +3,7 @@
 
 use super::Row;
 use super::columns::{Mapping, Target, TargetColumn};
+use super::instants;
 use super::json::values::{Put, put, wrapped};
 use super::json::{self, Object};
 use super::keys::{Compared, Keys};
@@ -146,6 +147,8 @@ struct Column<'a> {
     /// It holds JSON, and `true` and `false` are 1 and 0 in it.
     json: bool,
     flag: bool,
+    /// It holds timestamps with a time zone among other marks ([`instants::held_by`]).
+    instants: bool,
 }
 
 /// What a row has for a column: the value, what is shown of it, and its line.
@@ -191,7 +194,8 @@ impl<'a> Checker<'a> {
             let json = c.column.kind == ValueKind::Json || c.meta.json;
             let flag = edit::is_flag(d, &c.column);
             let compared = Compared::of(d, &c.column);
-            Column { at, from, of: c, column: &c.column, checked_by: c.checked_by, compared, json, flag }
+            let instants = instants::held_by(c.column.column.checked_type());
+            Column { at, from, of: c, column: &c.column, checked_by: c.checked_by, compared, json, flag, instants }
         };
         let columns: Vec<_> = m.pairs().map(column).collect();
         let (width, found) = (m.width(), Found::default());
@@ -311,6 +315,7 @@ impl<'a> Checker<'a> {
                     }
                     continue;
                 }
+                Ok(Put::Items { text, .. }) if c.instants => (Value::Text(text.clone()), Sent::Instants(text)),
                 Ok(Put::Items { text, of }) => (Value::Text(text.clone()), Sent::Items(text, of)),
                 Ok(value) => {
                     let text = if let Put::Text(t) = value { Some(t) } else { None };
@@ -320,7 +325,10 @@ impl<'a> Checker<'a> {
                         continue;
                     }
                     self.found.count(self.d, (row, line), c, stored.as_deref());
-                    let sent = Sent::Value(text.as_deref().filter(|_| server).map(str::to_string));
+                    let sent = match text.as_deref().filter(|_| server) {
+                        Some(t) if c.instants => Sent::Instants(t.to_string()),
+                        t => Sent::Value(t.map(str::to_string)),
+                    };
                     (stored.map_or(Value::Null, |t| Value::Text(t.into_owned())), sent)
                 }
             };

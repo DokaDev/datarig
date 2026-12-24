@@ -1,6 +1,7 @@
 //! The statements that put the rows of a file into a table: several rows in each ([`Statements`]).
 
 use super::columns::Target;
+use super::instants;
 use super::json::values::{same_json, same_numbers};
 use super::values::{Checker, Line};
 use crate::driver::ArrayElement;
@@ -46,6 +47,8 @@ pub(super) enum Sent {
     Value(Option<String>),
     /// An array of a JSON file: `1.0` may come back as `1`, and an object with other blanks.
     Items(String, ArrayElement),
+    /// Timestamps with a time zone in an array or a range, which come back at the session's offset.
+    Instants(String),
 }
 
 impl Sent {
@@ -55,7 +58,8 @@ impl Sent {
             (Sent::Value(sent), _) => sent == stored,
             (Sent::Items(sent, ArrayElement::Number), Some(stored)) => same_numbers(sent, stored),
             (Sent::Items(sent, ArrayElement::Json), Some(stored)) => same_json(sent, stored),
-            (Sent::Items(sent, _), _) => stored.as_ref() == Some(sent),
+            (Sent::Instants(sent), Some(stored)) => instants::same(sent, stored),
+            (Sent::Items(sent, _) | Sent::Instants(sent), _) => stored.as_ref() == Some(sent),
         }
     }
 
@@ -63,7 +67,7 @@ impl Sent {
         match self {
             Sent::Default => None,
             Sent::Value(sent) => sent.clone(),
-            Sent::Items(sent, _) => Some(sent.clone()),
+            Sent::Items(sent, _) | Sent::Instants(sent) => Some(sent.clone()),
         }
     }
 }

@@ -185,3 +185,62 @@ pub async fn an_export_comes_back(im: &Imports<'_>, prefix: &str, cases: &[(&str
     }
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+/// Values made on the server (a type and SQL expressions of it) and exported go into a second table as the same
+/// values, whatever the time zone of the session that imports them: from a delimited file, from JSON and from JSON
+/// Lines. `changed`: a value of a type that does not keep it as it is.
+pub async fn an_export_at_another_offset_comes_back(
+    sessions: &[Imports<'_>],
+    prefix: &str,
+    cases: &[(&str, &[&str])],
+    changed: (&str, &str),
+) {
+    let mut wrong = Vec::new();
+    // Everything is read in the first one: a range is shown at the session's offset.
+    let im = &sessions[0];
+    for (i, (ty, values)) in cases.iter().enumerate() {
+        let (from, to) = (format!("{prefix}p{i}"), format!("{prefix}q{i}"));
+        for name in [&from, &to] {
+            im.sql(&format!("CREATE TABLE {} (n int NOT NULL PRIMARY KEY, v {ty})", im.named(name))).await;
+        }
+        for (n, value) in values.iter().enumerate() {
+            im.sql(&format!("INSERT INTO {} (n, v) VALUES ({n}, {value})", im.named(&from))).await;
+        }
+        let rows = shown(im, &from).await;
+        let facts = im.facts(&from).await.unwrap();
+        let columns: Vec<_> =
+            facts.columns.iter().map(|c| Column { name: &c.name, kind: Kind::of_column(c) }).collect();
+        let cells: Vec<Vec<Option<&str>>> = rows.iter().map(|r| r.iter().map(Option::as_deref).collect()).collect();
+        for (n, other) in sessions.iter().enumerate() {
+            for form in [None, Some(Format::Json), Some(Format::JsonLines)] {
+                let which = format!("{ty} {form:?} in session {n}");
+                let result = if let Some(form) = form {
+                    let mut file = Vec::new();
+                    let mut w = TextWriter::new(form, &columns, &mut file);
+                    w.begin().unwrap();
+                    w.rows(&cells).unwrap();
+                    w.end().unwrap();
+                    let (plan, statements, found) = ready(other, &to, &String::from_utf8(file).unwrap()).await;
+                    assert!(found.problems.is_empty(), "{which}: {:?}", found.problems);
+                    other.run(plan, &statements).await
+                } else {
+                    other.import(&to, &rows).await
+                };
+                let back = shown(im, &to).await;
+                if let Err(e) = result {
+                    wrong.push(format!("{which}: {e:?}"));
+                } else if back != rows {
+                    wrong.push(format!("{which}: exported {rows:?}, back as {back:?}"));
+                }
+                im.sql(&format!("DELETE FROM {}", im.named(&to))).await;
+            }
+        }
+    }
+    let (ty, value) = changed;
+    let name = format!("{prefix}changed");
+    im.sql(&format!("CREATE TABLE {} (n int NOT NULL PRIMARY KEY, v {ty})", im.named(&name))).await;
+    let e = im.import(&name, &[vec![text(1), Some(value.into())]]).await.expect_err("it is stored as another value");
+    assert!(matches!(e.why, ImportError::StoredElse(_)), "{e:?}");
+    assert_eq!(im.rows_in(&name).await, 0);
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
