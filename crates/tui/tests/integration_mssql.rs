@@ -1673,7 +1673,7 @@ async fn following_a_key_between_types_shows_the_rows_it_joins() {
 }
 
 /// Drops the explorer export test's objects, when there.
-const DROP_TABLES_EXPORT: &str = "DROP VIEW IF EXISTS zz_exptab.zz_v; DROP TABLE IF EXISTS zz_exptab.zz_k, zz_exptab.zz_n; \
+const DROP_TABLES_EXPORT: &str = "DROP VIEW IF EXISTS zz_exptab.zz_v; DROP TABLE IF EXISTS zz_exptab.zz_k, zz_exptab.zz_n, zz_exptab.zz_i, zz_exptab.zz_was; \
      IF SCHEMA_ID(N'zz_exptab') IS NOT NULL EXEC (N'DROP SCHEMA zz_exptab')";
 
 /// Runs [`DROP_TABLES_EXPORT`] when the test ends, also when it fails.
@@ -1691,7 +1691,8 @@ impl Drop for DropTablesExport {
 }
 
 /// A table with a key, one without, and a view, exported from the explorer as CSV and as
-/// Parquet: each file is byte for byte the file a table tab's export of every row writes. In a
+/// Parquet: each file is byte for byte the file a table tab's export of every row writes. So is a table's as SQL
+/// `INSERT` and `UPDATE`, and running it brings the rows back. In a
 /// schema `zz_exptab` of `shop`, dropped when the test ends.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_explorer_exports_tables_as_a_table_tab_does() {
@@ -1717,6 +1718,9 @@ async fn the_explorer_exports_tables_as_a_table_tab_does() {
             &format!("CREATE TABLE zz_exptab.zz_n {}", cols.replace("{key}", " NULL")),
             &format!("INSERT INTO zz_exptab.zz_n {rows}"),
             "CREATE VIEW zz_exptab.zz_v AS SELECT * FROM zz_exptab.zz_k WHERE id % 3 = 0",
+            // Numbered by the table, with a column the server computes and texts with line breaks.
+            "CREATE TABLE zz_exptab.zz_i (id int IDENTITY(5, 5) PRIMARY KEY, v nvarchar(max), n AS (id * 2))",
+            "INSERT INTO zz_exptab.zz_i (v) VALUES (N'it''s'), (N'a\\' + CHAR(13) + CHAR(10) + N'b'), (NULL), (N'')",
         ],
     )
     .await;
@@ -1780,6 +1784,72 @@ async fn the_explorer_exports_tables_as_a_table_tab_does() {
     assert_eq!(first[3], Field::Str("2026-01-01 00:01:00.1234567".into()));
     assert_eq!(first[5], Field::Long(86_399_999_999_900));
     assert_eq!(first[6], Field::Str("9999-12-31 23:59:59.9999999+14:00".into()));
+    // As SQL: the file of the explorer is the tab's, and once it ran the table has its rows again.
+    let sql = datarig_core::sql::dialect::Dialect::Mssql;
+    let own = [("zz_k", Kind::Table), ("zz_i", Kind::Table)];
+    let keyless = [("zz_k", Kind::Table), ("zz_i", Kind::Table), ("zz_n", Kind::Table)];
+    for (format, name, tables) in
+        [(ExportFormat::SqlInsert, "insert", &keyless[..]), (ExportFormat::SqlUpdate, "update", &own[..])]
+    {
+        let out = dir.join(format!("job-{name}"));
+        let req = TablesRequest {
+            profile: id,
+            database: None,
+            schema: "zz_exptab".into(),
+            tables: tables.iter().map(|(n, k)| (n.to_string(), k.clone())).collect(),
+            format,
+            csv: Default::default(),
+            target: TablesTarget::Folder(out.clone()),
+            replace: Default::default(),
+            confirmed: false,
+        };
+        app.start_tables_export(req).unwrap();
+        pump(&mut app, &mut rx, 90, |a| a.tables_export().is_some_and(|j| j.ended.is_some())).await;
+        let job = app.tables_export().unwrap();
+        let states: Vec<&TableState> = job.tables.iter().map(|t| &t.state).collect();
+        assert!(states.iter().all(|t| matches!(t, TableState::Done { .. })), "{states:?}");
+        for (table, _) in tables {
+            let job_file = std::fs::read_to_string(out.join(format!("{table}.sql"))).unwrap();
+            let t = datarig_tui::app::tabs::TableRef { schema: "zz_exptab".into(), name: table.to_string() };
+            app.tab_mut().doc.table = Some(t.clone());
+            app.run(vec![t.query(sql)]);
+            pump(&mut app, &mut rx, 30, idle).await;
+            let path = dir.join(format!("tab-{table}-{name}.sql"));
+            let req = app.export_request(&format!("{name} all {}", path.display())).unwrap();
+            app.start_export(req);
+            let tab = app.tab().id;
+            pump(&mut app, &mut rx, 60, |a| !a.exporting(tab)).await;
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), job_file, "{table} as {name}");
+            // The rows it had, and then none of them, or every one with another text.
+            let change = match format {
+                ExportFormat::SqlInsert => format!("DELETE FROM zz_exptab.{table}"),
+                _ => format!("UPDATE zz_exptab.{table} SET v = N'other'"),
+            };
+            let differ = format!(
+                "IF EXISTS (SELECT * FROM zz_exptab.{table} EXCEPT SELECT * FROM zz_exptab.zz_was) \
+                 OR (SELECT COUNT(*) FROM zz_exptab.{table}) <> (SELECT COUNT(*) FROM zz_exptab.zz_was) \
+                 THROW 50000, 'other rows', 1"
+            );
+            // The server takes the numbers of an identity column only when it is told to.
+            let run_again = match (format, *table) {
+                (ExportFormat::SqlInsert, "zz_i") => format!(
+                    "SET IDENTITY_INSERT zz_exptab.zz_i ON;\n{job_file}\nSET IDENTITY_INSERT zz_exptab.zz_i OFF"
+                ),
+                _ => job_file,
+            };
+            setup(
+                &url,
+                &[
+                    "DROP TABLE IF EXISTS zz_exptab.zz_was",
+                    &format!("SELECT * INTO zz_exptab.zz_was FROM zz_exptab.{table}"),
+                    &change,
+                    &run_again,
+                    &differ,
+                ],
+            )
+            .await;
+        }
+    }
     app.dispatch(datarig_tui::app::action::Action::Quit);
     let _ = std::fs::remove_dir_all(&dir);
 }

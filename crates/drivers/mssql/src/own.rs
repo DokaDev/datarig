@@ -24,6 +24,7 @@
 //! failed) the statement is stopped there and the answer says it was not read to its end.
 
 use crate::connect::{db_error, not_waited};
+use crate::origins;
 use crate::query::{Item, Read, item};
 use crate::session::{Io, Next, Served, Watched, ends_session};
 use datarig_core::driver::{
@@ -92,7 +93,8 @@ pub(crate) async fn group_count(s: &mut Served, id: u64, sql: &str, limit: Optio
 }
 
 /// `DbCommand::Peek`: at most `max_rows` rows of `sql` (a plain read on the allowlist) and
-/// whether another followed, the session's lock wait at most [`COUNT_LOCK_WAIT`] for it. The
+/// whether another followed, the session's lock wait at most [`COUNT_LOCK_WAIT`] for it, its columns with the table's they
+/// are ([`origins`]), as a run's: an export as SQL is written of them. The
 /// response is stopped with the attention signal once the row past them came: it is read no
 /// further.
 pub(crate) async fn peek(s: &mut Served, id: u64, sql: &str, max_rows: usize) -> Next {
@@ -101,7 +103,7 @@ pub(crate) async fn peek(s: &mut Served, id: u64, sql: &str, max_rows: usize) ->
         Ok(()) => match waits(s, COUNT_LOCK_WAIT).await {
             Err(own) => Err(own),
             Ok(prev) => {
-                let read = match read_capped(s, sql, max_rows).await {
+                let read = match read_described(s, sql, max_rows).await {
                     Ok((peeked, true)) => Ok(peeked),
                     // More followed: the rest of the response is stopped.
                     Ok((peeked, false)) => match s.halt(id).await {
@@ -294,6 +296,23 @@ async fn read_all(s: &mut Served, sql: &str) -> Result<(Vec<Vec<Cell>>, bool), S
             Read::Failed(e) => return Err(Stop::Failed(e)),
         }
     }
+}
+
+/// [`read_capped`], with the columns' origins where `sql` reads one table.
+async fn read_described(s: &mut Served, sql: &str, max: usize) -> Result<(PeekedRows, bool), Stop> {
+    let described = match origins::wanted(sql) {
+        false => None,
+        true => match origins::described(&mut s.conn, &s.io, sql).await {
+            Read::Got(described) => described,
+            Read::Stopped => return Err(Stop::Cancel),
+            Read::Failed(e) => return Err(Stop::Failed(e)),
+        },
+    };
+    let mut read = read_capped(s, sql, max).await?;
+    if let Some(described) = described {
+        described.attach(&mut read.0.columns);
+    }
+    Ok(read)
 }
 
 /// At most `max` rows of the first result set of `sql`'s response, and whether the response
