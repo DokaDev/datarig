@@ -360,7 +360,7 @@ fn questions_are_cut_by_their_rows_and_by_their_bytes() {
     let row = |n: u64, key: &str| KeyRow { row: n, line: n, key: vec![key.into()] };
     let cut = |p: &ImportPlan, rows: Vec<KeyRow>| {
         let mut b = KeyBatches::new(p).unwrap();
-        let mut all: Vec<_> = rows.into_iter().filter_map(|r| b.push(r)).collect();
+        let mut all: Vec<_> = rows.into_iter().filter_map(|r| b.push(r, 10)).collect();
         all.extend(b.end());
         assert_eq!(b.end(), None);
         all
@@ -379,6 +379,13 @@ fn questions_are_cut_by_their_rows_and_by_their_bytes() {
         assert!(bytes <= 1_000, "{bytes}");
     }
     assert_eq!(cut(&p, Vec::new()), Vec::<Vec<KeyRow>>::new());
+    // Rows with long values beside a short key do not wait in their hundreds; one that is longer than all may be waits alone.
+    let mut b = KeyBatches::new(&long).unwrap();
+    let mut parts: Vec<_> = (1..=20).filter_map(|n| b.push(row(n, "1"), 1 << 20)).collect();
+    parts.extend(b.push(row(21, "1"), 1 << 30));
+    parts.extend(b.push(row(22, "1"), 1));
+    parts.extend(b.end());
+    assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [4, 4, 4, 4, 4, 1, 1]);
     assert!(KeyBatches::new(&ImportPlan { key: None, ..p }).is_none());
 }
 

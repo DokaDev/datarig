@@ -148,6 +148,11 @@ impl Line {
         self.line
     }
 
+    /// How many bytes it is as SQL.
+    pub fn bytes(&self) -> usize {
+        self.sql.len()
+    }
+
     /// The row by its key ([`Checker::by_key`]).
     pub fn by_key(&self) -> KeyRow {
         KeyRow { row: self.row, line: self.line, key: self.key.clone() }

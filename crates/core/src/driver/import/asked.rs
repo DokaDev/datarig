@@ -94,11 +94,15 @@ impl ImportPlan {
 /// The most bytes and rows that are asked for together: as many as a full statement of an import has.
 const MOST_BYTES: usize = crate::import::STATEMENT_BYTES;
 const MOST_ROWS: usize = 1_000;
+/// The most bytes of whole rows that wait for the answer to a question: a few full statements.
+const MOST_WAITING: usize = 8 * MOST_BYTES;
 
 /// Puts the rows of a file together into questions. Both readings of the file cut them alike.
 pub struct KeyBatches {
     rows: Vec<KeyRow>,
     bytes: usize,
+    /// What the rows are in whole, which are kept until the answer comes.
+    waiting: usize,
     /// What a row takes in a question besides its values, and the most bytes a question may have.
     around: usize,
     most: usize,
@@ -112,22 +116,26 @@ impl KeyBatches {
         // Its number in the question may have more digits.
         let around = plan.ask(&[one])?.sql.iter().map(String::len).sum::<usize>() + 8;
         let most = plan.place.most_bytes.map_or(MOST_BYTES, |most| most.min(MOST_BYTES));
-        Some(Self { rows: Vec::new(), bytes: 0, around, most })
+        Some(Self { rows: Vec::new(), bytes: 0, waiting: 0, around, most })
     }
 
-    /// Add the next row. The rows before it, when they are a full question.
-    pub fn push(&mut self, row: KeyRow) -> Option<Vec<KeyRow>> {
+    /// Add the next row, which is `whole` bytes long with all its values. The rows before it, when they are a full
+    /// question.
+    pub fn push(&mut self, row: KeyRow, whole: usize) -> Option<Vec<KeyRow>> {
         let bytes = self.around + row.key.iter().map(String::len).sum::<usize>();
-        let full = self.rows.len() >= MOST_ROWS || self.bytes + bytes > self.most;
+        let full = self.rows.len() >= MOST_ROWS
+            || self.bytes + bytes > self.most
+            || self.waiting.saturating_add(whole) > MOST_WAITING;
         let before = if full { self.end() } else { None };
         self.bytes += bytes;
+        self.waiting = self.waiting.saturating_add(whole);
         self.rows.push(row);
         before
     }
 
     /// The last question's rows, after the last row.
     pub fn end(&mut self) -> Option<Vec<KeyRow>> {
-        self.bytes = 0;
+        (self.bytes, self.waiting) = (0, 0);
         Some(std::mem::take(&mut self.rows)).filter(|rows| !rows.is_empty())
     }
 }

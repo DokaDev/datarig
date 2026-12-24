@@ -519,7 +519,7 @@ impl Waiting {
 
     /// Add the next row. The question before it, when it is full.
     fn push(&mut self, line: Line) -> Result<Option<Part>, FileError> {
-        let full = self.batches.push(line.by_key());
+        let full = self.batches.push(line.by_key(), line.bytes());
         let part = self.part(full);
         self.lines.push_back(line);
         part
