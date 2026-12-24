@@ -367,6 +367,7 @@ pub struct Trigger {
     pub update_columns: Vec<String>,
     /// The condition of its `WHEN` clause, without the parentheses.
     pub condition: Option<String>,
+    /// Empty when the server does not show it to this user (MariaDB without the `TRIGGER` privilege).
     pub definition: String,
 }
 

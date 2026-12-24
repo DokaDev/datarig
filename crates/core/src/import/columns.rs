@@ -146,7 +146,7 @@ impl Target {
     /// against: the same columns with the same defaults, none added, the same triggers, and nothing
     /// that refuses the import. To be asked inside the import's transaction, before it commits. Keys,
     /// checks and policies are not compared: what one refuses ends the import, and none changes a
-    /// value.
+    /// value. Of a trigger whose text the server hides, a new text is not seen.
     pub fn still(&self, s: &TableStructure, f: &dyn EditSql) -> bool {
         takes_rows(s, f).is_ok() && s.kind == self.kind && triggers(s) == self.triggers && self.same_columns(s)
     }

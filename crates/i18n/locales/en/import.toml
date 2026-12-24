@@ -129,6 +129,7 @@
 "import.columns" = "{filled} of the table's {all} from the file"
 "import.nulls" = { one = "{count} value", other = "{count} values" }
 "import.triggers_hidden" = "not visible to this user"
+"import.trigger_text_hidden" = "{name} (its text is not visible without the TRIGGER privilege)"
 "import.batches" = { one = "and so on, {count} row a statement", other = "and so on, up to {count} rows a statement" }
 "import.all_or_none" = "All rows go in together, or none do."
 "import.commits_itself" = "The import commits by itself at the end, also where you commit by hand."

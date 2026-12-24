@@ -581,6 +581,18 @@ fn check_columns_match_names_in_any_case() {
     assert_eq!(parse_my(&json).unwrap().checks[0].columns, ["QtY", "Price"]);
 }
 
+/// MariaDB hides a trigger's text from a user without the `TRIGGER` privilege and names the trigger all
+/// the same: it is known, and its definition is empty.
+#[test]
+fn a_trigger_whose_text_is_hidden_is_listed() {
+    let json = doc(serde_json::json!({"triggers": [{"name": "bi", "timing": "BEFORE", "event": "INSERT",
+        "orientation": "ROW", "statement": null, "order": 1}], "trigger_privilege": 0}));
+    let s = parse_my(&json).unwrap();
+    assert_eq!(s.triggers.len(), 1);
+    assert_eq!((s.triggers[0].name.as_str(), s.triggers[0].definition.as_str()), ("bi", ""));
+    assert!(s.hidden.is_empty(), "{:?}", s.hidden);
+}
+
 /// Triggers are in the order they fire: by timing and event, then their order among those.
 #[test]
 fn triggers_are_in_firing_order() {
