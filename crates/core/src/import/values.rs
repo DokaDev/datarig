@@ -190,7 +190,7 @@ impl<'a> Checker<'a> {
             let c = &t.columns[at];
             let json = c.column.kind == ValueKind::Json || c.meta.json;
             let flag = edit::is_flag(d, &c.column);
-            let compared = Compared::of(&c.column);
+            let compared = Compared::of(d, &c.column);
             Column { at, from, of: c, column: &c.column, checked_by: c.checked_by, compared, json, flag }
         };
         let columns: Vec<_> = m.pairs().map(column).collect();

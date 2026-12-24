@@ -595,7 +595,7 @@ fn two_rows_of_a_file_with_the_same_key_are_both_named() {
         PG.1,
         vec![
             (col("id", "bigint"), ValueKind::Integer),
-            (col("code", "uuid"), ValueKind::Text),
+            (col("code", "uuid"), ValueKind::Other),
             (col("name", "text"), ValueKind::Text),
         ],
     );
@@ -674,4 +674,28 @@ fn objects_with_the_same_key_are_found() {
     let text = "[{\n\"id\": 5, \"v\": \"a\"},\n{\"v\": \"b\",\n\"id\": \"05\"}]";
     assert_eq!(found(text), Some(vec![(2, 4, Some("\"05\"".into()), why.clone())]));
     assert_eq!(found("{\"id\":5,\"v\":\"a\"}\n{\"id\":5}\n{\"v\":\"a\"}"), None);
+}
+
+/// SQLite keeps what a `UUID` column is given as text: two ways to write one are two keys there, and one elsewhere.
+#[test]
+fn a_uuid_is_one_key_in_every_way_to_write_it_only_where_the_type_is_one() {
+    let (u, v) = ("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11");
+    use ValueKind::{Other, Text};
+    for ((d, f), ty, kind, same) in [
+        (PG, "uuid", Other, true),
+        (maria(), "uuid", Text, true),
+        (MS, "uniqueidentifier", Other, true),
+        (LITE, "uuid", Other, false),
+        (LITE, "uniqueidentifier", Other, false),
+        (PG, "text", Text, false),
+    ] {
+        let sql = format(f);
+        let t = target(f, vec![(col("id", ty), kind)]);
+        let mut c = Checker::new(d, &*sql, &t, &Mapping::by_place(1, &t), None).unwrap();
+        c = c.with_keys(Keys::new(vec![vec![0]]));
+        for (n, text) in [(1, u), (2, v)] {
+            assert!(c.line(&row(n, &[Some(text)])).is_some(), "{d:?} {ty}: {:?}", c.found.problems);
+        }
+        assert_eq!(c.done().1.is_some(), same, "{d:?} {ty}");
+    }
 }

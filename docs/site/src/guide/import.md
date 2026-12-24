@@ -40,7 +40,8 @@ the import cannot start. `c` copies the list.
 one that has the key. This holds for the primary key and the unique keys that the file fills. Only what is certain is
 listed:
 
-- Whole numbers, decimals and UUIDs are the same in every way to write them (`7` and `007`). Texts are the same only
+- Whole numbers, decimals and UUIDs are the same in every way to write them (`7` and `007`), in columns of such a type
+  (SQLite: whole numbers only, as its other types keep what they are given). Texts are the same only
   when every character is. What the column's collation alone takes for the same, such as `a` and `A`, the server
   refuses while the rows go in, and no row is kept.
 - A key with a NULL in it is not compared. When a row of a JSON file lacks a column of a key, that key is compared for

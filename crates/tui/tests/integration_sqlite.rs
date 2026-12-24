@@ -1406,6 +1406,8 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
         "BOOLEAN",
         "STRING",
         "JSON",
+        "UUID",
+        "UNIQUEIDENTIFIER",
     ];
     let mut wrong = live.taken_values_are_kept("t", &types, &|_, _| false).await;
     for ty in ["TEXT", "TEXT COLLATE NOCASE", "VARCHAR(20)", ""] {
@@ -1773,4 +1775,68 @@ async fn an_import_loses_no_row_to_a_conflict_clause() {
         im.nothing_in(name, im.import(name, &twice).await).await;
         assert_eq!(im.import(name, &rows(9)).await, Ok(9), "{columns}");
     }
+}
+
+/// Most types of SQLite are only names: what a column keeps follows from its affinity, or from the table being
+/// `STRICT`. Two values the check calls the same key are refused by the library, and two ways to write a UUID are two
+/// keys in a column that is only named so.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_does_not_take_a_type_that_is_only_a_name_at_its_word() {
+    use datarig_core::driver::ImportError;
+    use import_live::run::text;
+    let dir = Scratch::new("import-names");
+    let im = imports(&dir.db("CREATE TABLE start (id int)"));
+    let uuid = ["a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11"];
+    let names = [
+        "UUID",
+        "GUID",
+        "UNIQUEIDENTIFIER",
+        "DECIMAL(10,2)",
+        "NUMERIC",
+        "BOOLEAN",
+        "DATE",
+        "STRING",
+        "",
+        "INTEGER",
+        "BIGINT",
+        "REAL",
+        "TEXT",
+        "BLOB",
+    ];
+    let strict = ["ANY", "TEXT", "INT", "INTEGER", "REAL"];
+    let types = names.iter().map(|t| (*t, "")).chain(strict.iter().map(|t| (*t, " STRICT")));
+    let mut called_the_same = 0;
+    for (k, (ty, strict)) in types.enumerate() {
+        for (j, pair) in [
+            uuid,
+            ["1.0", "1"],
+            ["1.50", "1.5"],
+            ["1e2", "100"],
+            ["-0", "0"],
+            ["007", "7"],
+            ["+7", "7"],
+            ["9007199254740993.0", "9007199254740993"],
+            ["a", "A"],
+            ["1.001", "1.002"],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let name = format!("t{k}_{j}");
+            im.sql(&format!("CREATE TABLE {name} (n INTEGER PRIMARY KEY, v {ty} UNIQUE){strict}")).await;
+            assert_eq!(im.keys_of(&name).await, ["n", "v"], "{ty}{strict}");
+            let two = [vec![text(1), text(pair[0])], vec![text(2), text(pair[1])]];
+            // `None`: the checks refuse a value of them.
+            let Some(same) = im.same_key(&name, &two, 1).await else { continue };
+            let got = im.import(&name, &two).await;
+            if same {
+                called_the_same += 1;
+                let failure = got.expect_err(&format!("{ty}{strict} takes {pair:?}"));
+                assert!(matches!(failure.why, ImportError::Db(_)), "{failure:?}");
+            } else if pair == uuid {
+                assert_eq!(got, Ok(2), "{ty}{strict}");
+            }
+        }
+    }
+    assert!(called_the_same > 0);
 }

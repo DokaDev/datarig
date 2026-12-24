@@ -1,7 +1,6 @@
 //! Which columns of a table a file can fill ([`Target`]), and which column of the file goes into
 //! which of them ([`Mapping`]).
 
-use super::keys::is_uuid;
 use crate::driver::structure::{
     ColumnFill, ForeignKey, Index, RelationKind, StructureGroup, TableStructure, Trigger, TriggerEvent,
 };
@@ -169,7 +168,9 @@ impl Target {
         let said = |name: &Option<String>| {
             let column = self.columns.iter().find(|c| Some(&c.column.column.name) == name.as_ref());
             column.is_some_and(|c| {
-                matches!(c.column.kind, ValueKind::Integer | ValueKind::Text) || is_uuid(&c.column.column.type_name)
+                let ty = &c.column.column.type_name;
+                matches!(c.column.kind, ValueKind::Integer | ValueKind::Text)
+                    || ["uuid", "uniqueidentifier"].iter().any(|t| ty.eq_ignore_ascii_case(t))
             })
         };
         !s.hidden.contains(&StructureGroup::Indexes)

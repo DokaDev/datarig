@@ -9,7 +9,8 @@
 //! left to the server.
 
 use crate::driver::ValueKind;
-use crate::edit::TableColumn;
+use crate::edit::{self, Invalid, TableColumn};
+use crate::sql::dialect::Dialect;
 use std::cmp::Reverse;
 use std::collections::binary_heap::PeekMut;
 use std::collections::{BinaryHeap, HashMap};
@@ -34,18 +35,16 @@ pub(super) enum Compared {
 }
 
 impl Compared {
-    pub(super) fn of(c: &TableColumn) -> Self {
+    /// For column `c` in a session of dialect `d`.
+    pub(super) fn of(d: Dialect, c: &TableColumn) -> Self {
+        // The name of the type does not say it: SQLite keeps what a `UUID` column is given as text.
+        let uuid = || edit::check_new(d, c, "-") == Err(Invalid::NotUuid);
         match c.kind {
             ValueKind::Integer | ValueKind::Decimal => Self::Number,
-            _ if is_uuid(&c.column.type_name) => Self::Uuid,
+            _ if uuid() => Self::Uuid,
             _ => Self::Written,
         }
     }
-}
-
-/// Whether a type is one of UUIDs, whatever the engine.
-pub(super) fn is_uuid(type_name: &str) -> bool {
-    ["uuid", "uniqueidentifier"].iter().any(|t| type_name.eq_ignore_ascii_case(t))
 }
 
 /// What a row has for a column of a key.
