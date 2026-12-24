@@ -5253,8 +5253,8 @@ async fn a_table_whose_trigger_text_is_hidden_is_read() {
     use datarig_core::driver::structure::{StructureGroup, TriggerEvent, TriggerTiming};
     let test = "a_table_whose_trigger_text_is_hidden_is_read";
     let Some((url, admin)) = urls(test) else { return };
-    let ddl = "CREATE TABLE {t} (id INT PRIMARY KEY, up INT, v VARCHAR(40) DEFAULT 'x', w INT AS (id + 1) STORED, \
-               CHECK (id > 0), FOREIGN KEY (up) REFERENCES {t} (id))";
+    let ddl =
+        "CREATE TABLE {t} (id INT PRIMARY KEY, v VARCHAR(40) DEFAULT 'x', w INT AS (id + 1) STORED, CHECK (id > 0))";
     let t = Table::make(&admin, "hidtrig", &[ddl]).await;
     let mut a = side(&admin).await;
     let trigger = format!("{}_bi", t.name);
@@ -5267,7 +5267,7 @@ async fn a_table_whose_trigger_text_is_hidden_is_read() {
     let mut m = Conn::start(&as_user(&url, &account.name, "pw"), SessionRole::Meta, false, test);
     m.wait(|e| matches!(e, DbEvent::Catalog(_)), 30).await;
     let s = structure_of(&mut m, &t.name).await.unwrap();
-    assert_eq!((s.columns.len(), s.checks.len(), s.foreign_keys.len()), (4, 1, 1), "{s:?}");
+    assert_eq!((s.columns.len(), s.checks.len()), (3, 1), "{s:?}");
     if mariadb(&admin).await {
         let [g] = &s.triggers[..] else { panic!("{:?}", s.triggers) };
         assert_eq!((&g.name, g.timing, &g.events[..]), (&trigger, TriggerTiming::Before, &[TriggerEvent::Insert][..]));

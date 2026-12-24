@@ -2791,6 +2791,47 @@ async fn an_import_needs_no_right_to_see_the_triggers() {
     assert_eq!(im.sql(&sql).await, [[text(3), text(9)]], "the trigger fired");
 }
 
+/// A user with `SELECT`, `INSERT` and `UPDATE` on a table with triggers, but not the right to see them, edits
+/// one of its rows (#1149). Makes `shop.zz_it_notrig_<pid>` and a user.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_needs_no_right_to_see_the_triggers() {
+    use datarig_tui::app::action::Action;
+    use datarig_tui::app::edit::EditAction;
+    let Some((url, admin)) = urls("an_edit_needs_no_right_to_see_the_triggers") else { return };
+    let pid = std::process::id();
+    let (table, u) = (format!("zz_it_notrig_{pid}"), format!("zz_e_{pid}"));
+    let t = format!("shop.{table}");
+    let make = [
+        format!("CREATE TABLE {t} (id INT PRIMARY KEY, v VARCHAR(40), by_trigger INT NOT NULL DEFAULT 0)"),
+        format!("INSERT INTO {t} (id, v) VALUES (1, 'one'), (2, 'two')"),
+        format!("CREATE TRIGGER {t}_bu BEFORE UPDATE ON {t} FOR EACH ROW SET NEW.by_trigger = OLD.by_trigger + 1"),
+        format!("CREATE USER '{u}'@'%' IDENTIFIED BY 'zz-It-only-1'"),
+        format!("GRANT SELECT, INSERT, UPDATE ON {t} TO '{u}'@'%'"),
+    ];
+    let undo = [format!("DROP TABLE IF EXISTS {t}"), format!("DROP USER IF EXISTS '{u}'@'%'")];
+    let _made = Made::make(&admin, &make, &undo).await;
+    let as_user = format!("mysql://{u}:zz-It-only-1{}", &url[url.rfind('@').unwrap()..]);
+    let dir = std::env::temp_dir().join(format!("datarig-it-mynotrig-{pid}"));
+    let (mut app, mut rx) = by_value_app(&as_user, &table, &dir);
+    app.dispatch(Action::RunStatement);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && held_rows(a).0 == 2).await;
+    app.focus = Focus::Results;
+    (app.tab_mut().grid.row, app.tab_mut().grid.col) = (0, 1);
+    app.dispatch(Action::Edit(EditAction::SetNull));
+    let pending = |a: &App| matches!(&a.tab().results, Results::Rows(rs) if !rs.edit.batch.is_empty());
+    pump(&mut app, &mut rx, 10, pending).await;
+    app.dispatch(Action::Edit(EditAction::Apply));
+    press(&mut app, 'y');
+    pump(&mut app, &mut rx, 30, |a| idle(a) && !pending(a)).await;
+    let mut c = side(&admin).await;
+    let rows: Vec<(i64, Option<String>, i64)> =
+        c.query(format!("SELECT id, v, by_trigger FROM {t} ORDER BY id")).await.unwrap();
+    assert_eq!(rows, [(1, None, 1), (2, Some("two".into()), 0)], "{:?}", notes(&app));
+    let _ = c.disconnect().await;
+    drop(app);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// What a table of MySQL's or MariaDB's may do to the rows of an import: an engine without
 /// transactions, a trigger that writes to such a table, partitions, a deadlock, a session that is
 /// not strict. Makes schema `zz_it_rules_<pid>`.
