@@ -8,7 +8,7 @@ use super::json::values::{Put, put, wrapped};
 use super::json::{self, Object};
 use super::keys::{Compared, Keys};
 use super::statements::Sent;
-use crate::driver::ValueKind;
+use crate::driver::{KeyRow, ValueKind};
 use crate::edit::{self, BytesForm, CheckedBy, EditSql, Invalid, TableColumn, Value};
 use crate::sql::dialect::Dialect;
 use crate::sql::plan::json::parse_any;
@@ -44,6 +44,9 @@ pub enum Unfit {
     /// An earlier row of the file, `row` on line `line`, has the same values in these columns of the table, which
     /// are a unique key.
     KeyTwice { columns: Vec<usize>, row: u64, line: u64 },
+    /// The row has no value for a column of the key by which rows that are in the table are left out, so it cannot be
+    /// told whether it is one of them.
+    NoKey,
 }
 
 /// A value the table does not take.
@@ -132,6 +135,29 @@ pub struct Line {
     pub(super) sql: String,
     /// The text of each value to be read back ([`CheckedBy::Server`]), in the columns' order.
     pub(super) back: Vec<Sent>,
+    /// Its value for each column of [`Checker::by_key`], as SQL.
+    key: Vec<String>,
+}
+
+impl Line {
+    pub fn number(&self) -> u64 {
+        self.row
+    }
+
+    /// The line of the file it starts on.
+    pub fn line(&self) -> u64 {
+        self.line
+    }
+
+    /// How many bytes it is as SQL.
+    pub fn bytes(&self) -> usize {
+        self.sql.len()
+    }
+
+    /// The row by its key ([`Checker::by_key`]).
+    pub fn by_key(&self) -> KeyRow {
+        KeyRow { row: self.row, line: self.line, key: self.key.clone() }
+    }
 }
 
 /// A column of the table that takes values from the file.
@@ -170,6 +196,8 @@ pub struct Checker<'a> {
     width: usize,
     /// The keys no two rows may have the same values of, when they are looked at.
     keys: Option<Keys>,
+    /// The table's columns of the key by which rows are left out ([`Checker::by_key`]).
+    left_out_by: Vec<usize>,
     /// The first [`MOST_PROBLEMS`] rows with a key of an earlier one.
     clashes: Vec<Problem>,
     pub found: Found,
@@ -199,7 +227,8 @@ impl<'a> Checker<'a> {
         };
         let columns: Vec<_> = m.pairs().map(column).collect();
         let (width, found) = (m.width(), Found::default());
-        let mut out = Self { d, sql, columns, around: 0, most, width, keys: None, clashes: Vec::new(), found };
+        let (keys, left_out_by, clashes) = (None, Vec::new(), Vec::new());
+        let mut out = Self { d, sql, columns, around: 0, most, width, keys, left_out_by, clashes, found };
         let (head, tail) = out.around(t).ok_or(NotReady::NoColumn)?;
         out.around = head.len() + tail.len();
         Ok(out)
@@ -208,6 +237,13 @@ impl<'a> Checker<'a> {
     /// Look at the keys of the rows too: in a first reading, or in the second one ([`Keys::again`]).
     pub fn with_keys(mut self, keys: Keys) -> Self {
         self.keys = Some(keys);
+        self
+    }
+
+    /// Rows are left out by the key on the table's columns `key`: every one has to have a value for each, and
+    /// [`Line::by_key`] has them.
+    pub fn by_key(mut self, key: &[usize]) -> Self {
+        self.left_out_by = key.to_vec();
         self
     }
 
@@ -283,12 +319,14 @@ impl<'a> Checker<'a> {
         let mut first = if self.found.first.is_none() { Some(Vec::new()) } else { None };
         let mut cells = Vec::with_capacity(self.columns.len());
         let mut back = Vec::new();
+        let mut key = vec![String::new(); self.left_out_by.len()];
         if let Some(keys) = &mut self.keys {
             keys.begin();
         }
         for c in &self.columns {
             let Given { value, shown, line } = given(c);
             let server = c.checked_by == CheckedBy::Server;
+            let of_key = self.left_out_by.iter().position(|k| *k == c.at);
             let (value, sent) = match value {
                 Err(why) => {
                     self.found.problem((row, line), Some(c.at), shown, why);
@@ -303,6 +341,9 @@ impl<'a> Checker<'a> {
                     (Value::Default, Sent::Default)
                 }
                 Ok(Put::Number(n)) => {
+                    if let Some(k) = of_key {
+                        key[k] = n.to_string();
+                    }
                     if let Some(first) = &mut first {
                         first.push((c.at, n.to_string()));
                     }
@@ -333,6 +374,11 @@ impl<'a> Checker<'a> {
                 }
             };
             let cell = self.sql.value(c.column, &value);
+            match (of_key, &value) {
+                (Some(k), Value::Text(_)) => key[k].clone_from(&cell),
+                (Some(_), _) => self.found.problem((row, line), Some(c.at), None, Unfit::NoKey),
+                (None, _) => {}
+            }
             if let (Some(first), Value::Text(_)) = (&mut first, &value) {
                 first.push((c.at, cell.clone()));
             }
@@ -376,7 +422,7 @@ impl<'a> Checker<'a> {
                 self.clashes.push(problem((row, at), column, shown.as_deref(), why));
             }
         }
-        Some(Line { row, line, sql, back })
+        Some(Line { row, line, sql, back, key })
     }
 }
 

@@ -352,3 +352,49 @@ async fn a_check_asks_until_the_session_or_the_reader_is_gone() {
     drop(questions);
     assert_eq!(asker.ask(asked(&p, &[1])).await, None);
 }
+
+/// A question is as long as a statement may be at most, and has a thousand rows at most.
+#[test]
+fn questions_are_cut_by_their_rows_and_by_their_bytes() {
+    let (p, _) = by_id();
+    let row = |n: u64, key: &str| KeyRow { row: n, line: n, key: vec![key.into()] };
+    let cut = |p: &ImportPlan, rows: Vec<KeyRow>| {
+        let mut b = KeyBatches::new(p).unwrap();
+        let mut all: Vec<_> = rows.into_iter().filter_map(|r| b.push(r, 10)).collect();
+        all.extend(b.end());
+        assert_eq!(b.end(), None);
+        all
+    };
+    let long = ImportPlan { place: ImportPlace { most_bytes: None, ..p.place.clone() }, ..p.clone() };
+    let parts = cut(&long, (1..=2_500).map(|n| row(n, "1")).collect());
+    assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [1_000, 1_000, 500]);
+    let numbers: Vec<u64> = parts.iter().flatten().map(|r| r.row).collect();
+    assert!(numbers.into_iter().eq(1..=2_500));
+    // `most_bytes` of the plan is 1,000.
+    let key = format!("'{}'", "x".repeat(100));
+    let parts = cut(&p, (1..=50).map(|n| row(n, &key)).collect());
+    assert!(parts.len() > 5, "{}", parts.len());
+    for part in &parts {
+        let bytes: usize = p.ask(part).unwrap().sql.iter().map(String::len).sum();
+        assert!(bytes <= 1_000, "{bytes}");
+    }
+    assert_eq!(cut(&p, Vec::new()), Vec::<Vec<KeyRow>>::new());
+    // Rows with long values beside a short key do not wait in their hundreds; one that is longer than all may be waits alone.
+    let mut b = KeyBatches::new(&long).unwrap();
+    let mut parts: Vec<_> = (1..=20).filter_map(|n| b.push(row(n, "1"), 1 << 20)).collect();
+    parts.extend(b.push(row(21, "1"), 1 << 30));
+    parts.extend(b.push(row(22, "1"), 1));
+    parts.extend(b.end());
+    assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [4, 4, 4, 4, 4, 1, 1]);
+    assert!(KeyBatches::new(&ImportPlan { key: None, ..p }).is_none());
+}
+
+#[test]
+fn the_rows_that_are_there_are_known_by_their_numbers() {
+    let mut r = RowsThere::default();
+    assert!(!r.has(1) && r.count() == 0);
+    [1, 63, 64, 1_000, 64].into_iter().for_each(|n| r.add(n));
+    assert_eq!(r.count(), 4);
+    assert!([1, 63, 64, 1_000].into_iter().all(|n| r.has(n)));
+    assert!([2, 62, 65, 999, 1_001, 1 << 40].into_iter().all(|n| !r.has(n)));
+}

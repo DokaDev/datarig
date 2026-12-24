@@ -2432,7 +2432,7 @@ async fn a_statement_past_the_store_limit_runs_to_its_end() {
 
 /// What a file holds is in the table afterwards as it is (#362): every value the import's checks take
 /// for a column of each type, put in alone and among others, and what an export wrote. Makes tables
-/// `dbo.zz_import_…` and types `dbo.zz_import_…` and drops them.
+/// and types `dbo.zz_import_<pid>_…` and drops them.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_values_an_import_takes_are_stored_as_they_are() {
     let Some(url) = url("the_values_an_import_takes_are_stored_as_they_are") else { return };
@@ -2444,15 +2444,18 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
         sslmode: "require".into(),
         ..ConnectionConfig::default()
     };
-    let tables = "DECLARE @sql nvarchar(max) = N''; SELECT @sql += N'DROP TABLE dbo.' + QUOTENAME(name) + N';' \
-                  FROM sys.tables WHERE schema_id = SCHEMA_ID(N'dbo') AND name LIKE N'zz[_]import[_]%'; EXEC (@sql)";
-    let drops = [tables, "DROP TYPE IF EXISTS dbo.zz_import_code", "DROP TYPE IF EXISTS dbo.zz_import_price"];
-    setup(&url, &drops).await;
-    setup(
-        &url,
-        &["CREATE TYPE dbo.zz_import_code FROM nvarchar(3)", "CREATE TYPE dbo.zz_import_price FROM decimal(6,2)"],
-    )
-    .await;
+    // Another run of the tests on the same server has tables of its own.
+    let p = format!("zz_import_{}_", std::process::id());
+    let tables = format!(
+        "DECLARE @sql nvarchar(max) = N''; SELECT @sql += N'DROP TABLE dbo.' + QUOTENAME(name) + N';' \
+         FROM sys.tables WHERE schema_id = SCHEMA_ID(N'dbo') AND name LIKE N'{}%'; EXEC (@sql)",
+        p.replace('_', "[_]")
+    );
+    let (code, price) = (format!("dbo.{p}code"), format!("dbo.{p}price"));
+    let _undo =
+        Undo(url.clone(), vec![tables, format!("DROP TYPE IF EXISTS {code}"), format!("DROP TYPE IF EXISTS {price}")]);
+    let made = [format!("CREATE TYPE {code} FROM nvarchar(3)"), format!("CREATE TYPE {price} FROM decimal(6,2)")];
+    setup(&url, &made.each_ref().map(String::as_str)).await;
     let server = || import_live::Server {
         driver: &datarig_driver_mssql::MssqlDriver,
         cfg: cfg.clone(),
@@ -2500,11 +2503,11 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
         "varbinary(max)",
         "image",
         "uniqueidentifier",
-        "dbo.zz_import_code",
-        "dbo.zz_import_price",
+        code.as_str(),
+        price.as_str(),
     ];
-    let mut wrong = live.taken_values_are_kept("zz_import_t", &types, &|_, _| false).await;
-    wrong.extend(live.kept_beside_any_other("zz_import_b", &types).await);
+    let mut wrong = live.taken_values_are_kept(&format!("{p}t"), &types, &|_, _| false).await;
+    wrong.extend(live.kept_beside_any_other(&format!("{p}b"), &types).await);
     for ty in [
         "varchar(20) COLLATE SQL_Latin1_General_CP1_CI_AS",
         "varchar(20) COLLATE SQL_Latin1_General_CP1_CS_AS",
@@ -2516,7 +2519,7 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
         "nvarchar(20) COLLATE SQL_Latin1_General_CP1_CI_AS",
         "nvarchar(20) COLLATE Japanese_CI_AS",
     ] {
-        wrong.extend(live.a_key_finds_what_its_index_does("zz_import_alike", ty, import_live::ALIKE).await);
+        wrong.extend(live.a_key_finds_what_its_index_does(&format!("{p}alike"), ty, import_live::ALIKE).await);
     }
     let cases: [(&str, &[&str]); 12] = [
         ("decimal(38,10)", &["1234567890123456789012345678", "0.0000000001", "-1.5", "NULL"]),
@@ -2532,7 +2535,7 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
         ("varbinary(max)", &["0x", "CAST(REPLICATE(CAST('x' AS varchar(max)), 9000) AS varbinary(max))"]),
         ("uniqueidentifier", &["NEWID()"]),
     ];
-    wrong.extend(live.exported_values_come_back("zz_import_", &cases, None).await);
+    wrong.extend(live.exported_values_come_back(&p, &cases, None).await);
     drop(live);
     // Columns that are not padded: made in a session with the setting off.
     let mut live = import_live::Live::open(import_live::Server { start: &["SET ANSI_PADDING OFF"], ..server() }).await;
@@ -2547,9 +2550,8 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
         "binary(3)",
         "image",
     ];
-    wrong.extend(live.taken_values_are_kept("zz_import_u", &types, &|_, _| false).await);
+    wrong.extend(live.taken_values_are_kept(&format!("{p}u"), &types, &|_, _| false).await);
     drop(live);
-    setup(&url, &drops).await;
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
 

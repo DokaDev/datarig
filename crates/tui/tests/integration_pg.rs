@@ -4851,6 +4851,19 @@ async fn an_import_asks_for_a_key_as_its_index_does() {
     im.sql(&format!("INSERT INTO {s}.parent VALUES (2, 'x')")).await;
     let two = [vec![text(1), text("y")], vec![text(2), text("y")]];
     assert_eq!(im.there("parent", &[0], &two).await, [false, true]);
+    // What became of an import is another question: a trigger may have put its rows into that table, where they are found.
+    im.sql(&format!(
+        "CREATE FUNCTION {s}.moves() RETURNS trigger LANGUAGE plpgsql AS \
+         'BEGIN INSERT INTO {s}.child VALUES (NEW.n, NEW.v); DELETE FROM ONLY {s}.parent WHERE n = NEW.n; RETURN NULL; END'"
+    ))
+    .await;
+    im.sql(&format!("CREATE TRIGGER moves AFTER INSERT ON {s}.parent FOR EACH ROW EXECUTE FUNCTION {s}.moves()")).await;
+    assert_eq!(im.asked_keys("parent", &[0, 1]).await, ["Trigger"]);
+    assert_eq!(im.import("parent", &[vec![text(5), text("z")]]).await, Ok(1));
+    assert_eq!(im.sql(&format!("SELECT count(*) FROM ONLY {s}.parent WHERE n = 5")).await, [[text(0)]]);
+    let sql = datarig_core::edit::format(im.server.format);
+    let (query, _) = sql.decided(&im.table("parent"), Some("n = 5"), None);
+    assert_eq!(im.sql(&query.unwrap()).await, [[text(1)]], "its row is there");
     // One of a partition is.
     im.sql(&format!("CREATE TABLE {s}.p (n int PRIMARY KEY, v text) PARTITION BY RANGE (n)")).await;
     im.sql(&format!("CREATE TABLE {s}.p1 PARTITION OF {s}.p FOR VALUES FROM (0) TO (9)")).await;

@@ -734,3 +734,31 @@ fn a_number_is_one_key_in_every_way_to_write_it_only_where_the_type_reads_it_so(
         }
     }
 }
+
+/// The key of a row is its values as they are asked for, in the key's order; one that is NULL, or that an object lacks,
+/// is a problem of the row.
+#[test]
+fn a_row_has_its_key() {
+    let columns = vec![(col("a", "integer"), ValueKind::Integer), (col("b", "text"), ValueKind::Text)];
+    let t = target(PG.1, columns);
+    let (sql, m) = (format(PG.1), Mapping::by_place(2, &t));
+    let mut c = Checker::new(PG.0, &*sql, &t, &m, None).unwrap().by_key(&[1, 0]);
+    let line = c.line(&row(7, &[Some("5"), Some("it's")])).unwrap();
+    let by_key = line.by_key();
+    assert_eq!((by_key.row, by_key.line), (7, 8));
+    assert_eq!(by_key.key, ["'it''s'", "'5'"]);
+    assert!(c.line(&row(8, &[Some("6"), None])).is_none());
+    assert_eq!(c.found.problems.len(), 1);
+    let p = &c.found.problems[0];
+    assert_eq!((p.row, p.column, &p.why), (8, Some(1), &Unfit::NoKey));
+
+    let names = ["a".to_string(), "b".to_string()];
+    let m = Mapping::by_name(&names, &t).unwrap();
+    let mut c = Checker::new(PG.0, &*sql, &t, &m, None).unwrap().by_key(&[0]);
+    let text = r#"[{"a": 1, "b": "x"}, {"b": "y"}]"#;
+    let mut lines = json::Objects::new(text.as_bytes(), Default::default()).map(|o| c.object(&o.ok().unwrap()));
+    assert_eq!(lines.next().unwrap().unwrap().by_key().key, ["'1'"]);
+    assert!(lines.next().unwrap().is_none());
+    drop(lines);
+    assert_eq!(c.found.problems[0].why, Unfit::NoKey);
+}
