@@ -1275,3 +1275,23 @@ fn what_a_server_would_refuse_is_said_before_it_is_sent() {
         assert_eq!(check_input(d, &c, "a\0b"), want, "{d:?}");
     }
 }
+
+/// MariaDB's catalogue writes how a column is stored in a comment after its type; a `/*` in a label
+/// is the label's.
+#[test]
+fn a_comment_after_a_type_is_no_part_of_its_name() {
+    let read = |t: &str| {
+        let ty = TypeName::read(t);
+        (ty.name, ty.args, ty.unread)
+    };
+    for (written, plain) in [
+        ("varchar(3) /*M!100301 COMPRESSED*/", "varchar(3)"),
+        ("text /*M!100301 COMPRESSED*/", "text"),
+        ("datetime(3) /* mariadb-5.3 */", "datetime(3)"),
+        ("time /* mariadb-5.3 */", "time"),
+    ] {
+        assert_eq!(read(written), read(plain), "{written}");
+    }
+    assert_eq!(read("set('/*','*/')").0, "set");
+    assert_eq!(read("*/").0, "*/");
+}

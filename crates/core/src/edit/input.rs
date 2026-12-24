@@ -296,8 +296,11 @@ pub(crate) struct TypeName {
 }
 
 impl TypeName {
+    /// Without the comment MariaDB's catalogue writes after a type, which says how its values are
+    /// stored and not which it takes (`varchar(3) /*M!100301 COMPRESSED*/`, `time /* mariadb-5.3 */`).
     pub(crate) fn read(type_name: &str) -> TypeName {
-        let lower = type_name.to_ascii_lowercase();
+        let comment = type_name.strip_suffix("*/").and_then(|t| t.rfind("/*"));
+        let lower = type_name[..comment.unwrap_or(type_name.len())].to_ascii_lowercase();
         let (rest, args) = match (lower.find('('), lower.rfind(')')) {
             (Some(open), Some(close)) if open < close => {
                 (format!("{} {}", &lower[..open], &lower[close + 1..]), Some(lower[open + 1..close].trim()))
