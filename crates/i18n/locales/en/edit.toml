@@ -88,6 +88,7 @@
 "edit.invalid.key_twice" = "the key {key} is there twice, and {type_name} keeps only one of them"
 "edit.invalid.json_number" = "MySQL keeps the JSON number {number} as a double, about {stored}; in quotes it keeps every digit"
 "edit.invalid.as_number" = "SQLite reads {type_name} as a type of numbers and would store {stored}; a TEXT column keeps it as typed"
+"edit.invalid.octal" = "{type_name} reads a number that starts with 0 as octal; write it without the 0"
 "edit.invalid.next_number" = "an AUTO_INCREMENT column stores the next number for 0 in a new row"
 "edit.invalid.trailing_spaces" = "ends in spaces, which a CHAR column drops"
 "edit.invalid.code_page" = "holds a character outside ASCII, which a varchar column may store as ?"

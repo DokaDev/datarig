@@ -95,6 +95,14 @@ fn whole_numbers_are_in_their_type_s_range() {
         ],
     );
     table(PG, "oid", ValueKind::Integer, &[("4294967295", OK), ("-1", range("oid"))]);
+    // PostgreSQL reads a leading zero as octal in these types, and in no other type of numbers.
+    for (ty, kind) in [("oid", ValueKind::Integer), ("xid", ValueKind::Other), ("xid8", ValueKind::Other)] {
+        let octal = || Err(Invalid::Octal { type_name: ty.into() });
+        table(PG, ty, kind, &[("0", OK), ("00", OK), ("007", OK), ("70", OK), ("+70", OK)]);
+        table(PG, ty, kind, &[("08", octal()), ("010", octal()), ("070", octal()), ("+0070", octal())]);
+    }
+    table(PG, "integer", ValueKind::Integer, &[("070", OK), ("08", OK)]);
+    table(PG, "tid", ValueKind::Other, &[("070", OK)]);
     table(PG, "mydomain", ValueKind::Integer, &[("99999999999999999999", OK), ("x", nwn())]);
     table(MY, "tinyint(1)", ValueKind::Integer, &[("1", OK), ("2", OK), ("-128", OK), ("128", range("tinyint(1)"))]);
     table(MY, "tinyint unsigned", ValueKind::Integer, &[("255", OK), ("256", range("tinyint unsigned"))]);

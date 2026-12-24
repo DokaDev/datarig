@@ -709,7 +709,7 @@ fn a_number_is_one_key_in_every_way_to_write_it_only_where_the_type_reads_it_so(
         (PG, col("id", "integer"), Integer, true),
         (PG, col("id", "bigint"), Integer, true),
         (PG, col("id", "numeric(10,2)"), Decimal, true),
-        // `070` is 56 there.
+        // `070` would be 56 there, and is refused.
         (PG, col("id", "oid"), Integer, false),
         (PG, of_domain, Integer, false),
         (PG, col("id", "money"), Decimal, false),
@@ -722,8 +722,9 @@ fn a_number_is_one_key_in_every_way_to_write_it_only_where_the_type_reads_it_so(
     ] {
         let (sql, ty) = (format(f), column.type_name.clone());
         let t = target(f, vec![(column, kind)]);
-        // Two that a `YEAR` takes too.
-        for (texts, same) in [(["1970", "01970"], same), (["1970", "1970"], true)] {
+        // Two that a `YEAR` takes too, and two that an `oid` does.
+        let [plain, zeros] = if d == PG.0 && !same && kind == Integer { ["7", "007"] } else { ["1970", "01970"] };
+        for (texts, same) in [([plain, zeros], same), ([plain, plain], true)] {
             let mut c = Checker::new(d, &*sql, &t, &Mapping::by_place(1, &t), None).unwrap();
             c = c.with_keys(Keys::new(vec![vec![0]]));
             for (n, text) in (1..).zip(texts) {
