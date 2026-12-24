@@ -3159,3 +3159,74 @@ async fn an_import_compares_the_keys_that_hold_for_every_row() {
     };
     dropped_after(&url, &p, test).await;
 }
+
+/// The values of one statement are each stored as the file has them, however each is written: the server gives a column
+/// of a list of rows one type, that of a number of fewer digits too. Makes tables `dbo.zz_mix_…` and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_keeps_numbers_that_are_written_in_several_ways() {
+    use import_live::run::text;
+    let Some(url) = url("an_import_keeps_numbers_that_are_written_in_several_ways") else { return };
+    let _schema = SCHEMA.write().await;
+    let p = format!("zz_mix_{}_", std::process::id());
+    let test = async {
+        let im = imports(&url);
+        let mut wrong = Vec::new();
+        for (i, (ty, values)) in [
+            ("decimal(10,2)", vec!["1.5", ".55", "+0.25", "5.", "-.75", "-0", "100"]),
+            ("decimal(10,2)", vec!["1.5", "+0.25"]),
+            ("decimal(10,2)", vec!["7", "+0.75", "+12.34"]),
+            ("money", vec!["2.5", "+0.1234"]),
+            ("decimal(38,20)", vec!["123456789012345678.12345678901234567891", "1e2", "1.5e3"]),
+            ("decimal(38,20)", vec!["123456789012345678", "0.1234567890123456789100000000", "0000001.5"]),
+            ("money", vec!["922337203685477.5807", "1e2", "0.12340000000000000000000000000000000000"]),
+            ("decimal(38,20)", vec!["1.5", "+123456789012345678"]),
+            ("decimal(38,20)", vec!["0.33333333333333333333", "1.5", "+.12345678901234567891", "123456789012345678"]),
+            ("money", vec!["1.5", ".5555", "+0.1234", "922337203685477.5807"]),
+            ("float", vec!["0.1", "1.7976931348623157e308", ".30000000000000004", "123456789.12345678", "1"]),
+            ("real", vec!["0.1", ".3", "16777216", "1e-45"]),
+            ("bigint", vec!["9223372036854775807", "+1", "-0", "007"]),
+            ("bigint", vec!["7", "+9223372036854775807"]),
+            ("float", vec!["0.1234567890123457", "10000000000000000000000000"]),
+            ("float", vec!["1", "+0.5"]),
+            ("float", vec!["-0", "0.5"]),
+            ("real", vec!["1", "+0.5"]),
+            ("smallmoney", vec!["2.5", "+0.1234"]),
+            ("datetime2", vec!["2026-01-02", "2026-01-02 03:04:05.1234567", "2026-01-02T03:04:05"]),
+            ("datetime", vec!["2026-01-02", "2026-01-02 03:04:05.123"]),
+            ("smalldatetime", vec!["2026-01-02", "2026-01-02 03:04:00"]),
+            ("datetimeoffset", vec!["2026-01-02 03:04:05+09:00", "2026-01-02T03:04:05.1234567Z"]),
+            ("time", vec!["03:04", "03:04:05.1234567"]),
+            ("bit", vec!["1", "false", "t"]),
+            ("varbinary(9)", vec!["0x41", "0x", "0x414243"]),
+            ("varchar(20)", vec!["1.5", "+0.25", "a", "\u{e9}"]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let of = |v: &str| vec![vec![text(1), text(v)]];
+            let name = format!("{p}{i}");
+            im.sql(&format!("CREATE TABLE dbo.{name} (n int, v {ty})")).await;
+            // What each is alone, and which the checks take.
+            let (mut alone, mut rows) = (Vec::new(), Vec::new());
+            for v in &values {
+                if im.same_key(&name, &[of(v).remove(0), of(v).remove(0)], 1).await.is_none() {
+                    println!("{ty} {v:?}: not taken");
+                    continue;
+                }
+                im.sql(&format!("DELETE FROM dbo.{name}")).await;
+                assert_eq!(im.import(&name, &of(v)).await, Ok(1), "{ty} {v:?}");
+                alone.push(im.sql(&format!("SELECT v FROM dbo.{name}")).await[0][0].clone());
+                rows.push(vec![text(rows.len() + 1), text(v)]);
+            }
+            im.sql(&format!("DELETE FROM dbo.{name}")).await;
+            let got = im.import(&name, &rows).await;
+            let together = im.sql(&format!("SELECT v FROM dbo.{name} ORDER BY n")).await;
+            let together: Vec<_> = together.into_iter().map(|mut r| r.remove(0)).collect();
+            if got != Ok(rows.len() as u64) || together != alone {
+                wrong.push(format!("{ty} {values:?}: {got:?}\n  alone {alone:?}\n  together {together:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    };
+    dropped_after(&url, &p, test).await;
+}

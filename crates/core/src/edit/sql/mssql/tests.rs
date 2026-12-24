@@ -404,3 +404,31 @@ fn the_triggers_are_read_once_a_lock_holds_the_table() {
     assert!(!r.writes);
     assert_eq!(run(&key, &EditBatch::new(), &[]).unwrap(), Vec::<String>::new());
 }
+
+/// A number that could be read otherwise beside those of other rows is of its column's type; nothing else is touched.
+#[test]
+fn a_number_among_rows_is_of_its_columns_type() {
+    let among = |ty: &str, value: &str| {
+        let column =
+            TableColumn { column: scol("c", ty), kind: ValueKind::Other, exact: Exactness::Exact, repeated: false };
+        Mssql.among_rows(&column, value.to_string())
+    };
+    for (ty, value) in [
+        ("decimal(10,2)", "N'+0.25'"),
+        ("decimal(10,2)", "1.500"),
+        ("decimal(10,2)", "1e2"),
+        ("decimal(10, 0)", "1.0"),
+        ("bigint", "N'+1'"),
+        ("money", "1.23450"),
+        ("float", "1.5"),
+        ("real", "1"),
+    ] {
+        assert_eq!(among(ty, value), format!("CAST({value} AS {ty})"));
+    }
+    for (ty, value) in [("decimal(10,2)", "-1.55"), ("numeric(38,20)", "7."), ("money", ".1234"), ("int", "-7")] {
+        assert_eq!(among(ty, value), value, "{ty}");
+    }
+    for (ty, value) in [("int", "NULL"), ("int", "DEFAULT"), ("nvarchar(9)", "N'1'"), ("bit", "1"), ("date", "N'x'")] {
+        assert_eq!(among(ty, value), value, "{ty}");
+    }
+}
