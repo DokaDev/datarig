@@ -2504,6 +2504,7 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
         "dbo.zz_import_price",
     ];
     let mut wrong = live.taken_values_are_kept("zz_import_t", &types, &|_, _| false).await;
+    wrong.extend(live.kept_beside_any_other("zz_import_b", &types).await);
     for ty in [
         "varchar(20) COLLATE SQL_Latin1_General_CP1_CI_AS",
         "varchar(20) COLLATE SQL_Latin1_General_CP1_CS_AS",

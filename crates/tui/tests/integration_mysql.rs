@@ -2465,6 +2465,7 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
             ty.starts_with("timestamp") || ty.contains("latin1") || (ty == "date" && text.contains("-00"))
         })
         .await;
+    wrong.extend(live.kept_beside_any_other("b", &types).await);
     for ty in [
         "varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci",
         "varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci",

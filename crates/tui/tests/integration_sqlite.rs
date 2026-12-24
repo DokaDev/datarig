@@ -1410,6 +1410,7 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
         "UNIQUEIDENTIFIER",
     ];
     let mut wrong = live.taken_values_are_kept("t", &types, &|_, _| false).await;
+    wrong.extend(live.kept_beside_any_other("b", &types).await);
     for ty in ["TEXT", "TEXT COLLATE NOCASE", "VARCHAR(20)", ""] {
         wrong.extend(live.a_key_finds_what_its_index_does("alike", ty, import_live::ALIKE).await);
     }
