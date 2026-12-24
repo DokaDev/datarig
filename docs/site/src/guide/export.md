@@ -36,6 +36,12 @@ status.
 | Markdown, HTML, XML | `markdown` (also `md`), `html`, `xml` | none |
 | SQL `INSERT`, `UPDATE` | `insert` (also `sql`), `update` | none; only where the result's keys allow them, as with copy |
 
+### SQL
+
+- SQL Server takes the numbers of an identity column only when it is told to. Before you run an `INSERT` file of a table
+  that has one, run `SET IDENTITY_INSERT [schema].[table] ON` in the same session, and the same with `OFF` after it. So it
+  is for rows copied as `INSERT`. An `UPDATE` file needs nothing.
+
 ### CSV and TSV
 
 - NULL is an empty field, or the `null=` text. In CSV an empty text is `""`, so the two can be

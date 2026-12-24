@@ -2136,6 +2136,21 @@ async fn the_explorer_exports_tables_as_a_table_tab_does() {
             assert!(job_file == tab, "{table} as {name}: the job's file differs from the tab's");
         }
     }
+    // As SQL the explorer writes what the tab does, too.
+    for (format, name, tables) in
+        [(ExportFormat::SqlInsert, "insert", &tables[..2]), (ExportFormat::SqlUpdate, "update", &tables[..1])]
+    {
+        let out = dir.join(format!("job-{name}"));
+        export_tables(&mut app, &mut rx, &db, tables, format, &out).await;
+        let job = app.tables_export().unwrap();
+        assert!(job.tables.iter().all(|t| matches!(t.state, TableState::Done { .. })), "{:?}", job.tables[0].state);
+        for (table, _) in tables {
+            let job_file = std::fs::read(out.join(format!("{table}.sql"))).unwrap();
+            let path = dir.join(format!("tab-{table}-{name}.sql"));
+            let tab = tab_file(&mut app, &mut rx, d, (&db, table), name, &path).await;
+            assert!(!tab.is_empty() && job_file == tab, "{table} as {name}: the job's file differs from the tab's");
+        }
+    }
     let csv = std::fs::read_to_string(dir.join("job-csv").join("zz_k.csv")).unwrap();
     assert_eq!(csv.lines().count(), 1_201);
     app.dispatch(datarig_tui::app::action::Action::Quit);
