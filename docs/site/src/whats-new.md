@@ -3,6 +3,44 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.62.1 (2026-12-24)
+
+This version fixes an import into SQL Server that could store another number than the file has, and say nothing.
+
+**Who is affected.** Only imports into **SQL Server** with 0.60.0, 0.60.1, 0.60.2, 0.61.0 or 0.62.0, of a file that writes numbers **with a plus sign**, such as `+0.25`. Files without one are not affected, and neither are the other databases.
+
+**What happened.** In a `decimal`, `numeric`, `money` or `smallmoney` column, such a number was rounded to the decimal places of the other numbers sent with it (up to 100 rows go together). With `1.5` in the next row, `+0.25` was stored as `0.30`. The import said that every row went in.
+
+**How to find such rows.** The table alone does not show it: `0.30` looks like any other value. Look in the file:
+
+- First, search it for a plus sign before a number: `LC_ALL=C grep -naE '(^|[^0-9A-Za-z])\+[0-9.]' file.csv`. This works for any separator, and for JSON with numbers as text. Convert a UTF-16 file to UTF-8 first, as grep finds nothing in it. If no line is found, no number was rounded.
+- Then, for the lines it finds, compare the number with the row in the table, by its key. A row whose value is not equal to the number in the file was rounded: `0.30` for `+0.25`. Do not go by the number of decimal places, as the column shows all of its own: `+0.5` and `0.50` are the same number.
+- Last, correct these rows. Or delete the rows of that file, if nothing else has changed them since, and import it again with 0.62.1.
+
+Apart from that, a `-0` in a `float` or `real` column could be stored as `0`, without its sign, whether the file has plus signs or not. The two are equal in every comparison.
+
+Also in this version:
+
+- **PostgreSQL, columns of object numbers.** In an `oid` column, a number with a leading zero, which the server would read as octal, is refused with the reason.
+- **MariaDB, tables with a trigger.** The structure of such a table can be read without the `TRIGGER` privilege, so files can be imported into it and its rows can be edited.
+- **Korean UI.** The wording for connections, engines and transactions is revised. Thanks to @Ogunaru for this (#1150).
+
+### Changed
+
+- Revised Korean UI phrasing for connections, engine checks, and transactions.
+
+### Fixed
+
+- MariaDB: the structure of a table with a trigger is read for a user without the `TRIGGER`
+  privilege too, so a file can be imported into it and its rows can be edited. The review of the
+  import says that the trigger's text is not visible.
+- An import into SQL Server stores a number written with a plus sign as the file has it. Beside numbers of
+  fewer digits, `+0.25` was stored as `0.30` in a `decimal` column, and `money` columns did the same, without
+  a word; beside whole numbers the server refused the file. A `-0` in a `float` column keeps its sign, too.
+- PostgreSQL: a number that starts with 0, such as `070`, is no longer taken for an `oid`, `xid`,
+  `xid8` or `cid` column. The server reads it as octal and stored 56 without a word. An import names
+  its row, and the grid says why.
+
 ## 0.62.0 (2026-12-24)
 
 This version finds rows with the same key inside a file before an import starts, and makes SQL files from SQL Server ready to run. It also has clearer wording in the Korean UI.
