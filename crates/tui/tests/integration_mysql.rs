@@ -118,7 +118,10 @@ async fn pump(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>, secs: u64, do
         match tokio::time::timeout(left, rx.recv()).await {
             Ok(Some(ev)) => app.on_app_event(ev),
             Ok(None) => panic!("event channel closed"),
-            Err(_) => panic!("timed out after {secs}s (status {:?}, notices {:?})", app.status, app.notices),
+            Err(_) => panic!(
+                "timed out after {secs}s (status {:?}, notices {:?}, said {:?})",
+                app.status, app.notices, app.transient
+            ),
         }
     }
 }
@@ -2816,6 +2819,9 @@ async fn an_edit_needs_no_right_to_see_the_triggers() {
     let (mut app, mut rx) = by_value_app(&as_user, &table, &dir);
     app.dispatch(Action::RunStatement);
     pump(&mut app, &mut rx, 30, |a| idle(a) && held_rows(a).0 == 2).await;
+    // An edit key before the tables' keys are read is refused, and says so.
+    let id = first(&app);
+    pump(&mut app, &mut rx, 30, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
     app.focus = Focus::Results;
     (app.tab_mut().grid.row, app.tab_mut().grid.col) = (0, 1);
     app.dispatch(Action::Edit(EditAction::SetNull));
