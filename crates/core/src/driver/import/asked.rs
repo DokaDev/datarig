@@ -55,6 +55,15 @@ impl AskedRows {
         &self.rows.sql
     }
 
+    /// The last of its rows, when they are the ones after row `before` of the file, with none missing.
+    pub(super) fn follows(&self, before: u64) -> Option<u64> {
+        let mut last = before;
+        for (row, _) in &self.rows.rows {
+            last = last.checked_add(1).filter(|next| next == row)?;
+        }
+        Some(last)
+    }
+
     /// Whether the server's `answers` say of every row what was said at the check: the numbers of the rows that go in,
     /// and how many are left out.
     pub(super) fn again(&self, answers: &[Vec<Option<String>>]) -> Result<(Vec<u64>, u64), ImportError> {

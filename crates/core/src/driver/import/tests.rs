@@ -303,6 +303,18 @@ fn the_rows_that_are_not_there_go_in_and_no_others() {
     let mut c = ImportCount::new(&p);
     c.asked(&all, &said("11")).unwrap();
     assert_eq!((c.rows(), c.end(2)), (0, Ok(())));
+    // The rows of the questions are those of the file, one after another: one that comes twice would leave out others.
+    let there = |rows: &[u64]| asked(&p, rows).told(vec![true; rows.len()]).unwrap();
+    for wrong in [&[1, 2][..], &[2, 3], &[4], &[3, 5], &[4, 3]] {
+        let mut c = ImportCount::new(&p);
+        c.asked(&there(&[1, 2]), &said("11")).unwrap();
+        assert_eq!(c.asked(&there(wrong), &said(&"1".repeat(wrong.len()))), Err(ImportError::Source), "{wrong:?}");
+    }
+    let mut c = ImportCount::new(&p);
+    assert_eq!(c.asked(&there(&[2]), &said("1")), Err(ImportError::Source), "the first is missing");
+    c.asked(&there(&[1, 2]), &said("11")).unwrap();
+    c.asked(&there(&[3]), &said("1")).unwrap();
+    assert_eq!(c.end(3), Ok(()));
     // A plan without a key asks nothing.
     let mut c = ImportCount::new(&plan(ColumnFill::Default));
     assert_eq!(c.asked(&all, &said("11")), Err(ImportError::Source));
@@ -311,11 +323,11 @@ fn the_rows_that_are_not_there_go_in_and_no_others() {
 #[test]
 fn another_answer_than_at_the_check_names_the_row() {
     let (p, _) = by_id();
-    let question = asked(&p, &[7, 8, 9]).told(vec![true, false, true]).unwrap();
+    let question = asked(&p, &[1, 2, 3]).told(vec![true, false, true]).unwrap();
     let again = |answers: &[Vec<Option<String>>]| ImportCount::new(&p).asked(&question, answers);
     assert_eq!(again(&said("101")), Ok(()));
-    assert_eq!(again(&said("001")), Err(ImportError::KeyElse { row: 7, line: 8, there: false }));
-    assert_eq!(again(&said("111")), Err(ImportError::KeyElse { row: 8, line: 9, there: true }));
+    assert_eq!(again(&said("001")), Err(ImportError::KeyElse { row: 1, line: 2, there: false }));
+    assert_eq!(again(&said("111")), Err(ImportError::KeyElse { row: 2, line: 3, there: true }));
     for none in [said("10"), said("1011"), said("1x1"), Vec::new()] {
         assert_eq!(again(&none), Err(ImportError::NoAnswer), "{none:?}");
     }

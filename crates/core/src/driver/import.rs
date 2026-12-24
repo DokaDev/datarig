@@ -242,9 +242,10 @@ pub struct ImportCount {
     /// What the server calls a key that is taken is that key and no other ([`Target::keys_said`]).
     keys_said: bool,
     /// The plan has a key: the rows by their numbers that were asked for and go in next, in order, and how many were
-    /// left out.
+    /// left out. The questions have the rows of the file one after another: the last one that was asked for.
     due: Option<VecDeque<u64>>,
     left_out: u64,
+    asked_to: u64,
 }
 
 impl ImportCount {
@@ -266,7 +267,10 @@ impl ImportCount {
     /// The server gave `answers` for `asked`, inside the import's transaction.
     pub fn asked(&mut self, asked: &AskedRows, answers: &[Vec<Option<String>>]) -> Result<(), ImportError> {
         let due = self.due.as_mut().ok_or(ImportError::Source)?;
+        // A question that came twice, or that is missing, would leave out rows no one asked for.
+        let to = asked.follows(self.asked_to).ok_or(ImportError::Source)?;
         let (new, left_out) = asked.again(answers)?;
+        self.asked_to = to;
         due.extend(new);
         self.left_out += left_out;
         Ok(())

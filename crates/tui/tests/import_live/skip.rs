@@ -303,6 +303,7 @@ pub async fn leaves_out_what_is_there(
     for (steps, rows, why) in [
         (vec![sent.clone()], 9, "not asked for"),
         (vec![ask.clone()], 10, "not sent"),
+        (vec![ask.clone(), sent.clone(), ask.clone()], 11, "asked for twice"),
         (vec![ask.clone(), sent.clone()], 9, "more than the file has"),
         (vec![ask.clone(), sent.clone(), sent.clone()], 10, "sent twice"),
     ] {
