@@ -141,7 +141,13 @@ impl Family for MariaDb {
     /// On every version: no functional key parts, no visibility, no partial revokes; its own
     /// checks' subquery.
     fn structure(&self, _: Version) -> StructureShape {
-        StructureShape { expression: "NULL", visible: "NULL", checks: CHECKS, partial_revokes: "0" }
+        StructureShape {
+            expression: "NULL",
+            visible: "NULL",
+            checks: CHECKS,
+            checks_need_schema: true,
+            partial_revokes: "0",
+        }
     }
 
     /// Its catalogue's text is SQL as written.
@@ -153,10 +159,12 @@ impl Family for MariaDb {
         true
     }
 
-    /// `CHECK_CONSTRAINTS` of the table, filtered by literals as the rest of the read is.
+    /// `CHECK_CONSTRAINTS` of the table, filtered by literals as the rest of the read is, and whether
+    /// they surely are listed to the user.
     fn json_checks(&self) -> &'static str {
         "\nUNION ALL\nSELECT 'J', cc.CONSTRAINT_NAME, NULL, NULL, cc.LEVEL, cc.CHECK_CLAUSE\n\
-         FROM information_schema.CHECK_CONSTRAINTS cc WHERE cc.CONSTRAINT_SCHEMA = {schema} AND cc.TABLE_NAME = {table}"
+         FROM information_schema.CHECK_CONSTRAINTS cc WHERE cc.CONSTRAINT_SCHEMA = {schema} AND cc.TABLE_NAME = {table}\n\
+         UNION ALL\nSELECT 'S', NULL, NULL, NULL, NULL, NULL FROM DUAL WHERE {schema_granted}"
     }
 
     /// `CHECK_CONSTRAINTS` of every database but `{hidden}`, a column's own checks only.

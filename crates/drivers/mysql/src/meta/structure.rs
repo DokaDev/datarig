@@ -2,7 +2,8 @@
 //! that builds the whole structure as one JSON document on the server (`JSON_OBJECT` of
 //! `JSON_ARRAYAGG` subqueries), so opening a table's node costs one round trip. Every part is
 //! read for the one table (`TABLE_SCHEMA` and `TABLE_NAME`, as literals), and the table itself is
-//! never read: no `CARDINALITY` (which can open the table), no `SHOW` statement.
+//! never read: no `CARDINALITY` (which can open the table), and a `SHOW` statement only where the
+//! server keeps the constraints from this user (MariaDB, below).
 //!
 //! Like every read of the metadata session it runs in autocommit, gives up after the session's
 //! `lock_wait_timeout` behind another session's metadata lock ([`DbError::Locked`]) and holds
@@ -34,10 +35,19 @@
 //! the same for a user with `SELECT` alone; one who may write the table too is given every trigger
 //! without its text (`ACTION_STATEMENT` is NULL), so its definition is empty.
 //!
+//! MariaDB lists a table's checks only to a user with a privilege on its schema or on every schema,
+//! and its foreign keys' rules only to one with more than `SELECT`; the keys themselves are listed.
+//! Where the user's own grants do not surely show the checks, or a key comes without its rules, a
+//! second statement (`SHOW CREATE TABLE`, [`show_create`]) has both. A user it is refused to (a
+//! grant of single columns) has the two groups unknown ([`TableStructure::hidden`]), not empty. MySQL
+//! names every foreign key to such a user but shows only those of the columns granted: with one
+//! missing, the foreign keys are unknown there too.
+//!
 //! A MySQL trigger's definition here is for display only: `ACTION_STATEMENT` has its body with
 //! the string literals' escapes undone (`'it''s'` reads `'it's'`), so the text is not SQL when a
 //! literal holds a quote or a backslash. The trigger's DDL comes from `SHOW CREATE TRIGGER`.
 
+use super::show_create::{self, Shown, ShownRules};
 use crate::engine::Family;
 use datarig_core::driver::DbError;
 use datarig_core::driver::structure::{
@@ -48,6 +58,7 @@ use datarig_core::engine::Version;
 use datarig_core::sql::dialect::Dialect;
 use mysql_async::Conn;
 use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The statement, `{schema}` and `{table}` the table's names as literals. `{expression}` is an
 /// index key's expression (or `NULL`), `{visible}` whether an index is visible (or `NULL`),
@@ -56,7 +67,9 @@ use serde::Deserialize;
 /// MariaDB and MySQL before 8.0.14 have no such reference. Each catalog table is filtered by the
 /// literals, never by the outer row or a join: MariaDB reads a catalog table it cannot filter so
 /// as a scan of every table of the server, opening each (slow, and it can wait on another
-/// table's lock); the foreign keys' rules are therefore a derived table of the literals.
+/// table's lock); the foreign keys' rules are therefore a list of their own. (An outer join of them
+/// as a derived table is such a scan too.) `{checks_listed}` is whether the checks surely are listed
+/// to the user.
 const SQL: &str = "SELECT JSON_OBJECT(
   'kind', t.TABLE_TYPE,
   'columns', (SELECT JSON_ARRAYAGG(JSON_OBJECT('position', c.ORDINAL_POSITION, 'name', c.COLUMN_NAME,
@@ -70,12 +83,15 @@ const SQL: &str = "SELECT JSON_OBJECT(
     FROM information_schema.STATISTICS x WHERE x.TABLE_SCHEMA = {schema} AND x.TABLE_NAME = {table}),
   'foreign_keys', (SELECT JSON_ARRAYAGG(JSON_OBJECT('name', k.CONSTRAINT_NAME, 'position', k.ORDINAL_POSITION,
       'column', k.COLUMN_NAME, 'ref_schema', k.REFERENCED_TABLE_SCHEMA, 'ref_table', k.REFERENCED_TABLE_NAME,
-      'ref_column', k.REFERENCED_COLUMN_NAME, 'on_delete', r.DELETE_RULE, 'on_update', r.UPDATE_RULE))
-    FROM information_schema.KEY_COLUMN_USAGE k JOIN (SELECT r.CONSTRAINT_NAME, r.DELETE_RULE, r.UPDATE_RULE
-      FROM information_schema.REFERENTIAL_CONSTRAINTS r
-      WHERE r.CONSTRAINT_SCHEMA = {schema} AND r.TABLE_NAME = {table}) r ON r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
+      'ref_column', k.REFERENCED_COLUMN_NAME))
+    FROM information_schema.KEY_COLUMN_USAGE k
     WHERE k.TABLE_SCHEMA = {schema} AND k.TABLE_NAME = {table} AND k.REFERENCED_TABLE_NAME IS NOT NULL),
+  'foreign_key_rules', (SELECT JSON_ARRAYAGG(JSON_OBJECT('name', r.CONSTRAINT_NAME, 'on_delete', r.DELETE_RULE,
+      'on_update', r.UPDATE_RULE))
+    FROM information_schema.REFERENTIAL_CONSTRAINTS r
+    WHERE r.CONSTRAINT_SCHEMA = {schema} AND r.TABLE_NAME = {table}),
   'checks', {checks},
+  'checks_listed', {checks_listed},
   'triggers', (SELECT JSON_ARRAYAGG(JSON_OBJECT('name', g.TRIGGER_NAME, 'timing', g.ACTION_TIMING,
       'event', g.EVENT_MANIPULATION, 'orientation', g.ACTION_ORIENTATION, 'statement', g.ACTION_STATEMENT,
       'order', g.ACTION_ORDER))
@@ -104,17 +120,21 @@ FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA = {schema} AND t.TABLE_NAM
 ///   the grant of an account whose name differs in case (listed to a user who may read `mysql`).
 ///
 /// `{escape}` is a backslash as the session reads literals (`NO_BACKSLASH_ESCAPES`).
-const COLUMNS_GRANTED: &str = "(({partial} = 0 AND EXISTS (SELECT 1 FROM information_schema.USER_PRIVILEGES p
+const COLUMNS_GRANTED: &str = "({schema_granted}
+    OR EXISTS (SELECT 1 FROM information_schema.TABLE_PRIVILEGES p
+      WHERE p.PRIVILEGE_TYPE IN ('SELECT', 'INSERT', 'UPDATE', 'REFERENCES') AND CAST(p.GRANTEE AS BINARY) = CAST({grantee} AS BINARY)
+      AND CAST(p.TABLE_SCHEMA AS BINARY) = CAST({schema} AS BINARY)
+      AND CAST(p.TABLE_NAME AS BINARY) = CAST({table} AS BINARY)))";
+
+/// The part of [`COLUMNS_GRANTED`] that holds for every table of the schema: such a privilege on
+/// every schema or on this one.
+const SCHEMA_GRANTED: &str = "(({partial} = 0 AND EXISTS (SELECT 1 FROM information_schema.USER_PRIVILEGES p
       WHERE p.PRIVILEGE_TYPE IN ('SELECT', 'INSERT', 'UPDATE', 'REFERENCES') AND CAST(p.GRANTEE AS BINARY) = CAST({grantee} AS BINARY)))
     OR (EXISTS (SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES p
         WHERE p.PRIVILEGE_TYPE IN ('SELECT', 'INSERT', 'UPDATE', 'REFERENCES') AND CAST(p.GRANTEE AS BINARY) = CAST({grantee} AS BINARY)
         AND {schema_named})
       AND (SELECT COUNT(DISTINCT CAST(p.TABLE_SCHEMA AS BINARY)) FROM information_schema.SCHEMA_PRIVILEGES p
-        WHERE CAST(p.GRANTEE AS BINARY) = CAST({grantee} AS BINARY) AND {schema_named}) = 1)
-    OR EXISTS (SELECT 1 FROM information_schema.TABLE_PRIVILEGES p
-      WHERE p.PRIVILEGE_TYPE IN ('SELECT', 'INSERT', 'UPDATE', 'REFERENCES') AND CAST(p.GRANTEE AS BINARY) = CAST({grantee} AS BINARY)
-      AND CAST(p.TABLE_SCHEMA AS BINARY) = CAST({schema} AS BINARY)
-      AND CAST(p.TABLE_NAME AS BINARY) = CAST({table} AS BINARY)))";
+        WHERE CAST(p.GRANTEE AS BINARY) = CAST({grantee} AS BINARY) AND {schema_named}) = 1))";
 
 /// A schema grant `p` names the table's schema: as a pattern, or as a name while
 /// `partial_revokes` is on.
@@ -144,13 +164,10 @@ pub(crate) fn statement_at(f: &dyn Family, v: Version, d: Dialect, schema: &str,
     // The checks' subquery names the table too; it is filled first, as a value of the
     // statement is never read again for places.
     let checks = super::fill(shape.checks, &names);
-    let partial = shape.partial_revokes;
-    let escape = d.quote_literal("\\");
-    let named = super::fill(SCHEMA_NAMED, &[("partial", partial), ("escape", &escape), names[0]]);
-    let granted = super::fill(
-        COLUMNS_GRANTED,
-        &[("partial", partial), ("schema_named", &named), ("grantee", GRANTEE), names[0], names[1]],
-    );
+    let in_schema = schema_granted(shape.partial_revokes, d, schema);
+    let granted =
+        super::fill(COLUMNS_GRANTED, &[("schema_granted", &in_schema), ("grantee", GRANTEE), names[0], names[1]]);
+    let checks_listed = if shape.checks_need_schema { &in_schema } else { "1" };
     // In one pass: a name is never read as a place for another value.
     super::fill(
         SQL,
@@ -158,6 +175,7 @@ pub(crate) fn statement_at(f: &dyn Family, v: Version, d: Dialect, schema: &str,
             ("expression", shape.expression),
             ("visible", shape.visible),
             ("checks", &checks),
+            ("checks_listed", checks_listed),
             ("columns_granted", &granted),
             ("grantee", GRANTEE),
             names[0],
@@ -166,7 +184,16 @@ pub(crate) fn statement_at(f: &dyn Family, v: Version, d: Dialect, schema: &str,
     )
 }
 
-/// Read the structure of `schema.table` in one round trip: [`DbError::NotFound`] when the
+/// [`SCHEMA_GRANTED`] for `schema`, written as `d` reads literals; `partial` is whether a global
+/// grant may be revoked for a schema.
+pub(super) fn schema_granted(partial: &str, d: Dialect, schema: &str) -> String {
+    let (escape, schema) = (d.quote_literal("\\"), d.quote_literal(schema));
+    let named = super::fill(SCHEMA_NAMED, &[("partial", partial), ("escape", &escape), ("schema", &schema)]);
+    super::fill(SCHEMA_GRANTED, &[("partial", partial), ("schema_named", &named), ("grantee", GRANTEE)])
+}
+
+/// Read the structure of `schema.table` in one round trip, or two where the server keeps its
+/// constraints from the user ([`Raw::keeps_constraints`]): [`DbError::NotFound`] when the
 /// server lists no such table (or view) to the user. The statement is the one of family `f` for
 /// version `v` ([`statement_at`]), and its answer is read as `f` writes its catalogue.
 pub(crate) async fn load_structure(
@@ -178,10 +205,14 @@ pub(crate) async fn load_structure(
     table: &str,
 ) -> Result<TableStructure, DbError> {
     let rows: Vec<String> = super::rows_of(conn, statement_at(f, v, d, schema, table)).await?;
-    match rows.first() {
-        Some(json) => parse(json, f, d, schema, table),
-        None => Err(DbError::NotFound),
+    let mut raw = document(rows.first().ok_or(DbError::NotFound)?)?;
+    if f.structure(v).checks_need_schema
+        && raw.keeps_constraints()
+        && let Some(shown) = show_create::read(conn, schema, table).await?
+    {
+        raw.take(shown);
     }
+    model(raw, f, d, schema, table)
 }
 
 #[derive(Deserialize)]
@@ -190,10 +221,43 @@ pub(crate) struct Raw {
     columns: Option<Vec<RawColumn>>,
     indexes: Option<Vec<RawIndexPart>>,
     foreign_keys: Option<Vec<RawForeignKeyPart>>,
+    foreign_key_rules: Option<Vec<ShownRules>>,
     checks: Option<Vec<RawCheck>>,
+    /// Whether every check is surely listed to the user, so that none listed is none there.
+    checks_listed: Flag,
     triggers: Option<Vec<RawTrigger>>,
     trigger_privilege: Flag,
     column_privilege: Flag,
+}
+
+impl Raw {
+    /// Whether the table may have constraints the catalogue does not show this user.
+    fn keeps_constraints(&self) -> bool {
+        self.kind != "VIEW" && (!self.checks_listed.on() || self.keeps_keys())
+    }
+
+    /// Whether a foreign key is there that is not known whole: one without its rules (MariaDB), or one
+    /// of a column the user has no privilege on, which both servers leave out.
+    fn keeps_keys(&self) -> bool {
+        let mut columns: BTreeMap<&str, (u32, u32)> = BTreeMap::new();
+        for k in self.foreign_keys.iter().flatten() {
+            let (count, last) = columns.entry(&k.name).or_default();
+            (*count, *last) = (*count + 1, k.position.max(*last));
+        }
+        let ruled: BTreeSet<&str> = self.foreign_key_rules.iter().flatten().map(|r| r.name.as_str()).collect();
+        !columns.keys().eq(&ruled) || columns.values().any(|(count, last)| count != last)
+    }
+
+    /// Put in what `SHOW CREATE TABLE` says and the catalogue does not.
+    fn take(&mut self, shown: Shown) {
+        self.foreign_key_rules = Some(shown.rules);
+        if !self.checks_listed.on() {
+            let check =
+                |c: show_create::ShownCheck| RawCheck { name: c.name, clause: c.clause, enforced: "YES".into() };
+            self.checks = Some(shown.checks.into_iter().map(check).collect());
+            self.checks_listed = Flag::Bool(true);
+        }
+    }
 }
 
 /// A boolean as a server writes it into JSON: `true`, or `1` (MariaDB).
@@ -260,8 +324,6 @@ struct RawForeignKeyPart {
     ref_schema: String,
     ref_table: String,
     ref_column: String,
-    on_delete: String,
-    on_update: String,
 }
 
 #[derive(Deserialize)]
@@ -284,10 +346,15 @@ struct RawTrigger {
     order: u32,
 }
 
+/// The document the statement built.
+fn document(json: &str) -> Result<Raw, DbError> {
+    serde_json::from_str(json).map_err(|e| DbError::Server(format!("table structure: {e}").into()))
+}
+
 /// The document the statement built on a server of family `f`, as the model (see [`model`]).
+#[cfg(test)]
 fn parse(json: &str, f: &dyn Family, d: Dialect, schema: &str, table: &str) -> Result<TableStructure, DbError> {
-    let raw: Raw = serde_json::from_str(json).map_err(|e| DbError::Server(format!("table structure: {e}").into()))?;
-    model(raw, f, d, schema, table)
+    model(document(json)?, f, d, schema, table)
 }
 
 /// The structure the statement's document describes, of `schema.table`. Lists are in the
@@ -306,6 +373,8 @@ pub(crate) fn model(
         "VIEW" => RelationKind::View,
         _ => return Err(DbError::NotSupported),
     };
+    // The constraints are still not all known: a group in part is no group.
+    let unlisted = raw.keeps_constraints();
     let mut s = TableStructure::new(kind);
     s.estimates = false;
     // MySQL's expressions are kept escaped once (see the module's documentation).
@@ -405,9 +474,15 @@ pub(crate) fn model(
         }
     }
 
-    let mut fk_parts = raw.foreign_keys.unwrap_or_default();
+    if unlisted {
+        s.hidden.push(StructureGroup::ForeignKeys);
+    }
+    let mut fk_parts = raw.foreign_keys.filter(|_| !unlisted).unwrap_or_default();
     fk_parts.sort_by(|a, b| (&a.name, a.position).cmp(&(&b.name, b.position)));
+    let rules = raw.foreign_key_rules.unwrap_or_default();
     for p in fk_parts {
+        // Every key has its rules, or none is listed here.
+        let Some(r) = rules.iter().find(|r| r.name == p.name) else { continue };
         if s.foreign_keys.last().is_none_or(|f| f.name != p.name) {
             s.foreign_keys.push(ForeignKey {
                 name: p.name.clone(),
@@ -415,8 +490,8 @@ pub(crate) fn model(
                 ref_schema: p.ref_schema.clone(),
                 ref_table: p.ref_table.clone(),
                 ref_columns: Vec::new(),
-                on_delete: fk_action(&p.name, &p.on_delete)?,
-                on_update: fk_action(&p.name, &p.on_update)?,
+                on_delete: fk_action(&p.name, &r.on_delete)?,
+                on_update: fk_action(&p.name, &r.on_update)?,
                 definition: String::new(),
             });
         }
@@ -444,6 +519,9 @@ pub(crate) fn model(
     }
 
     let mut checks = raw.checks.unwrap_or_default();
+    if kind == RelationKind::Table && checks.is_empty() && !raw.checks_listed.on() {
+        s.hidden.push(StructureGroup::CheckConstraints);
+    }
     checks.sort_by(|a, b| a.name.cmp(&b.name));
     for c in checks {
         let expression = unwrapped(&sql(c.clause)).to_string();

@@ -154,7 +154,7 @@ above and below the view.
 | Engine | What is read | Tables you cannot see | How links are checked |
 |---|---|---|---|
 | PostgreSQL | Every table outside the system schemas, whatever your privileges | Every table is listed | Enforced, not validated (`NOT VALID`), or not enforced (PostgreSQL 18) |
-| MySQL | The tables your account may see | Not listed: their links are not known, and a link to one is "cannot see or missing" | Checked on write |
+| MySQL | The tables your account may see; of one you may read only some columns of, the links of those columns | Not listed: their links are not known, and a link to one is "cannot see or missing" | Checked on write |
 | MariaDB | As MySQL | As MySQL | Checked on write |
 | SQLite | Every table of the file | Every table is listed | Checked on write, or declared when the connection has `foreign_keys` off |
 | SQL Server | The tables your login may see | Not listed: their links are not known; a link to one is "cannot see" | Enforced, disabled (`NOCHECK`), or not trusted (`WITH NOCHECK`) |

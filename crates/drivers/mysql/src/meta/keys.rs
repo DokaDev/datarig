@@ -27,7 +27,9 @@
 //! columns' own checks too ([`Family::catalogue_json_checks`]): a JSON column is a `LONGTEXT`
 //! whose check is exactly `json_valid(<the column>)` ([`order_keys::json_check`]), marked so
 //! ([`KeyCatalog::set_json`]). `CHECK_CONSTRAINTS`, like `COLUMNS`, is read from the tables'
-//! definitions, not their rows.
+//! definitions, not their rows. MariaDB lists no check of a table to a user whose privileges are on
+//! the table alone: its JSON columns are not marked here, as a statement for each such table would
+//! be needed. To a user of single columns it lists only the keys of those.
 //!
 //! A temporary table is the session's own and is not in `information_schema`: one that shadows
 //! a table of the same name makes a result of it look like that table's. It is not detected.

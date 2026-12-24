@@ -124,6 +124,7 @@ impl Family for MySql {
             expression: if v >= Version::new(8, 0, 13) { "x.EXPRESSION" } else { "NULL" },
             visible: "x.IS_VISIBLE",
             checks: if checked { CHECKS } else { "NULL" },
+            checks_need_schema: false,
             partial_revokes: if checked { "@@GLOBAL.partial_revokes" } else { "0" },
         }
     }

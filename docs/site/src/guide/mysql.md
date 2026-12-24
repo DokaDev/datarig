@@ -81,7 +81,8 @@ A MySQL profile has `driver = "mysql"`, and a URL starts with `mysql://` (or `ma
   `json_valid` check, is shown as JSON in a table tab once its table's columns are read, and
   in a console result once the profile's keys are read; copies and exports write it as JSON (a
   value that does not parse as a string). A check added after the keys were read is seen after
-  a refresh of the explorer.
+  a refresh of the explorer. An account whose privileges are on the table alone, not on its
+  database, sees such a column as JSON in the table tab and as text in a console result.
 - **Messages**: rows affected, the last insert id, warnings and the server's info line; errors
   with the server's error number and SQL state (`ERROR 1146 (42S02): …`). Rows affected by an
   `UPDATE` (and `INSERT … ON DUPLICATE KEY UPDATE`, and `ROW_COUNT()`) are the rows it matched,
@@ -363,8 +364,10 @@ After a typed password is refused, datarig shows the error instead of asking aga
 - On a server with tens of thousands of tables, the explorer's catalog and key reads may hit
   their 10-second limit; copy as SQL then says the keys could not be read.
 - Check constraints need MySQL 8.0.16 or later. A user with grants on some columns only sees
-  those columns. Triggers are listed only with the `TRIGGER` privilege (without it the group
-  says they are not known). `lower_case_table_names = 2` (macOS, Windows) is not tested.
+  those columns; the Foreign Keys group then says that it is not known when a key of another
+  column is there, and on MariaDB so does the Check Constraints group. Triggers are listed only
+  with the `TRIGGER` privilege (without it the group says they are not known).
+  `lower_case_table_names = 2` (macOS, Windows) is not tested.
 - When the server's version cannot be told (a proxy that greets as another version than the
   server behind it, or a version line that cannot be read), a table's structure is read as the
   version the server greets with. Below 8.0.16 that lists no check constraints and may count a

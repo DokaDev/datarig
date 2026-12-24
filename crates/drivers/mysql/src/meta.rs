@@ -35,6 +35,7 @@ mod ddl;
 pub(crate) mod keys;
 pub(crate) mod monitor;
 pub(crate) mod order_keys;
+mod show_create;
 pub(crate) mod structure;
 
 /// The databases of the server's own, never listed.

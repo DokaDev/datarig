@@ -25,6 +25,9 @@ pub(crate) struct StructureShape {
     pub(crate) visible: &'static str,
     /// The checks' subquery, its `{schema}` and `{table}` to be filled.
     pub(crate) checks: &'static str,
+    /// Whether the checks are listed only to a user with a privilege on the schema or on every
+    /// schema, not to one with privileges on the table alone.
+    pub(crate) checks_need_schema: bool,
     /// Whether a global grant may be revoked for a schema (partial revokes).
     pub(crate) partial_revokes: &'static str,
 }
@@ -126,7 +129,8 @@ pub(crate) trait Family: Sync {
     fn nowait_fails_as_lock_wait(&self) -> bool;
 
     /// The part of a table's keys read that lists its checks (`J` rows: name, level, clause),
-    /// with `{schema}` and `{table}` to fill: MariaDB's, whose JSON column is a `LONGTEXT` with
+    /// with `{schema}` and `{table}` to fill, and an `S` row when the user's own grants
+    /// (`{schema_granted}`) surely list them: MariaDB's, whose JSON column is a `LONGTEXT` with
     /// a check of its own; empty where the type says JSON itself (MySQL's).
     fn json_checks(&self) -> &'static str;
 
