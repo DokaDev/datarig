@@ -7,7 +7,7 @@
 "tips.run" = "{key}: 커서 위치의 SQL 문을 실행합니다"
 "tips.complete" = "{key}: 입력하는 동안 테이블 이름과 열 이름을 자동 완성합니다"
 "tips.external_edit" = "{key}: 이 텍스트를 외부 편집기에서 엽니다"
-"tips.save_script" = "{key}: 콘솔 내용에 이름을 붙여 쿼리로 저장합니다"
+"tips.save_script" = "{key}: 콘솔에 이름을 붙여 쿼리로 저장합니다"
 "tips.format" = "{key}: 커서 위치 SQL 문의 서식을 정리합니다"
 "tips.explain" = "{key}: 서버가 이 SQL 문을 어떻게 실행할지 보여 줍니다"
 "tips.results_toggle" = "{key}: 결과 패널을 숨기거나 다시 표시합니다"
