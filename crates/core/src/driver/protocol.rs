@@ -438,6 +438,11 @@ pub enum DbError {
     /// statement): it did not run, and the transaction is still open, aborted, until it is
     /// rolled back again.
     TxEndStopped { commit: bool },
+    /// The `COMMIT` or `ROLLBACK` of [`DbCommand::EndTx`] was refused (why), and the session says
+    /// that the transaction is still open: nothing of it was committed or undone, and it can be
+    /// ended again. A refused commit that ended the transaction comes as the error itself; a
+    /// refused rollback that did is [`TxOutcome::RolledBack`], as nothing committed it.
+    TxStillOpen(Box<DbError>),
     /// The server ended the session because its transaction stayed idle longer than
     /// `idle_in_transaction_session_timeout` (PostgreSQL's SQLSTATE `25P03`; the limit may be
     /// the server's own or the one [`TxRule::Manual`] set for the transaction): the server rolled
@@ -606,7 +611,7 @@ impl DbError {
             DbError::Settings(f) | DbError::Connection(f) => Cow::Borrowed(&f.detail),
             DbError::Transport(e) => Cow::Borrowed(e.raw()),
             DbError::CancelNotTaken(CancelFailure::NotSent(why)) => why.raw(),
-            DbError::SessionSql { error, .. } => error.raw(),
+            DbError::SessionSql { error, .. } | DbError::TxStillOpen(error) => error.raw(),
             DbError::ApplyWarnings(w) => Cow::Owned(w.join("; ")),
             DbError::AuthUnsupported(s) | DbError::AccessDenied(s) => Cow::Borrowed(s),
             DbError::Tls(p) => Cow::Borrowed(p.raw()),
@@ -899,7 +904,8 @@ pub enum DbCommand {
     /// [`TxRule::Manual`]): `COMMIT` when `commit`, else `ROLLBACK`. Answered with exactly one
     /// [`DbEvent::TxEnded`] of the same `id`, or [`DbEvent::Failed`]: no block open
     /// ([`DbError::NoTransaction`], nothing sent), the server refused the commit (a deferred
-    /// constraint, a serialization failure: the server rolled back, and the block is closed),
+    /// constraint, a serialization failure: the server rolled back, and the block is closed;
+    /// [`DbError::TxStillOpen`] when the block is still open),
     /// or the connection ended meanwhile ([`DbError::CommitUnknown`] for a commit). A result held
     /// open in the block ends first. Sent while a run goes on, it waits for the run's end, as
     /// other commands do. Drivers without [`Capabilities::manual_commit`](super::Capabilities)

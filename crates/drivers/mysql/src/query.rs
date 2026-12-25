@@ -1933,11 +1933,18 @@ async fn end_tx(
         // a commit's outcome unknown.
         Err(e) => match link.guard(None, conn.ping()).await? {
             Ok(()) => {
-                let _ = env.events.send(DbEvent::Failed { id, error: my_error(&e), cancelled: false });
                 let open = conn
                     .last_ok_packet()
                     .is_some_and(|p| p.status_flags().contains(StatusFlags::SERVER_STATUS_IN_TRANS));
-                if !open && s.tx.reported {
+                let error = my_error(&e);
+                let answer = match (open, commit) {
+                    (true, _) => DbEvent::Failed { id, error: DbError::TxStillOpen(Box::new(error)), cancelled: false },
+                    (false, true) => DbEvent::Failed { id, error, cancelled: false },
+                    // Refused, and gone all the same: nothing committed it.
+                    (false, false) => DbEvent::TxEnded { id, outcome: TxOutcome::RolledBack },
+                };
+                let _ = env.events.send(answer);
+                if !open && commit && s.tx.reported {
                     let _ = env.events.send(DbEvent::TxClosedBy { id, how: ServerEnd::RolledBack });
                 }
                 after(conn, link, env, s, "", false, false, true).await?

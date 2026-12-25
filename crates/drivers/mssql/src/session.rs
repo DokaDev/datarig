@@ -579,6 +579,13 @@ impl Served {
         match query::trancount(&mut self.conn).await {
             Ok(n) => {
                 let _ = self.conn.take_transaction_events();
+                if n == 0 && !commit {
+                    // Refused, and gone all the same: nothing committed it.
+                    self.io.send(DbEvent::TxEnded { id, outcome: TxOutcome::RolledBack });
+                    self.tx_now(id, false, None);
+                    return Next::Wait;
+                }
+                let error = if n > 0 { DbError::TxStillOpen(Box::new(error)) } else { error };
                 self.io.send(DbEvent::Failed { id, error, cancelled: false });
                 self.tx_now(id, n > 0, Some(ServerEnd::RolledBack));
                 Next::Wait

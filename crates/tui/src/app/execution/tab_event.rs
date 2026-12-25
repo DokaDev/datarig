@@ -319,7 +319,9 @@ impl App {
         let wall = self.wall_now();
         // A transaction opened for manual commit now keeps the rollback limit of this moment.
         let rollback = self.tabs.get(id).and_then(|t| self.tx_rollback_limit(t));
-        let tx_keys = matches!(ev, DbEvent::ManualBegun { .. }).then(|| self.tx_keys());
+        let tx_keys =
+            matches!(ev, DbEvent::ManualBegun { .. } | DbEvent::Failed { error: DbError::TxStillOpen(_), .. })
+                .then(|| self.tx_keys());
         // The transaction the session opened for the run was rolled back: ask about running the
         // procedure outside one now.
         let mut offer = false;
@@ -522,6 +524,20 @@ impl App {
                         Notice::new(Label::DbCommitUnknown, Level::Error)
                     }
                     DbError::NotSupported => Notice::new(Label::TxNotSupported, Level::Warning),
+                    // The transaction is still open: nothing ended.
+                    DbError::TxStillOpen(_) => {
+                        let (again, rollback) = tx_keys.unwrap_or_default();
+                        let error = text.clone();
+                        let m = match commit {
+                            true => Msg::TxNotCommitted { error, commit: again, rollback },
+                            false => Msg::TxNotRolledBack { error, rollback },
+                        };
+                        Notice::new(m, Level::Error)
+                    }
+                    // Stopped by a cancel: it did not run, and the transaction is open, failed.
+                    DbError::TxEndStopped { commit: true } => {
+                        Notice::new(Msg::TxCommitStopped { error: text.clone() }, Level::Error)
+                    }
                     // The server refused the commit (a deferred constraint, a serialization
                     // failure): it rolled the transaction back.
                     _ if commit => {
@@ -552,9 +568,11 @@ impl App {
                     }
                     ServerEnd::Unknown => (Notice::new(Label::TxClosedUnknown, Level::Warning), TxEnd::Unknown),
                 };
+                // A commit the server refused said so itself (its answer comes first, and says
+                // that the transaction was rolled back), with the server's reason.
+                let said = t.exec.ending.is_some() || t.exec.closing.is_some();
                 t.exec.closing = t.exec.in_block.then_some(end);
-                // A commit or rollback the server refused says so itself.
-                if t.exec.ending.is_none() {
+                if !said {
                     t.exec.run.notes.push(m);
                 }
                 None

@@ -14,6 +14,9 @@
 "tx.rolled_back" = { one = "Rolled back {count} change · {time}", other = "Rolled back {count} changes · {time}" }
 "tx.rolled_back_instead" = "Not committed: the transaction had failed, so the server rolled it back; nothing of it was kept"
 "tx.commit_failed" = "Commit failed: {error}. The server rolled the transaction back"
+"tx.not_committed" = "Not committed: {error}. The transaction is still open: commit again ({commit}) or roll back ({rollback})"
+"tx.not_rolled_back" = "Not rolled back: {error}. The transaction is still open: roll back again ({rollback})"
+"tx.commit_stopped" = "Not committed: {error}"
 "tx.rollback_failed" = "Rollback failed: {error}"
 "tx.only_rollback" = "The transaction failed: only rollback is possible ({key})"
 "tx.idle_timeout" = "The server ended the session because the transaction was idle too long, and rolled it back: {error}"
