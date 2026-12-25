@@ -42,6 +42,14 @@ longer than the profile's lock wait, then fails as a lock timeout. Without one i
 datarig's explorer reads the file too (right after connecting, and as you browse), each read for
 a few milliseconds, and a write must not fail because of them.
 
+**A file another program left unfinished.** When a program is killed in a transaction, the file can
+hold a part of it, with a journal beside it (`<name>-journal`) to undo it. With a profile that may
+write, datarig opens the file for writing once as it connects, and SQLite undoes the transaction;
+the status line and Messages say so. A program that is still at work is left alone, and the file is
+then locked. A
+read-only profile never writes to the file: it does not connect, and says what the file holds, as
+Test does.
+
 **One file, one schema.** The explorer shows the file's `main` schema. SQLite's own tables
 (`sqlite_schema`, `sqlite_sequence`, `sqlite_stat1`, …) are left out of the tree; a statement can
 still read them. `ATTACH`, `DETACH`, `VACUUM INTO` and loading extensions are always refused: a

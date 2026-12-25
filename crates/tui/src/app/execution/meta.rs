@@ -255,6 +255,12 @@ impl App {
             DbEvent::ReadOnlyPerTransaction => {
                 self.status = Some(Notice::new(Msg::DbReadOnlyPerTransaction { name }, Level::Info));
             }
+            // Said once it connected, and in the Messages of the profile's next run.
+            DbEvent::UnfinishedRolledBack => {
+                let notice = Notice::new(Msg::DbUnfinishedRolledBack { name }, Level::Warning);
+                self.conns.entry(id).undone_note = Some(notice.clone());
+                self.show_status(notice);
+            }
             // Only a query session has start-up statements.
             DbEvent::SessionPerTransaction { .. } => {}
             // A connection pooler refused the startup options: said once per profile, after what

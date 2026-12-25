@@ -222,6 +222,9 @@ pub struct ProfileConn {
     /// That notice while the attempt has not connected yet: shown again after the connection's
     /// own status, which would replace it.
     pub sibling_notice: Option<Notice>,
+    /// Opening the file rolled back a transaction another program had left unfinished in it
+    /// (`DbEvent::UnfinishedRolledBack`): said in the Messages of the profile's next run.
+    pub undone_note: Option<Notice>,
     /// Whether the app said that a connection pooler refused the startup options of the
     /// profile's sessions (once per profile while the app runs: kept across attempts).
     pub options_refused_noticed: bool,
@@ -339,6 +342,7 @@ impl ProfileConn {
             keep: Default::default(),
             sibling_noticed: false,
             sibling_notice: None,
+            undone_note: None,
             options_refused_noticed: false,
             meta: None,
             generation: 0,

@@ -281,6 +281,7 @@ impl App {
         let qid = self.query_seq;
         // The cap of a table tab's query this run sends: the driver reads no row past it.
         let mut max_rows = None;
+        let undone = self.conns.get_mut(pid).and_then(|c| c.undone_note.take());
         if let Some(t) = self.tabs.get_mut(id) {
             // The driver ends an open portal before it runs the next statement: the rows stay
             // (until this run delivers rows of its own), past them paging is closed.
@@ -326,6 +327,7 @@ impl App {
                 let m = Notice::new(Msg::QueryImplicitCommit { step: (i + 1).to_string() }, Level::Warning);
                 t.exec.run.notes.push(m);
             }
+            t.exec.run.notes.extend(undone);
             t.exec.run.notes.extend(check.notes);
             // The statements of the run run in the open transaction from the first on.
             t.exec.tx_from = t.exec.user_tx().then_some(0);

@@ -392,6 +392,13 @@ impl App {
             }
             // Said by the profile's metadata session (a query session connects as it does).
             DbEvent::ReadOnlyPerTransaction | DbEvent::Encryption(_) => None,
+            DbEvent::UnfinishedRolledBack => {
+                let name = profile.and_then(|p| self.profiles.iter().find(|c| c.id == p)).map(|p| p.name.clone());
+                let m = Msg::DbUnfinishedRolledBack { name: name.unwrap_or_default() };
+                let n = Notice::new(m, Level::Warning);
+                t.exec.run.notes.push(n.clone());
+                Some(n)
+            }
             // Only a metadata or monitor session opens with it (a query session is refused).
             DbEvent::ReadOnlyUnconfirmed(_) => None,
             // Handled first (`statement_cache_off`, `sync_tab_language`, the cancel's clock).

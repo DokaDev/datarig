@@ -1895,3 +1895,39 @@ async fn an_import_asks_for_a_key_as_its_index_does() {
     let want = ["OtherRules", "OtherRules", "Partial", "Trigger", "Trigger", "Trigger", "Trigger"];
     assert_eq!(im.asked_keys("k", &[0, 1, 2, 3]).await, want);
 }
+
+/// A file another program left with an unfinished transaction: it connects, and the status line
+/// and the Messages of the next run say, once, that the transaction was rolled back.
+#[tokio::test]
+async fn a_transaction_another_program_left_is_undone_and_said_once() {
+    let dir = Scratch::new("left");
+    let live = dir.db("CREATE TABLE t(a); INSERT INTO t VALUES ('kept');");
+    // The file and its journal as a program killed in the transaction leaves them.
+    let other = rusqlite::Connection::open(&live).unwrap();
+    other
+        .execute_batch(
+            "PRAGMA cache_size = 10; BEGIN; UPDATE t SET a = 'lost';
+             WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 3000)
+             INSERT INTO t SELECT randomblob(500) FROM c;",
+        )
+        .unwrap();
+    let journal = |p: &std::path::Path| std::path::PathBuf::from(format!("{}-journal", p.display()));
+    let left = live.with_file_name("left.db");
+    std::fs::copy(&live, &left).unwrap();
+    std::fs::copy(journal(&live), journal(&left)).unwrap();
+    let (mut app, mut rx) = app_with(profile(&left));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    let undone = |m: &datarig_i18n::Msg| matches!(m, datarig_i18n::Msg::DbUnfinishedRolledBack { .. });
+    pump(&mut app, &mut rx, 10, |a| a.status.as_ref().is_some_and(|n| undone(&n.msg))).await;
+    for (sql, said) in [("SELECT group_concat(a) FROM t", 1), ("SELECT 1", 0)] {
+        app.run(vec![sql.into()]);
+        pump(&mut app, &mut rx, 10, |a| idle(a) && cell(a).is_some()).await;
+        let notes = app.tab().exec.run.notes.iter().filter(|n| undone(&n.msg)).count();
+        assert_eq!(notes, said, "{sql}: {:?}", app.tab().exec.run.notes);
+        if said == 1 {
+            assert_eq!(cell(&app).as_deref(), Some("kept"));
+        }
+    }
+}
