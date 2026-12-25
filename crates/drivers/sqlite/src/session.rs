@@ -39,6 +39,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 /// Steps of the library's virtual machine between two looks of the progress handler.
+/// Not to be made much smaller: a look at every step can stop the library inside the `ATTACH` of
+/// its own that a `VACUUM` makes, which leaves its empty temporary database attached, and every
+/// later `VACUUM` of the session then fails ("too many attached databases").
 const STEPS_BETWEEN_LOOKS: i32 = 1000;
 
 /// How long a query session waits for a file another connection locks when the profile has no
