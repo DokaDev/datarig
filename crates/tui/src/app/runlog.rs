@@ -53,6 +53,8 @@ pub struct StatementRun {
     ///
     /// [`ResultSet::cut`]: crate::widgets::grid::ResultSet::cut
     pub cut: bool,
+    /// How many rows it sent so far, kept or not (a statement read to its end at once).
+    pub read: u64,
 }
 
 impl StatementRun {
@@ -88,6 +90,7 @@ impl RunLog {
                 elapsed: None,
                 rolled_back: false,
                 cut: false,
+                read: 0,
             })
             .collect();
         Self { statements, notes: Vec::new(), binding: 0, generation: 0 }
@@ -147,6 +150,13 @@ impl RunLog {
     pub fn step_rows(&mut self, index: usize, count: u64, more: bool) {
         if let Some(s) = self.statements.get_mut(index) {
             s.outcome = StatementOutcome::Rows { count, more };
+        }
+    }
+
+    /// Statement `index` sent `rows` more rows, kept or not.
+    pub fn read(&mut self, index: usize, rows: u64) {
+        if let Some(s) = self.statements.get_mut(index) {
+            s.read += rows;
         }
     }
 

@@ -59,6 +59,9 @@ pub struct ResultSet {
     /// Rows of it came that are not kept: its temporary file reached its limit, or could not be
     /// written. What it holds is never told as all of its rows.
     pub cut: bool,
+    /// Its statement changed rows and is committed in full: how many rows it returned, of which
+    /// this holds the first ([`ResultSet::cut`]).
+    pub committed: Option<u64>,
     /// How many rows the result has, when the user had them counted.
     pub counted: Option<u64>,
     /// The count was of the rows committed when it ran, which may differ from the rows paged
@@ -238,6 +241,7 @@ impl ResultSet {
             rows,
             more,
             cut: false,
+            committed: None,
             counted: None,
             counted_now: false,
             planner: None,

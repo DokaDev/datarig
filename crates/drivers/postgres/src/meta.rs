@@ -623,6 +623,22 @@ pub const KEY_FOREIGN: &str = key_foreign!("true");
 /// [`key_foreign!`] on PostgreSQL 18 and later, which has `NOT ENFORCED` (`conenforced`).
 pub const KEY_FOREIGN_18: &str = key_foreign!("con.conenforced");
 
+/// The functions outside the system schemas by schema and name, and whether every one of that
+/// name there only reads: none is `VOLATILE`, nor is what an aggregate calls (the server keeps
+/// an aggregate itself as `IMMUTABLE` whatever it calls).
+pub const FUNCTIONS: &str = concat!(
+    "SELECT n.nspname::pg_catalog.text, p.proname::pg_catalog.text, \
+       pg_catalog.bool_and(p.provolatile OPERATOR(pg_catalog.<>) 'v' AND NOT EXISTS ( \
+         SELECT 1 FROM pg_catalog.pg_aggregate g JOIN pg_catalog.pg_proc s ON s.oid OPERATOR(pg_catalog.=) ANY ( \
+           ARRAY[g.aggtransfn, g.aggfinalfn, g.aggcombinefn, g.aggmtransfn, g.aggminvtransfn, g.aggmfinalfn] \
+             ::pg_catalog.oid[]) \
+         WHERE g.aggfnoid::pg_catalog.oid OPERATOR(pg_catalog.=) p.oid AND s.provolatile OPERATOR(pg_catalog.=) 'v')) \
+     FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) p.pronamespace \
+     WHERE p.prokind OPERATOR(pg_catalog.<>) 'p' AND ",
+    hidden_schemas!(),
+    " GROUP BY 1, 2"
+);
+
 /// The foreign key statement for server version `version` (`server_version_num`).
 fn key_foreign(version: u32) -> &'static str {
     if version >= 180_000 { KEY_FOREIGN_18 } else { KEY_FOREIGN }
@@ -633,7 +649,8 @@ fn key_foreign(version: u32) -> &'static str {
 /// primary key and the unique keys (from their indexes: full ones on plain columns, so unique
 /// constraints and unique indexes alike), and the foreign keys. Every column of a composite key
 /// is marked. The same three statements read what the relations graph needs
-/// ([`keys::catalog`]).
+/// ([`keys::catalog`]). With them, once per read of the keys, which functions only read
+/// ([`FUNCTIONS`]): what a run needs to know of the functions it calls costs no query then.
 async fn load_keys(client: &Client, version: &Result<u32, DbError>) -> Result<KeyCatalog, DbError> {
     let version = version.clone()?;
     keys_supported(version)?;
@@ -688,7 +705,12 @@ async fn load_keys(client: &Client, version: &Result<u32, DbError>) -> Result<Ke
             target_types: r.get(8),
         })
         .collect();
-    Ok(keys::catalog(columns, indexes, foreign))
+    let mut keys = keys::catalog(columns, indexes, foreign);
+    // Not read, no function is known to only read: the keys are there all the same.
+    for r in read(client, FUNCTIONS, &[]).await.unwrap_or_default() {
+        keys.add_function(r.get(0), r.get(1), r.get(2));
+    }
+    Ok(keys)
 }
 
 #[cfg(test)]

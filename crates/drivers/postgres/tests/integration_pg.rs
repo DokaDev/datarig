@@ -369,6 +369,47 @@ async fn keys_and_column_origins_mark_a_join() {
     assert_eq!((users.schema.as_str(), users.name.as_str()), ("shop", "users"));
 }
 
+/// The keys tell which functions only read: none of the name is `VOLATILE` in the schema, nor
+/// what an aggregate calls; without a schema, in every schema that has the name. A procedure, a
+/// built-in and a name that is not there are not known to.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_keys_tell_which_functions_only_read() {
+    let Some(url) = pg_url("the_keys_tell_which_functions_only_read") else { return };
+    let s = format!("zz_fns_{}", std::process::id());
+    let _guard = SchemaGuard::new(&url, &s);
+    for sql in [
+        format!("CREATE SCHEMA {s}"),
+        format!("CREATE FUNCTION {s}.zz_fixed(int) RETURNS int IMMUTABLE LANGUAGE sql AS 'SELECT $1'"),
+        format!("CREATE FUNCTION {s}.zz_stable(int) RETURNS int STABLE LANGUAGE sql AS 'SELECT $1'"),
+        format!("CREATE FUNCTION {s}.zz_any(int) RETURNS int LANGUAGE sql AS 'SELECT $1'"),
+        format!("CREATE FUNCTION {s}.zz_two(int) RETURNS int IMMUTABLE LANGUAGE sql AS 'SELECT $1'"),
+        format!("CREATE FUNCTION {s}.zz_two(text) RETURNS text LANGUAGE sql AS 'SELECT $1'"),
+        format!("CREATE FUNCTION {s}.zz_step(int, int) RETURNS int LANGUAGE sql AS 'SELECT $1'"),
+        format!("CREATE AGGREGATE {s}.zz_sum(int) (sfunc = int4pl, stype = int)"),
+        format!("CREATE AGGREGATE {s}.zz_steps(int) (sfunc = {s}.zz_step, stype = int)"),
+        format!("CREATE PROCEDURE {s}.zz_proc() LANGUAGE sql AS 'SELECT 1'"),
+    ] {
+        pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{e}: {sql}"));
+    }
+    let mut meta = Conn::open(&url, SessionRole::Meta).await;
+    let DbEvent::Keys(Ok(keys)) = meta.wait(|e| matches!(e, DbEvent::Keys(_)), 10).await else { panic!("keys failed") };
+    for (name, reads) in [
+        ("zz_fixed", true),
+        ("zz_stable", true),
+        ("zz_any", false),
+        ("zz_two", false),
+        ("zz_sum", true),
+        ("zz_steps", false),
+        ("zz_proc", false),
+        ("zz_gone", false),
+        ("lower", false),
+    ] {
+        assert_eq!(keys.only_reads(&[s.clone(), name.to_string()]), reads, "{name}");
+        assert_eq!(keys.only_reads(&[name.to_string()]), reads, "{name} without a schema");
+    }
+    assert!(!keys.only_reads(&["public".to_string(), "zz_fixed".to_string()]), "of another schema");
+}
+
 /// A table's structure: exact columns (identity, stored generated, defaults), the
 /// primary key, foreign keys (multi-column, `ON DELETE CASCADE`, `ON UPDATE SET NULL`), indexes
 /// (partial, expression, gin, `INCLUDE`, the key's), checks and triggers (enabled and disabled);
@@ -6923,6 +6964,126 @@ async fn a_terminated_manual_transaction_is_lost_and_its_commit_unknown() {
         "{seen:?}"
     );
     assert_eq!(obs.value(3, &format!("SELECT count(*) FROM {s}.t")).await, "0");
+}
+
+/// A statement that changes rows and returns more than a page of them is not held (`PagingMode::Hold`): its rows all
+/// come first, it is committed, and only then answered, with nothing left open. A cancel meanwhile leaves none of
+/// its changes; a connection that ends during its `COMMIT` leaves the outcome open.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_statement_that_writes_is_read_to_its_end_and_committed() {
+    let Some(url) = pg_url("a_held_statement_that_writes_is_read_to_its_end_and_committed") else { return };
+    let (_schema, _end, s, tag) = scratch(&url, "hwrite");
+    let (mut q, mut obs) = tagged(&url, &tag).await;
+    // The rows that came before the answer, whether the last of them said so, and the answer.
+    async fn all(q: &mut Conn, id: u64, sql: &str) -> (usize, bool, DbEvent) {
+        q.session.send(DbCommand::Execute {
+            max_rows: None,
+            id,
+            statements: vec![sql.to_string()],
+            paging: PagingMode::Hold,
+            tx: TxRule::Auto,
+        });
+        let (mut n, mut ended) = (0, false);
+        loop {
+            match q
+                .wait(
+                    |e| {
+                        matches!(
+                            e,
+                            DbEvent::StepRows { .. }
+                                | DbEvent::Page { .. }
+                                | DbEvent::Done { .. }
+                                | DbEvent::Failed { .. }
+                        )
+                    },
+                    30,
+                )
+                .await
+            {
+                DbEvent::StepRows { index, columns, rows, more, .. } => {
+                    assert_eq!((index, columns.is_some()), (0, n == 0));
+                    (n, ended) = (n + rows.len(), !more);
+                }
+                answer => return (n, ended, answer),
+            }
+        }
+    }
+    let count = format!("SELECT count(*) FROM {s}.t");
+    let insert = |from: i32, to: i32| format!("INSERT INTO {s}.t SELECT generate_series({from}, {to}) RETURNING x");
+    let (n, ended, answer) = all(&mut q, 1, &insert(1, 1_700)).await;
+    assert!(matches!(answer, DbEvent::Done { outcome: Outcome::Affected(1_700), .. }), "{answer:?}");
+    assert_eq!((n, ended), (1_700, true));
+    assert_eq!(obs.value(1, &count).await, "1700", "another session sees them at once");
+    assert_eq!(session_state(&mut obs, 2, &tag).await, ("idle".into(), "0".into()));
+    // Exactly full pages, and a `WITH`, whose rows are those of its last part.
+    let (n, ended, _) = all(&mut q, 2, &insert(2_001, 2_000 + 2 * PAGE as i32)).await;
+    assert_eq!((n, ended), (2 * PAGE, true));
+    let with = format!("WITH d AS (DELETE FROM {s}.t RETURNING x) SELECT x FROM d WHERE x <= 1200");
+    let (n, _, answer) = all(&mut q, 3, &with).await;
+    assert!(
+        matches!(&answer, DbEvent::Done { outcome: Outcome::Command(tag), .. } if tag == "SELECT 1200"),
+        "{answer:?}"
+    );
+    assert_eq!((n, obs.value(3, &count).await.as_str()), (1_200, "0"));
+    // One page is answered as such, once it is committed.
+    let (n, _, answer) = all(&mut q, 4, &insert(1, 10)).await;
+    assert!(matches!(&answer, DbEvent::Page { rows, more: false, .. } if rows.len() == 10), "{answer:?}");
+    assert_eq!((n, obs.value(4, &count).await.as_str()), (0, "10"));
+
+    // Cancelled while its rows come.
+    q.session.send(DbCommand::Execute {
+        max_rows: None,
+        id: 5,
+        statements: vec![insert(1_000, 200_000)],
+        paging: PagingMode::Hold,
+        tx: TxRule::Auto,
+    });
+    q.wait(|e| matches!(e, DbEvent::StepRows { .. }), 30).await;
+    q.session.cancel();
+    let answer = q.result(5).await;
+    assert!(matches!(answer, DbEvent::Failed { cancelled: true, .. }), "{answer:?}");
+    assert_eq!(obs.value(5, &count).await, "10", "none of its rows");
+
+    // What only locks rows, or calls a function that may write, is held as before.
+    let writer =
+        format!("CREATE FUNCTION {s}.f(int) RETURNS int LANGUAGE sql AS 'INSERT INTO {s}.t VALUES ($1) RETURNING x'");
+    pg_clean::run_fresh(&url, &writer).unwrap();
+    pg_clean::run_fresh(&url, &format!("INSERT INTO {s}.t SELECT generate_series(5000, 6000)")).unwrap();
+    for (id, sql) in [
+        (6, format!("SELECT x FROM {s}.t FOR UPDATE")),
+        (7, format!("SELECT {s}.f(n) FROM generate_series(10001, 12000) n")),
+    ] {
+        let (n, _, answer) = all(&mut q, id, &sql).await;
+        assert!(matches!(&answer, DbEvent::Page { rows, more: true, .. } if rows.len() == PAGE), "{sql}: {answer:?}");
+        assert_eq!((n, session_state(&mut obs, id, &tag).await.0.as_str()), (0, "idle in transaction"), "{sql}");
+        q.session.send(DbCommand::ClosePortal { id });
+    }
+
+    // The connection ends while the server commits.
+    for sql in [
+        format!(
+            "CREATE FUNCTION {s}.slow() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN PERFORM pg_sleep(30); RETURN NULL; END$$"
+        ),
+        format!(
+            "CREATE CONSTRAINT TRIGGER slow AFTER INSERT ON {s}.t DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION {s}.slow()"
+        ),
+    ] {
+        pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{e}: {sql}"));
+    }
+    let kill =
+        format!("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'datarig-q-{tag}'");
+    q.session.send(DbCommand::Execute {
+        max_rows: None,
+        id: 8,
+        statements: vec![insert(20_000, 21_000)],
+        paging: PagingMode::Hold,
+        tx: TxRule::Auto,
+    });
+    started(&mut obs, &tag).await;
+    let DbEvent::Page { .. } = obs.run(8, &kill).await else { panic!("terminate") };
+    let answer = q.result(8).await;
+    assert!(matches!(answer, DbEvent::Failed { error: DbError::CommitUnknown, cancelled: false, .. }), "{answer:?}");
+    q.wait(|e| matches!(e, DbEvent::Lost { .. }), 10).await;
 }
 
 /// What the server answers when a cancel lands on a statement (PostgreSQL can deliver one

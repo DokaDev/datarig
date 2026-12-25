@@ -1371,3 +1371,155 @@ fn the_more_on_the_server_hint_comes_with_a_partial_result() {
     assert!(h.menu_labels().iter().any(|l| l == "Copy 500 fetched rows ▸"), "{:?}", h.menu_labels());
     assert!(screen.contains("more on the server"), "{screen}");
 }
+
+/// A harness whose results are held (`paging = "hold"`), with `sql` sent; its run's id.
+fn held_run(sql: &str) -> (Harness, u64) {
+    let mut cfg = test_db_config();
+    cfg.connections[0].policy = Some("browse".into());
+    cfg.policies.insert("browse", Policy { paging: PagingMode::Hold, ..Policy::default() });
+    let mut h = Harness::with_config(&cfg, Lang::En);
+    h.db(DbEvent::Connected);
+    h.app.tab_mut().editor = Editor::new(sql);
+    h.ctrl('e');
+    if h.app.overlays.run_confirm().is_some() {
+        h.keys("y");
+    }
+    let id = h.app.tab().exec.query_id;
+    (h, id)
+}
+
+fn notes(h: &Harness) -> Vec<String> {
+    h.app.tab().exec.run.notes.iter().map(|n| n.render(&h.app.i18n).to_string()).collect()
+}
+
+const INSERT: &str = "INSERT INTO shop.users (email) SELECT 'x' FROM generate_series(1, 1200) RETURNING id";
+
+/// The rows of the run's last statement as the driver sends them when it reads it to its end.
+fn step(id: u64, from: usize, n: usize, more: bool) -> DbEvent {
+    let columns = (from == 0).then(|| vec![meta("id", "int8", true, false)]);
+    DbEvent::StepRows { id, index: 0, columns, rows: page(from, n), more }
+}
+
+/// A statement that changes rows is read to its end under `paging = "hold"`: while it is, the
+/// status line says how many rows came and that nothing is committed; then its rows show, all
+/// there, with nothing held.
+#[test]
+fn a_held_write_says_it_is_not_committed_until_its_end() {
+    let (mut h, id) = held_run(INSERT);
+    h.tab_db(0, step(id, 0, 500, true));
+    h.tab_db(0, step(id, 500, 500, true));
+    let status = h.status(200, 45);
+    assert!(status.contains("1,000 rows so far, its changes are not committed yet"), "{status}");
+    h.tab_db(0, step(id, 1000, 200, false));
+    h.tab_db(0, DbEvent::Done { id, outcome: Outcome::Affected(1200), elapsed: SEC });
+    let status = h.status(200, 45);
+    assert!(status.contains("1,200 rows affected"), "{status}");
+    let t = h.app.tab();
+    let Results::Rows(rs) = &t.results else { panic!("no rows shown") };
+    assert_eq!((rs.rows.len(), rs.more, rs.cut), (1200, false, false));
+    assert_eq!((t.exec.paging, t.exec.uncommitted), (Paging::None, None));
+    // The connection lost later took nothing of it.
+    h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+    assert!(!notes(&h).iter().any(|n| n.contains("not committed")), "{:?}", notes(&h));
+}
+
+/// Cancelled while it is read, it was rolled back: said, and the rows it had sent go.
+#[test]
+fn a_cancelled_held_write_says_it_was_rolled_back() {
+    let (mut h, id) = held_run(INSERT);
+    h.tab_db(0, step(id, 0, 500, true));
+    h.ctrl('c');
+    h.tab_db(0, DbEvent::Failed { id, error: DbError::Cancelled, cancelled: true });
+    let status = h.status(200, 45);
+    assert!(status.contains("the statement was rolled back, none of its changes are saved"), "{status}");
+    assert!(h.app.tab().exec.steps.is_empty() && !matches!(h.app.tab().results, Results::Rows(_)));
+    // Stopped by another session: who did it, and the same in Messages.
+    let (mut h, id) = held_run(INSERT);
+    h.tab_db(0, step(id, 0, 500, true));
+    h.tab_db(0, DbEvent::Failed { id, error: DbError::Cancelled, cancelled: true });
+    let status = h.status(200, 45);
+    assert!(status.contains("another session"), "{status}");
+    assert!(notes(&h).iter().any(|n| n.contains("was rolled back")), "{:?}", notes(&h));
+}
+
+/// The connection lost while it is read: not committed. Lost during the `COMMIT` itself: not
+/// known, and never told as rolled back.
+#[test]
+fn a_held_write_whose_connection_is_lost() {
+    for error in [DbError::Closed, DbError::Server("FATAL: terminating connection".into())] {
+        let (mut h, id) = held_run(INSERT);
+        h.tab_db(0, step(id, 0, 500, true));
+        h.tab_db(0, DbEvent::Failed { id, error, cancelled: false });
+        h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+        let status = h.status(200, 45);
+        assert!(status.contains("changes were not committed: the server rolls them back"), "{status}");
+        assert!(notes(&h).iter().any(|n| n.contains("connection was lost")), "{:?}", notes(&h));
+    }
+    let (mut h, id) = held_run(INSERT);
+    h.tab_db(0, step(id, 0, 500, false));
+    h.tab_db(0, DbEvent::Failed { id, error: DbError::CommitUnknown, cancelled: false });
+    h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+    let status = h.status(200, 45);
+    assert!(status.contains("whether the commit happened is not known"), "{status}");
+    let said = notes(&h).join("\n");
+    assert!(!said.contains("rolls") && !said.contains("rolled") && !said.contains("not committed"), "{said}");
+    // A failure of the statement's own, and the connection lost later: nothing of it is open.
+    let (mut h, id) = held_run(INSERT);
+    h.tab_db(0, step(id, 0, 500, true));
+    h.tab_db(0, DbEvent::Failed { id, error: DbError::Server("ERROR: division by zero".into()), cancelled: false });
+    h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+    assert!(!notes(&h).iter().any(|n| n.contains("not committed")), "{:?}", notes(&h));
+}
+
+/// Answer the run `id` with a first page that is held.
+fn held_page(h: &mut Harness, id: u64) {
+    h.tab_db(0, DbEvent::TxOpen(true));
+    let columns = Some(vec![meta("id", "int8", true, false)]);
+    h.tab_db(0, DbEvent::Page { id, columns, rows: page(0, 500), more: true, elapsed: SEC });
+}
+
+/// A held `SELECT` says that a function it calls may change rows only where the app cannot rule
+/// it out: not for a built-in, nor for a function the catalogue has as one that only reads.
+#[test]
+fn a_held_select_warns_only_of_a_function_that_may_write() {
+    let mut keys = datarig_core::driver::KeyCatalog::default();
+    keys.add_function("app", "reads", true);
+    keys.add_function("app", "writes", false);
+    keys.add_function("app", "mixed", true);
+    keys.add_function("other", "mixed", false);
+    for (sql, warns) in [
+        ("SELECT id FROM shop.users", None),
+        ("SELECT lower(email), random(), nextval('s') FROM shop.users", None),
+        ("SELECT app.reads(id), reads(id) FROM shop.users", None),
+        ("SELECT app.mixed(id) FROM shop.users", None),
+        ("SELECT reads(id), writes(id) FROM shop.users", Some("writes may change rows")),
+        ("SELECT mixed(id) FROM shop.users", Some("mixed may change rows")),
+        ("SELECT app.new_one(id) FROM shop.users", Some("app.new_one may change rows")),
+        ("SELECT id FROM shop.users FOR UPDATE", None),
+    ] {
+        let (mut h, id) = held_run(sql);
+        h.meta_db("local-pg", DbEvent::Keys(Ok(keys.clone())));
+        held_page(&mut h, id);
+        let status = h.status(300, 45);
+        assert_eq!(status.contains("may change rows"), warns.is_some(), "{sql}: {status}");
+        assert!(warns.is_none_or(|w| status.contains(w)), "{sql}: {status}");
+        h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+        let lost = notes(&h).iter().any(|n| n.contains("was not committed"));
+        assert_eq!(lost, warns.is_some(), "{sql}: {:?}", notes(&h));
+    }
+}
+
+/// Once such a result was read to its end, or closed, nothing of it is uncommitted.
+#[test]
+fn a_held_select_that_ended_loses_nothing() {
+    let (mut h, id) = held_run("SELECT app.f(id) FROM shop.users");
+    held_page(&mut h, id);
+    h.advance(31 * SEC);
+    h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+    assert!(!notes(&h).iter().any(|n| n.contains("was not committed")), "{:?}", notes(&h));
+    let (mut h, id) = held_run("SELECT app.f(id) FROM shop.users");
+    held_page(&mut h, id);
+    h.tab_db(0, DbEvent::Page { id, columns: None, rows: page(500, 10), more: false, elapsed: SEC });
+    h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+    assert!(!notes(&h).iter().any(|n| n.contains("was not committed")), "{:?}", notes(&h));
+}

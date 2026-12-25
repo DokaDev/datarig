@@ -95,6 +95,14 @@ impl App {
                 self.i18n.label(Label::ResultsTitleCounting)
             } else if r.fetch {
                 self.i18n.label(Label::QueryFetching)
+            } else if let Some(count) = log
+                .statements
+                .last()
+                .filter(|_| self.tab().exec.uncommitted == Some(crate::app::tabs::Uncommitted::Write))
+                .map(|s| s.read)
+            {
+                let elapsed = self.now().saturating_duration_since(r.started);
+                self.i18n.msg(&Msg::QueryRunningWrite { count, elapsed })
             } else if let Some(i) = step {
                 let (step, total) = ((i + 1).to_string(), log.len().to_string());
                 let elapsed = self.now().saturating_duration_since(r.started);

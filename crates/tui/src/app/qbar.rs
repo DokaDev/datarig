@@ -376,6 +376,7 @@ impl App {
             (Paging::ClosedIdle | Paging::Replaced | Paging::Interrupted, _) if rs.more => {
                 Some((label(Label::ResultsTitlePagingClosed), true))
             }
+            _ if rs.committed.is_some() => Some((label(Label::ResultsTitleCommittedCut), true)),
             _ if rs.cut => Some((label(Label::ResultsTitlePagingStopped), true)),
             _ => None,
         };

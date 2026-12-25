@@ -278,6 +278,16 @@ pub enum ResultView {
     Changes,
 }
 
+/// What the last statement of a run may have changed without a commit, in the transaction the
+/// driver opened for it outside the user's block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Uncommitted {
+    /// It changes rows: it is read to its end, then committed.
+    Write,
+    /// It calls a function that may change rows, and its result is held open.
+    Maybe,
+}
+
 /// The tab's query session and what runs on it.
 pub struct TabSession {
     pub session: Option<Session>,
@@ -354,6 +364,9 @@ pub struct TabSession {
     /// The driver said the coming first page of the running query is not held
     /// (`DbEvent::Released`): with more rows after it, its paging is `Paging::Released`.
     pub released: bool,
+    /// The last statement of the run may have changed what is not committed (see
+    /// [`Uncommitted`]).
+    pub uncommitted: Option<Uncommitted>,
     /// The storage classes the driver said of the values of the coming page of run `.0`
     /// (`DbEvent::Classes`, sent right before it), taken by that page.
     pub classes: Option<(u64, datarig_core::driver::StorageClasses)>,
@@ -532,6 +545,7 @@ impl TabSession {
             resuming: None,
             want_page: None,
             released: false,
+            uncommitted: None,
             classes: None,
             count_for: None,
             tx_epoch: 0,
@@ -1000,6 +1014,16 @@ impl Tab {
         self.exec.origin = None;
         self.exec.paging = super::Paging::None;
         if matches!(self.results, super::Results::Rows(_)) {
+            self.results = super::Results::Empty;
+        }
+    }
+
+    /// The rows of the run's last statement go: it was rolled back after it sent them.
+    pub fn drop_answer(&mut self) {
+        let Some(key) = self.exec.run.len().checked_sub(1).map(ResultKey::first) else { return };
+        self.exec.steps.remove(&key);
+        if self.exec.shown == Some(key) {
+            self.exec.shown = None;
             self.results = super::Results::Empty;
         }
     }

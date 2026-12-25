@@ -51,6 +51,10 @@ impl App {
                 let key = next_key;
                 // With the results title's word for the state, where the whole note does not fit.
                 let (long, short) = match t.exec.paging {
+                    _ if rs.committed.is_some() => {
+                        let total = fmt_count(rs.committed.unwrap_or(count));
+                        (Msg::ResultsCommittedCut { count, total }, Label::ResultsTitleCommittedCut)
+                    }
                     _ if rs.cut => (Msg::ResultsPagingStopped { count }, Label::ResultsTitlePagingStopped),
                     Paging::Released if run_again => {
                         (Msg::ResultsPagingNoHold { count, key }, Label::ResultsTitlePagingNoHold)
