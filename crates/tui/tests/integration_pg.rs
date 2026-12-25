@@ -2314,7 +2314,11 @@ async fn manual_commit_keeps_a_write_to_itself_until_it_is_committed() {
     let tx = app.tab().exec.tx.clone().expect("the open transaction");
     assert!(tx.manual);
     assert_eq!((tx.changes, tx.rows), (1, 2));
-    assert!(app.tx_status().is_some_and(|s| s.starts_with("TX open · 1 change · 2 rows · ")), "{:?}", app.tx_status());
+    assert!(
+        app.tx_status().is_some_and(|s| s.starts_with("TX open · 1 statement, 1 change · 2 rows · ")),
+        "{:?}",
+        app.tx_status()
+    );
     assert_eq!(obs.column(&state).await, ["idle in transaction"]);
     assert_eq!(obs.column(&count).await, ["0"], "not visible to another session");
     // The server's idle limit is the environment's plus 30s (the app rolls back first), for

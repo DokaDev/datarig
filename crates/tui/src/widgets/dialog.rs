@@ -543,8 +543,12 @@ pub(crate) fn draw_tx_summary(app: &mut App, area: Rect, buf: &mut Buffer) {
     let rows = app.i18n.msg(&Msg::TxRows { count: tx.rows }).to_string();
     let time = crate::app::tx::fmt_clock(app.tx_elapsed(&tx));
     let idle = crate::app::tx::fmt_clock(tx.idle(app.now(), busy));
-    let mut footer = app.i18n.msg(&Msg::TxSummaryFooter { count: tx.changes, rows, time, idle }).to_string();
-    if tx.warned {
+    let mut footer = app.i18n.msg(&Msg::TxSummaryFooter { counts: app.tx_counts(&tx), rows, time, idle }).to_string();
+    // The list has only what may have written.
+    if let Some(count) = tx.statements.checked_sub(tx.changes).filter(|n| *n > 0) {
+        footer = format!("{footer} · {}", app.i18n.msg(&Msg::TxSummaryReads { count }));
+    }
+    if tx.warned && tx.changes > 0 {
         footer = format!("{footer} · {}", app.i18n.label(Label::StatusTxHoldingLocks));
     }
     let tone = if aborted || tx.warned { th.error } else { th.warning };

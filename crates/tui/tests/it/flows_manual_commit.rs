@@ -392,9 +392,9 @@ fn transaction_reasons_snapshots() {
 fn the_status_bar_counts_what_the_open_transaction_did_and_for_how_long() {
     let mut h = connected("stg", false);
     write(&mut h, "UPDATE shop.users SET name = 'x' WHERE id < 4", 3, true);
-    assert!(h.status(160, 45).contains("TX open · 1 change · 3 rows · 0:00"), "{}", h.status(160, 45));
+    assert!(h.status(160, 45).contains("◆ TX open · 1 statement, 1 change · 3 rows · 0:00"), "{}", h.status(160, 45));
     assert!(notes(&h).contains(&Msg::TxBegan { step: "1".into(), commit: keys().0, rollback: keys().1 }));
-    // Reads in it change nothing; another write adds.
+    // A read in it is a statement and no change; another write is both.
     let (id, ..) = sent_run(&mut h, "SELECT * FROM shop.users");
     h.tab_db(
         0,
@@ -408,8 +408,9 @@ fn the_status_bar_counts_what_the_open_transaction_did_and_for_how_long() {
     );
     write(&mut h, "DELETE FROM shop.orders WHERE id = 7", 1, false);
     h.advance(Duration::from_secs(4 * 60 + 12));
-    assert!(h.status(160, 45).contains("TX open · 2 changes · 4 rows · 4:12"), "{}", h.status(160, 45));
+    assert!(h.status(160, 45).contains("◆ TX open · 3 statements, 2 changes · 4 rows · 4:12"), "{}", h.status(160, 45));
     insta::assert_snapshot!("manual_tx_status_en_160x45", h.draw(160, 45).backend());
+    insta::assert_snapshot!("manual_tx_status_en_120x40", h.draw(120, 40).backend());
     insta::assert_snapshot!("manual_tx_status_en_80x24", h.draw(80, 24).backend());
     // An hour on.
     h.advance(Duration::from_secs(3600));
@@ -419,12 +420,103 @@ fn the_status_bar_counts_what_the_open_transaction_did_and_for_how_long() {
     write(&mut h, "UPDATE shop.users SET name = 'x' WHERE id < 4", 3, true);
     let i18n = I18n::new(Lang::Ko);
     let expected = format!(
-        "{} · {} · {} · 0:00",
+        "◆ {} · {}, {} · {} · 0:00",
         i18n.label(Label::StatusTxOpen),
+        i18n.msg(&Msg::TxStatements { count: 1 }),
         i18n.msg(&Msg::TxChanges { count: 1 }),
         i18n.msg(&Msg::TxRows { count: 3 })
     );
     assert!(h.status(160, 45).contains(&expected), "{}", h.status(160, 45));
+}
+
+/// Answer run `id` with an empty page of one column (a read).
+fn read_answered(h: &mut Harness, id: u64) {
+    let columns = Some(vec![meta("x", "int4", true, false)]);
+    h.tab_db(0, DbEvent::Page { id, columns, rows: vec![], more: false, elapsed: MS });
+}
+
+#[test]
+fn every_statement_is_counted_but_transaction_control_and_what_was_undone() {
+    let mut h = connected("stg", false);
+    write(&mut h, "UPDATE shop.users SET name = 'x' WHERE id < 4", 3, true);
+    let counts = |h: &Harness| h.app.tab().exec.tx.as_ref().map(|t| (t.statements, t.changes, t.rows));
+    assert_eq!(counts(&h), Some((1, 1, 3)));
+    let (id, ..) = sent_run(&mut h, "SELECT 1");
+    read_answered(&mut h, id);
+    assert_eq!(counts(&h), Some((2, 1, 3)));
+    let (id, ..) = sent_run(&mut h, "SAVEPOINT a");
+    h.tab_db(0, DbEvent::Done { id, outcome: Outcome::Command("SAVEPOINT".into()), elapsed: MS });
+    assert_eq!(counts(&h), Some((2, 1, 3)), "transaction control is no statement of the count");
+    // A run whose second statement failed, undone by the session: its read and its write go.
+    let (id, ..) = sent_run(&mut h, "SELECT 1; DELETE FROM shop.orders WHERE id = 7; SELECT nope");
+    h.tab_db(0, DbEvent::Started { id, index: 0 });
+    let columns = Some(vec![meta("x", "int4", true, false)]);
+    h.tab_db(0, DbEvent::StepRows { id, index: 0, columns, rows: vec![], more: false });
+    let select = Outcome::Command("SELECT 0".into());
+    h.tab_db(0, DbEvent::Finished { id, index: 0, outcome: select, elapsed: MS });
+    h.tab_db(0, DbEvent::Started { id, index: 1 });
+    h.tab_db(0, DbEvent::Finished { id, index: 1, outcome: Outcome::Affected(1), elapsed: MS });
+    h.tab_db(0, DbEvent::Started { id, index: 2 });
+    h.tab_db(0, DbEvent::Failed { id, error: DbError::Server("no column nope".into()), cancelled: false });
+    assert_eq!(counts(&h), Some((4, 2, 4)), "until the session says it undid the run");
+    h.tab_db(0, DbEvent::RunRolledBack { id });
+    assert_eq!(counts(&h), Some((2, 1, 3)));
+    // The summary says that it does not list the read.
+    h.command("tx");
+    let screen = h.screen(120, 40);
+    assert!(
+        screen.contains("2 statements, 1 change · 3 rows") && screen.contains("1 only read, not listed"),
+        "{screen}"
+    );
+}
+
+/// The status bar's row of the last draw: the color of the open transaction's words.
+fn tx_color(h: &mut Harness, w: u16, rows: u16) -> ratatui::style::Color {
+    let terminal = h.draw(w, rows);
+    let buf = terminal.backend().buffer();
+    let y = rows - 1;
+    let x = (0..w).find(|x| buf[(*x, y)].symbol() == "◆").expect("the mark is in the status bar");
+    buf[(x + 2, y)].fg
+}
+
+#[test]
+fn the_open_transaction_is_in_the_warning_color_from_the_start() {
+    let mut h = connected("stg", false);
+    write(&mut h, "UPDATE shop.users SET name = 'x' WHERE id < 4", 3, true);
+    let th = datarig_tui::theme::cur();
+    assert_eq!(tx_color(&mut h, 120, 40), th.warning);
+    h.advance(Duration::from_secs(5 * 60));
+    assert!(h.app.tab().exec.tx.as_ref().is_some_and(|t| t.warned));
+    assert_eq!(tx_color(&mut h, 120, 40), th.error);
+}
+
+/// Shorter forms, never cut: what goes first, and what stays, in both languages.
+#[test]
+fn a_narrow_status_bar_shortens_the_transaction_and_keeps_the_changes() {
+    for lang in [Lang::En, Lang::Ko] {
+        let mut h = connected_in("stg", false, lang);
+        write(&mut h, "UPDATE shop.users SET name = 'x' WHERE id < 4", 120, true);
+        let (id, ..) = sent_run(&mut h, "SELECT * FROM shop.users");
+        read_answered(&mut h, id);
+        h.app.transient = None;
+        h.advance(Duration::from_secs(5 * 60));
+        let i18n = I18n::new(lang);
+        let changes = i18n.msg(&Msg::TxChanges { count: 1 }).to_string();
+        let forms = h.app.tx_status_forms();
+        assert_eq!(forms.len(), 7, "{forms:?}");
+        let widths: Vec<usize> = forms.iter().map(|f| datarig_tui::text::width(f)).collect();
+        assert!(widths[..6].windows(2).all(|w| w[0] > w[1]), "each shorter than the one before: {forms:?}");
+        assert!(forms[..6].iter().all(|f| f.contains(&changes)), "{forms:?}");
+        for w in [160, 120, 100, 80] {
+            let line = h.status(w, 24);
+            let form = forms.iter().find(|f| line.contains(f.as_str()));
+            assert!(form.is_some(), "a whole form at {w} columns: {line}");
+        }
+        // Idle past the warning, what it holds stays at 80 columns, beside a message too.
+        assert!(h.app.status.is_some(), "the warning is on the bar");
+        let line = h.status(80, 24);
+        assert!(line.contains(i18n.label(Label::StatusTxHoldingLocks).to_string().as_str()), "{line}");
+    }
 }
 
 #[test]
@@ -691,7 +783,7 @@ fn the_summary_and_the_menus() {
     for want in [
         "Open transaction (manual commit)",
         "UPDATE shop.users SET name = 'x' WHERE id < 4",
-        "1 change · 3 rows · open 1:15 · idle 1:15",
+        "1 statement, 1 change · 3 rows · open 1:15 · idle 1:15",
         "c commit · r roll back · j/k scroll · Esc close",
     ] {
         assert!(screen.contains(want), "{want}: {screen}");
