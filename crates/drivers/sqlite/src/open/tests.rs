@@ -155,6 +155,9 @@ fn attach_and_detach_are_refused_in_both_modes() {
             format!("ATTACH DATABASE '{}' AS o", other.display()),
             format!("ATTACH '{}' AS c", target.display()),
             "ATTACH ':memory:' AS m".to_owned(),
+            "ATTACH '' AS e".to_owned(),
+            // A name that is an expression.
+            format!("ATTACH '{}' || '' AS x", other.display()),
             "DETACH DATABASE temp".to_owned(),
         ] {
             let err = conn.execute_batch(&sql).unwrap_err().to_string();

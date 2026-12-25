@@ -429,3 +429,23 @@ fn the_statement_of_a_with_comes_after_its_tables() {
         assert!(r.read_only().is_err(), "{sql}");
     }
 }
+
+#[test]
+fn only_a_vacuum_in_place_is_plain() {
+    for sql in ["VACUUM", "vacuum;", "/* a */ VACUUM main -- b", "VACUUM \"main\";"] {
+        assert!(plain_vacuum(sql), "{sql}");
+        assert!(classify(sql).read_only().is_err(), "a read-only profile refuses it: {sql}");
+    }
+    for sql in [
+        "VACUUM INTO 'x.db'",
+        "VACUUM main INTO 'x.db'",
+        "VACUUM INTO",
+        "VACUUM 'x.db'",
+        "VACUUM; ATTACH 'x.db' AS x",
+        "EXPLAIN VACUUM",
+        "ATTACH '' AS x",
+        "",
+    ] {
+        assert!(!plain_vacuum(sql), "{sql}");
+    }
+}

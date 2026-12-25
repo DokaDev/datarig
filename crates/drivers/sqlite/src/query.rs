@@ -31,7 +31,7 @@ use crate::session::{Next, Served};
 use crate::values;
 use datarig_core::driver::{Cell, ColumnMeta, DbError, DbEvent, Outcome, PagingMode, StorageClasses};
 use datarig_core::sql::lexer::{Tok, sqlite::lex};
-use datarig_core::sql::risk::sqlite::repeatable;
+use datarig_core::sql::risk::sqlite::{plain_vacuum, repeatable};
 use rusqlite::Rows;
 use std::time::{Duration, Instant};
 
@@ -70,7 +70,12 @@ pub(crate) fn execute(
         };
         if stmt.column_count() == 0 {
             let readonly = stmt.readonly();
-            if let Err(e) = stmt.execute([]) {
+            // A read-only session's is refused by the barrier, as before.
+            let ran = match plain_vacuum(sql) && !s.read_only {
+                true => s.barrier.vacuum(s.conn, &mut stmt),
+                false => stmt.execute([]).map(drop),
+            };
+            if let Err(e) = ran {
                 return failed_statement(s, id, db_error(e));
             }
             drop(stmt);

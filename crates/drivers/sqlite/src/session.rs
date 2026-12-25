@@ -22,7 +22,7 @@ use crate::engine::{capabilities, facts};
 use crate::errors::db_error;
 use crate::import;
 use crate::meta;
-use crate::open::{self, Access, DbFile};
+use crate::open::{self, Access, Barrier, DbFile};
 use crate::own;
 use crate::query;
 use datarig_core::driver::{
@@ -108,6 +108,8 @@ impl Canceller for SqliteCanceller {
 /// What a session's loop works with.
 pub(crate) struct Served<'c> {
     pub(crate) conn: &'c Connection,
+    /// What keeps the connection to its own file, but for its `VACUUM`.
+    pub(crate) barrier: Barrier,
     pub(crate) events: UnboundedSender<DbEvent>,
     pub(crate) rx: UnboundedReceiver<DbCommand>,
     pub(crate) mark: Arc<CancelMark>,
@@ -210,8 +212,8 @@ fn serve(
         SessionRole::Query => opts.lock_wait.unwrap_or(OWN_READS_WAIT),
         SessionRole::Meta | SessionRole::Monitor => Duration::ZERO,
     };
-    let mut conn = match open::open(&file, access, busy) {
-        Ok(conn) => conn,
+    let (mut conn, barrier) = match open::open_with(&file, access, busy) {
+        Ok(opened) => opened,
         // A session that does not wait found the file locked: it did not wait for the lock.
         Err(e) if busy.is_zero() => return failed(meta::read_error(e)),
         Err(e) => return failed(db_error(e)),
@@ -259,6 +261,7 @@ fn serve(
     let _ = events.send(DbEvent::Connected);
     let mut s = Served {
         conn: &conn,
+        barrier,
         events,
         rx,
         mark,
