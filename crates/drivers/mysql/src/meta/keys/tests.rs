@@ -75,7 +75,7 @@ fn marks(k: &KeyCatalog, table: &str, column: &str) -> KeyMarks {
 
 #[test]
 fn keys_mark_whole_columns_only() {
-    let k = catalog(rows("0")).unwrap();
+    let k = catalog(rows("0"), false).unwrap();
     assert_eq!(marks(&k, "orders", "id"), KeyMarks { pk: true, fk: false, unique: false });
     assert_eq!(
         marks(&k, "orders", "user_id"),
@@ -88,7 +88,7 @@ fn keys_mark_whole_columns_only() {
 
 #[test]
 fn generated_columns_take_no_value_and_auto_increment_is_marked() {
-    let k = catalog(rows("0")).unwrap();
+    let k = catalog(rows("0"), false).unwrap();
     let t = k.find(Some("shop"), "orders").unwrap();
     let generated: Vec<(&str, Generated)> = t.columns.values().map(|c| (c.name.as_str(), c.generated)).collect();
     assert_eq!(
@@ -115,13 +115,13 @@ fn names_compare_as_the_server_does() {
         column: column.into(),
     };
     // A column's name never minds the case; a table's does with lower_case_table_names = 0.
-    let exact = catalog(rows("0")).unwrap();
+    let exact = catalog(rows("0"), false).unwrap();
     assert!(exact.marks(Some(&origin("shop", "orders", "ID"))).pk);
     assert!(exact.marks(Some(&origin("shop", "orders", "code"))).unique);
     assert!(!exact.marks(Some(&origin("shop", "Orders", "id"))).pk);
     assert!(exact.find(Some("SHOP"), "orders").is_err());
     for l in ["1", "2"] {
-        let k = catalog(rows(l)).unwrap();
+        let k = catalog(rows(l), false).unwrap();
         assert!(k.marks(Some(&origin("SHOP", "Orders", "Id"))).pk, "lower_case_table_names = {l}");
         assert!(k.find(Some("Shop"), "ORDERS").is_ok());
         assert!(k.find(None, "Orders").is_ok());
@@ -134,14 +134,14 @@ fn names_compare_as_the_server_does() {
 fn what_the_model_cannot_read_fails_the_read() {
     let mut no_rule = rows("0");
     no_rule.remove(0);
-    assert!(matches!(catalog(no_rule), Err(DbError::Server(m)) if m.contains("lower_case_table_names")));
-    assert!(matches!(catalog(rows("7")), Err(DbError::Server(_))));
+    assert!(matches!(catalog(no_rule, false), Err(DbError::Server(m)) if m.contains("lower_case_table_names")));
+    assert!(matches!(catalog(rows("7"), false), Err(DbError::Server(_))));
     let mut odd = rows("0");
     odd.push(row("X", "shop", "orders", None, None, None, None));
-    assert!(matches!(catalog(odd), Err(DbError::Server(m)) if m.contains("kind X")));
+    assert!(matches!(catalog(odd, false), Err(DbError::Server(m)) if m.contains("kind X")));
     let mut bad = rows("0");
     bad.push(col("shop", "orders", "x", "y", "", "BASE TABLE"));
-    assert!(catalog(bad).is_err(), "a position that is no number");
+    assert!(catalog(bad, false).is_err(), "a position that is no number");
 }
 
 #[test]
@@ -178,7 +178,7 @@ fn a_column_whose_own_check_is_json_valid_is_json() {
         check("orders", "note", "Column", "json_valid(`doc`)"),
         check("items", "doc", "Column", "json_valid(`doc`)"),
     ]);
-    let k = catalog(r).unwrap();
+    let k = catalog(r, false).unwrap();
     let json = |table: &str, column: &str| {
         let o = ColumnOrigin::Named { schema: "shop".into(), table: table.into(), column: column.into() };
         k.json(Some(&o))
@@ -209,10 +209,10 @@ fn key_columns_are_found_as_the_server_compares_names() {
     let mut r = rows("1");
     r.push(row("Z", "", "", Some("UTC"), None, None, None));
     r.push(row("U", "SHOP", "ORDERS", Some("uq_low"), Some("LOW"), None, Some("1")));
-    let k = catalog(r).unwrap();
+    let k = catalog(r, false).unwrap();
     assert!(marks(&k, "orders", "low").unique);
     assert_eq!(k.server_zone(), Some("UTC"));
-    assert_eq!(catalog(rows("0")).unwrap().server_zone(), None);
+    assert_eq!(catalog(rows("0"), false).unwrap().server_zone(), None);
 }
 
 /// A column of `shop.table` that is `NOT NULL`.
@@ -271,7 +271,7 @@ fn links(k: &KeyCatalog) -> &[Link] {
 /// the rows'), the database, table and columns it references by name, checked by the server.
 #[test]
 fn foreign_keys_are_links_in_the_keys_order() {
-    let k = catalog(linked("0")).unwrap();
+    let k = catalog(linked("0"), false).unwrap();
     let id = |table: &str| k.table_id("shop", table).unwrap();
     let named = |schema: &str, table: &str, columns: &[&str]| LinkTarget::Named {
         schema: schema.into(),
@@ -306,7 +306,7 @@ fn foreign_keys_are_links_in_the_keys_order() {
 /// in the key's order; a table without keys has none, a view no key sets at all.
 #[test]
 fn columns_say_not_null_and_tables_their_key_sets() {
-    let k = catalog(linked("0")).unwrap();
+    let k = catalog(linked("0"), false).unwrap();
     let t = |table: &str| k.find(Some("shop"), table).unwrap();
     let nulls: Vec<(&str, Option<bool>)> = t("lines").columns.values().map(|c| (c.name.as_str(), c.not_null)).collect();
     assert_eq!(
@@ -326,7 +326,7 @@ fn columns_say_not_null_and_tables_their_key_sets() {
     assert_eq!(t("plain").key_sets, Some(KeySets::default()), "read: no keys");
     assert_eq!(t("summary").key_sets, None, "a view has no keys");
     // A key on a prefix or an expression is no key on whole columns.
-    let k = catalog(rows("0")).unwrap();
+    let k = catalog(rows("0"), false).unwrap();
     assert_eq!(
         k.find(Some("shop"), "orders").unwrap().key_sets,
         Some(KeySets { primary: Some(vec![1]), unique: vec![vec![3]] })
@@ -337,7 +337,7 @@ fn columns_say_not_null_and_tables_their_key_sets() {
 /// Read, and none: a catalog whose tables have no foreign keys.
 #[test]
 fn no_foreign_keys_read_as_none_not_as_not_read() {
-    let k = catalog(vec![lctn("0"), col("shop", "plain", "1", "v", "", "BASE TABLE")]).unwrap();
+    let k = catalog(vec![lctn("0"), col("shop", "plain", "1", "v", "", "BASE TABLE")], false).unwrap();
     assert_eq!(k.links(), &Links::Read(vec![]));
 }
 
@@ -350,7 +350,7 @@ fn a_key_column_the_catalog_does_not_hold_makes_the_keys_unknown() {
     r.retain(|row| !(row.0 == "C" && row.2 == "lines" && row.4.as_deref() == Some("user_id")));
     r.push(fk("shop", "hidden", "fk_hidden", 1, "x", ("shop", "users", "id")));
     r.push(row("P", "shop", "orders", Some("2"), Some("secret"), Some("PRIMARY"), None));
-    let k = catalog(r).unwrap();
+    let k = catalog(r, false).unwrap();
     let t = |table: &str| k.find(Some("shop"), table).unwrap();
     assert!(t("lines").keys_unknown && t("orders").keys_unknown);
     assert!(!t("users").keys_unknown);
@@ -365,16 +365,16 @@ fn a_key_column_the_catalog_does_not_hold_makes_the_keys_unknown() {
 fn key_rows_the_model_cannot_read_fail_the_read() {
     let mut no_target = linked("0");
     no_target.push(row("F", "shop", "lines", Some("1"), Some("n"), Some("fk_x"), Some("shop")));
-    assert!(matches!(catalog(no_target), Err(DbError::Server(m)) if m.contains("foreign key")));
+    assert!(matches!(catalog(no_target, false), Err(DbError::Server(m)) if m.contains("foreign key")));
     let mut no_null = linked("0");
     no_null.push(row("C", "shop", "plain", Some("2"), Some("w"), Some(""), Some("BASE TABLE")));
-    assert!(catalog(no_null).is_err());
+    assert!(catalog(no_null, false).is_err());
     let mut no_seq = linked("0");
     no_seq.push(row("U", "shop", "plain", Some("uq_v"), Some("v"), None, None));
-    assert!(catalog(no_seq).is_err());
+    assert!(catalog(no_seq, false).is_err());
     let mut no_position = linked("0");
     no_position.push(row("P", "shop", "plain", None, Some("v"), Some("PRIMARY"), None));
-    assert!(catalog(no_position).is_err());
+    assert!(catalog(no_position, false).is_err());
 }
 
 /// The relations graph of the catalog: targets found by the server's name rule, a target the
@@ -390,7 +390,7 @@ fn the_links_make_a_graph_with_multiplicity() {
     };
     let mut r = linked("1");
     r.extend(crm_users());
-    let k = catalog(r).unwrap();
+    let k = catalog(r, false).unwrap();
     let g = build(&k).expect("links read");
     let edge = |name: &str| {
         let i = links(&k).iter().position(|l| l.name.as_deref() == Some(name)).unwrap();
@@ -412,7 +412,7 @@ fn the_links_make_a_graph_with_multiplicity() {
     // With lower_case_table_names = 0 the name `Users` is another table's.
     let mut r = linked("0");
     r.extend(crm_users());
-    let k = catalog(r).unwrap();
+    let k = catalog(r, false).unwrap();
     let g = build(&k).unwrap();
     let i = links(&k).iter().position(|l| l.name.as_deref() == Some("fk_user")).unwrap();
     assert!(matches!(g.edges()[i].to, Node::Stub(_)));
@@ -442,13 +442,13 @@ fn columns_keep_their_collation_and_links_compare_by_it() {
             fk("shop", "uses", "fk_code", 1, "code", ("shop", "codes", "code")),
         ]
     };
-    let k = catalog(r("utf8mb4_bin")).unwrap();
+    let k = catalog(r("utf8mb4_bin"), false).unwrap();
     let collations: Vec<Option<Collation>> =
         k.find(Some("shop"), "uses").unwrap().columns.values().map(|c| c.collation.clone()).collect();
     assert_eq!(collations, [Some(Collation::None), Some(Collation::Named("utf8mb4_bin".into()))]);
     let child = |k: &KeyCatalog| build(k).unwrap().edges()[0].multiplicity;
     assert_eq!(child(&k).child, Card::ZeroOrOne);
-    let other = catalog(r("utf8mb4_general_ci")).unwrap();
+    let other = catalog(r("utf8mb4_general_ci"), false).unwrap();
     assert_eq!(child(&other).child, Card::Many, "another collation: values that differ may compare equal");
 }
 
@@ -503,7 +503,45 @@ fn types_compare_alike_only_where_they_are_stored_alike() {
     let mut r = linked("0");
     let region = r.iter_mut().find(|r| r.0 == "C" && r.4.as_deref() == Some("region")).unwrap();
     region.9 = Some("bigint".into());
-    let k = catalog(r).unwrap();
+    let k = catalog(r, false).unwrap();
     let order = links(&k).iter().find(|l| l.name.as_deref() == Some("fk_order")).unwrap();
     assert_eq!(order.types, TypesAlike::NEITHER);
+}
+
+/// A `LONGTEXT` of a database none of whose checks is listed may be a JSON column the server keeps
+/// from the user; where one is listed, all are. Nothing is unsure on a server without such columns.
+#[test]
+fn a_longtext_may_be_json_where_no_check_is_listed() {
+    let rows = || {
+        let of = |schema: &str, table: &str, n: &str, name: &str, ty: &str, kind: &str| {
+            let mut r = col(schema, table, n, name, "", kind);
+            r.9 = Some(ty.into());
+            r
+        };
+        let s = |v: &str| Some(v.to_string());
+        let check = ("J".into(), "seen".into(), "t".into(), s("doc"), s("Column"), s("json_valid(`doc`)"));
+        vec![
+            lctn("0"),
+            of("kept", "t", "1", "id", "int(11)", "BASE TABLE"),
+            of("kept", "t", "2", "doc", "longtext", "BASE TABLE"),
+            of("kept", "v", "1", "doc", "longtext", "VIEW"),
+            of("seen", "t", "1", "doc", "longtext", "BASE TABLE"),
+            of("seen", "u", "1", "doc", "longtext", "BASE TABLE"),
+            (check.0, check.1, check.2, check.3, check.4, check.5, None, None, None, None),
+        ]
+    };
+    let at = |schema: &str, table: &str, column: &str| {
+        Some(ColumnOrigin::Named { schema: schema.into(), table: table.into(), column: column.into() })
+    };
+    let k = catalog(rows(), true).unwrap();
+    assert_eq!(k.json_unsure(at("kept", "t", "DOC").as_ref()), Some(("kept", "t", "doc")));
+    assert!(!k.json(at("kept", "t", "doc").as_ref()));
+    for (schema, table, column) in
+        [("kept", "t", "id"), ("kept", "v", "doc"), ("seen", "t", "doc"), ("seen", "u", "doc")]
+    {
+        assert_eq!(k.json_unsure(at(schema, table, column).as_ref()), None, "{schema}.{table}.{column}");
+    }
+    assert!(k.json(at("seen", "t", "doc").as_ref()));
+    let mysql = catalog(rows(), false).unwrap();
+    assert_eq!(mysql.json_unsure(at("kept", "t", "doc").as_ref()), None);
 }

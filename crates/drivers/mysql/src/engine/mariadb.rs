@@ -42,7 +42,7 @@ fn bound(time_secs: Option<u32>, lock_secs: u32) -> String {
 
 /// MariaDB's checks' subquery (a check's name is the table's; every check is enforced).
 const CHECKS: &str = "(SELECT JSON_ARRAYAGG(JSON_OBJECT('name', cc.CONSTRAINT_NAME,
-      'clause', cc.CHECK_CLAUSE, 'enforced', 'YES'))
+      'clause', cc.CHECK_CLAUSE, 'enforced', 'YES', 'of_column', cc.LEVEL = 'Column'))
     FROM information_schema.CHECK_CONSTRAINTS cc
     WHERE cc.CONSTRAINT_SCHEMA = {schema} AND cc.TABLE_NAME = {table})";
 

@@ -918,6 +918,7 @@ fn order_items_structure() -> TableStructure {
         name: name.into(),
         expression: expression.into(),
         columns: s(cols),
+        of_column: false,
         definition: String::new(),
     };
     t.checks = vec![
@@ -1190,12 +1191,14 @@ fn mysql_items_structure() -> TableStructure {
             name: "items_chk_1".into(),
             expression: "`qty` >= 0".into(),
             columns: s(&["qty"]),
+            of_column: false,
             definition: "CONSTRAINT items_chk_1 CHECK (`qty` >= 0)".into(),
         },
         CheckConstraint {
             name: "items_chk_2".into(),
             expression: "`qty` < 1000".into(),
             columns: s(&["qty"]),
+            of_column: false,
             definition: format!("CONSTRAINT items_chk_2 CHECK (`qty` < 1000) {}", CheckConstraint::MYSQL_NOT_ENFORCED),
         },
     ];

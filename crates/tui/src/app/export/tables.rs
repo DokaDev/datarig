@@ -23,7 +23,7 @@
 //! one not known to be the table's stops it.
 
 use super::*;
-use datarig_core::driver::{PeekedRows, SessionContext, SessionValues};
+use datarig_core::driver::{KeyCatalog, PeekedRows, SessionContext, SessionValues};
 use datarig_core::engine::ServerFacts;
 use datarig_core::export::tables::{Kind as TableKind, file_names};
 use std::collections::HashSet;
@@ -758,7 +758,13 @@ impl App {
         let keys = self.conns.keys_in(Some(j.profile), j.database.as_deref()).catalog();
         for m in metas.iter_mut() {
             let text = m.kind == datarig_core::driver::ValueKind::Text;
-            if !m.json && text && keys.is_some_and(|k| k.json(m.origin.as_ref())) {
+            // The table's structure has the check the catalogue may not have been shown.
+            let json = |k: &KeyCatalog| {
+                let unsure = k.json_unsure(m.origin.as_ref());
+                k.json(m.origin.as_ref())
+                    || unsure.is_some_and(|(_, _, c)| j.structure.as_ref().is_some_and(|s| s.json_checked(c)))
+            };
+            if !m.json && text && keys.is_some_and(json) {
                 m.json = true;
             }
         }

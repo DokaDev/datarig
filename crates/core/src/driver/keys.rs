@@ -115,6 +115,9 @@ pub struct ColumnKeys {
     /// MariaDB's JSON column, as [`CatalogColumn::json`] says it: a type that is JSON itself is
     /// not marked.
     pub json: bool,
+    /// Whether it holds JSON documents ([`ColumnKeys::json`]) the server may keep from this user: the
+    /// keys of its table alone (`DbCommand::LoadTableKeys`) or its structure say it.
+    pub json_unsure: bool,
     /// Whether the column is `NOT NULL`; `None`: not read.
     pub not_null: Option<bool>,
     /// How its values compare; `None`: not read.
@@ -348,6 +351,7 @@ impl KeyCatalog {
                         marks: KeyMarks::default(),
                         generated: Generated::No,
                         json: false,
+                        json_unsure: false,
                         not_null: None,
                         collation: None,
                         name_collated: false,
@@ -497,6 +501,23 @@ impl KeyCatalog {
         if let Some(c) = self.tables.get_mut(&id).and_then(|t| t.columns.get_mut(&column)) {
             c.json = true;
         }
+    }
+
+    /// Whether column `column` of table `id` holds JSON documents is not known: the server may keep it
+    /// from the user (unknown tables and columns are skipped).
+    pub fn set_json_unsure(&mut self, id: u32, column: i16) {
+        if let Some(c) = self.tables.get_mut(&id).and_then(|t| t.columns.get_mut(&column)) {
+            c.json_unsure = true;
+        }
+    }
+
+    /// The schema, table and column a result column comes from, as the catalogue names them, when
+    /// it is not known whether that holds JSON documents ([`ColumnKeys::json_unsure`]).
+    pub fn json_unsure(&self, origin: Option<&ColumnOrigin>) -> Option<(&str, &str, &str)> {
+        let (table, column) = self.locate(origin?)?;
+        let t = self.tables.get(&table)?;
+        let c = t.columns.get(&column).filter(|c| c.json_unsure)?;
+        Some((&t.schema, &t.name, &c.name))
     }
 
     /// Whether the column a result column comes from holds JSON documents though its type is

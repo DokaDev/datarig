@@ -1394,6 +1394,7 @@ pub fn orders_structure() -> TableStructure {
         name: "orders_status_check".into(),
         expression: "status = ANY (ARRAY['pending'::text, 'paid'::text])".into(),
         columns: s(&["status"]),
+        of_column: false,
         definition: String::new(),
     }];
     t

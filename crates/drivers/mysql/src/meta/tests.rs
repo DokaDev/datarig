@@ -153,7 +153,7 @@ fn extra_with_commas_marks_invisible_in_keys_and_order_keys() {
         let (n, kind) = (s(&n.to_string()), s("BASE TABLE"));
         rows.push(("C".into(), "shop".into(), "t".into(), n, s(name), s(extra), kind, s("YES"), None, None));
     }
-    let k = super::keys::catalog(rows).unwrap();
+    let k = super::keys::catalog(rows, false).unwrap();
     let generated: Vec<(&str, Generated)> =
         k.find(Some("shop"), "t").unwrap().columns.values().map(|c| (c.name.as_str(), c.generated)).collect();
     assert_eq!(

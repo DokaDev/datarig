@@ -1526,6 +1526,50 @@ async fn a_json_column_in_a_console_result_exports_as_json() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A user whose privileges are on the table alone, to whom MariaDB lists no check: the JSON column is
+/// JSON in a console result once the table's keys came, and in the explorer's export of tables. A text
+/// column is not, also when a check of the table has its name. Makes `shop.zz_it_jsonpriv_<pid>` and a
+/// user, and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_json_column_is_json_to_a_user_of_the_table_alone() {
+    let Some((url, admin)) = urls("a_json_column_is_json_to_a_user_of_the_table_alone") else { return };
+    let u = format!("zz_it_jsonpriv_{}", std::process::id());
+    let t = format!("shop.{u}");
+    let make = [
+        format!(
+            "CREATE TABLE {t} (id INT PRIMARY KEY, doc JSON, note LONGTEXT, CONSTRAINT note CHECK (json_valid(note)))"
+        ),
+        format!(r#"INSERT INTO {t} VALUES (1, '{{"a": [1, 2]}}', '{{"a": 1}}')"#),
+        format!("CREATE USER '{u}'@'%' IDENTIFIED BY 'zz-It-only-1'"),
+        format!("GRANT SELECT ON {t} TO '{u}'@'%'"),
+    ];
+    let undo = [format!("DROP TABLE IF EXISTS {t}"), format!("DROP USER IF EXISTS '{u}'@'%'")];
+    let _made = Made::make(&admin, &make, &undo).await;
+    let as_user = format!("mysql://{u}:zz-It-only-1{}", &url[url.rfind('@').unwrap()..]);
+    let (mut app, mut rx) = app_on(&as_user, "jsonpriv", None).await;
+    let id = first(&app);
+    pump(&mut app, &mut rx, 30, |a| a.conns.keys_in(Some(id), None).catalog().is_some()).await;
+    let marked = |a: &App| match &a.tab().results {
+        Results::Rows(rs) => rs.columns.iter().map(|c| c.meta.json).collect(),
+        _ => Vec::new(),
+    };
+    run(&mut app, &mut rx, &format!("SELECT id, doc, note FROM {t}")).await;
+    pump(&mut app, &mut rx, 30, |a| marked(a) == [false, true, false]).await;
+
+    let out = std::env::temp_dir().join(format!("datarig-it-{u}"));
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).unwrap();
+    let tables = [(u.as_str(), datarig_core::export::tables::Kind::Table)];
+    let format = datarig_tui::app::export::ExportFormat::Json;
+    export_tables(&mut app, &mut rx, "shop", &tables, format, &out).await;
+    let files: Vec<_> = std::fs::read_dir(&out).unwrap().map(|f| f.unwrap().path()).collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    let file: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&files[0]).unwrap()).unwrap();
+    assert_eq!(file, serde_json::json!([{"id": 1, "doc": {"a": [1, 2]}, "note": "{\"a\": 1}"}]));
+    drop(app);
+    let _ = std::fs::remove_dir_all(&out);
+}
+
 /// A test of a table shape MySQL does not have says so on stderr when the server is MySQL.
 fn only_on_mariadb(test: &str) {
     let _ = writeln!(std::io::stderr(), "MYSQL {test}: MariaDB-only shape");

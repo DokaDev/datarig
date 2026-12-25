@@ -719,6 +719,8 @@ pub struct App {
     ddl_seq: u64,
     /// The last request of a table's keys for its order (`DbCommand::LoadTableKeys`).
     order_keys_seq: u64,
+    /// The tables asked whether their text columns hold JSON documents.
+    json_asks: json_columns::JsonAsks,
     /// Saved queries (`None` without a data directory).
     pub scripts: Option<datarig_core::scripts::ScriptStore>,
     /// The saved queries as last scanned (the explorer's "Saved queries" section).
@@ -952,6 +954,7 @@ impl App {
             query_seq: 0,
             ddl_seq: 0,
             order_keys_seq: 0,
+            json_asks: json_columns::JsonAsks::default(),
             pointer: Default::default(),
             scripts: None,
             script_list: Vec::new(),

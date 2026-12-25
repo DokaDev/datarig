@@ -252,8 +252,12 @@ impl Raw {
     fn take(&mut self, shown: Shown) {
         self.foreign_key_rules = Some(shown.rules);
         if !self.checks_listed.on() {
-            let check =
-                |c: show_create::ShownCheck| RawCheck { name: c.name, clause: c.clause, enforced: "YES".into() };
+            let check = |c: show_create::ShownCheck| RawCheck {
+                name: c.name,
+                clause: c.clause,
+                enforced: "YES".into(),
+                of_column: Some(Flag::Bool(c.of_column)),
+            };
             self.checks = Some(shown.checks.into_iter().map(check).collect());
             self.checks_listed = Flag::Bool(true);
         }
@@ -331,6 +335,8 @@ struct RawCheck {
     name: String,
     clause: String,
     enforced: String,
+    /// `None`: MySQL, which does not say it.
+    of_column: Option<Flag>,
 }
 
 #[derive(Deserialize)]
@@ -538,7 +544,8 @@ pub(crate) fn model(
             definition.push(' ');
             definition.push_str(CheckConstraint::MYSQL_NOT_ENFORCED);
         }
-        s.checks.push(CheckConstraint { name: c.name, expression, columns, definition });
+        let of_column = c.of_column.is_some_and(|f| f.on());
+        s.checks.push(CheckConstraint { name: c.name, expression, columns, of_column, definition });
     }
 
     // In the order they fire: by timing and event, then their order among those.

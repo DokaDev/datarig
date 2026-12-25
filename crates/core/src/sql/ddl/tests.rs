@@ -98,6 +98,7 @@ fn users() -> RelationDdl {
         name: "users_email_check".into(),
         expression: "email <> ''::text".into(),
         columns: vec!["email".into()],
+        of_column: false,
         definition: "CHECK (email <> ''::text)".into(),
     });
     s.foreign_keys.push(ForeignKey {
@@ -308,6 +309,7 @@ fn a_partition_and_a_partitioned_table() {
         name: "events_2024_id_check".into(),
         expression: "id > 0".into(),
         columns: vec!["id".into()],
+        of_column: false,
         definition: "CHECK (id > 0)".into(),
     });
     s.indexes = vec![index("events_2024_pkey", "CREATE UNIQUE INDEX events_2024_pkey ON s.events_2024", true)];

@@ -416,7 +416,7 @@ pub(crate) async fn checks(conn: &mut Conn, id: i32, columns: &[Column]) -> Resu
                 definition.push(' ');
                 definition.push_str(CheckConstraint::MSSQL_DISABLED);
             }
-            CheckConstraint { name: name(r, 0), expression, columns: read, definition }
+            CheckConstraint { name: name(r, 0), expression, columns: read, of_column: false, definition }
         })
         .collect())
 }
