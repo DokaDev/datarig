@@ -1,1 +1,0 @@
-- Revised Korean UI phrasing for query results, table filters, and charts.

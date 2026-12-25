@@ -3,6 +3,73 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.64.0 (2026-12-25)
+
+An open transaction is now hard to forget: the status bar shows it in the warning colour from the start, counts what ran in it, and counts down when it is about to end by itself. This version also corrects what datarig said after a commit that did not happen.
+
+- **Seen from the moment it opens.** With manual commit, or after a `BEGIN` of yours, the status bar shows something like `◆ TX open · 5 statements, 3 changes · 120 rows · 4:12` in the warning colour. Statements that only read are counted too, next to those that may have written. In a narrow terminal the line gets shorter instead of being cut, and the number of changes always stays.
+- **A countdown before it ends by itself.** Once it has sat idle for `tx_idle_warning` (5 minutes unless you set it), the status bar says in how long datarig ends it, such as `rolls back in 25:00`. That is `tx_idle_rollback`, for transactions opened by manual commit. When a shorter `idle_disconnect` comes first, it says `session closes in 4:30`. A statement you run starts the time over.
+- **Not by colour alone.** The mark of such a transaction becomes `◆!` in the tab bar, the explorer and the status bar. With another tab in front, the status bar names the tab: `◆! tab 3: rolls back in 4:30`. See [Manual commit](https://dokadev.github.io/datarig/guide/manual-commit.html).
+- **Themes.** The transaction in the status bar takes the colour `warning` now. If your theme sets `accent_warm` for it, set `warning` instead.
+
+**After a commit that did not happen.** In two cases earlier versions gave a wrong account of the transaction:
+
+- **PostgreSQL, a commit stopped by a cancel.** The message said that the transaction is still open and also that the server had rolled it back. It was still open, and kept its locks until it was rolled back or its session ended. Now it says only that, with the key that rolls it back.
+- **MySQL, MariaDB and SQL Server, a commit the server refused.** This happens, for example, when a MySQL server has become read-only. The error was right, but a second line in Messages blamed a deadlock or a lock wait timeout. That line is gone.
+
+If you met one of these, look at the table before you run anything again. A refused commit kept nothing. After a commit stopped on PostgreSQL nothing was kept either, also when you committed again, with one exception: if you went back to a savepoint of your own and then committed, what came before that savepoint is in the table. Check too that no transaction was left open in that tab.
+
+**PostgreSQL, results held open.** This is about environments with `paging = "hold"`. A statement that changes rows and returns more than a page of them, such as `INSERT … RETURNING`, stayed uncommitted while you read its pages, and nothing said so: if the connection was lost then, the rows on the screen were not in the table. Such a statement is now read to its end and committed before its result is shown. A `SELECT` that calls a function which may change rows is still held open, and datarig now says that nothing is committed until the result is read to its end or closed.
+
+Such a function runs only for the rows that were read, with either paging setting: a first page of 500 rows runs it 501 times, however many rows the result has, unless a sort needs all of them first. See [Paging and locks](https://dokadev.github.io/datarig/guide/environments.html#paging-and-locks).
+
+Also in this version:
+
+- **MySQL and MariaDB, dates with a zero.** The check of an import names a date such as `0000-00-00` when the session's `sql_mode` refuses it, with its line and column. Before, the check said that every value could be stored, and the import then failed with no row kept.
+- **MariaDB, JSON in results.** For a user with privileges on a table alone, a JSON column is shown, copied and exported as JSON in a console result and in an export of several tables. It was text there.
+- **Korean UI.** The wording for profiles, secrets, files, results, tables and charts is revised. Thanks to @Ogunaru for this (#1158, #1174).
+
+### Added
+
+- Once an open transaction has sat idle past `tx_idle_warning`, the status bar counts down to its
+  end: `rolls back in 4:30` for `tx_idle_rollback`, `session closes in 4:30` for a shorter
+  `idle_disconnect`. When it is in another tab, the status bar names the tab.
+- The mark of such a transaction changes its shape, not only its colour: `◆!` instead of `◆` in the
+  tab bar, the explorer and the status bar. The explorer shows it for a failed transaction too.
+
+### Changed
+
+- Revised Korean UI phrasing for profiles, secrets, and files.
+- Revised Korean UI phrasing for query results, table filters, and charts.
+- An open transaction stands out in the status bar from the moment it opens: in the warning colour,
+  with the tab's `◆`, and with every statement that ran in it next to the changes, for example
+  `◆ TX open · 5 statements, 3 changes · 120 rows · 4:12`. In a narrow terminal the line gets
+  shorter instead of being cut, and always keeps the number of changes. A theme that sets a colour
+  of its own for `accent_warm` colours it with `warning` now.
+
+### Fixed
+
+- PostgreSQL with `paging = "hold"`: a statement that changes rows and returns more than a page of them
+  (`INSERT … RETURNING`) is read to its end and committed before its result is shown. It stayed
+  uncommitted while you read its pages, and nothing said so. The status bar says meanwhile that its
+  changes are not committed yet, and `Ctrl+C` rolls them back.
+- PostgreSQL with `paging = "hold"`: a `SELECT` that calls a function which may change rows says that
+  nothing is committed until the result is read to its end or closed, and when the connection is lost
+  meanwhile, datarig says that those changes were not committed.
+- PostgreSQL with `paging = "hold"`: when the connection ends during the commit of a statement that
+  changes rows and returns them, datarig says that whether it was committed is not known.
+- MariaDB: a JSON column is shown, copied and exported as JSON in a console result, and in an export
+  of several tables, for a user whose privileges are on the table alone. It was text there.
+- MySQL, MariaDB: the check of an import names a date with a zero month or day, such as `0000-00-00`, that the
+  session's `sql_mode` refuses. Such a file was said to be fine, and the server then refused it; with rows
+  skipped by a key of dates, the check ended without a reason.
+- A commit that a cancel stopped on PostgreSQL said both that the transaction is still open and that
+  the server rolled it back. It says only the first now: it is open, and the key that rolls it back.
+- A commit that MySQL, MariaDB or SQL Server refused, for example as the server had become
+  read-only, no longer adds in Messages that the cause was "a deadlock or a lock wait timeout".
+- When a server says that a transaction is still open after a commit or rollback it refused,
+  datarig says that it is open and how to end it.
+
 ## 0.63.0 (2026-12-25)
 
 An import can now skip the rows whose key is in the table already. This version also fixes what datarig shows of MariaDB tables to users with few privileges, and imports into compressed columns and PostgreSQL arrays of times.
