@@ -3,6 +3,46 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.63.0 (2026-12-25)
+
+An import can now skip the rows whose key is in the table already. This version also fixes what datarig shows of MariaDB tables to users with few privileges, and imports into compressed columns and PostgreSQL arrays of times.
+
+- **Skip rows that are there.** Until now an import stopped at the first key that was taken, with no row kept. That is still the default. To skip such rows, choose one of the table's unique keys at "If a key is there already", below the columns. The check then says how many rows go in, how many are skipped and by which key, before anything is written. See [Import a file](https://dokadev.github.io/datarig/guide/import.html).
+- **Only the key is compared.** The other columns of a skipped row are neither compared nor changed, also when the file has other values for them. An import does not update rows.
+- **When it is not certain, no row is kept.** The keys are looked up again while the rows go in, and if one was added or removed since the check, the import stops. A row that another unique key of the table refuses stops it too.
+- **When you cannot choose a key.** The dialog says why, for example when the table has a trigger for `INSERT`, which may change the keys, or when the file does not fill the whole key.
+- **MariaDB, users of one table.** A user with privileges on a table alone, not on its database, now sees its foreign keys and check constraints in the explorer, and its JSON columns as JSON in the table tab. They were missing, as if the table had none.
+- **MariaDB, compressed columns.** An import fills columns made with `COMPRESSED`, and dates and times in MariaDB's older format. It left them out before, so a table that needs a value in one could not be imported into.
+- **PostgreSQL, arrays and ranges of times.** An exported `timestamptz[]` or `tstzrange` column can be imported again when the session has another time zone than your computer. The import refused the file before, because it took the same instants at another offset for changed values.
+
+Two limits of skipping: a row that somebody deletes after the second look at its key stays skipped, and a MySQL or MariaDB server that writes its binary log with `binlog_format=STATEMENT` refuses such an import, with no row kept.
+
+### Added
+
+- An import can skip the rows whose key is in the table already, instead of stopping at the first one:
+  choose the key at **If a key is there already**, below the columns. The review says how many rows go in
+  and how many are skipped before anything is written. Only the key is compared: the other columns of a
+  skipped row are neither compared nor changed. The keys are looked up again as the rows go in, and if any
+  of them has changed by then, no row is kept.
+
+### Fixed
+
+- MariaDB: a column made with `COMPRESSED` can be filled by an import, and a cell of one says at
+  once that a value is too long. The type was not recognised, so an import left the column out and
+  the cell left the check to the server. The same goes for dates and times kept in MariaDB's older
+  format, which the server shows as `datetime /* mariadb-5.3 */`: an import fills them too.
+- MariaDB: a user with privileges on a table alone, not on its database, sees the table's foreign
+  keys and check constraints in the explorer, and its JSON columns as JSON in the table tab. They
+  were missing, as if the table had none. An import into a table that refers to itself could take
+  it for one that does not when it looked for a refused row.
+- MySQL and MariaDB: for a user of single columns of a table, the explorer says that the foreign
+  keys are not known when some are not listed; on MariaDB the check constraints too.
+- PostgreSQL: an exported `timestamptz[]` or `tstzrange` column goes back into a table when the session
+  has another time zone than this computer, whose offsets the export has. The import took the same
+  instants at another offset for changed values, and was refused.
+- The structure of a SQLite table names an index's collation wherever it is not the column's own. An
+  index with `COLLATE BINARY` on a `NOCASE` column takes both `a` and `A`, and nothing said so before.
+
 ## 0.62.1 (2026-12-24)
 
 This version fixes an import into SQL Server that could store another number than the file has, and say nothing.
