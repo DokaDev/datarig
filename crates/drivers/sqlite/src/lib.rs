@@ -17,6 +17,7 @@ mod driver;
 mod engine;
 mod errors;
 mod import;
+mod manual;
 mod meta;
 pub mod open;
 mod own;

@@ -34,6 +34,22 @@ pub(crate) fn unfinished(e: &rusqlite::Error) -> bool {
     matches!(e, rusqlite::Error::SqliteFailure(f, _) if f.extended_code == rusqlite::ffi::SQLITE_READONLY_ROLLBACK)
 }
 
+/// Whether a commit that failed with `e` and ended its transaction may have been kept: the error
+/// came as the file was written (or is none of the known ones), so the library's word that the
+/// transaction is over does not say how.
+pub(crate) fn commit_undecided(e: &rusqlite::Error) -> bool {
+    let code = match e {
+        rusqlite::Error::SqliteFailure(f, _) => Some(f.code),
+        _ => None,
+    };
+    !matches!(
+        code,
+        Some(
+            ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked | ErrorCode::ConstraintViolation | ErrorCode::ReadOnly
+        )
+    )
+}
+
 /// Whether `e` is the library stopping a statement it was asked to interrupt.
 pub(crate) fn interrupted(e: &DbError) -> bool {
     matches!(e, DbError::Cancelled)

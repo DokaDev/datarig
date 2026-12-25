@@ -25,11 +25,13 @@
 //!   every statement, never a guess from the text. A read-only session refuses `BEGIN` and
 //!   `SAVEPOINT` before they are sent (a read transaction would hold the file's lock); one
 //!   that is left in a transaction anyway is rolled back and closed.
+//! * Manual commit: what opens a transaction, and what a failed run leaves of it, is `manual`'s.
 
 use crate::errors::{db_error, interrupted};
+use crate::manual;
 use crate::session::{Next, Served};
 use crate::values;
-use datarig_core::driver::{Cell, ColumnMeta, DbError, DbEvent, Outcome, PagingMode, StorageClasses};
+use datarig_core::driver::{Cell, ColumnMeta, DbError, DbEvent, Outcome, PagingMode, StorageClasses, TxStep};
 use datarig_core::sql::lexer::{Tok, sqlite::lex};
 use datarig_core::sql::risk::sqlite::{plain_vacuum, repeatable};
 use rusqlite::Rows;
@@ -38,13 +40,33 @@ use std::time::{Duration, Instant};
 /// The statements whose outcome is how many rows they changed.
 const CHANGES_ROWS: [&str; 4] = ["INSERT", "UPDATE", "DELETE", "REPLACE"];
 
+/// The statements that are queries, by their first word (a `WITH` may be a write).
+const QUERIES: [&str; 3] = ["SELECT", "VALUES", "WITH"];
+
 /// The statements that open a transaction (`SAVEPOINT` when none is open).
 const OPENS_BLOCK: [&str; 2] = ["BEGIN", "SAVEPOINT"];
 
+/// The statements of run `id`, each with its step under manual commit (`steps`, empty without).
 pub(crate) fn execute(
     s: &mut Served<'_>,
     id: u64,
     statements: &[String],
+    steps: &[TxStep],
+    paging: PagingMode,
+    max_rows: Option<u64>,
+) -> Next {
+    if let Err(e) = manual::run_starts(s, statements, !steps.is_empty()) {
+        return fail(s, id, e);
+    }
+    let next = run(s, id, statements, steps, paging, max_rows);
+    manual::run_over(s, id, next)
+}
+
+fn run(
+    s: &mut Served<'_>,
+    id: u64,
+    statements: &[String],
+    steps: &[TxStep],
     paging: PagingMode,
     max_rows: Option<u64>,
 ) -> Next {
@@ -68,6 +90,10 @@ pub(crate) fn execute(
             Ok(stmt) => stmt,
             Err(e) => return failed_statement(s, id, db_error(e)),
         };
+        let writes = QUERIES.contains(&word.as_str()) && !stmt.readonly();
+        if let Err(e) = manual::before(s, index, steps.get(index).copied(), writes) {
+            return failed_statement(s, id, e);
+        }
         if stmt.column_count() == 0 {
             let readonly = stmt.readonly();
             // A read-only session's is refused by the barrier, as before.
@@ -89,6 +115,11 @@ pub(crate) fn execute(
             };
             let elapsed = start.elapsed();
             s.tx_after(id, false);
+            if index == last
+                && let Err(e) = manual::run_stands(s)
+            {
+                return failed_statement(s, id, e);
+            }
             if index == last {
                 s.send(DbEvent::Done { id, outcome, elapsed });
             } else {
@@ -146,6 +177,9 @@ pub(crate) fn execute(
                 return next;
             }
             s.tx_after(id, false);
+            if let Err(e) = manual::run_stands(s) {
+                return failed_statement(s, id, e);
+            }
             let (all, classes) = split(all);
             s.send(DbEvent::Classes { id, classes });
             s.send(DbEvent::Page { id, columns: Some(columns), rows: all, more: false, elapsed: start.elapsed() });
@@ -233,6 +267,9 @@ fn rows_answer(
         Err(e) => return failed_statement(s, id, e),
     };
     s.tx_after(id, false);
+    if let Err(e) = manual::run_stands(s) {
+        return failed_statement(s, id, e);
+    }
     let more = ahead.is_some();
     let held = more && (paging == PagingMode::Hold || s.block);
     if more && !held {
@@ -386,6 +423,7 @@ fn failed_statement(s: &mut Served<'_>, id: u64, error: DbError) -> Next {
 }
 
 fn fail(s: &mut Served<'_>, id: u64, error: DbError) -> Next {
+    s.manual.run_failed();
     let cancelled = interrupted(&error);
     s.send(DbEvent::Failed { id, error, cancelled });
     Next::Wait

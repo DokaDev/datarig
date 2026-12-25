@@ -404,15 +404,6 @@ async fn transactions_are_tracked_from_the_library() {
         matches!(events.as_slice(), [.., DbEvent::Block(false), DbEvent::TxOpen(false), DbEvent::Done { .. }]),
         "{events:?}"
     );
-    // Manual commit is not offered: nothing runs.
-    session.send(DbCommand::Execute {
-        id: 3,
-        statements: vec!["DELETE FROM t".into()],
-        paging: Default::default(),
-        tx: datarig_core::driver::TxRule::Manual { steps: vec![], idle_timeout: None },
-        max_rows: None,
-    });
-    assert!(matches!(next(&mut rx).await, DbEvent::Failed { id: 3, error: DbError::NotSupported, .. }));
     execute(&session, 4, &["SELECT count(*) FROM t"]);
     let DbEvent::Page { rows, .. } = next(&mut rx).await else { panic!() };
     assert_eq!(rows[0][0].as_deref(), Some("3"));
