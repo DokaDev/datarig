@@ -599,7 +599,7 @@ fn a_statement_that_needs_no_transaction_says_how_to_run_it() {
         h.command("use .shop");
         h.ctrl('e');
         let (t, generation, id) = (h.app.tab().id, h.app.tab().exec.generation, h.app.tab().exec.query_id);
-        h.app.tab_mut().exec.sent_manual = true;
+        h.app.tab_mut().exec.sent_tx = datarig_core::driver::TxRule::Manual { steps: vec![], idle_timeout: None };
         let db_ev = |ev| AppEvent::Db { target: EventTarget::Tab(t), generation, ev };
         h.app.on_app_event(db_ev(DbEvent::ContextPerTransaction));
         if begun {
