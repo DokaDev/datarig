@@ -962,3 +962,153 @@ fn a_rollback_stopped_by_a_cancel_says_to_roll_back_again() {
     assert!(screen.contains(&said), "{said}\n{screen}");
     assert!(h.app.tab().exec.user_tx(), "still open");
 }
+
+/// The status bar's row alone at `w` columns.
+fn bar(h: &mut Harness, w: u16) -> String {
+    let lines = h.screen(w, 40);
+    lines.lines().last().unwrap_or_default().to_string()
+}
+
+#[test]
+fn the_status_bar_counts_down_to_the_idle_rollback_by_the_same_clock() {
+    for mysql in [true, false] {
+        let mut h = manual_on(mysql, rollback_rules());
+        write_in_tx(&mut h);
+        h.advance(Duration::from_secs(44));
+        assert!(!bar(&mut h, 160).contains("rolls back in"), "not before the first warning, 45s ahead");
+        assert!(!h.screen(160, 40).contains("◆!"));
+        h.advance(Duration::from_secs(1));
+        assert!(bar(&mut h, 160).contains("rolls back in 0:45"), "{}", bar(&mut h, 160));
+        h.advance(Duration::from_secs(15));
+        let line = bar(&mut h, 160);
+        assert!(line.contains("◆! TX open · ") && line.contains("holding locks · rolls back in 0:30"), "{line}");
+        let screen = h.screen(160, 40);
+        assert_eq!(screen.matches("◆!").count(), 3, "the tab, the explorer and the bar: {screen}");
+        // It wakes every second while it shows.
+        h.app.transient = None;
+        let now = h.clock.now();
+        assert!(h.app.next_tick(now).is_some_and(|at| at <= now + Duration::from_secs(1)));
+        // Never zero before the rollback is sent: rounded up.
+        h.advance(Duration::from_millis(29_500));
+        assert!(bar(&mut h, 160).contains("rolls back in 0:01"), "{}", bar(&mut h, 160));
+        assert!(ends(&mut h).is_empty());
+        h.advance(Duration::from_millis(500));
+        let sent = ends(&mut h);
+        assert_eq!(sent.len(), 1);
+        // Sent, not answered: nothing says that it ended, and nothing counts any more.
+        let line = bar(&mut h, 160);
+        assert!(!line.contains("rolls back in") && line.contains("◆!") && !line.contains("Rolled back"), "{line}");
+        rolled_back(&mut h, sent[0].0);
+        assert!(!h.screen(160, 40).contains('◆'), "{}", dbms(mysql));
+    }
+}
+
+#[test]
+fn a_statement_stops_the_countdown_and_another_warning_starts_it_again() {
+    let mut h = manual_on(false, rollback_rules());
+    write_in_tx(&mut h);
+    h.advance(Duration::from_secs(70));
+    assert!(bar(&mut h, 160).contains("rolls back in 0:20"), "{}", bar(&mut h, 160));
+    let id = run(&mut h, "UPDATE users SET name = 'y' WHERE id < 4");
+    let screen = h.screen(160, 40);
+    assert!(!screen.contains("rolls back in") && !screen.contains("◆!"), "{screen}");
+    h.tab_db(0, DbEvent::Done { id, outcome: Outcome::Affected(3), elapsed: MS });
+    h.advance(Duration::from_secs(60));
+    assert!(bar(&mut h, 160).contains("rolls back in 0:30"), "{}", bar(&mut h, 160));
+}
+
+#[test]
+fn the_countdown_says_what_comes_first_or_nothing() {
+    // `idle_disconnect` first: the session closes, and nothing is said to be rolled back by the app.
+    let rules = Policy {
+        idle_disconnect: Some(Some(Duration::from_secs(80))),
+        tx_idle_rollback: Some(Duration::from_secs(600)),
+        ..rollback_rules()
+    };
+    let mut h = manual_on(false, rules);
+    write_in_tx(&mut h);
+    h.advance(Duration::from_secs(60));
+    let line = bar(&mut h, 160);
+    assert!(line.contains("session closes in 0:20") && !line.contains("rolls back"), "{line}");
+    // Neither limit: idle, and no end is said.
+    let rules = Policy { idle_disconnect: Some(None), tx_idle_rollback: None, ..rollback_rules() };
+    let mut h = manual_on(false, rules);
+    write_in_tx(&mut h);
+    h.advance(Duration::from_secs(60));
+    let line = bar(&mut h, 160);
+    assert!(line.contains("◆! TX open") && line.contains("idle 1:00 · holding locks"), "{line}");
+    assert!(!line.contains("rolls back") && !line.contains("closes in"), "{line}");
+    assert!(bar(&mut h, 80).contains("◆! TX open · 1 change · holding locks"), "{}", bar(&mut h, 80));
+    // No idle warning of its own: from the app's warning on, 45s before.
+    let mut h = manual_on(false, Policy { tx_idle_warning: None, ..rollback_rules() });
+    write_in_tx(&mut h);
+    h.advance(Duration::from_secs(44));
+    assert!(!h.screen(160, 40).contains("◆!"));
+    h.advance(Duration::from_secs(1));
+    assert!(bar(&mut h, 160).contains("rolls back in 0:45"), "{}", bar(&mut h, 160));
+}
+
+#[test]
+fn another_tabs_idle_transaction_is_named_in_the_status_bar() {
+    let mut h = manual_on(false, rollback_rules());
+    write_in_tx(&mut h);
+    h.ctrl('t');
+    h.advance(Duration::from_secs(44));
+    assert!(!bar(&mut h, 160).contains("◆! tab 1:"));
+    h.advance(Duration::from_secs(16));
+    let line = bar(&mut h, 160);
+    assert!(line.contains("◆! tab 1: rolls back in 0:30"), "{line}");
+    // It counts there too: the app wakes for it.
+    h.app.transient = None;
+    let now = h.clock.now();
+    assert!(h.app.next_tick(now).is_some_and(|at| at <= now + Duration::from_secs(1)));
+    h.advance(Duration::from_secs(10));
+    assert!(bar(&mut h, 160).contains("◆! tab 1: rolls back in 0:20"), "{}", bar(&mut h, 160));
+    // At 80 columns too.
+    assert!(bar(&mut h, 80).contains("◆! tab 1: rolls back in 0:20"), "{}", bar(&mut h, 80));
+    // In front, the tab's own words say it once.
+    h.app.dispatch(datarig_tui::app::action::Action::PrevTab);
+    let line = bar(&mut h, 160);
+    assert!(line.contains("◆! TX open") && !line.contains("◆! tab 1:"), "{line}");
+}
+
+#[test]
+fn idle_transaction_snapshots() {
+    for lang in [Lang::En, Lang::Ko] {
+        let tag = format!("{lang:?}").to_lowercase();
+        let open = |rules: Policy| {
+            let mut h = Harness::with_driver(&config(rules), lang, FakeDriver::default());
+            h.db(DbEvent::Connected);
+            h.db(DbEvent::Schemas(Ok(vec!["public".into(), "shop".into()])));
+            h.db(DbEvent::Catalog(Ok(catalog())));
+            h.sent();
+            write_in_tx(&mut h);
+            h
+        };
+        let snap = |h: &mut Harness, name: &str| {
+            for (w, rows) in [(120, 40), (80, 24)] {
+                insta::assert_snapshot!(format!("tx_{name}_{tag}_{w}x{rows}"), h.draw(w, rows).backend());
+            }
+        };
+        let limits = Policy {
+            tx_idle_warning: Some(Duration::from_secs(300)),
+            tx_idle_rollback: Some(Duration::from_secs(1800)),
+            idle_disconnect: Some(None),
+            ..rollback_rules()
+        };
+        let mut h = open(limits.clone());
+        h.advance(Duration::from_secs(300));
+        snap(&mut h, "countdown");
+        h.advance(Duration::from_secs(1455));
+        snap(&mut h, "about_to_roll_back");
+        // Seen from another tab.
+        h.ctrl('t');
+        snap(&mut h, "about_to_roll_back_elsewhere");
+        // Failed, then idle.
+        let mut h = open(limits);
+        h.tab_db(0, DbEvent::TxAborted(true));
+        snap(&mut h, "failed");
+        h.advance(Duration::from_secs(300));
+        snap(&mut h, "failed_countdown");
+    }
+}

@@ -38,8 +38,8 @@ colour and icon.
 Several connections can be open at once. Each has its own metadata session, schema tree and
 completion catalog, and each tab belongs to one connection. A tab's number shows its
 connection's colour while connected, is muted while not, and turns into a spinner while a
-statement runs. `◆` after a tab's name marks an open transaction of yours, `!` an aborted
-transaction or a lost connection.
+statement runs. `◆` after a tab's name marks an open transaction of yours, `◆!` one that has sat
+idle past its warning, `!` an aborted transaction or a lost connection.
 
 ## Passwords
 

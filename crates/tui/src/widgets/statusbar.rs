@@ -3,7 +3,7 @@
 use crate::app::{App, Level};
 use crate::text::{clip, clip_middle, width};
 use crate::theme;
-use crate::widgets::tabbar::{TROUBLE, TX_OPEN};
+use crate::widgets::tabbar::{TROUBLE, TX_IDLE, TX_OPEN};
 use crate::widgets::{SPINNER, spinner_at};
 use datarig_i18n::{Label, Msg};
 use ratatui::buffer::Buffer;
@@ -82,8 +82,13 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
     // the mark in the tab bar.
     let tx = exec.user_tx().then(|| {
         let (mark, mut forms, color) = match app.tx_status_forms() {
-            _ if exec.tx_aborted => (TROUBLE, vec![app.i18n.label(Label::StatusTxAborted).to_string()], th.error),
-            forms if App::tx_idle_warned(app.tab()) => (TX_OPEN, forms, th.error),
+            // A failed one, and in how long it ends by itself once the user was warned.
+            _ if exec.tx_aborted => {
+                let failed = app.i18n.label(Label::StatusTxAborted).to_string();
+                let ends = app.tx_ends_text(app.tab()).map(|ends| format!("{failed} · {ends}"));
+                (TROUBLE, ends.into_iter().chain([failed]).collect(), th.error)
+            }
+            forms if App::tx_idle_warned(app.tab()) => (TX_IDLE, forms, th.error),
             forms => (TX_OPEN, forms, th.warning),
         };
         if forms.is_empty() {
@@ -91,6 +96,8 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
         }
         (forms.into_iter().map(|f| format!("{mark} {f}")).collect::<Vec<_>>(), color)
     });
+    // Another tab's transaction the user was warned about, where there is room for it.
+    let elsewhere = app.tx_elsewhere().map(|text| format!("{TX_IDLE} {text}"));
     // The user turned autocommit off for the session (MySQL): every statement opens a
     // transaction.
     let autocommit = exec.autocommit_off.then(|| app.i18n.label(Label::StatusAutocommitOff).to_string());
@@ -197,14 +204,27 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
     let lead = if segs.is_empty() { " " } else { sep };
     let fixed =
         |segs: &[(String, Style)]| segs.iter().map(|(s, _)| width(s)).sum::<usize>() + width(&lang) + width(lead);
-    // The transaction's longest form that leaves a message [`MESSAGE_MIN`] columns. One idle past
-    // its warning yields nothing to a message: that it holds its locks is what must be read.
+    // The transaction's longest form that leaves a message [`MESSAGE_MIN`] columns. Of one the
+    // user was warned about only a form that says what it holds yields to a message.
     if let Some((i, forms)) = tx_forms {
-        let others = fixed(&segs) - width(&segs[i].0);
-        let message = if App::tx_idle_warned(app.tab()) { 0 } else { msg_w.min(MESSAGE_MIN) };
-        let room = total.saturating_sub(others + message);
-        if let Some(form) = forms.iter().find(|f| width(f) <= room).or(forms.last()) {
+        let room = total.saturating_sub(fixed(&segs) - width(&segs[i].0));
+        let holds = app.i18n.label(Label::StatusTxHoldingLocks);
+        let yields = |f: &&String| !App::tx_idle_warned(app.tab()) || f.contains(&*holds);
+        let beside = room.saturating_sub(msg_w.min(MESSAGE_MIN));
+        let form = (forms.iter().filter(yields).find(|f| width(f) <= beside))
+            .or_else(|| forms.iter().find(|f| width(f) <= room))
+            .or_else(|| forms.iter().min_by_key(|f| width(f)));
+        if let Some(form) = form {
             segs[i].0 = form.clone();
+        }
+    }
+    if let Some(text) = elsewhere {
+        // The environment yields to a message (below), so its room counts as free beside one.
+        let env = env_segs.clone().filter(|_| !keep_env && msg_w > 0);
+        let env_w: usize = env.map_or(0, |r| segs[r].iter().map(|(s, _)| width(s)).sum());
+        if fixed(&segs) - env_w + width(sep) + width(&text) + msg_w.min(MESSAGE_MIN) <= total {
+            push_sep(&mut segs);
+            segs.push((text, Style::new().fg(th.error).bg(th.surface).add_modifier(Modifier::BOLD)));
         }
     }
     // A message too long for its room takes the environment's (the badge still says
@@ -298,6 +318,10 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
         let c = if notice && width(&s) > room && room >= width(CUT_MORE) + CUT_MIN {
             cut = Some(whole);
             format!("{}{CUT_MORE}", clip(&s, room - width(CUT_MORE)))
+        } else if notice && width(&s) > room {
+            // Too little for any of it: where it is whole alone, or nothing.
+            cut = Some(whole);
+            if room >= width(MORE) { MORE.to_string() } else { String::new() }
         } else {
             clip_middle(&s, room)
         };
@@ -343,6 +367,9 @@ const CUT_MIN: usize = 4;
 
 /// The mark after a message cut: the command that shows it whole, a name in every language.
 const CUT_MORE: &str = " · :msg";
+
+/// [`CUT_MORE`] alone, where not even the start of the message fits.
+const MORE: &str = ":msg";
 
 /// The mode badge at the left end of the status bar and its style (lualine style): NORMAL,
 /// INSERT and VISUAL (V-LINE by line) in their colors, COMMAND while the `:` command line is

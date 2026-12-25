@@ -2,10 +2,10 @@
 source: crates/tui/tests/it/flows_tx_lifecycle.rs
 expression: "h.draw(160, 45).backend()"
 ---
-"╭ Explorer ────────────────────────────╮ 1 console 1 ◆ ×  2 console 2 ×  +                                                                                      "
+"╭ Explorer ────────────────────────────╮ 1 console 1 ◆! ×  2 console 2 ×  +                                                                                     "
 "│  ＋ New connection                   │╭ Query · console 1 ───────────────────────────────────────────────────────────────────────────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
 "│▾ Connections 1                       ││ local-pg / datarig  127.0.0.1:55432 · stg                                                Space c s switch connection │"
-"│  ▾ ●   local-pg ◆                    ││  1▎UPDATE shop.users SET name = 'x' WHERE id < 4  ✓ 3 rows affected · 3ms · 14:03                                    │"
+"│  ▾ ●   local-pg ◆!                   ││  1▎UPDATE shop.users SET name = 'x' WHERE id < 4  ✓ 3 rows affected · 3ms · 14:03                                    │"
 "│    ▾ datarig default                 ││                                                                                                                      │"
 "│      ▸ public                        ││                                                                                                                      │"
 "│      ▸ shop                          ││                                                                                                                      │"
@@ -46,4 +46,4 @@ expression: "h.draw(160, 45).backend()"
 "│                                      ││                                                                                                                      │"
 "│                                      ││                                                                                                                      │"
 "╰──────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯"
-" NORMAL  local-pg · stg │ ◆ TX open · 1 statement, 1 change · 3 rows · 2:00 · idle 2:00 · holding locks │ Tab 1: the open transaction has been idle … · :msg EN "
+" NORMAL  local-pg · stg │ ◆! TX open · 1 statement, 1 change · 3 rows · 2:00 · idle 2:00 · holding locks · rolls back in 28:00 │ Tab 1: the open tra… · :msg EN "

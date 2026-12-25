@@ -512,10 +512,15 @@ fn a_narrow_status_bar_shortens_the_transaction_and_keeps_the_changes() {
             let form = forms.iter().find(|f| line.contains(f.as_str()));
             assert!(form.is_some(), "a whole form at {w} columns: {line}");
         }
-        // Idle past the warning, what it holds stays at 80 columns, beside a message too.
+        // Idle past the warning, in how long it is rolled back stays at 80 columns, beside a
+        // message too; where nothing rolls it back, what it holds does (`flows_idle`).
         assert!(h.app.status.is_some(), "the warning is on the bar");
         let line = h.status(80, 24);
-        assert!(line.contains(i18n.label(Label::StatusTxHoldingLocks).to_string().as_str()), "{line}");
+        let ends = i18n.msg(&Msg::StatusTxRollsBack { time: "25:00".into() }).to_string();
+        assert!(line.contains(&ends), "{line}");
+        // At 120 the message has room beside what it holds and when it ends.
+        let (line, holds) = (h.status(120, 40), i18n.label(Label::StatusTxHoldingLocks).to_string());
+        assert!(line.contains(&ends) && line.contains(&holds) && line.contains(" · :msg"), "{line}");
     }
 }
 
@@ -845,12 +850,12 @@ fn the_transaction_time_wakes_the_app_once_a_second_only_while_shown() {
         ticks += 1;
     }
     assert!((600..=601).contains(&ticks), "{ticks}");
-    // Another tab without one is shown: no timer a second, only the open transaction's idle
-    // rollback's, minutes away.
+    // Another tab without one is shown: the bar names the idle one and counts down, so one
+    // wakeup a second goes on (before its warning there is none: `flows_tx_lifecycle`).
     h.ctrl('t');
     h.app.transient = None;
     let now = h.clock.now();
-    assert!(h.app.next_tick(now).is_some_and(|t| t > now + Duration::from_secs(600)), "{:?}", h.app.next_tick(now));
+    assert!(h.app.next_tick(now).is_some_and(|t| t > now && t <= now + SEC), "{:?}", h.app.next_tick(now));
     // Back, then the transaction ends: no timer.
     h.app.dispatch(Action::PrevTab);
     h.app.transient = None;

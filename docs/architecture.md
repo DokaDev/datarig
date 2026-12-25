@@ -482,7 +482,8 @@ Held by CI budgets (`docs/perf.md`).
   "connecting" status; the icons question is not pushed while `config_broken`, and `Esc`
   closes it without an answer; a whole-column selection (`Shape::Cols`) of a result the server
   has more of is `Block::partial`; dropping a selection clears its "Selecting…" flash
-  (`App::selecting_done`). The tab bar draws an open transaction as `tabbar::TX_OPEN` (`◆`).
+  (`App::selecting_done`). The tab bar draws an open transaction as `tabbar::TX_OPEN` (`◆`),
+  one the user was warned about for sitting idle as `tabbar::TX_IDLE` (`◆!`).
 - **The user's transaction.** `TabSession::user_tx` (`tx_open && in_block`) is the user's block: the tab
   bar's `◆`/`!` and the status bar's "TX open" read it; the driver's paging transaction
   (`TxOpen` without `Block`) is not. `TabSession::tx_at_risk` is what a rollback would lose:
