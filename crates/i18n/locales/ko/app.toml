@@ -143,6 +143,7 @@
 "dialog.button.export" = "내보내기"
 "status.autocommit_off" = "autocommit 꺼짐 (세션)"
 "status.tx_idle" = "유휴 {time}"
+"status.tx_uncommitted" = "커밋 안 한 변경 {count}건"
 "status.tx_holding_locks" = "잠금 유지 중"
 "status.tx_levels" = "{count}단계 (@@TRANCOUNT)"
 "quit.tx_tabs" = "{count}개 탭에 트랜잭션이 열려 있습니다. 종료하면 롤백되어 커밋하지 않은 변경 내용은 사라집니다."

@@ -41,4 +41,4 @@ expression: backend
 "│                            ││                                                    ││                                  │"
 "│                            ││                                                    ││                                  │"
 "╰────────────────────────────╯╰────────────────────────────────────────────────────╯╰──────────────────────────────────╯"
-" NORMAL  local-pg · stg │ TX open · 3 changes · 3 rows · 0:00 │ Applied 3 changes; not committed yet   │ n next page EN "
+" NORMAL  local-pg · stg │ ◆ TX open · 3 statements, 3 changes · 3 rows · 0:00 │ Applied 3 changes; not committed yet EN "

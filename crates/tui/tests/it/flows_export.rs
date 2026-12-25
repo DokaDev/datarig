@@ -1116,7 +1116,7 @@ fn an_export_leaves_the_open_manual_transaction_as_it_was() {
     );
     pump_until(&mut h, "the end", done);
     assert_eq!(counts(&h), Some((1, 3, 1)), "the export changed nothing of the transaction's log");
-    assert!(h.status(160, 45).contains("TX open · 1 change · 3 rows"), "{}", h.status(160, 45));
+    assert!(h.status(160, 45).contains("TX open · 2 statements, 1 change · 3 rows"), "{}", h.status(160, 45));
     // The server ends the transaction while another export reads (its id): said once, with
     // what was lost, nothing booked again.
     h.command(&format!("export {}", dir.join("tx2.csv").display()));

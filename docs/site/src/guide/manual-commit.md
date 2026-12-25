@@ -72,9 +72,13 @@ its connection lost). For about a second after, the keys that answer questions (
 ignored"): a `c` meant to commit does not open the chart.
 
 While a transaction is open the tab shows `◆`, the explorer shows `◆` after its profile, and the
-status bar shows something like `TX open · 3 changes · 120 rows · 4:12`: the statements that may
-have written, the rows they changed and the time since it opened (with `idle 1:30` once it has
-sat idle a minute).
+status bar shows something like `◆ TX open · 5 statements, 3 changes · 120 rows · 4:12`, all in the
+theme's warning colour: every statement of yours that ran in it, how many of them may have written,
+the rows they changed and the time since it opened (with `idle 1:30` once it has sat idle a
+minute). Reads count as statements only. `BEGIN` and `SAVEPOINT`, a statement that failed and what
+datarig reads on its own (a row count, the next page, an export) are not counted. After a
+`ROLLBACK TO` of yours the numbers still say what ran, not what is left. In a narrow terminal the
+line gets shorter: the rows go first, the number of changes never does.
 
 ```text
 {{#include ../screens/tx-uncommitted.txt}}
@@ -92,7 +96,8 @@ Per environment, in its form (Commit, Idle warning, Idle rollback) or in `[polic
 
 - **`tx_idle_warning`**: once an open transaction has sat idle that long, datarig warns once
   (again only after it ran something and sat idle again), its `◆` turns red in the tab bar and
-  the explorer, and the status bar adds `idle 5:00 · holding locks` in the error colour. It never
+  the explorer, and the status bar adds `idle 5:00 · holding locks` (the locks once something may have written) in the
+  error colour. It never
   ends anything.
 - **`tx_idle_rollback`**: a transaction opened for manual commit that sat idle that long is
   rolled back, and the connection stays. datarig sends `ROLLBACK` on the tab's session, which

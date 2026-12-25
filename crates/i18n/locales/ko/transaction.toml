@@ -1,6 +1,7 @@
 # datarig: Korean messages, transaction (the same keys, in the same file, as locales/en/transaction.toml).
 
 "tx.changes" = "변경 {count}건"
+"tx.statements" = "SQL 문 {count}개"
 "tx.rows" = "{count}행"
 "tx.none" = "이 탭에 열린 트랜잭션이 없습니다"
 "tx.not_supported" = "이 연결에서는 여기서 커밋하거나 롤백할 수 없습니다. COMMIT 또는 ROLLBACK을 직접 실행하세요"
@@ -48,7 +49,8 @@
 "tx.summary_keys_rollback" = "r 롤백 · j/k 스크롤 · Esc 닫기"
 "tx.summary_empty" = "데이터를 바꿀 수 있는 SQL 문이 아직 실행되지 않았습니다"
 "tx.summary_closed" = "트랜잭션이 끝나 요약을 닫았습니다"
-"tx.summary_footer" = "변경 {count}건 · {rows} · 열린 지 {time} · 유휴 {idle}"
+"tx.summary_footer" = "{counts} · {rows} · 열린 지 {time} · 유휴 {idle}"
+"tx.summary_reads" = "읽기만 한 {count}개는 목록에 없음"
 "tx.rule_changed" = "커밋 규칙이 바뀌었습니다. 열린 트랜잭션은 커밋하거나 롤백할 때까지 그대로 열려 있습니다"
 "tx.ddl_lock_exclusive" = "{step}번째 SQL 문이 커밋이나 롤백 전까지 {target}에 ACCESS EXCLUSIVE 잠금을 유지합니다. 다른 세션의 읽기 작업이 대기합니다"
 "tx.ddl_lock_share" = "{step}번째 SQL 문이 커밋이나 롤백 전까지 {target}에 SHARE 잠금을 유지합니다. 다른 세션의 쓰기 작업이 대기합니다"

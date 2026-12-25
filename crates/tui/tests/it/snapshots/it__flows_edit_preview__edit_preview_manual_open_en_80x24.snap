@@ -25,4 +25,4 @@ expression: backend
 "│ │                                                                          │ │"
 "│ │                  [ Cancel ]     Copy SQL       Apply                     │ │"
 "╰─╰─────────────────── y apply · c copy SQL · j/k scroll · Enter/Esc cancel ─╯─╯"
-" NORMAL  local-pg · stg │ TX open · 0 changes · 0 rows · 0:00 │ 3 rows · 0ms EN "
+" NORMAL  local-pg · stg │ ◆ TX open · 0 changes · 0:00 │ 3 rows · 0ms        EN "

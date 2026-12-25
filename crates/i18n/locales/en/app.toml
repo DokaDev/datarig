@@ -145,6 +145,7 @@
 "dialog.button.export" = "Export"
 "status.autocommit_off" = "autocommit off (session)"
 "status.tx_idle" = "idle {time}"
+"status.tx_uncommitted" = { one = "{count} uncommitted change", other = "{count} uncommitted changes" }
 "status.tx_holding_locks" = "holding locks"
 "status.tx_levels" = { one = "{count} level (@@TRANCOUNT)", other = "{count} levels (@@TRANCOUNT)" }
 "quit.tx_tabs" = { one = "A transaction is open in {count} tab. Quitting rolls it back; its uncommitted changes are lost.", other = "Transactions are open in {count} tabs. Quitting rolls them back; their uncommitted changes are lost." }

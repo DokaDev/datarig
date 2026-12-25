@@ -15,8 +15,8 @@
 //! is refused there.
 //!
 //! What the open transaction did is kept per tab in memory ([`OpenTx`]: the statements that may
-//! have written and succeeded, with their rows), for the status bar and the summary; a run the
-//! session rolled back leaves it.
+//! have written and succeeded, with their rows, and how many statements ran in it, reads too),
+//! for the status bar and the summary; a run the session rolled back leaves it.
 
 use super::action::Action;
 use super::idle::TX_ROLLBACK_SERVER_MARGIN;
@@ -26,7 +26,7 @@ use datarig_core::driver::{TxRule, TxStep as Step};
 use datarig_core::engine::{DdlLock, Fact, TxAsk, TxNote, TxRefusal, TxStatement};
 use datarig_core::policy::format_timeout;
 use datarig_core::sql::dialect::Dialect;
-use datarig_core::sql::risk::TxStep;
+use datarig_core::sql::risk::{Class, TxStep};
 use std::collections::VecDeque;
 use std::time::SystemTime;
 
@@ -63,9 +63,11 @@ pub struct OpenTx {
     /// Every such statement, and the rows they changed (past the log's cap too).
     pub changes: u64,
     pub rows: u64,
-    /// What the last run booked into it: its id, statements and rows (undone when the session
-    /// rolls that run back).
-    last_run: Option<(u64, u64, u64)>,
+    /// Every statement of the user's that ran in it and succeeded, reads too, but for
+    /// transaction control (`BEGIN`, `SAVEPOINT`, …); an Apply counts as its writes.
+    pub statements: u64,
+    /// What the last run booked into it (undone when the session rolls that run back).
+    last_run: Option<Booked>,
     /// When a statement last ran in it (or it began), by the app's clock and the wall clock: it
     /// is idle since.
     pub last_active: Instant,
@@ -82,6 +84,15 @@ pub struct OpenTx {
     pub levels: u32,
 }
 
+/// What run `run` booked into the open transaction.
+#[derive(Clone, Copy, Debug, Default)]
+struct Booked {
+    run: u64,
+    statements: u64,
+    changes: u64,
+    rows: u64,
+}
+
 impl OpenTx {
     pub fn new(manual: bool, began: Instant, began_wall: SystemTime) -> Self {
         Self {
@@ -91,6 +102,7 @@ impl OpenTx {
             log: VecDeque::new(),
             changes: 0,
             rows: 0,
+            statements: 0,
             last_run: None,
             last_active: began,
             last_active_wall: began_wall,
@@ -120,13 +132,28 @@ impl OpenTx {
         if running { Duration::ZERO } else { now.saturating_duration_since(self.last_active) }
     }
 
+    /// What run `run` booked so far.
+    fn booked(&mut self, run: u64) -> &mut Booked {
+        let b = self.last_run.get_or_insert_default();
+        if b.run != run {
+            *b = Booked { run, ..Booked::default() };
+        }
+        b
+    }
+
+    /// A statement of run `run` succeeded in it.
+    fn count(&mut self, run: u64) {
+        self.statements += 1;
+        self.booked(run).statements += 1;
+    }
+
+    /// A statement counted ([`OpenTx::count`]) that may have written goes into the log.
     fn push(&mut self, e: TxEntry) {
         self.changes += 1;
         self.rows += e.rows;
-        match &mut self.last_run {
-            Some((run, n, rows)) if *run == e.run => (*n, *rows) = (*n + 1, *rows + e.rows),
-            last => *last = Some((e.run, 1, e.rows)),
-        }
+        let b = self.booked(e.run);
+        b.changes += 1;
+        b.rows += e.rows;
         if self.log.len() == TX_LOG_CAP {
             self.log.pop_front();
         }
@@ -135,6 +162,7 @@ impl OpenTx {
 
     /// An Apply ran in it: one entry, whose `writes` statements count as its changes.
     pub fn book_apply(&mut self, e: TxEntry, writes: u64) {
+        self.statements += writes;
         self.changes += writes;
         self.rows += e.rows;
         if self.log.len() == TX_LOG_CAP {
@@ -145,10 +173,11 @@ impl OpenTx {
 
     /// Run `run` was rolled back by the session: what it did is not in the transaction.
     pub fn undo_run(&mut self, run: u64) {
-        if let Some((r, n, rows)) = self.last_run.take_if(|(r, ..)| *r == run) {
-            self.changes = self.changes.saturating_sub(n);
-            self.rows = self.rows.saturating_sub(rows);
-            self.log.retain(|e| e.run != r);
+        if let Some(b) = self.last_run.take_if(|b| b.run == run) {
+            self.statements = self.statements.saturating_sub(b.statements);
+            self.changes = self.changes.saturating_sub(b.changes);
+            self.rows = self.rows.saturating_sub(b.rows);
+            self.log.retain(|e| e.run != run);
         }
     }
 }
@@ -232,8 +261,8 @@ pub fn fmt_clock(d: Duration) -> String {
 }
 
 impl Tab {
-    /// The statements of the last run that ended in the open transaction and may have written
-    /// go into its log (once each).
+    /// The statements of the last run that ended in the open transaction are counted, and those
+    /// that may have written go into its log (once each).
     pub(super) fn book_tx(&mut self) {
         let e = &mut self.exec;
         let (Some(tx), Some(from)) = (e.tx.as_mut(), e.tx_from) else { return };
@@ -249,9 +278,11 @@ impl Tab {
                 O::Failed(_) | O::Cancelled | O::NotRun => None,
             };
             next = i + 1;
-            if let Some(rows) = rows
-                && e.prepared.tx_step(&s.sql) == TxStep::Opens
-            {
+            let Some(rows) = rows else { continue };
+            if e.prepared.clone().classify(&s.sql).class != Class::Tx {
+                tx.count(run);
+            }
+            if e.prepared.tx_step(&s.sql) == TxStep::Opens {
                 tx.push(TxEntry { run, sql: super::runlog::excerpt(&s.sql, 80), rows, elapsed: s.elapsed });
             }
         }
@@ -517,30 +548,61 @@ impl App {
         }
     }
 
-    /// The status bar's words for the active tab's open transaction: `TX open · 3 changes ·
-    /// 120 rows · 4:12` (`None`: none is open, or it failed: the bar says that instead).
+    /// How many statements ran in `tx` and how many of them may have written: `5 statements, 3
+    /// changes`.
+    pub(crate) fn tx_counts(&self, tx: &OpenTx) -> String {
+        let statements = self.i18n.msg(&Msg::TxStatements { count: tx.statements });
+        format!("{statements}, {}", self.i18n.msg(&Msg::TxChanges { count: tx.changes }))
+    }
+
+    /// The status bar's words for the active tab's open transaction, whole: `TX open · 5
+    /// statements, 3 changes · 120 rows · 4:12` ([`App::tx_status_forms`]).
     pub fn tx_status(&self) -> Option<String> {
+        self.tx_status_forms().into_iter().next()
+    }
+
+    /// The status bar's words for the active tab's open transaction, the whole form first, then
+    /// shorter ones for a bar without the room: without the rows, the number of statements, the
+    /// time it has been open, the idle time and what it holds, in that order; the last says the
+    /// uncommitted changes alone. How many changes there are is in every form. Empty: none is
+    /// open, or it failed (the bar says that instead).
+    pub fn tx_status_forms(&self) -> Vec<String> {
         let e = &self.tab().exec;
-        let tx = e.tx.as_ref().filter(|_| e.user_tx() && !e.tx_aborted)?;
-        let mut parts = vec![
-            self.i18n.label(Label::StatusTxOpen).to_string(),
-            self.i18n.msg(&Msg::TxChanges { count: tx.changes }).to_string(),
-            self.i18n.msg(&Msg::TxRows { count: tx.rows }).to_string(),
-            fmt_clock(self.tx_elapsed(tx)),
-        ];
-        // Idle a minute or more: for how long; past the warning, that it holds its locks.
+        let Some(tx) = e.tx.as_ref().filter(|_| e.user_tx() && !e.tx_aborted) else { return Vec::new() };
+        let i18n = &self.i18n;
+        let rows = i18n.msg(&Msg::TxRows { count: tx.rows }).to_string();
+        let time = fmt_clock(self.tx_elapsed(tx));
+        // Idle a minute or more: for how long; past the warning, that what it changed is locked.
         let idle = tx.idle(self.now(), self.tab_busy(self.tab().id));
-        if idle >= IDLE_SHOWN || tx.warned {
-            parts.push(self.i18n.msg(&Msg::StatusTxIdle { time: fmt_clock(idle) }).to_string());
-        }
-        if tx.warned {
-            parts.push(self.i18n.label(Label::StatusTxHoldingLocks).to_string());
-        }
+        let idle = (idle >= IDLE_SHOWN || tx.warned)
+            .then(|| i18n.msg(&Msg::StatusTxIdle { time: fmt_clock(idle) }).to_string());
+        let locks = (tx.warned && tx.changes > 0).then(|| i18n.label(Label::StatusTxHoldingLocks).to_string());
         // Nested: a `COMMIT` of the user's ends only the innermost level.
-        if tx.levels > 1 {
-            parts.push(self.i18n.msg(&Msg::StatusTxLevels { count: u64::from(tx.levels) }).to_string());
+        let levels =
+            (tx.levels > 1).then(|| i18n.msg(&Msg::StatusTxLevels { count: u64::from(tx.levels) }).to_string());
+        let form = |dropped: usize| {
+            let counts = match dropped {
+                0 | 1 => self.tx_counts(tx),
+                _ => i18n.msg(&Msg::TxChanges { count: tx.changes }).to_string(),
+            };
+            let parts = [
+                Some(i18n.label(Label::StatusTxOpen).to_string()),
+                Some(counts),
+                (dropped < 1).then(|| rows.clone()),
+                (dropped < 3).then(|| time.clone()),
+                idle.clone().filter(|_| dropped < 4),
+                locks.clone().filter(|_| dropped < 5),
+                levels.clone(),
+            ];
+            parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+        };
+        let mut forms: Vec<String> = (0..=5).map(form).collect();
+        if tx.changes > 0 {
+            let changes = i18n.msg(&Msg::StatusTxUncommitted { count: tx.changes }).to_string();
+            forms.push([Some(changes), levels].into_iter().flatten().collect::<Vec<_>>().join(" · "));
         }
-        Some(parts.join(" · "))
+        forms.dedup();
+        forms
     }
 
     /// Tab `t`'s open transaction stayed idle past its environment's warning.

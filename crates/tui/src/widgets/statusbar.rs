@@ -3,6 +3,7 @@
 use crate::app::{App, Level};
 use crate::text::{clip, clip_middle, width};
 use crate::theme;
+use crate::widgets::tabbar::{TROUBLE, TX_OPEN};
 use crate::widgets::{SPINNER, spinner_at};
 use datarig_i18n::{Label, Msg};
 use ratatui::buffer::Buffer;
@@ -76,12 +77,19 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
     let read_only =
         app.conn().is_some_and(|c| app.read_only(c.id)).then(|| crate::app::environments::read_only_badge(app));
     let exec = &app.tab().exec;
-    // The open transaction: what it did and how long it has been open, or that it failed.
-    let tx = exec.user_tx().then(|| match app.tx_status() {
-        _ if exec.tx_aborted => (app.i18n.label(Label::StatusTxAborted).to_string(), th.error),
-        Some(text) if crate::app::App::tx_idle_warned(app.tab()) => (text, th.error),
-        Some(text) => (text, th.accent_warm),
-        None => (app.i18n.label(Label::StatusTxOpen).to_string(), th.accent_warm),
+    // The open transaction, after its tab's mark: what it did and how long it has been open
+    // (with shorter forms), or that it failed. In the warning color from the moment it opens, as
+    // the mark in the tab bar.
+    let tx = exec.user_tx().then(|| {
+        let (mark, mut forms, color) = match app.tx_status_forms() {
+            _ if exec.tx_aborted => (TROUBLE, vec![app.i18n.label(Label::StatusTxAborted).to_string()], th.error),
+            forms if App::tx_idle_warned(app.tab()) => (TX_OPEN, forms, th.error),
+            forms => (TX_OPEN, forms, th.warning),
+        };
+        if forms.is_empty() {
+            forms.push(app.i18n.label(Label::StatusTxOpen).to_string());
+        }
+        (forms.into_iter().map(|f| format!("{mark} {f}")).collect::<Vec<_>>(), color)
     });
     // The user turned autocommit off for the session (MySQL): every statement opens a
     // transaction.
@@ -162,9 +170,12 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
     // While a transaction is open the environment stays: which rules it runs under matters most
     // then.
     let keep_env = tx.is_some();
-    if let Some((tx, color)) = tx {
+    let mut tx_forms = None;
+    if let Some((forms, color)) = tx {
         push_sep(&mut segs);
-        segs.push((tx, Style::new().fg(color).bg(th.surface).add_modifier(Modifier::BOLD)));
+        let first = forms.first().cloned().unwrap_or_default();
+        tx_forms = Some((segs.len(), forms));
+        segs.push((first, Style::new().fg(color).bg(th.surface).add_modifier(Modifier::BOLD)));
     }
     if let Some(text) = autocommit {
         push_sep(&mut segs);
@@ -186,6 +197,16 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
     let lead = if segs.is_empty() { " " } else { sep };
     let fixed =
         |segs: &[(String, Style)]| segs.iter().map(|(s, _)| width(s)).sum::<usize>() + width(&lang) + width(lead);
+    // The transaction's longest form that leaves a message [`MESSAGE_MIN`] columns. One idle past
+    // its warning yields nothing to a message: that it holds its locks is what must be read.
+    if let Some((i, forms)) = tx_forms {
+        let others = fixed(&segs) - width(&segs[i].0);
+        let message = if App::tx_idle_warned(app.tab()) { 0 } else { msg_w.min(MESSAGE_MIN) };
+        let room = total.saturating_sub(others + message);
+        if let Some(form) = forms.iter().find(|f| width(f) <= room).or(forms.last()) {
+            segs[i].0 = form.clone();
+        }
+    }
     // A message too long for its room takes the environment's (the badge still says
     // read-only; not while a transaction is open), then
     // what it needs of the connection's name, which keeps its first [`NAME_MIN`] columns: the
@@ -195,7 +216,7 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
     {
         segs.drain(r);
     }
-    let over = msg_w.saturating_sub(total.saturating_sub(fixed(&segs)));
+    let over = (fixed(&segs) + msg_w).saturating_sub(total);
     if let Some(i) = name_seg
         && over > 0
     {
@@ -312,6 +333,10 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
 
 /// The columns of the connection's name a long message leaves it.
 const NAME_MIN: usize = 8;
+
+/// The columns of a message (all of a shorter one) the open transaction's words leave free while
+/// they have a shorter form.
+const MESSAGE_MIN: usize = 20;
 
 /// The columns of a cut notice shown at least before the mark that says where it is whole.
 const CUT_MIN: usize = 4;
