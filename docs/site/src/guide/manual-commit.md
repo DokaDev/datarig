@@ -95,17 +95,19 @@ Per environment, in its form (Commit, Idle warning, Idle rollback) or in `[polic
 | `tx_idle_rollback` | a duration (at least 10 s) or `"off"` | `"30m"` |
 
 - **`tx_idle_warning`**: once an open transaction has sat idle that long, datarig warns once
-  (again only after it ran something and sat idle again), its `◆` turns red in the tab bar and
-  the explorer, and the status bar adds `idle 5:00 · holding locks` (the locks once something may have written) in the
-  error colour. It never
-  ends anything.
+  (again only after it ran something and sat idle again). Its `◆` becomes `◆!` in the error
+  colour in the tab bar, the explorer and the status bar, and the status bar adds
+  `idle 5:00 · holding locks` (the locks once something may have written). When it will end by
+  itself, the status bar counts down: `rolls back in 25:00`, or `session closes in 4:30` with a
+  shorter `idle_disconnect`. With another tab in front it names the tab:
+  `◆! tab 3: rolls back in 4:30`. The warning never ends anything.
 - **`tx_idle_rollback`**: a transaction opened for manual commit that sat idle that long is
   rolled back, and the connection stays. datarig sends `ROLLBACK` on the tab's session, which
   releases its locks, and once the server confirms it says how many changes were undone. A
   minute before (half the limit under two minutes) datarig warns, unless `tx_idle_warning`
-  already did. The limit is the one the transaction began with. Time asleep counts once the
-  machine wakes. With a shorter `idle_disconnect`, that closes the session first. Your own
-  `BEGIN` is not covered.
+  already did, and the status bar counts down. The limit is the one the transaction began with.
+  Time asleep counts once the machine wakes. With a shorter `idle_disconnect`, that closes the
+  session first. Your own `BEGIN` is not covered.
   - If the `ROLLBACK` fails or gets no answer in time (10 s; 60 s on MySQL and SQL Server, whose
     rollback can take about as long as the writes did), datarig closes the tab's session instead and says
     so; the server rolls back once it sees the session end.

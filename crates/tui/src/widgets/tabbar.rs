@@ -8,7 +8,8 @@
 //! table), `*` marks a text that could not be saved, the
 //! environment's badge (`PROD`) follows as a chip of its color, and the lock (`RO` with icons
 //! off) in the read-only mark's blue marks read-only rules. A mark after it warns, by shape
-//! first ([`State`]): `◆` in the warning color while the user's transaction is open, `!` for a
+//! first ([`State`]): `◆` in the warning color while the user's transaction is open (`◆!` in the
+//! error color once the user was warned that it sits idle), `!` for a
 //! lost connection, a failed profile or an aborted transaction; a tab with nothing to warn
 //! about has no mark. `×` closes the tab as `Ctrl+W` does. A tab without a connection says so
 //! in the mark's place. `+` right after the last tab opens a new console as `Ctrl+T` does. When
@@ -36,6 +37,8 @@ use unicode_segmentation::UnicodeSegmentation;
 /// The warning marks (plain Unicode, not Nerd Font glyphs: the same with icons off), each its
 /// own shape, not only another color.
 pub const TX_OPEN: &str = "◆";
+/// The open transaction sat idle past its warning: another shape, not only another color.
+pub const TX_IDLE: &str = "◆!";
 pub const TROUBLE: &str = "!";
 /// The close button.
 pub const CLOSE: &str = "×";
@@ -87,11 +90,12 @@ fn connected(tab: &Tab) -> bool {
 
 /// The warning mark and color of `state`, if any (`user_tx`: the user's transaction is open,
 /// which a running statement does not hide).
-/// `idle`: it stayed idle past its environment's warning (the error color).
+/// `idle`: the user was warned of its idle time ([`TX_IDLE`], the error color).
 fn warning_mark(state: State, user_tx: bool, idle: bool) -> Option<(&'static str, Color)> {
     let th = theme::cur();
     match state {
-        State::TxOpen if idle => Some((TX_OPEN, th.error)),
+        // Running too: the rollback sent for its idle time is not answered yet.
+        State::TxOpen | State::Running if user_tx && idle => Some((TX_IDLE, th.error)),
         State::TxOpen => Some((TX_OPEN, th.warning)),
         State::Running if user_tx => Some((TX_OPEN, th.warning)),
         State::Trouble => Some((TROUBLE, th.accent_warm)),

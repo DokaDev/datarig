@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_idle.rs
+expression: "h.draw(w, rows).backend()"
+---
+"╭ Explorer ────────────╮ 1 console 1 ◆! ×  2 console 2 ×  +                     "
+"│  ＋ New connection   │╭ Query · console 2 ───────────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
+"│▾ Connections 1       ││ local-pg / datarig  127.0.0.1:55432 · stg            │"
+"│  ▾ ●   local-pg ◆!   ││  1                                                   │"
+"│    ▾ datarig default ││                                                      │"
+"│      ▸ public        ││                                                      │"
+"│      ▸ shop          ││                                                      │"
+"│      Loading…        ││                                                      │"
+"│▾ Environments 1      ││                                                      │"
+"│    ○ Default rules (…││                                                      │"
+"│  ▸ ○ stg  manual com…││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
+" NORMAL  local-pg · stg │ ◆! tab 1: rolls back in 0:45 │            │ i type EN "

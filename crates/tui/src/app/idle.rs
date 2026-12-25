@@ -153,9 +153,32 @@ impl App {
         }
     }
 
+    /// How long idle tab `t` may sit unused, and whether that is its transaction's limit (then
+    /// the transaction is rolled back, and the session stays): the profile's `idle_disconnect`,
+    /// or the transaction's [`App::tx_rollback_of`] when that comes first. `None`: neither.
+    fn idle_limit(&self, t: &Tab) -> Option<(Duration, bool)> {
+        match (self.tab_idle_limit(t), self.tx_rollback_of(t)) {
+            (Some(u), Some(r)) => Some((u.min(r), r <= u)),
+            (Some(u), None) => Some((u, false)),
+            (None, r) => Some((r?, true)),
+        }
+    }
+
+    /// In how long tab `t`'s open transaction ends if nothing runs in the tab, and how: rolled
+    /// back by the app (`true`), or with its session, which closes for being unused. By the same
+    /// numbers as the end itself, in whole seconds, rounded up: never zero before it. `None`:
+    /// nothing ends it, something runs there, or its rollback was sent.
+    pub(super) fn tx_ends_in(&self, t: &Tab, now: Instant) -> Option<(Duration, bool)> {
+        if !t.exec.user_tx() || t.exec.session.is_none() || self.tab_busy(t.id) {
+            return None;
+        }
+        let (limit, rollback) = self.idle_limit(t)?;
+        let left = limit.saturating_sub(self.idle_for(t.exec.used?, now));
+        Some((Duration::from_secs(left.as_nanos().div_ceil(1_000_000_000).max(1) as u64), rollback))
+    }
+
     /// The tabs whose session may close, or whose transaction may be rolled back, for being
-    /// idle: an open session, nothing running or waiting, a limit (the profile's
-    /// `idle_disconnect`, or the transaction's [`App::tx_rollback_of`] when that comes first);
+    /// idle: an open session, nothing running or waiting, a limit ([`App::idle_limit`]);
     /// with that limit, when it was last used, whether it holds an open transaction not warned
     /// about yet (for its transaction's limit: nor by `tx_idle_warning` in this idle period),
     /// and whether the limit is its transaction's (then the transaction is rolled back, and the
@@ -165,12 +188,7 @@ impl App {
             .iter()
             .filter(|t| t.exec.session.is_some() && t.profile.is_some() && !self.tab_busy(t.id))
             .filter_map(|t| {
-                let unused = self.tab_idle_limit(t);
-                let (limit, tx) = match (unused, self.tx_rollback_of(t)) {
-                    (Some(u), Some(r)) => (u.min(r), r <= u),
-                    (Some(u), None) => (u, false),
-                    (None, r) => (r?, true),
-                };
+                let (limit, tx) = self.idle_limit(t)?;
                 let tx_warned = tx && t.exec.tx.as_ref().is_some_and(|x| x.warned);
                 let warn = t.exec.tx_at_risk() && !t.exec.idle_warned && !tx_warned;
                 Some((t.id, limit, t.exec.used?, warn, tx))

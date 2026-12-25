@@ -37,7 +37,8 @@ right click also opens its menu. `gg` goes back to the top of the list.
 - A profile through an SSH tunnel carries the tunnel mark (`SSH` with icons off), and one with
   read-only rules a lock in blue (`RO` with icons off). That comes from the rules alone, never
   from an environment's name.
-- `◆` after a profile marks an open transaction.
+- `◆` after a profile marks an open transaction, `◆!` one that has sat idle past its warning or
+  that failed.
 
 ## Row and size estimates
 

@@ -564,8 +564,9 @@ impl App {
     /// The status bar's words for the active tab's open transaction, the whole form first, then
     /// shorter ones for a bar without the room: without the rows, the number of statements, the
     /// time it has been open, the idle time and what it holds, in that order; the last says the
-    /// uncommitted changes alone. How many changes there are is in every form. Empty: none is
-    /// open, or it failed (the bar says that instead).
+    /// uncommitted changes alone. How many changes there are is in every form, and so is, once
+    /// the user was warned ([`App::tx_idle_warned`]), in how long it ends by itself. Empty: none
+    /// is open, or it failed (the bar says that instead).
     pub fn tx_status_forms(&self) -> Vec<String> {
         let e = &self.tab().exec;
         let Some(tx) = e.tx.as_ref().filter(|_| e.user_tx() && !e.tx_aborted) else { return Vec::new() };
@@ -574,9 +575,11 @@ impl App {
         let time = fmt_clock(self.tx_elapsed(tx));
         // Idle a minute or more: for how long; past the warning, that what it changed is locked.
         let idle = tx.idle(self.now(), self.tab_busy(self.tab().id));
-        let idle = (idle >= IDLE_SHOWN || tx.warned)
-            .then(|| i18n.msg(&Msg::StatusTxIdle { time: fmt_clock(idle) }).to_string());
-        let locks = (tx.warned && tx.changes > 0).then(|| i18n.label(Label::StatusTxHoldingLocks).to_string());
+        let warned = Self::tx_idle_warned(self.tab());
+        let ends = self.tx_ends_text(self.tab());
+        let idle =
+            (idle >= IDLE_SHOWN || warned).then(|| i18n.msg(&Msg::StatusTxIdle { time: fmt_clock(idle) }).to_string());
+        let locks = (warned && tx.changes > 0).then(|| i18n.label(Label::StatusTxHoldingLocks).to_string());
         // Nested: a `COMMIT` of the user's ends only the innermost level.
         let levels =
             (tx.levels > 1).then(|| i18n.msg(&Msg::StatusTxLevels { count: u64::from(tx.levels) }).to_string());
@@ -593,21 +596,52 @@ impl App {
                 idle.clone().filter(|_| dropped < 4),
                 locks.clone().filter(|_| dropped < 5),
                 levels.clone(),
+                ends.clone(),
             ];
             parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
         };
         let mut forms: Vec<String> = (0..=5).map(form).collect();
         if tx.changes > 0 {
             let changes = i18n.msg(&Msg::StatusTxUncommitted { count: tx.changes }).to_string();
-            forms.push([Some(changes), levels].into_iter().flatten().collect::<Vec<_>>().join(" · "));
+            forms.push([Some(changes), levels, ends].into_iter().flatten().collect::<Vec<_>>().join(" · "));
         }
         forms.dedup();
         forms
     }
 
-    /// Tab `t`'s open transaction stayed idle past its environment's warning.
+    /// Tab `t`'s open transaction stayed idle past its environment's warning, or the user was
+    /// warned that it ends soon for that (nothing ran in it since).
     pub fn tx_idle_warned(t: &Tab) -> bool {
-        t.exec.user_tx() && t.exec.tx.as_ref().is_some_and(|x| x.warned)
+        t.exec.user_tx() && (t.exec.idle_warned || t.exec.tx.as_ref().is_some_and(|x| x.warned))
+    }
+
+    /// In how long tab `t`'s open transaction ends by itself, in words, once the user was warned
+    /// of its idle time: `rolls back in 4:30`, `session closes in 4:30`.
+    pub(crate) fn tx_ends_text(&self, t: &Tab) -> Option<String> {
+        let (left, rollback) = self.tx_ends_in(t, self.now()).filter(|_| Self::tx_idle_warned(t))?;
+        let time = fmt_clock(left);
+        let m = if rollback { Msg::StatusTxRollsBack { time } } else { Msg::StatusTxSessionCloses { time } };
+        Some(self.i18n.msg(&m).to_string())
+    }
+
+    /// The other tabs whose open transaction the user was warned about.
+    fn tx_warned_elsewhere(&self) -> impl Iterator<Item = (usize, &Tab)> {
+        let active = self.tabs.active_index();
+        self.tabs.iter().enumerate().filter(move |(i, t)| *i != active && Self::tx_idle_warned(t))
+    }
+
+    /// The status bar's words for another tab's transaction the user was warned about, the one
+    /// that ends first: `tab 3: rolls back in 4:30`, or for how long it is idle when nothing
+    /// ends it (or its rollback was sent).
+    pub fn tx_elsewhere(&self) -> Option<String> {
+        let now = self.now();
+        let ends = |t: &Tab| self.tx_ends_in(t, now).map_or(Duration::MAX, |(left, _)| left);
+        let (i, t) = self.tx_warned_elsewhere().min_by_key(|(_, t)| ends(t))?;
+        let what = self.tx_ends_text(t).or_else(|| {
+            let idle = t.exec.tx.as_ref()?.idle_either(now, self.wall_now());
+            Some(self.i18n.msg(&Msg::StatusTxIdle { time: fmt_clock(idle) }).to_string())
+        })?;
+        Some(self.i18n.msg(&Msg::StatusTxTab { tab: (i + 1).to_string(), what }).to_string())
     }
 
     /// When the next idle warning is due (the earliest over the tabs with an open, idle
@@ -662,14 +696,17 @@ impl App {
         }
     }
 
-    /// When the active tab's open transaction's time shown next changes (its next whole
-    /// second), by the app's clock; `None` when the status bar shows none.
+    /// When the time shown of an open transaction next changes (the active tab's, or another
+    /// tab's the user was warned about: its next whole second), by the app's clock; `None` when
+    /// the status bar shows none.
     pub(super) fn tx_tick_due(&self, now: Instant) -> Option<Instant> {
         if self.tabs.is_empty() {
             return None;
         }
         let e = &self.tab().exec;
-        let tx = e.tx.as_ref().filter(|_| e.user_tx() && !e.tx_aborted)?;
+        let shown = e.user_tx() && (!e.tx_aborted || Self::tx_idle_warned(self.tab()));
+        let active = e.tx.as_ref().filter(|_| shown);
+        let tx = active.or_else(|| self.tx_warned_elsewhere().find_map(|(_, t)| t.exec.tx.as_ref()))?;
         let open = now.saturating_duration_since(tx.began);
         let frac = Duration::from_nanos(u64::from(open.subsec_nanos()));
         Some(now + (Duration::from_secs(1) - frac))
