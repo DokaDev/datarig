@@ -4,7 +4,8 @@
 use super::run::Imports;
 use datarig_core::config::Config;
 use datarig_core::export::tables::Kind;
-use datarig_core::import::CHOICES;
+use datarig_core::import::{CHOICES, Problem};
+use datarig_core::profile::ConnectionConfig;
 use datarig_core::secret::{MemoryStore, SecretStore};
 use datarig_i18n::Lang;
 use datarig_tui::app::export::{ExportFormat, TablesRequest, TablesTarget};
@@ -50,7 +51,9 @@ impl Driven {
 
     /// The app, connected to the server.
     async fn open(im: &Imports<'_>) -> Self {
-        let cfg = Config { connections: vec![im.server.cfg.clone()], ..Config::default() };
+        let session_sql = im.startup.iter().map(|s| s.sql.clone()).collect();
+        let connection = ConnectionConfig { session_sql, ..im.server.cfg.clone() };
+        let cfg = Config { connections: vec![connection], ..Config::default() };
         let mut app = Box::new(App::new(&cfg, None, Lang::En));
         app.set_secret_store(Arc::new(MemoryStore::new()) as Arc<dyn SecretStore>);
         let (tx, rx) = unbounded_channel();
@@ -60,6 +63,18 @@ impl Driven {
         d.key(KeyCode::Enter);
         d.until("the connection", |a| a.conns.is_connected(id)).await;
         d
+    }
+
+    /// What the check finds in the file `from` for table `name`.
+    async fn check(&mut self, im: &Imports<'_>, name: &str, from: &Path) -> Vec<Problem> {
+        self.app.open_import(self.app.profiles[0].id, None, im.table(name));
+        from.to_str().unwrap().chars().for_each(|c| self.key(KeyCode::Char(c)));
+        self.key(KeyCode::Enter);
+        self.until("the columns", |a| a.import().is_some_and(|i| i.step == Step::Columns)).await;
+        self.key(KeyCode::Enter);
+        let checked = |a: &App| a.import().and_then(|i| i.checked()).map(|c| c.found.problems.clone());
+        self.until("the check", |a| checked(a).is_some()).await;
+        checked(&self.app).unwrap()
     }
 
     /// The file `from`, of `rows` rows that all fit, into table `name` by the dialog's keys.
@@ -118,6 +133,15 @@ impl Driven {
             self.app.on_app_event(ev.expect("the app's events"));
         }
     }
+}
+
+/// What the dialog's check finds in a file of `text` for table `name`.
+pub async fn problems(im: &Imports<'_>, name: &str, text: &str) -> Vec<Problem> {
+    let from = std::env::temp_dir().join(format!("datarig-it-{}-{name}.csv", im.server.schema));
+    std::fs::write(&from, text).unwrap();
+    let found = Driven::open(im).await.check(im, name, &from).await;
+    std::fs::remove_file(&from).unwrap();
+    found
 }
 
 /// `text`: a type of text of 60 characters of any script; `number`: one that keeps two digits after

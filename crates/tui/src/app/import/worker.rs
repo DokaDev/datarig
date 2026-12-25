@@ -479,7 +479,7 @@ impl Job {
     /// The checker of its rows.
     fn checker<'a>(&'a self, sql: &'a dyn datarig_core::edit::EditSql) -> Result<Checker<'a>, FileError> {
         let checker = Checker::new(self.place.dialect, sql, &self.target, &self.mapping, self.place.most_bytes);
-        let checker = checker.map_err(|_| FileError::Internal)?;
+        let checker = checker.map_err(|_| FileError::Internal)?.without(self.place.zero_dates);
         Ok(if let Some(key) = self.key() { checker.by_key(key) } else { checker })
     }
 

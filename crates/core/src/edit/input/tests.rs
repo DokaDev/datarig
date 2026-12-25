@@ -352,7 +352,18 @@ fn timestamps_are_shown_with_the_offset_their_type_has() {
         ValueKind::Timestamp,
         &[("2024-03-15 12:00:00.500", OK), ("2024-03-15 12:00:00.5001", Err(Invalid::TooPrecise { digits: 3 }))],
     );
-    table(MY, "timestamp", ValueKind::TimestampTz, &[("2024-03-15 12:00:00", OK), ("2024-03-15 12:00:00+09:00", no())]);
+    table(
+        MY,
+        "timestamp",
+        ValueKind::TimestampTz,
+        &[
+            ("2024-03-15 12:00:00", OK),
+            ("2024-03-15 12:00:00+09:00", no()),
+            ("0000-00-00 00:00:00", OK),
+            ("0000-00-00 12:00:00", no()),
+            ("2024-00-15 12:00:00", no()),
+        ],
+    );
 }
 
 #[test]

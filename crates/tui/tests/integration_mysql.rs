@@ -3019,6 +3019,52 @@ async fn an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none(
     assert_eq!(kept, [vec![text(0), text("")], vec![text(5), None]]);
 }
 
+/// The check of a file refuses the dates with a zero that the session's `sql_mode` does (#1171): the very ones that a
+/// strict session of that mode does not store. Makes schema `zz_it_zero_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_check_refuses_the_dates_with_a_zero_that_the_session_does() {
+    let Some((url, admin)) = urls("the_check_refuses_the_dates_with_a_zero_that_the_session_does") else { return };
+    let maria = mariadb(&url).await;
+    let s = format!("zz_it_zero_{}", std::process::id());
+    let undo = [format!("DROP DATABASE IF EXISTS {s}")];
+    let make = [
+        format!("CREATE DATABASE {s} CHARACTER SET utf8mb4"),
+        format!("CREATE TABLE {s}.t (d date, at datetime, ts timestamp NULL)"),
+    ];
+    let _made = Made::make(&admin, &make, &undo).await;
+    let days = ["0000-00-00", "2024-00-10", "2024-01-00", "0000-01-01", "2024-01-10"];
+    // One value a row, in each of the columns.
+    let rows: Vec<[String; 3]> = days
+        .iter()
+        .flat_map(|d| {
+            [[d.to_string(), String::new(), String::new()], [String::new(), format!("{d} 01:02:03"), String::new()]]
+        })
+        .chain(
+            ["0000-00-00 00:00:00", "0000-00-00 01:02:03", "2024-00-10 01:02:03"]
+                .map(|t| [String::new(), String::new(), t.into()]),
+        )
+        .collect();
+    let midnight = [String::new(), "0000-00-00 00:00:00".into(), String::new()];
+    let rows: Vec<[String; 3]> = rows.into_iter().chain([midnight]).collect();
+    let file: String = rows.iter().map(|r| r.join(",") + "\n").collect();
+    for mode in ["", "NO_ZERO_DATE", "NO_ZERO_IN_DATE", "NO_ZERO_IN_DATE,NO_ZERO_DATE"] {
+        let im = imports(&admin, &s, maria, &[&format!("SET SESSION sql_mode = '{mode}'")]);
+        let found = import_live::round::problems(&im, "t", &format!("d,at,ts\n{file}")).await;
+        let found: Vec<(u64, usize)> = found.iter().map(|p| (p.row, p.column.unwrap())).collect();
+        let mut strict = im.session().await;
+        strict.must(&format!("SET SESSION sql_mode = 'STRICT_ALL_TABLES,{mode}'")).await;
+        let mut refused = Vec::new();
+        for (n, row) in (1..).zip(&rows) {
+            let at = row.iter().position(|v| !v.is_empty()).unwrap();
+            let sql = format!("INSERT INTO {s}.t ({}) VALUES ('{}')", ["d", "at", "ts"][at], row[at]);
+            if strict.run(&sql).await.is_err() {
+                refused.push((n, at));
+            }
+        }
+        assert_eq!(found, refused, "{mode:?}");
+    }
+}
+
 /// A file goes through the import's dialog into a table, and the export of the table writes the file
 /// again, byte for byte (#362). Makes schema `zz_it_round_<pid>`.
 #[tokio::test(flavor = "multi_thread")]

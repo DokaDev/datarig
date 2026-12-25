@@ -473,6 +473,11 @@ pub(crate) fn plain_float(sci: &str) -> String {
     }
 }
 
+/// Whether date `s`, or one and a time, is the one that is all zeros.
+pub(crate) fn zero_date(s: &str) -> bool {
+    !s.bytes().any(|b| matches!(b, b'1'..=b'9'))
+}
+
 /// Whether `s` is `YYYY-MM-DD`, a day of the calendar, the year with as many digits as
 /// `year_digits` allows, `bc` when it is a year before Christ. With `zeros`, a zero month or
 /// day is a date too (each within its range) and so is year 0; without, year 0 is none.

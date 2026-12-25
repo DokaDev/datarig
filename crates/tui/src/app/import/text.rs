@@ -207,6 +207,7 @@ impl App {
                 Msg::ImportWhyKeyTwice { row: datarig_i18n::fmt_count(*row), line: datarig_i18n::fmt_count(*line) }
             }
             (Unfit::NoKey, _) => Label::ImportWhyNoKey.into(),
+            (Unfit::ZeroDate, _) => Label::ImportWhyZeroDate.into(),
         };
         self.text_of(m)
     }

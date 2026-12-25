@@ -887,12 +887,13 @@ impl InputRules for FamilyInput {
     }
 
     /// Without an offset, with or without a time zone: a `TIMESTAMP` is shown in the session's
-    /// time zone.
-    fn timestamp(&self, c: &TableColumn, _: bool, s: &str) -> Result<(), Invalid> {
+    /// time zone. That is a point in time: whatever the mode, its month and day are not 0, but for the zero date at midnight.
+    fn timestamp(&self, c: &TableColumn, zoned: bool, s: &str) -> Result<(), Invalid> {
         let ty = TypeName::read(&c.column.type_name);
         let (date, rest) = s.split_once(' ').ok_or(Invalid::NotTimestamp)?;
         let (time, offset) = input::split_offset(rest);
-        if offset.is_some() || !input::ymd(date, false, FAMILY_YEAR_DIGITS, true) {
+        let zeros = !zoned || input::zero_date(s);
+        if offset.is_some() || !input::ymd(date, false, FAMILY_YEAR_DIGITS, zeros) {
             return Err(Invalid::NotTimestamp);
         }
         input::hms(time, input::fraction_digits(&ty, FAMILY_FRACTION_DIGITS), false).ok_or(Invalid::NotTimestamp)?

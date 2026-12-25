@@ -21,6 +21,7 @@ use datarig_core::driver::{
 };
 use datarig_core::edit::{TableRef, format as writer};
 use datarig_core::import::Target;
+use datarig_core::import::ZeroDates;
 use datarig_core::sql::dialect::{Dialect, DollarQuotes};
 use datarig_core::sql::lexer::mysql::has_dollar_opener;
 use mysql_async::Conn;
@@ -145,16 +146,24 @@ async fn facts(
 /// each statement names.
 async fn place(conn: &mut Conn, d: Dialect, format: EditFormat) -> Result<Option<ImportPlace>, mysql_async::Error> {
     let names = "SELECT CURRENT_USER(), IF(@@SESSION.time_zone = 'SYSTEM', CONCAT('SYSTEM (', @@system_time_zone, ')'), \
-                 @@SESSION.time_zone), @@SESSION.max_allowed_packet LIMIT 1";
-    let named: Option<(String, String, u64)> = conn.query_first(names).await?;
-    Ok(named.map(|(user, zone, packet)| ImportPlace {
+                 @@SESSION.time_zone), @@SESSION.max_allowed_packet, @@SESSION.sql_mode LIMIT 1";
+    let named: Option<(String, String, u64, String)> = conn.query_first(names).await?;
+    Ok(named.map(|(user, zone, packet, mode)| ImportPlace {
         format,
         dialect: numbers_as_written(d),
         database: String::new(),
         most_bytes: usize::try_from(packet.min(MAX_PACKET as u64).saturating_sub(PACKET_ROOM)).ok(),
         user: Some(user),
         time_zone: Some(zone),
+        zero_dates: zero_dates(&mode),
     }))
+}
+
+/// The dates with a zero that an import's session with the `sql_mode` `mode` refuses: it is strict
+/// ([`mode_of_import`]), and without that these modes only warn.
+fn zero_dates(mode: &str) -> ZeroDates {
+    let has = |m: &str| mode.split(',').any(|w| w == m);
+    ZeroDates { whole: has("NO_ZERO_DATE"), part: has("NO_ZERO_IN_DATE") }
 }
 
 /// Why an import stopped.
@@ -480,6 +489,15 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_modes_say_which_dates_with_a_zero_are_refused() {
+        let of = |whole, part| ZeroDates { whole, part };
+        assert_eq!(zero_dates("STRICT_ALL_TABLES"), of(false, false));
+        assert_eq!(zero_dates("NO_ZERO_DATE,STRICT_ALL_TABLES"), of(true, false));
+        assert_eq!(zero_dates("NO_ZERO_IN_DATE,STRICT_ALL_TABLES"), of(false, true));
+        assert_eq!(zero_dates("NO_ZERO_IN_DATE,NO_ZERO_DATE"), of(true, true));
+    }
 
     #[test]
     fn an_import_keeps_the_modes_of_the_session_but_the_one_that_changes_values() {

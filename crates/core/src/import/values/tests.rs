@@ -794,3 +794,25 @@ fn the_review_counts_the_values_that_go_in() {
     lines[1..].iter_mut().for_each(|l| c.found.goes_in(l));
     assert_eq!((c.found.wrapped, &c.found.missing[..]), (1, &[(1, 1), (2, 1)][..]));
 }
+
+/// A session refuses `0000-00-00` and the other dates with a zero each by a setting of its own.
+#[test]
+fn a_date_with_a_zero_is_refused_where_the_session_does() {
+    let dates = ["0000-00-00", "2024-00-10", "2024-01-00", "0000-01-01", "2024-01-10"];
+    let (d, f) = my();
+    let sql = format(f);
+    let t = target(f, vec![(col("d", "date"), ValueKind::Date), (col("at", "datetime"), ValueKind::Timestamp)]);
+    let refused = |whole, part| {
+        let mapping = Mapping::by_place(2, &t);
+        let mut c = Checker::new(d, &*sql, &t, &mapping, None).unwrap().without(ZeroDates { whole, part });
+        for (n, date) in (1..).zip(dates) {
+            c.line(&row(n, &[Some(date), Some(&format!("{date} 00:00:00"))]));
+        }
+        assert!(c.found.problems.iter().all(|p| p.why == Unfit::ZeroDate), "{:?}", c.found.problems);
+        c.found.problems.iter().map(|p| (p.row, p.column.unwrap())).collect::<Vec<_>>()
+    };
+    assert_eq!(refused(false, false), []);
+    assert_eq!(refused(true, false), [(1, 0), (1, 1)]);
+    assert_eq!(refused(false, true), [(2, 0), (2, 1), (3, 0), (3, 1)]);
+    assert_eq!(refused(true, true), [(1, 0), (1, 1), (2, 0), (2, 1), (3, 0), (3, 1)]);
+}
