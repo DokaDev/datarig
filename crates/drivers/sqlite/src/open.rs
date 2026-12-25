@@ -148,6 +148,18 @@ impl Barrier {
     }
 }
 
+/// Whether another program left a transaction unfinished in `file` as it ended, by the library's
+/// own word: a read-only connection, which changes nothing, is refused for that. Only asked when a
+/// journal with something in it is beside the file. One a program still works with says that the
+/// file is locked instead, and so it is not taken for one that was left.
+pub(crate) fn holds_unfinished(file: &DbFile) -> bool {
+    // The library keeps the journal beside the file the links lead to.
+    let mut journal = fs::canonicalize(file.path()).unwrap_or_else(|_| file.path().to_owned()).into_os_string();
+    journal.push("-journal");
+    fs::metadata(&journal).is_ok_and(|m| m.len() > 0)
+        && open(file, Access::ReadOnly, Duration::ZERO).is_err_and(|e| crate::errors::unfinished(&e))
+}
+
 /// The pragmas only [`open`] sets: a statement may read them, never set them.
 const SET_AT_OPEN: [&str; 2] = ["query_only", "trusted_schema"];
 

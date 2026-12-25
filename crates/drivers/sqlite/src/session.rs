@@ -212,7 +212,25 @@ fn serve(
         SessionRole::Query => opts.lock_wait.unwrap_or(OWN_READS_WAIT),
         SessionRole::Meta | SessionRole::Monitor => Duration::ZERO,
     };
-    let (mut conn, barrier) = match open::open_with(&file, access, busy) {
+    // Another program ended in a transaction and left it in the file: a profile that may write
+    // has the library undo it, before a session that only reads is opened (it could not).
+    let undone = match !opts.read_only && open::holds_unfinished(&file) {
+        true => match open::open(&file, Access::ReadWrite, busy) {
+            Ok(_) => true,
+            Err(e) => {
+                return failed(match db_error(e) {
+                    // Another connection is at it.
+                    DbError::LockTimeout(s) if !busy.is_zero() => DbError::LockTimeout(s),
+                    DbError::LockTimeout(_) => DbError::Locked,
+                    // It may not be written, or its folder.
+                    _ => DbError::UnfinishedTransaction,
+                });
+            }
+        },
+        false => false,
+    };
+    let opened = open::open_with(&file, access, busy);
+    let (mut conn, barrier) = match opened {
         Ok(opened) => opened,
         // A session that does not wait found the file locked: it did not wait for the lock.
         Err(e) if busy.is_zero() => return failed(meta::read_error(e)),
@@ -259,6 +277,9 @@ fn serve(
     let _ = events.send(DbEvent::Encryption(Encryption::Local));
     connected.store(true, Ordering::SeqCst);
     let _ = events.send(DbEvent::Connected);
+    if undone {
+        let _ = events.send(DbEvent::UnfinishedRolledBack);
+    }
     let mut s = Served {
         conn: &conn,
         barrier,

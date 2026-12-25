@@ -396,6 +396,11 @@ pub enum DbError {
     /// The database file a profile names (its path, as written) was not opened, and why: a
     /// path that cannot be one, or no regular file there. Nothing was created.
     DatabaseFile { path: String, refused: crate::profile::file::Refused },
+    /// SQLite: the file holds a transaction that a program left unfinished as it ended (its
+    /// rollback journal is still beside the file). The library undoes it as the file is opened
+    /// for writing; this one was opened read-only (a read-only profile's session, a connection
+    /// test), or the file or its folder may not be written, so it cannot be read.
+    UnfinishedTransaction,
     /// A MySQL login would encrypt the password with the server's RSA public key, and the
     /// password is too long for that key: `max` bytes at most (UTF-8; 213 with a 2048-bit key,
     /// RSA-OAEP's limit less the zero byte the client ends it with). Nothing about the password
@@ -664,6 +669,7 @@ impl DbError {
             | DbError::NoTransaction
             | DbError::TxNotOpened
             | DbError::CommitUnknown
+            | DbError::UnfinishedTransaction
             | DbError::TxEndStopped { .. }
             | DbError::ReservedSavepoint
             | DbError::ApplyNotUndone
@@ -2239,6 +2245,9 @@ pub enum DbEvent {
     /// refuses everything but `ROLLBACK` (or `ROLLBACK TO SAVEPOINT`) until it ends. Sent when
     /// that changes; `TxOpen(false)` ends it too.
     TxAborted(bool),
+    /// SQLite: opening the session's file rolled back a transaction that another program had left
+    /// unfinished in it as it ended. Sent right after `Connected`.
+    UnfinishedRolledBack,
     /// Whether the session runs with autocommit, as the server says (MySQL's
     /// `SERVER_STATUS_AUTOCOMMIT`), when that changed: sessions start with it on; a statement
     /// of the user's (`SET autocommit = 0`) turns it off for the session, and every statement

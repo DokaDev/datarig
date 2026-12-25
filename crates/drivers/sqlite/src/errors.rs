@@ -20,11 +20,18 @@ pub(crate) fn db_error(e: rusqlite::Error) -> DbError {
     let in_words = matches!(&e, rusqlite::Error::SqliteFailure(f, Some(text))
         if f.extended_code == rusqlite::ffi::SQLITE_ERROR && text == "interrupted");
     match code {
+        _ if unfinished(&e) => DbError::UnfinishedTransaction,
         _ if in_words => DbError::Cancelled,
         Some(ErrorCode::OperationInterrupted) => DbError::Cancelled,
         Some(ErrorCode::DatabaseBusy) => DbError::LockTimeout(e.to_string()),
         _ => DbError::Server(e.to_string().into()),
     }
+}
+
+/// Whether `e` says that the file holds an unfinished transaction of a program that ended, which
+/// this connection cannot undo as it is read-only.
+pub(crate) fn unfinished(e: &rusqlite::Error) -> bool {
+    matches!(e, rusqlite::Error::SqliteFailure(f, _) if f.extended_code == rusqlite::ffi::SQLITE_READONLY_ROLLBACK)
 }
 
 /// Whether `e` is the library stopping a statement it was asked to interrupt.
