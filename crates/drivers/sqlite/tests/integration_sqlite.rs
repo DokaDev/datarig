@@ -622,3 +622,108 @@ async fn a_write_that_returns_rows_is_finished_before_it_is_reported() {
     let DbEvent::Page { rows, .. } = next(&mut rx).await else { panic!() };
     assert_eq!(rows[0][0].as_deref(), Some("3"), "the whole write committed");
 }
+
+/// The answers of a run, statement by statement: `ok`, or the error that ended it.
+async fn outcomes(session: &datarig_core::driver::Session, rx: &mut Events, id: u64, sql: &[&str]) -> Vec<String> {
+    execute(session, id, sql);
+    let said = |ev: &DbEvent| match ev {
+        DbEvent::Finished { .. } | DbEvent::Done { .. } | DbEvent::Page { .. } => Some("ok".to_string()),
+        DbEvent::Failed { error, .. } => Some(error.raw().into_owned()),
+        _ => None,
+    };
+    answer(rx, id).await.iter().filter_map(said).collect()
+}
+
+type Events = tokio::sync::mpsc::UnboundedReceiver<DbEvent>;
+
+/// `VACUUM` rebuilds the file in place, and applies the page size set before it; no other
+/// database can be attached before, after or by it.
+#[tokio::test]
+async fn vacuum_runs_and_nothing_can_be_attached_around_it() {
+    for mode in ["DELETE", "WAL"] {
+        let dir = Scratch::new(&format!("vacuum-{mode}"));
+        let path =
+            dir.db("f.db", &format!("PRAGMA journal_mode = {mode}; {} DELETE FROM n WHERE i > 10;", numbers(20_000)));
+        let other = dir.db("other.db", TABLE);
+        let copy = dir.path().join("copy.db");
+        let (session, mut rx) = query(&profile(&path), options(100)).await;
+        let attach = format!("ATTACH '{}' AS o", other.display());
+        let expression = format!("ATTACH '{}' || '' AS o", other.display());
+        let into = format!("VACUUM INTO '{}'", copy.display());
+        let into_main = format!("VACUUM main INTO '{}'", copy.display());
+        let pages = async |session: &_, rx: &mut Events, id| {
+            execute(session, id, &["PRAGMA page_count"]);
+            let DbEvent::Page { rows, .. } = next(rx).await else { panic!() };
+            rows[0][0].as_deref().unwrap().parse::<u64>().unwrap()
+        };
+        let before = pages(&session, &mut rx, 1).await;
+        assert_eq!(outcomes(&session, &mut rx, 2, &["VACUUM"]).await, ["ok"], "{mode}");
+        let after = pages(&session, &mut rx, 3).await;
+        assert!(after < before / 4, "{mode}: {before} pages, then {after}");
+        assert_eq!(outcomes(&session, &mut rx, 4, &["VACUUM main"]).await, ["ok"], "{mode}");
+        let mut id = 10;
+        for refused in [attach.as_str(), &expression, "ATTACH '' AS e", "ATTACH ':memory:' AS m", &into, &into_main] {
+            for run in [&[refused][..], &["VACUUM", refused], &[refused, "VACUUM"]] {
+                id += 1;
+                let said = outcomes(&session, &mut rx, id, run).await;
+                let vacuumed = usize::from(run[0] == "VACUUM");
+                assert_eq!(said.len(), vacuumed + 1, "{mode} {run:?}: {said:?}");
+                assert!(said[vacuumed].contains("authoriz"), "{mode} {run:?}: {said:?}");
+            }
+        }
+        // One that fails leaves the barrier up, too.
+        let said = outcomes(&session, &mut rx, 100, &["BEGIN", "VACUUM"]).await;
+        assert!(said[1].contains("cannot VACUUM from within a transaction"), "{mode}: {said:?}");
+        assert_eq!(outcomes(&session, &mut rx, 101, &["ROLLBACK"]).await, ["ok"]);
+        assert!(outcomes(&session, &mut rx, 102, &["ATTACH '' AS e"]).await[0].contains("authoriz"), "{mode}");
+        execute(&session, 103, &["SELECT count(*) FROM pragma_database_list"]);
+        let DbEvent::Page { rows, .. } = next(&mut rx).await else { panic!() };
+        assert_eq!(rows[0][0].as_deref(), Some("1"), "{mode}: main alone");
+        assert!(!copy.exists());
+        if mode == "DELETE" {
+            let set = ["PRAGMA page_size = 8192", "VACUUM"];
+            assert_eq!(outcomes(&session, &mut rx, 104, &set).await, ["ok", "ok"]);
+            execute(&session, 105, &["PRAGMA page_size"]);
+            let DbEvent::Page { rows, .. } = next(&mut rx).await else { panic!() };
+            assert_eq!(rows[0][0].as_deref(), Some("8192"));
+        }
+        execute(&session, 106, &["SELECT count(*) FROM n"]);
+        let DbEvent::Page { rows, .. } = next(&mut rx).await else { panic!() };
+        assert_eq!(rows[0][0].as_deref(), Some("10"), "{mode}: the rows are there");
+    }
+}
+
+/// A `VACUUM` stopped by a cancel changes nothing, and the barrier is up again after it.
+#[tokio::test]
+async fn a_cancelled_vacuum_leaves_the_file_and_the_barrier() {
+    let dir = Scratch::new("vacuum-cancel");
+    let path = dir.db("f.db", &numbers(3_000_000));
+    let (session, mut rx) = query(&profile(&path), options(100)).await;
+    execute(&session, 1, &["SELECT 1", "VACUUM"]);
+    until(&mut rx, |ev| matches!(ev, DbEvent::Started { index: 1, .. })).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    session.cancel();
+    let events = answer(&mut rx, 1).await;
+    let last = events.last();
+    assert!(matches!(last, Some(DbEvent::Failed { error: DbError::Cancelled, cancelled: true, .. })), "{events:?}");
+    assert!(outcomes(&session, &mut rx, 2, &["ATTACH '' AS e"]).await[0].contains("authoriz"));
+    execute(&session, 3, &["SELECT count(*) FROM n"]);
+    let DbEvent::Page { rows, .. } = next(&mut rx).await else { panic!() };
+    assert_eq!(rows[0][0].as_deref(), Some("3000000"));
+    assert_eq!(outcomes(&session, &mut rx, 4, &["VACUUM"]).await, ["ok"], "the next one runs");
+}
+
+/// A read-only session refuses `VACUUM`, and the file keeps its bytes.
+#[tokio::test]
+async fn a_read_only_session_refuses_vacuum() {
+    let dir = Scratch::new("vacuum-ro");
+    let path = dir.db("f.db", TABLE);
+    let before = bytes(&path);
+    let (session, mut rx) = query(&profile(&path), options(100).read_only(true)).await;
+    for (id, sql) in [(1, "VACUUM"), (2, "VACUUM main")] {
+        let said = outcomes(&session, &mut rx, id, &[sql]).await;
+        assert!(said.len() == 1 && said[0] != "ok", "{sql}: {said:?}");
+    }
+    drop(session);
+    assert_eq!(bytes(&path), before);
+}

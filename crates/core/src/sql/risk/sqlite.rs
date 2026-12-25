@@ -491,6 +491,18 @@ fn pragma_parts<'a, 'b>(ws: &'b [W<'a>]) -> Option<(String, Option<&'b [W<'a>]>)
     Some((name, value))
 }
 
+/// Whether `sql` is one `VACUUM` of the file in place: `VACUUM` alone or with the name of a
+/// schema, and nothing after (`VACUUM INTO` writes another file).
+pub fn plain_vacuum(sql: &str) -> bool {
+    let Ok(stmts) = statements(sql) else { return false };
+    let [ws] = stmts.as_slice() else { return false };
+    match ws.as_slice() {
+        [v] => v.is("VACUUM"),
+        [v, name] => v.is("VACUUM") && matches!(name.kind, Tok::Ident | Tok::QuotedIdent) && !name.is("INTO"),
+        _ => false,
+    }
+}
+
 /// Whether the app may run `sql` again or count its rows: one query that calls only built-ins
 /// whose values do not change from one run to the next.
 pub fn repeatable(sql: &str) -> Result<(), NotRepeatable> {

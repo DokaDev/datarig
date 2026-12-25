@@ -45,7 +45,8 @@ a few milliseconds, and a write must not fail because of them.
 **One file, one schema.** The explorer shows the file's `main` schema. SQLite's own tables
 (`sqlite_schema`, `sqlite_sequence`, `sqlite_stat1`, …) are left out of the tree; a statement can
 still read them. `ATTACH`, `DETACH`, `VACUUM INTO` and loading extensions are always refused: a
-profile reaches its own file and nothing else. `foreign_keys` is on for every session, whatever
+profile reaches its own file and nothing else. A plain `VACUUM` rebuilds the file in place; SQLite
+needs free space for a second copy of it meanwhile. `foreign_keys` is on for every session, whatever
 the library's default.
 
 **Values of any kind.** A table that is not `STRICT` keeps a value of any kind in any column,

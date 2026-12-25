@@ -13,11 +13,17 @@
 //!   or `trusted_schema`, are refused (`not authorized`), whatever the mode.
 //! * No database may be attached (`SQLITE_LIMIT_ATTACHED` 0), behind the authorizer.
 //!
+//! One statement needs an attached database: `VACUUM` builds the new file in an unnamed
+//! temporary one, which the library attaches itself. [`Barrier::vacuum`] lets that one through
+//! while a plain `VACUUM` runs, and nothing else.
+//!
 //! Extension loading stays off: rusqlite is built without its `load_extension` feature (no
 //! `sqlite3_enable_load_extension`), SQLite keeps it off on a new connection, and the authorizer
 //! refuses the SQL function as well.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use std::{fs, io};
 
@@ -25,7 +31,7 @@ use datarig_core::profile::file;
 use rusqlite::config::DbConfig;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::limits::Limit;
-use rusqlite::{Connection, MAIN_DB, OpenFlags};
+use rusqlite::{Connection, MAIN_DB, OpenFlags, Statement, ffi};
 
 /// A path [`file_of`] accepted: absolute, UTF-8, not a URI name, an existing regular file (or a
 /// link to one) when it was checked.
@@ -86,6 +92,11 @@ pub enum Access {
 /// here, so a file that is not a database (or is encrypted) fails at open, not at the first
 /// statement.
 pub fn open(file: &DbFile, access: Access, busy: Duration) -> rusqlite::Result<Connection> {
+    open_with(file, access, busy).map(|(conn, _)| conn)
+}
+
+/// [`open`], with what lets the connection's own `VACUUM` through ([`Barrier`]).
+pub(crate) fn open_with(file: &DbFile, access: Access, busy: Duration) -> rusqlite::Result<(Connection, Barrier)> {
     // Neither SQLITE_OPEN_CREATE nor SQLITE_OPEN_URI (rusqlite's defaults have both).
     let flags = match access {
         Access::ReadOnly => OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -100,17 +111,53 @@ pub fn open(file: &DbFile, access: Access, busy: Duration) -> rusqlite::Result<C
     if access == Access::ReadOnly {
         conn.pragma_update(None, "query_only", true)?;
     }
-    conn.authorizer(Some(authorize))?;
+    let barrier = Barrier::default();
+    let vacuum = barrier.0.clone();
+    conn.authorizer(Some(move |ctx: AuthContext<'_>| authorize(&ctx, vacuum.load(Ordering::SeqCst))))?;
     conn.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
-    Ok(conn)
+    Ok((conn, barrier))
+}
+
+/// What keeps a connection to its own file: the authorizer reads here whether a plain `VACUUM`
+/// runs now.
+#[derive(Default)]
+pub(crate) struct Barrier(Arc<AtomicBool>);
+
+/// The barrier while `VACUUM` runs: up again as it goes, whatever became of the statement.
+struct Lowered<'a>(&'a Connection, &'a AtomicBool);
+
+impl Drop for Lowered<'_> {
+    fn drop(&mut self) {
+        self.1.store(false, Ordering::SeqCst);
+        let _ = self.0.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0);
+    }
+}
+
+impl Barrier {
+    /// Runs `stmt`, a plain `VACUUM` of `conn` prepared already
+    /// ([`plain_vacuum`](datarig_core::sql::risk::sqlite::plain_vacuum)): the only statement of
+    /// the connection meanwhile. The library may attach its unnamed temporary database (`''`),
+    /// one, and no other; before and after it, none.
+    pub(crate) fn vacuum(&self, conn: &Connection, stmt: &mut Statement<'_>) -> rusqlite::Result<()> {
+        let lowered = Lowered(conn, &self.0);
+        conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 1)?;
+        self.0.store(true, Ordering::SeqCst);
+        let ran = stmt.execute([]).map(drop);
+        drop(lowered);
+        ran
+    }
 }
 
 /// The pragmas only [`open`] sets: a statement may read them, never set them.
 const SET_AT_OPEN: [&str; 2] = ["query_only", "trusted_schema"];
 
-fn authorize(ctx: AuthContext<'_>) -> Authorization {
+/// `vacuum`: a plain `VACUUM` runs now ([`Barrier::vacuum`]).
+fn authorize(ctx: &AuthContext<'_>, vacuum: bool) -> Authorization {
     match ctx.action {
+        AuthAction::Attach { filename: "" } if vacuum => Authorization::Allow,
         AuthAction::Attach { .. } | AuthAction::Detach { .. } => Authorization::Deny,
+        // One whose name is an expression comes without it.
+        AuthAction::Unknown { code: ffi::SQLITE_ATTACH | ffi::SQLITE_DETACH, .. } => Authorization::Deny,
         AuthAction::Function { function_name } if function_name.eq_ignore_ascii_case("load_extension") => {
             Authorization::Deny
         }
