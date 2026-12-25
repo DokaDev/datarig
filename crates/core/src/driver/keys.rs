@@ -336,6 +336,9 @@ pub struct KeyCatalog {
     /// It holds every table of its namespace, not only those the user may see (PostgreSQL's
     /// and SQLite's catalogues): a name that finds no table names one that does not exist.
     every_table: bool,
+    /// Name → schema → whether the functions of that name in it only read
+    /// ([`KeyCatalog::add_function`]).
+    functions: HashMap<String, HashMap<String, bool>>,
 }
 
 impl KeyCatalog {
@@ -465,6 +468,23 @@ impl KeyCatalog {
     /// It holds every table of its namespace, not only those the user may see.
     pub fn set_every_table(&mut self) {
         self.every_table = true;
+    }
+
+    /// Add the functions `name` of `schema`, outside the system's: `only_read` when the server
+    /// takes none of them for one that may write (none is `VOLATILE` on PostgreSQL).
+    pub fn add_function(&mut self, schema: &str, name: &str, only_read: bool) {
+        self.functions.entry(name.to_string()).or_default().insert(schema.to_string(), only_read);
+    }
+
+    /// Whether a call of the function `name` (`["f"]`, `["s", "f"]`, as the server folds it) is
+    /// known only to read. One without a schema may be of any schema that has the name, so each
+    /// must only read. A name not in the catalogue (made since it was read) is not known to.
+    pub fn only_reads(&self, name: &[String]) -> bool {
+        match name {
+            [f] => self.functions.get(f).is_some_and(|s| s.values().all(|r| *r)),
+            [.., schema, f] => self.functions.get(f).and_then(|s| s.get(schema)).copied().unwrap_or(false),
+            [] => false,
+        }
     }
 
     /// Whether it holds every table of its namespace, not only those the user may see.

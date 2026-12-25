@@ -1526,6 +1526,60 @@ async fn run_and_wait(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>, sql: 
     pump(app, rx, 10, |a| idle(a, 0)).await;
 }
 
+/// `paging = "hold"`: an `INSERT … RETURNING` of more than a page is committed when its rows
+/// show, all of them. A `SELECT` of a function that writes says that nothing is committed while
+/// it is held, and its lost connection that nothing was; one of a function that only reads does
+/// not say so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_result_says_what_is_not_committed() {
+    use datarig_tui::app::{Paging, tabs::Uncommitted};
+    let Some(url) = pg_url("a_held_result_says_what_is_not_committed") else { return };
+    let tag = format!("heldw{}", std::process::id());
+    let (table, writes, reads) =
+        (format!("public.it_{tag}"), format!("public.it_w_{tag}"), format!("public.it_r_{tag}"));
+    let _guard = pg_clean::TableGuard::new(&url, &[&table]);
+    struct DropFunctions(String, Vec<String>);
+    impl Drop for DropFunctions {
+        fn drop(&mut self) {
+            for f in &self.1 {
+                let _ = pg_clean::run_fresh(&self.0, &format!("DROP FUNCTION IF EXISTS {f}(int)"));
+            }
+        }
+    }
+    let _functions = DropFunctions(url.clone(), vec![writes.clone(), reads.clone()]);
+    for sql in [
+        format!("CREATE TABLE {table} (x int)"),
+        format!(
+            "CREATE FUNCTION {writes}(int) RETURNS int LANGUAGE sql AS 'INSERT INTO {table} VALUES ($1) RETURNING x'"
+        ),
+        format!("CREATE FUNCTION {reads}(int) RETURNS int STABLE LANGUAGE sql AS 'SELECT $1'"),
+    ] {
+        pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{e}: {sql}"));
+    }
+    let mut obs = Observer::open(&url).await;
+    let count = format!("SELECT count(*) FROM {table}");
+    let (mut app, mut rx) = safety_app(&url, &tag, Some("it-hold")).await;
+    pump(&mut app, &mut rx, 20, |a| a.tab_keys(a.tab()).catalog().is_some()).await;
+    let insert = format!("INSERT INTO {table} SELECT generate_series(1, 1200) RETURNING x");
+    run_and_wait(&mut app, &mut rx, &insert, None).await;
+    assert_eq!(held_rows(&app), (1200, false));
+    assert_eq!((app.tab().exec.paging, app.tab().exec.uncommitted), (Paging::None, None));
+    assert_eq!(obs.column(&count).await, ["1200"], "committed");
+    let said = |app: &App| -> Vec<String> {
+        app.tab().exec.run.notes.iter().map(|n| n.render(&app.i18n).to_string()).collect()
+    };
+    run_and_wait(&mut app, &mut rx, &format!("SELECT {reads}(n) FROM generate_series(1, 1200) n"), None).await;
+    assert_eq!((held_rows(&app), app.tab().exec.uncommitted), ((500, true), None));
+    assert!(!said(&app).iter().any(|n| n.contains("may change rows")), "{:?}", said(&app));
+    run_and_wait(&mut app, &mut rx, &format!("SELECT {writes}(n) FROM generate_series(1, 1200) n"), None).await;
+    assert_eq!((held_rows(&app), app.tab().exec.uncommitted), ((500, true), Some(Uncommitted::Maybe)));
+    assert!(said(&app).iter().any(|n| n.contains("may change rows")), "{:?}", said(&app));
+    assert_eq!(obs.column(&count).await, ["1200"], "not committed while it is held");
+    // Closed by the next statement: committed, for the rows read only.
+    run_and_wait(&mut app, &mut rx, "SELECT 1", None).await;
+    assert_eq!(obs.column(&count).await, ["1701"], "a page and the row that tells of more");
+}
+
 /// EXPLAIN ANALYZE of a DELETE of every row asks first (it does run), then keeps nothing:
 /// outside a transaction, and inside the user's transaction, whose own uncommitted change
 /// stays.

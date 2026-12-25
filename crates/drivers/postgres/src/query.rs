@@ -9,7 +9,8 @@
 //! transaction goes out in that write too ([`Transaction::bind_first_page_then`]): the first page
 //! leaves nothing open on the server (no transaction, no lock, no snapshot), whether more rows
 //! follow or not, and past it the app can only run the statement again (`Resume`); with
-//! `PagingMode::Hold` the portal and its transaction stay open while more rows follow. A
+//! `PagingMode::Hold` the portal and its transaction stay open while more rows follow, unless the
+//! statement changes rows: it is read to its end and committed first ([`portal`]). A
 //! statement the lexer knows returns no rows (DML without `RETURNING`, DDL, transaction control,
 //! ...: [`returns_no_rows`]) is parsed, bound and executed in one write
 //! ([`Client::execute_pipelined`]). Each later page of a held result is one round trip (Execute
@@ -2321,6 +2322,29 @@ struct Step {
     cap: Option<u64>,
 }
 
+/// Whether `sql` changes rows for certain (`INSERT … RETURNING`, a `WITH` that writes), by its text: not one that only
+/// locks them, nor one that calls a function which may.
+fn writes(sql: &str) -> bool {
+    let risk = risk::classify(sql);
+    risk.writes && risk.explain == risk::Explain::No
+}
+
+/// The outcome of statement `sql`, which wrote and returned `rows` rows that were all read: as many were changed,
+/// but for a `WITH`, whose rows are those of its last part.
+fn returned(sql: &str, rows: u64) -> Outcome {
+    match first_word(sql).as_deref() {
+        Some("INSERT" | "UPDATE" | "DELETE" | "MERGE") => Outcome::Affected(rows),
+        _ => Outcome::Command(format!("SELECT {rows}")),
+    }
+}
+
+/// The `COMMIT` after a statement failed with `e`. When the connection ended meanwhile (a server error that ends the
+/// session is a `FATAL` one), whether changes (`wrote`) were committed is not known.
+fn commit_failed(reply: Reply<'_>, e: &tokio_postgres::Error, wrote: bool) {
+    let ended = e.as_db_error().is_none_or(|d| matches!(d.severity(), "FATAL" | "PANIC"));
+    if wrote && ended { reply.fail(DbError::CommitUnknown, false) } else { reply.fail_with(e) }
+}
+
 /// How a row-returning statement ended.
 enum After<'a> {
     /// Not the last statement: go on with the next, with the run's reply.
@@ -2338,7 +2362,9 @@ enum After<'a> {
 /// Run a row-returning statement through a portal. The last statement of a run held
 /// (`PagingMode::Hold`, or inside the user's block) keeps the portal open while more rows follow
 /// and serves `FetchMore` until the result is complete, a `ClosePortal` for it arrives, or
-/// another command ends it (that one is processed next); one not held ends its portal and
+/// another command ends it (that one is processed next), but for one that changes rows, which is read to its end
+/// and committed before it is answered (its rows go to the UI meanwhile, as those of a statement before the last);
+/// one not held ends its portal and
 /// transaction with its first page (`DbEvent::Released` before the page when more rows follow).
 #[allow(clippy::too_many_arguments)]
 async fn portal<'a>(
@@ -2487,11 +2513,16 @@ async fn portal<'a>(
     } else {
         rows
     };
-    if !last {
+    // The last statement of a run held, when it changes rows and has more than a page of them to show: held, its
+    // changes would not be committed while the user reads them.
+    let whole = last && hold && !tx.block && !resume && cap.is_none() && writes(sql) && rows.len() > page_size;
+    if !last || whole {
         // A statement before the last runs to its end, as psql runs it (volatile functions and
         // row locks take effect for every row): all its rows are fetched, page by page, and go
         // to the UI as the statement's own result.
+        let mut total = 0;
         let (page, mut more) = split_page(&mut carry, rows, page_size);
+        total += page.len() as u64;
         let (columns, rows) = (Some(columns_of(&columns, &formats)), decode(&page, &formats));
         let _ = env.events.send(DbEvent::StepRows { id, index, columns, rows, more });
         while more {
@@ -2506,6 +2537,7 @@ async fn portal<'a>(
                 Ok(fetched) => {
                     let (page, m) = split_page(&mut carry, fetched, page_size);
                     more = m;
+                    total += page.len() as u64;
                     let rows = decode(&page, &formats);
                     let _ = env.events.send(DbEvent::StepRows { id, index, columns: None, rows, more });
                 }
@@ -2522,10 +2554,14 @@ async fn portal<'a>(
         return match halt!(finish(txn, keep, link).await, Some(reply)) {
             Ok(()) => {
                 env.report(tx, tx.block);
-                Ok(After::Next(reply))
+                if !last {
+                    return Ok(After::Next(reply));
+                }
+                reply.done(returned(sql, total), start.elapsed());
+                Ok(After::Done)
             }
             Err(e) => {
-                reply.fail_with(&e);
+                commit_failed(reply, &e, keep && writes(sql));
                 Ok(After::Failed)
             }
         };
@@ -2550,7 +2586,7 @@ async fn portal<'a>(
                 Ok(After::Done)
             }
             Err(e) => {
-                reply.fail_with(&e);
+                commit_failed(reply, &e, keep && writes(sql));
                 Ok(After::Failed)
             }
         };

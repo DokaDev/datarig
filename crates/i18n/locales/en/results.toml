@@ -9,6 +9,7 @@
 "results.title.in_tx" = "in tx"
 "results.title.paging_closed" = "paging closed"
 "results.title.paging_stopped" = "fetching stopped"
+"results.title.committed_cut" = "first rows only"
 "results.title.paging_no_hold" = "next page re-runs"
 "results.title.first_page_only" = "first page only"
 "results.title.counting" = "counting…"
@@ -17,6 +18,7 @@
 "results.title.limit" = "limit {limit}"
 
 "query.running" = "Running… {elapsed}"
+"query.running_write" = { one = "Running… {elapsed} · {count} row so far, its changes are not committed yet", other = "Running… {elapsed} · {count} rows so far, its changes are not committed yet" }
 "query.fetching" = "Fetching more rows…"
 "query.done_rows" = { one = "{count} row · {elapsed}", other = "{count} rows · {elapsed}" }
 "query.more_rows" = { one = "{count}+ rows (more pages) · {elapsed}", other = "{count}+ rows (more pages) · {elapsed}" }
@@ -29,6 +31,7 @@
 "query.cancel_closes_connection" = "This server cannot stop a running statement ({why}): cancelling a statement that is running closes the connection"
 "query.cancel_refused_runs_on" = "The server refused the cancel: the statement runs as another account and will run to its end. Closing the tab won't stop it. Ask a DBA or the routine's owner to KILL it."
 "query.cancelled" = "Query cancelled"
+"query.cancelled_write" = "Cancelled: the statement was rolled back, none of its changes are saved"
 "query.cancelled_elsewhere" = "Query stopped by the server or another session, not by a cancel of yours"
 "query.cancelled_rebound" = "Query cancelled by the connection change"
 "query.cancelled_session_closed" = "Cancelled: the tab's connection was closed while it ran"
@@ -54,6 +57,8 @@
 "results.spill_failed" = "Stopped fetching: the result's temporary file could not be written ({error})"
 "results.cut" = { one = "{result}: only its first {count} row is kept, as its temporary file reached its limit of {limit}. The rows after it were read and dropped", other = "{result}: only its first {count} rows are kept, as its temporary file reached its limit of {limit}. The rows after them were read and dropped" }
 "results.cut_failed" = { one = "{result}: only its first {count} row is kept, as its temporary file could not be written ({error}). The rows after it were read and dropped", other = "{result}: only its first {count} rows are kept, as its temporary file could not be written ({error}). The rows after them were read and dropped" }
+"results.committed_cut" = { one = "The statement's changes are committed in full ({total} rows returned): the first {count} row is shown", other = "The statement's changes are committed in full ({total} rows returned): the first {count} rows are shown" }
+"results.held_may_write" = "Not committed yet: {function} may change rows. That is committed once this result is read to its end or closed (another statement closes it); closed early, it may have run only for the rows read"
 "results.read_failed" = "Could not read the result's rows from its temporary file ({error})"
 "results.paging_closed" = { one = "Showing {count} row · paging closed after idle: re-run to load more", other = "Showing {count} rows · paging closed after idle: re-run to load more" }
 "tab.close.title" = "Close this tab?"
@@ -69,6 +74,8 @@
 "tab.duplicate.only_table_tabs" = "Not duplicated: only table tabs can be duplicated"
 "tab.read_only" = "RO"
 "query.lost" = "This tab's connection was lost: {error}"
+"query.lost_write" = "The statement's changes were not committed: the server rolls them back once it sees the connection end"
+"query.lost_may_write" = "What the functions of the open result changed, if anything, was not committed: the server rolls it back once it sees the connection end"
 "query.reconnected" = "Reconnected"
 "query.reconnected_tx" = "Reconnected; the transaction that was open is gone"
 "query.idle_closed" = "This tab's session closed after {time} unused; the next run connects again"

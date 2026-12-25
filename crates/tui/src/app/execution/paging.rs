@@ -24,6 +24,29 @@ impl App {
         self.send_tab(id, DbCommand::FetchMore { id: qid });
     }
 
+    /// The function the last statement of tab `id`'s run calls that may change rows, when its
+    /// result would be held open with that not committed: one the server keeps open while the user
+    /// reads (not one whose statement is read to its end at once), outside the user's block. A
+    /// built-in never counts, nor does a function known only to read
+    /// ([`KeyCatalog::only_reads`](datarig_core::driver::KeyCatalog::only_reads), read with the
+    /// keys: nothing is asked here).
+    pub(in crate::app) fn may_write_held(&self, id: TabId) -> Option<String> {
+        let t = self.tabs.get(id)?;
+        if t.exec.in_block || t.exec.session.as_ref()?.caps.reads_held_to_end {
+            return None;
+        }
+        let risk = t.exec.prepared.clone().classify(&t.exec.run.statements.last()?.sql);
+        if risk.writes || risk.explain != datarig_core::sql::risk::Explain::No {
+            return None;
+        }
+        let keys = self.tab_keys(t).catalog();
+        let unsure = |name: &Vec<String>| !keys.is_some_and(|k| k.only_reads(name));
+        match risk.unchecked_calls.as_slice() {
+            [] => risk.unchecked_call,
+            calls => calls.iter().find(|n| unsure(n)).map(|n| n.join(".")),
+        }
+    }
+
     /// Rows of the active tab's result could not be read from its spill file (the grid shows
     /// them as not read): said in the status bar, the detail in the error log.
     pub(crate) fn results_read_failed(&mut self, fault: &datarig_core::fault::Fault) {
@@ -59,6 +82,7 @@ impl App {
         let Some((rs, _)) = t.answer_rows_mut() else { return };
         let count = rs.rows.len() as u64;
         t.exec.paging = Paging::ClosedIdle;
+        t.exec.uncommitted = None;
         let rerun = t.exec.prepared.repeatable(t.answer_sql()).is_ok();
         t.exec.rerun_ok = rerun;
         let qid = t.exec.query_id;

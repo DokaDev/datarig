@@ -241,6 +241,23 @@ same: the result's cursor lives in your transaction and ends with it.
 | Next page (`n`) | Runs the statement again and skips the rows you have, only for a plain `SELECT` that is safe to repeat (said each time; the rows may differ if the data changed) | Read from the open cursor |
 | A statement not safe to repeat (a write, a volatile function, a view, a backslash or a `U&` string, which `standard_conforming_strings` may read differently, …) | You see the first page, and why; page it yourself with `LIMIT`/`OFFSET`, or use `"hold"` | Read from the open cursor |
 | Held until | Nothing is held | The result is read to its end, another statement runs in the tab, or `paging_idle_timeout` passes without a page |
+| A statement that changes rows (`INSERT … RETURNING`, a `WITH` that writes) | Runs whole and is committed; you see its first page | Is read to its end and committed, then shown: nothing stays open |
+| A `SELECT` of a function that changes rows | The function runs only for the rows read, and that is committed | The same, committed once the result is no longer held |
+
+While PostgreSQL reads a changing statement to its end under `"hold"`, the status bar says how
+many rows came and that its changes are not committed yet; `Ctrl+C` there rolls the statement
+back, and datarig says so. Rows past `spill_limit` are committed too, though not kept to show.
+
+**A function in a `SELECT` runs as its rows are read.** On PostgreSQL, `SELECT add_row(n) FROM
+generate_series(1, 30000) n` whose first page is shown has run `add_row` 501 times (a page and one
+row, which tells that more follow), not 30,000 times, with either setting: with `"no_hold"` it
+stops there, with `"hold"` each page you read runs it for that page, and closing the result early
+leaves the rest not run. An `ORDER BY` on a value that must be sorted runs it for every row first.
+To run it for every row, read the result to its end under `"hold"`, or write `SELECT count(*) FROM
+(SELECT add_row(n) FROM … OFFSET 0) t`. A held result that calls a function which may change rows
+says so: nothing it changed is committed until the result is read to its end or closed. No
+such note shows for PostgreSQL's own functions, nor for yours declared `STABLE` or `IMMUTABLE`.
+Only the statement's own text is read for this: a view that calls such a function shows no note.
 
 Why nothing is held by default: an `ACCESS SHARE` lock held by an idle result makes a deploy's
 `ALTER TABLE` wait, and every query after the `ALTER TABLE` waits behind it. A held

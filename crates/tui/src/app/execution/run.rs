@@ -292,6 +292,7 @@ impl App {
             t.exec.want_page = None;
             t.exec.resuming = None;
             t.exec.released = false;
+            t.exec.uncommitted = None;
             t.exec.query_id = qid;
             // A table tab's query is bound to the run that sends its statement.
             if let Some(tq) = t.doc.table_query.as_mut() {

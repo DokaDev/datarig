@@ -219,17 +219,18 @@ async fn no_operator_of_a_schema_on_the_path_runs_in_a_catalogue_read() {
         format!("INSERT INTO {s}.t SELECT g, g::text, g::text FROM generate_series(1, 20) g"),
         format!("ANALYZE {s}.t"),
     ];
+    // The functions are there for both reads (the keys list them), the operators for the second.
+    let mut operators = Vec::new();
     for (i, (op, left, right)) in PLANTED.iter().enumerate() {
         setup.push(format!(
             "CREATE FUNCTION {s}.planted{i}({left}, {right}) RETURNS boolean LANGUAGE plpgsql AS \
              $$BEGIN RAISE EXCEPTION 'zz_catnames planted % ran', {i}; END$$"
         ));
-        setup.push(format!(
+        operators.push(format!(
             "CREATE OPERATOR {s}.{op} (LEFTARG = {left}, RIGHTARG = {right}, FUNCTION = {s}.planted{i})"
         ));
     }
-    let (objects, operators) = setup.split_at(setup.len() - 2 * PLANTED.len());
-    for sql in objects {
+    for sql in &setup {
         pg_clean::run_fresh(&url, sql).unwrap_or_else(|e| panic!("{e}: {sql}"));
     }
     let tag = format!("catnames{}", std::process::id());
@@ -237,7 +238,7 @@ async fn no_operator_of_a_schema_on_the_path_runs_in_a_catalogue_read() {
     let failed: Vec<_> = before.iter().filter(|(_, a)| matches!(a, Answer::Failed(_))).collect();
     assert!(failed.is_empty(), "reads that failed without the operators: {failed:?}");
 
-    for sql in operators {
+    for sql in &operators {
         pg_clean::run_fresh(&url, sql).unwrap_or_else(|e| panic!("{e}: {sql}"));
     }
     // The operators are live where the schema is on the path: the user's own SQL resolves

@@ -370,3 +370,39 @@ fn a_cut_result_of_a_run_is_never_told_as_whole() {
         assert_eq!(messages.matches(&format!("{result} only its first")).count(), 1, "{result} {messages}");
     }
 }
+
+/// `paging = "hold"`: a statement that changes rows is read to its end and committed, also past
+/// the spill limit. The rows dropped count while it runs; then it says that all is committed and
+/// how many rows are shown, never that the fetching stopped.
+#[test]
+fn a_held_write_past_the_spill_limit_is_committed_in_full() {
+    use datarig_core::driver::PagingMode;
+    use datarig_core::policy::Policy;
+    let state = temp_state("held-write");
+    let mut h = harness(&state, SpillLimit(Some(20_000)));
+    h.app.policies.insert("default", Policy { paging: PagingMode::Hold, ..Policy::default() });
+    h.app.tab_mut().editor = datarig_tui::widgets::editor::Editor::new(
+        "INSERT INTO shop.users (email) SELECT 'x' FROM generate_series(1, 6000) RETURNING id, email, name",
+    );
+    h.ctrl('e');
+    let id = h.app.tab().exec.query_id;
+    let columns = ["id", "wide", "x"].map(|n| meta(n, "text", false, false)).to_vec();
+    for i in 0..12 {
+        let columns = (i == 0).then(|| columns.clone());
+        h.tab_db(0, DbEvent::StepRows { id, index: 0, columns, rows: page(i * 500, 500), more: i < 11 });
+    }
+    let status = h.status(200, 45);
+    assert!(status.contains("6,000 rows so far, its changes are not committed yet"), "{status}");
+    let elapsed = Duration::from_secs(1);
+    h.tab_db(0, DbEvent::Done { id, outcome: datarig_core::driver::Outcome::Affected(6_000), elapsed });
+    let Results::Rows(rs) = &h.app.tab().results else { panic!("no rows shown") };
+    let kept = rs.rows.len();
+    assert!(rs.cut && kept < 6_000, "{kept}");
+    let said = "committed in full (6,000 rows returned): the first";
+    let status = h.status(200, 45);
+    assert!(status.contains(said), "{status}");
+    let notes: Vec<String> = h.app.tab().exec.run.notes.iter().map(|n| n.render(&h.app.i18n).to_string()).collect();
+    assert!(notes.iter().any(|n| n.contains(said)), "{notes:?}");
+    let screen = h.screen(200, 45);
+    assert!(!screen.contains("fetching stopped") && !screen.contains("narrow the query"), "{screen}");
+}

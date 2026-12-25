@@ -2,11 +2,12 @@
 
 use crate::app::persist;
 use crate::app::runlog::StatementOutcome;
-use crate::app::tabs::{ResultKey, TxEnd};
+use crate::app::tabs::{ResultKey, TxEnd, Uncommitted};
 use crate::app::*;
 use datarig_core::driver::{DbError, ReadIn, ServerEnd, TxOutcome};
 use datarig_core::fault::ErrorLog;
 use datarig_core::policy::format_timeout;
+use datarig_i18n::fmt_count;
 
 impl App {
     /// Tab `id`'s query session turned its statement cache off: said in the
@@ -350,6 +351,11 @@ impl App {
                 | DbEvent::StepRows { columns: Some(_), .. }
                 | DbEvent::SetRows { columns: Some(_), .. }
         );
+        // A first page held open whose statement calls a function that may write.
+        let may_write = match &ev {
+            DbEvent::Page { columns: Some(_), more: true, .. } => self.may_write_held(id),
+            _ => None,
+        };
         let Some(t) = self.tabs.get_mut(id) else { return };
         if outside.is_some() {
             t.exec.outside_offer = outside;
@@ -765,6 +771,17 @@ impl App {
                 // Lost while the app rolled its idle transaction back: said in the status bar
                 // too, as a failed rollback is.
                 let idle = t.exec.ending.is_some_and(|e| e.idle.is_some());
+                // What the app's own transaction had not committed goes with the connection: a
+                // result held open, or the statement that just failed for it.
+                let uncommitted = match t.exec.uncommitted.take() {
+                    Some(Uncommitted::Write) => Some(Label::QueryLostWrite),
+                    Some(Uncommitted::Maybe)
+                        if matches!(t.exec.paging, Paging::Open { in_block: false, .. } | Paging::Interrupted) =>
+                    {
+                        Some(Label::QueryLostMayWrite)
+                    }
+                    _ => None,
+                };
                 t.tx_reset();
                 t.exec.paging = Paging::None;
                 if let DbError::IdleInTransactionTimeout(_) = error {
@@ -794,7 +811,19 @@ impl App {
                     }
                     // Lost while committing: what matters is that the outcome is not known.
                     let unknown = Msg::Label(Label::DbCommitUnknown);
-                    match t.exec.run.notes.last().filter(|n| n.msg == unknown).cloned() {
+                    let said = self.i18n.label(Label::DbCommitUnknown).to_string();
+                    let first = match uncommitted {
+                        Some(l) => Some(Notice::new(l, Level::Warning)),
+                        // A statement's own commit: Messages has it as why it failed.
+                        None if t.exec.run.failed().is_some_and(|(_, e)| e == said) => {
+                            Some(Notice::new(unknown, Level::Error))
+                        }
+                        None => t.exec.run.notes.last().filter(|n| n.msg == unknown).cloned(),
+                    };
+                    if let Some(n) = first.as_ref().filter(|_| uncommitted.is_some()) {
+                        t.exec.run.notes.push(n.clone());
+                    }
+                    match first {
                         Some(n) => {
                             t.exec.run.notes.push(lost);
                             Some(n)
@@ -857,6 +886,15 @@ impl App {
                     _ => return,
                 };
                 let index = key.statement;
+                if step {
+                    t.exec.run.read(index, rows.len() as u64);
+                    // The run's last statement sends its rows so when it changes rows and would
+                    // be held: nothing of it is committed before its end.
+                    let holds = t.exec.session.as_ref().is_some_and(|s| !s.caps.reads_held_to_end);
+                    if holds && !in_block && index + 1 == t.exec.run.len() {
+                        t.exec.uncommitted = Some(Uncommitted::Write);
+                    }
+                }
                 let classes = page_classes(&mut t.exec);
                 if columns.is_some() && t.exec.replace_pending {
                     t.drop_rows();
@@ -1097,6 +1135,9 @@ impl App {
                     t.drop_rows();
                 }
                 t.exec.paging = paging(more);
+                let held = matches!(t.exec.paging, Paging::Open { .. });
+                let may_write = may_write.filter(|_| held);
+                t.exec.uncommitted = may_write.as_ref().map(|_| Uncommitted::Maybe);
                 t.park_shown();
                 let page_rows = t.grid.page_rows;
                 let mut rs = ResultSet::new(cols, store, more, &null);
@@ -1152,6 +1193,10 @@ impl App {
                     );
                     t.exec.run.notes.push(m.clone());
                     t.exec.explain_rolled_back = false;
+                    Some(m)
+                } else if let Some(function) = may_write {
+                    let m = Notice::new(Msg::ResultsHeldMayWrite { function }, Level::Warning);
+                    t.exec.run.notes.push(m.clone());
                     Some(m)
                 } else if no_plan {
                     if std::mem::take(&mut t.exec.explain_rolled_back) {
@@ -1293,6 +1338,16 @@ impl App {
                 if let Some(i) = t.exec.run.answered(done, Some(elapsed)) {
                     t.statement_done(i);
                 }
+                // A statement that changed rows and was read to its end, of which not every row is
+                // kept: all is committed all the same.
+                let wrote = t.exec.uncommitted.take() == Some(Uncommitted::Write);
+                let total = t.exec.run.statements.last().map_or(0, |s| s.read);
+                let cut = t.answer_rows_mut().filter(|(rs, _)| wrote && rs.cut).map(|(rs, _)| {
+                    rs.committed = Some(total);
+                    let (count, total) = (rs.rows.len() as u64, fmt_count(total));
+                    Notice::new(Msg::ResultsCommittedCut { count, total }, Level::Warning)
+                });
+                t.exec.run.notes.extend(cut.clone());
                 let m = Notice::new(
                     match outcome {
                         Outcome::Affected(count) => Msg::QueryDoneAffected { count, elapsed },
@@ -1309,10 +1364,20 @@ impl App {
                 Some(if std::mem::take(&mut t.exec.explain_rolled_back) {
                     Notice::new(Label::SafetyExplainRolledBack, Level::Info)
                 } else {
-                    t.session_path_note().unwrap_or(m)
+                    cut.or_else(|| t.session_path_note()).unwrap_or(m)
                 })
             }
-            DbEvent::Failed { cancelled, .. } => {
+            DbEvent::Failed { cancelled, error, .. } => {
+                // Changes not committed yet: rolled back, unless the failure is the `COMMIT`'s own
+                // lost answer. Kept for `Lost`, which follows a failure that ended the connection.
+                let unknown = matches!(error, DbError::CommitUnknown);
+                let wrote = t.exec.uncommitted == Some(Uncommitted::Write) && !unknown;
+                if cancelled || unknown || !ends_session(&error) {
+                    t.exec.uncommitted = None;
+                }
+                if wrote {
+                    t.drop_answer();
+                }
                 // The failed statement and the ones after it (never run) are unknown.
                 t.exec.unsure();
                 t.exec.released = false;
@@ -1378,6 +1443,7 @@ impl App {
                         }
                     }
                     (None, None) if elsewhere => Notice::new(Label::QueryCancelledElsewhere, Level::Warning),
+                    (None, None) if cancelled && wrote => Notice::new(Label::QueryCancelledWrite, Level::Warning),
                     (None, None) if cancelled => Notice::new(Label::QueryCancelled, Level::Warning),
                     (None, None) => match needs_no_tx.clone() {
                         Some(database) => {
@@ -1387,6 +1453,9 @@ impl App {
                         None => Notice::new(Msg::QueryError { error: text.clone() }, Level::Error),
                     },
                 };
+                if cancelled && wrote && m.msg != Msg::Label(Label::QueryCancelledWrite) {
+                    t.exec.run.notes.push(Notice::new(Label::QueryCancelledWrite, Level::Warning));
+                }
                 if let Some(database) = needs_no_tx {
                     t.exec.run.notes.push(Notice::new(Msg::ContextNoTransaction { database }, Level::Warning));
                 }
@@ -1565,6 +1634,16 @@ fn info_notices(info: &datarig_core::driver::StatementInfo) -> Vec<Notice> {
         out.push(Notice::new(Msg::QueryInfoNotUndone { tables: info.not_undone.join(", ") }, Level::Warning));
     }
     out
+}
+
+/// Whether a statement's failure `error` ended its connection too ([`DbEvent::Lost`] follows): the
+/// server says so by the severity it starts its message with, anything else is not the server's.
+fn ends_session(error: &DbError) -> bool {
+    match error {
+        DbError::Server(m) => m.starts_with("FATAL:") || m.starts_with("PANIC:"),
+        DbError::Cancelled | DbError::LockTimeout(_) | DbError::LockBusy(_) => false,
+        _ => true,
+    }
 }
 
 fn rows_msg(count: usize, more: bool, elapsed: Duration) -> Notice {

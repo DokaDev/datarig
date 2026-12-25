@@ -19,7 +19,8 @@ The grid shows one page at a time (`page_size`, 500 rows by default): `n` (or `]
 next and previous page. By default nothing stays open on the server between pages: the first
 page ends its transaction, and the next page runs the statement again when it is safe to repeat
 (said each time); otherwise you see the first page and why. An environment can keep the cursor
-open instead; see [Paging and locks](environments.md#paging-and-locks).
+open instead; see [Paging and locks](environments.md#paging-and-locks), also for a `SELECT` of a
+function that changes rows, which runs only for the rows read.
 
 The rows already fetched stay in a bounded memory window and spill to a private temporary file
 past it. `#` counts every row on demand (it runs a count query), with a label that says whether
