@@ -81,6 +81,7 @@ async fn place(conn: &mut Conn) -> Result<ImportPlace, Error> {
         most_bytes: None,
         user: Some(get(1).to_string()),
         time_zone: None,
+        zero_dates: Default::default(),
     })
 }
 

@@ -12,7 +12,7 @@ pub use search::{RowSearch, SEARCH_WAIT, Tried};
 use super::structure::{TableStructure, TriggerEvent};
 use super::{ColumnMeta, DbError, EditFormat};
 use crate::edit::format;
-use crate::import::{KeyToAsk, Statement, StoredElse, Target};
+use crate::import::{KeyToAsk, Statement, StoredElse, Target, ZeroDates};
 use crate::sql::dialect::Dialect;
 use asked::Incoming;
 use std::collections::VecDeque;
@@ -98,6 +98,8 @@ pub struct ImportPlace {
     /// Who the rows are written as, and the session's time zone, where the server has them.
     pub user: Option<String>,
     pub time_zone: Option<String>,
+    /// The dates with a zero that the session refuses, on a server that has such dates.
+    pub zero_dates: ZeroDates,
 }
 
 /// What an import is held to.

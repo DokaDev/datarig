@@ -50,6 +50,7 @@ fn facts(structure: TableStructure) -> ImportFacts {
             most_bytes: None,
             user: Some("app_user".into()),
             time_zone: Some("Asia/Seoul".into()),
+            zero_dates: Default::default(),
         },
         no_rollback: None,
         beside: Beside::default(),

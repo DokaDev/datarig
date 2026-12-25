@@ -47,6 +47,27 @@ pub enum Unfit {
     /// The row has no value for a column of the key by which rows that are in the table are left out, so it cannot be
     /// told whether it is one of them.
     NoKey,
+    /// A date whose month or day is 0, which the session refuses ([`ZeroDates`]).
+    ZeroDate,
+}
+
+/// The dates with a zero that a session refuses, by its settings: `0000-00-00` (at midnight), and every other one
+/// whose month or day is 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ZeroDates {
+    pub whole: bool,
+    pub part: bool,
+}
+
+impl ZeroDates {
+    /// Whether it refuses `text`, a date (`YYYY-MM-DD`), or one and a time: with a time, `0000-00-00` is a date with a zero
+    /// like another.
+    fn refuse(self, text: &str) -> bool {
+        if edit::input::zero_date(text) {
+            return self.whole;
+        }
+        self.part && text.get(5..10).is_some_and(|day| day.starts_with("00") || day.ends_with("00"))
+    }
 }
 
 /// A value the table does not take.
@@ -199,6 +220,7 @@ struct Given<'r> {
 /// Checks the rows of a file one by one against the table, and writes them as SQL.
 pub struct Checker<'a> {
     d: Dialect,
+    zero_dates: ZeroDates,
     sql: &'a dyn EditSql,
     columns: Vec<Column<'a>>,
     /// The text of a statement around its rows, and the most bytes one may have.
@@ -240,7 +262,8 @@ impl<'a> Checker<'a> {
         let columns: Vec<_> = m.pairs().map(column).collect();
         let (width, found) = (m.width(), Found::default());
         let (keys, left_out_by, clashes) = (None, Vec::new(), Vec::new());
-        let mut out = Self { d, sql, columns, around: 0, most, width, keys, left_out_by, clashes, found };
+        let zero_dates = ZeroDates::default();
+        let mut out = Self { d, zero_dates, sql, columns, around: 0, most, width, keys, left_out_by, clashes, found };
         let (head, tail) = out.around(t).ok_or(NotReady::NoColumn)?;
         out.around = head.len() + tail.len();
         Ok(out)
@@ -256,6 +279,12 @@ impl<'a> Checker<'a> {
     /// [`Line::by_key`] has them. What the review counts of its values is then with each row ([`Found::goes_in`]).
     pub fn by_key(mut self, key: &[usize]) -> Self {
         self.left_out_by = key.to_vec();
+        self
+    }
+
+    /// The session refuses these dates.
+    pub fn without(mut self, dates: ZeroDates) -> Self {
+        self.zero_dates = dates;
         self
     }
 
@@ -389,7 +418,11 @@ impl<'a> Checker<'a> {
                 Ok(value) => {
                     let text = if let Put::Text(t) = value { Some(t) } else { None };
                     let stored = text.as_deref().map(|t| if server { t.into() } else { as_shown(self.d, c.column, t) });
-                    if let Err(why) = fits(self.d, c, stored.as_deref()) {
+                    let dated =
+                        matches!(c.column.kind, ValueKind::Date | ValueKind::Timestamp | ValueKind::TimestampTz);
+                    let zero = dated && stored.as_deref().is_some_and(|t| self.zero_dates.refuse(t));
+                    let fit = fits(self.d, c, stored.as_deref());
+                    if let Err(why) = fit.and(if zero { Err(Unfit::ZeroDate) } else { Ok(()) }) {
                         self.found.problem((row, line), Some(c.at), shown, why);
                         continue;
                     }

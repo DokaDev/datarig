@@ -40,6 +40,7 @@ pub(super) fn plan(fill: ColumnFill) -> ImportPlan {
             most_bytes: Some(1_000),
             user: Some("app".into()),
             time_zone: Some("UTC".into()),
+            zero_dates: Default::default(),
         },
         beside: Beside { which: Some("1".into()), ..Beside::default() },
         key: None,

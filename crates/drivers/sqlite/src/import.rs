@@ -56,6 +56,7 @@ fn place(s: &Served<'_>) -> Result<ImportPlace, DbError> {
         most_bytes: usize::try_from(most).ok(),
         user: None,
         time_zone: None,
+        zero_dates: Default::default(),
     })
 }
 

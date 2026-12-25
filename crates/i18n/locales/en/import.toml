@@ -262,6 +262,7 @@
 "import.why_no_key" = "no value for the key by which rows that are there are skipped"
 "import.why_nested" = "an array or an object that this column does not take"
 "import.why_element" = "the array has an element that this column does not take"
+"import.why_zero_date" = "the session's sql_mode takes no date whose month or day is 0"
 "import.why_bits" = "a number: this column takes its bits as a string"
 "import.field_format" = "Format"
 "import.format_text" = "CSV, TSV"

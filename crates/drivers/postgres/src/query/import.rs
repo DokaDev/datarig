@@ -200,7 +200,15 @@ pub(super) async fn prepare(
 /// The answer to [`NAMES`].
 fn place(named: Vec<SimpleQueryMessage>) -> ImportPlace {
     let [database, user, zone] = one(&answer(named).0);
-    ImportPlace { format: EDIT, dialect: DIALECT, database, most_bytes: None, user: Some(user), time_zone: Some(zone) }
+    ImportPlace {
+        format: EDIT,
+        dialect: DIALECT,
+        database,
+        most_bytes: None,
+        user: Some(user),
+        time_zone: Some(zone),
+        zero_dates: Default::default(),
+    }
 }
 
 /// Why an import stopped.
