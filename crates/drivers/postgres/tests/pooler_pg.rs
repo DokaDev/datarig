@@ -1466,6 +1466,10 @@ async fn without_limits_or_startup_sql_direct_is_unknown_until_asked() {
             None => assert_eq!(in_block, OwnSession::NotKnown, "not checked at connect, nor in a block"),
             Some(_) => assert_eq!(in_block, OwnSession::NotDirect, "checked at connect"),
         }
+        // Nor is there a query for the pooler's session.
+        c.session.send(DbCommand::SessionQuery { request: 3 });
+        let ev = c.wait(|e| matches!(e, DbEvent::SessionQuery { request: Some(3), .. }), 10).await;
+        assert!(matches!(ev, DbEvent::SessionQuery { sql: None, .. }), "{ev:?}");
         assert_eq!(outside, OwnSession::NotDirect, "limit {limit:?}");
     }
 }

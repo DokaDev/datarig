@@ -2,6 +2,7 @@
 //! `integration_*` targets of each engine (each includes this file with `#[path]`).
 
 use super::import_live::run::Proxy;
+use datarig_tui::app::tabs::SessionThere;
 use datarig_tui::app::{App, AppEvent};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use std::sync::atomic::Ordering;
@@ -33,15 +34,22 @@ async fn pump(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>, most: Duratio
 
 /// Run `sql`, which takes over a second, in the active tab of `app`, whose sessions go through
 /// `line`. The connection is cut while it runs, or (`answer`) after `written` found what it wrote:
-/// then only its answer was lost. The app says that it is not known to be committed.
+/// then only its answer was lost. The app says that it is not known to be committed; what it gives
+/// back is the query it shows with that, which says whether the lost session is still there.
 pub async fn under_a_write<F: Future<Output = bool>>(
     app: &mut App,
     rx: &mut UnboundedReceiver<AppEvent>,
     line: &Proxy,
     sql: &str,
-    answer: bool,
+    (answer, asked): (bool, bool),
     written: impl Fn() -> F,
-) {
+) -> Option<String> {
+    if asked {
+        // After its first run the session is asked for that query; others say it as they connect.
+        app.run(vec!["SELECT 1".to_string()]);
+        pump(app, rx, Duration::from_secs(15), |a| matches!(a.tab().exec.there, SessionThere::Known(_))).await;
+        assert!(matches!(app.tab().exec.there, SessionThere::Known(_)), "{:?}", app.tab().exec.there);
+    }
     app.run(vec![sql.to_string()]);
     if app.overlays.run_confirm().is_some() {
         app.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE)));
@@ -62,4 +70,6 @@ pub async fn under_a_write<F: Future<Output = bool>>(
     let said = status(app);
     assert!(said.starts_with("Not known if it was committed, check the data"), "{sql}: {said}");
     assert!(app.tab().exec.running.is_none());
+    let notes = app.tab().exec.run.notes.iter().map(|n| n.render(&app.i18n).to_string()).collect::<Vec<_>>();
+    notes.iter().find_map(|n| n.split_once("the table shows how. ")).map(|(_, sql)| sql.to_string())
 }

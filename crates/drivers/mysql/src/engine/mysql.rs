@@ -56,6 +56,10 @@ impl Family for MySql {
     }
 
     /// The hints after the `SELECT` ([`OWN_READ_HINTS`], with the space that follows them).
+    fn uptime(&self) -> Option<&'static str> {
+        None
+    }
+
     fn own_read_bounds(&self) -> (String, String) {
         (String::new(), format!("{OWN_READ_HINTS} "))
     }

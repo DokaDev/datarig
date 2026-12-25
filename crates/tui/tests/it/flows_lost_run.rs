@@ -5,7 +5,7 @@ use crate::common;
 
 use common::*;
 use datarig_core::config::Config;
-use datarig_core::driver::{DbError, DbEvent, KeyCatalog, Outcome};
+use datarig_core::driver::{DbCommand, DbError, DbEvent, KeyCatalog, Outcome, SessionRole};
 use datarig_core::policy::{CommitRule, Policy};
 use datarig_core::profile::ConnectionConfig;
 use datarig_i18n::{Label, Lang};
@@ -54,6 +54,12 @@ fn send(h: &mut Harness, sql: &str) -> u64 {
 fn lose(h: &mut Harness, id: u64, error: DbError) {
     h.tab_db(0, DbEvent::Failed { id, error: error.clone(), cancelled: false });
     h.tab_db(0, DbEvent::Lost { error });
+}
+
+/// The connection ends under `id`, which fails with `error`.
+fn lose_as(h: &mut Harness, id: u64, error: DbError) {
+    h.tab_db(0, DbEvent::Failed { id, error, cancelled: false });
+    h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
 }
 
 fn messages(h: &Harness) -> String {
@@ -227,4 +233,97 @@ fn an_unknown_apply_stays_on_the_status_line() {
     let id = send(&mut h, "SELECT 1");
     h.tab_db(0, DbEvent::Done { id, outcome: Outcome::Affected(0), elapsed: Duration::from_millis(3) });
     assert!(!status(&h).contains("unknown"), "{}", status(&h));
+}
+
+/// The asks for the query of the tab's session since the last look.
+fn asks(h: &mut Harness) -> Vec<u64> {
+    let session = h.roles().iter().rposition(|r| *r == SessionRole::Query).expect("a query session");
+    let asked = |c: DbCommand| if let DbCommand::SessionQuery { request } = c { Some(request) } else { None };
+    h.sent_to(session).into_iter().filter_map(asked).collect()
+}
+
+fn done(h: &mut Harness, id: u64) {
+    h.tab_db(0, DbEvent::Done { id, outcome: Outcome::Affected(1), elapsed: Duration::from_millis(3) });
+}
+
+/// After a session's first run it is asked, once, for the query that says whether it is still on its
+/// server; that query shows once its connection was lost under a write, and not under a read.
+#[test]
+fn the_query_for_the_lost_session_shows_with_a_write_that_is_not_known() {
+    let there = "SELECT count(*) FROM sessions WHERE id = 7";
+    for (sql, shows) in [("INSERT INTO shop.users (email) VALUES ('x')", true), ("SELECT id FROM shop.users", false)] {
+        for lang in [Lang::En, Lang::Ko] {
+            let mut h = connected(false, false, lang);
+            let id = send(&mut h, "SELECT 1");
+            assert!(asks(&mut h).is_empty(), "nothing waits for it");
+            done(&mut h, id);
+            let asked = asks(&mut h);
+            assert_eq!(asked.len(), 1);
+            h.tab_db(0, DbEvent::SessionQuery { request: Some(asked[0]), sql: Some(there.into()) });
+            let id = send(&mut h, sql);
+            assert!(asks(&mut h).is_empty(), "asked once");
+            lose(&mut h, id, DbError::Closed);
+            assert_eq!(messages(&h).contains(there), shows, "{sql}: {}", messages(&h));
+        }
+    }
+}
+
+/// Not asked in a transaction, nor while a result is held; asked after the run that ended that. Without
+/// an answer that names the session nothing is said of it.
+#[test]
+fn the_query_is_asked_once_nothing_is_open() {
+    let mut h = connected(false, false, Lang::En);
+    let id = send(&mut h, "BEGIN");
+    done(&mut h, id);
+    let asked = asks(&mut h);
+    h.tab_db(0, DbEvent::Block(true));
+    h.tab_db(0, DbEvent::TxOpen(true));
+    for request in asked {
+        h.tab_db(0, DbEvent::SessionQuery { request: Some(request), sql: None });
+    }
+    let id = send(&mut h, "SELECT 1");
+    done(&mut h, id);
+    assert!(asks(&mut h).is_empty(), "not in a transaction");
+    let id = send(&mut h, "COMMIT");
+    h.tab_db(0, DbEvent::Block(false));
+    h.tab_db(0, DbEvent::TxOpen(false));
+    done(&mut h, id);
+    let asked = asks(&mut h);
+    assert_eq!(asked.len(), 1, "after it");
+    h.tab_db(0, DbEvent::SessionQuery { request: Some(asked[0]), sql: None });
+    let id = send(&mut h, "INSERT INTO shop.users (email) VALUES ('x')");
+    lose(&mut h, id, DbError::Closed);
+    assert!(status(&h).starts_with(NOT_KNOWN) && !messages(&h).contains("To see whether"), "{}", messages(&h));
+}
+
+/// A driver that knows the query as it connects says it then: it shows also when the connection was
+/// lost under the session's first run, and the session is not asked.
+#[test]
+fn a_query_said_at_connect_shows_for_the_first_run() {
+    let there = "SELECT count(*) FROM sessions WHERE id = 7";
+    let mut h = connected(true, false, Lang::En);
+    let id = send(&mut h, "INSERT INTO shop.users (email) VALUES ('x')");
+    h.tab_db(0, DbEvent::SessionQuery { request: None, sql: Some(there.into()) });
+    h.tab_db(0, DbEvent::Connected);
+    lose(&mut h, id, DbError::Closed);
+    assert!(messages(&h).contains(there), "{}", messages(&h));
+    assert!(asks(&mut h).is_empty());
+}
+
+/// A commit of the user's whose answer was lost is not known either: the query shows with it.
+#[test]
+fn the_query_shows_after_a_commit_that_is_not_known() {
+    let there = "SELECT count(*) FROM sessions WHERE id = 7";
+    let mut h = connected(false, true, Lang::En);
+    let id = send(&mut h, "INSERT INTO shop.users (email) VALUES ('x')");
+    h.tab_db(0, DbEvent::SessionQuery { request: None, sql: Some(there.into()) });
+    h.tab_db(0, DbEvent::ManualBegun { id, index: 0 });
+    h.tab_db(0, DbEvent::Block(true));
+    h.tab_db(0, DbEvent::TxOpen(true));
+    done(&mut h, id);
+    h.command("commit");
+    let ends = |c: DbCommand| if let DbCommand::EndTx { id, .. } = c { Some(id) } else { None };
+    let id = h.sent().into_iter().find_map(ends).expect("the commit is sent");
+    lose_as(&mut h, id, DbError::CommitUnknown);
+    assert!(messages(&h).contains(there), "{}", messages(&h));
 }

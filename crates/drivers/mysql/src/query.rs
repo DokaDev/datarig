@@ -777,6 +777,11 @@ pub(crate) async fn query_loop(
             Next::Command(DbCommand::ServerSession { request }) => {
                 own_session(&mut conn, &mut link, &env, &s, request).await
             }
+            // Said as it connected.
+            Next::Command(cmd @ DbCommand::SessionQuery { .. }) => {
+                let _ = env.events.send(cmd.not_supported());
+                Ok(())
+            }
             // The monitor has a session of its own.
             Next::Command(
                 cmd @ (DbCommand::MonitorTick { .. }
@@ -832,6 +837,7 @@ fn user_text(cmd: &DbCommand) -> Vec<&str> {
         | DbCommand::FetchMore { .. }
         | DbCommand::ClosePortal { .. }
         | DbCommand::ServerSession { .. }
+        | DbCommand::SessionQuery { .. }
         | DbCommand::LoadSchemas
         | DbCommand::LoadObjects { .. }
         | DbCommand::LoadRoutines { .. }
@@ -874,6 +880,7 @@ fn user_written(cmd: &DbCommand) -> Vec<&str> {
         | DbCommand::FetchMore { .. }
         | DbCommand::ClosePortal { .. }
         | DbCommand::ServerSession { .. }
+        | DbCommand::SessionQuery { .. }
         | DbCommand::LoadSchemas
         | DbCommand::LoadObjects { .. }
         | DbCommand::LoadRoutines { .. }
@@ -933,6 +940,7 @@ fn sends_first(cmd: &DbCommand) -> bool {
             | DbCommand::Export { .. }
             | DbCommand::ApplyEdits { .. }
             | DbCommand::ServerSession { .. }
+            | DbCommand::SessionQuery { .. }
     )
 }
 
@@ -2163,6 +2171,10 @@ async fn hold_on(
             Next::Command(DbCommand::ServerSession { request }) => {
                 let (own, shown) = own_answer(env);
                 let _ = env.events.send(DbEvent::ServerSession { request, own, shown });
+            }
+            // Said as it connected.
+            Next::Command(cmd @ DbCommand::SessionQuery { .. }) => {
+                let _ = env.events.send(cmd.not_supported());
             }
             Next::Command(DbCommand::FetchMore { .. } | DbCommand::ClosePortal { .. }) => {}
             // Behind what waited already: commands run in the order they were sent, which the

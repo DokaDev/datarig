@@ -155,6 +155,18 @@ datarig says so for a statement that may write: "Not known if it was committed, 
 run of several statements it names the one that ran; those before it are done, those after it did
 not run. A plain read says only that the connection was lost.
 
+Messages also shows a query that says whether the lost session is still on its server. Run it on the
+same connection, as the same user:
+
+- `1`: the session is there. Nothing is decided yet, and the change may still come.
+- `0`: it has ended. What the table shows now is how the statement ended.
+
+The query names the session so that another one, which got the same number later, is not taken for it.
+There is none where it could not be trusted: behind a [pooler](poolers.md), for a SQL Server login
+without `VIEW SERVER STATE`, on MySQL with `performance_schema` turned off, and when the connection
+was lost during a session's first run on PostgreSQL. PostgreSQL's session is asked for it once, by
+one short read after the first run; the others say it as they connect.
+
 Inside an open transaction nothing was committed: the server rolls the transaction back once it
 sees the connection end. A statement that commits by itself is not known there either: `COMMIT`, or
 DDL on MySQL and MariaDB.

@@ -257,6 +257,38 @@ pub(crate) fn marked_once(token: &str) -> String {
     )
 }
 
+/// The query that says whether the connection with the marker `token` is still on its server
+/// ([`DbEvent::SessionQuery`](datarig_core::driver::DbEvent::SessionQuery)), for the same account.
+pub(crate) fn marked_there(token: &str) -> String {
+    format!(
+        "SELECT COUNT(*) FROM performance_schema.session_account_connect_attrs \
+         WHERE ATTR_NAME = '{MARKER}' AND ATTR_VALUE = '{token}'"
+    )
+}
+
+/// What a MariaDB connection whose marker was not confirmed reads instead of
+/// [`PERFORMANCE_SCHEMA_SQL`] alone: with it, its id, the id the server lists this very statement
+/// under (`token` is in its text), and the server's time.
+fn listed_sql(token: &str) -> String {
+    format!(
+        "SELECT @@GLOBAL.performance_schema, CONNECTION_ID(), (SELECT IF(COUNT(*) = 1, MIN(p.ID), NULL) \
+         FROM information_schema.PROCESSLIST p WHERE p.INFO LIKE '%{token}%'), UNIX_TIMESTAMP() LIMIT 1"
+    )
+}
+
+/// The query that says whether connection `id` is still on its MariaDB server, from what it read
+/// of itself: `None` unless the server lists it under the id it was greeted with (`handshake`: no
+/// proxy numbers the connections). A server gives a number again only once it was started again,
+/// so the query asks for a server that has run since `now`.
+fn listed_there(handshake: u32, id: u64, listed: Option<u64>, now: u64, uptime: &str) -> Option<String> {
+    (listed == Some(id) && low32(id) == handshake).then(|| {
+        format!(
+            "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID = {id} \
+             AND UNIX_TIMESTAMP() - {uptime} <= {now}"
+        )
+    })
+}
+
 /// Whether a session's connection is confirmed as the server's own connection `id`, from what
 /// it answered to [`own_sql`]: the server lists its marker on `id` (`marker`), and `id`'s lower
 /// 32 bits are the handshake's (`handshake`): no proxy gave an id of its own.
@@ -781,6 +813,10 @@ pub(crate) struct Opened {
     pub(crate) own: Option<bool>,
     /// Whether `id` is shown for display only ([`shown_of`]).
     pub(crate) shown: bool,
+    /// The query that says whether this connection is still on its server
+    /// ([`DbEvent::SessionQuery`](datarig_core::driver::DbEvent::SessionQuery)): by the marker, which no
+    /// other connection ever has, or [`listed_there`]; `None`: it cannot be told apart.
+    pub(crate) there: Option<String>,
 }
 
 /// Open a connection to `target` over a stream of `route` with `opts`, check the server's
@@ -1002,11 +1038,32 @@ pub(crate) async fn open(
     let shown = shown_of(own, read);
     // The marker confirmed on the session's id was read in `performance_schema`, so it is on;
     // else it is read alone, and a failed read leaves it not known and nothing else changed.
-    let performance_schema = match token {
-        Some(_) => Fact::Known(()),
+    let mut there = token.as_deref().map(marked_there);
+    // A connection a proxy numbers is not looked for by its number.
+    let uptime = greeting.family().uptime().filter(|_| own != Some(false));
+    let performance_schema = match (&token, uptime) {
+        (Some(_), _) => Fact::Known(()),
+        // MariaDB, where it is off unless it was turned on: with the same read, how the session can be
+        // found by its number.
+        (None, Some(uptime)) => {
+            let sql = listed_sql(&self::token());
+            match conn.query_first::<mysql_async::Row, _>(sql).await {
+                // Each value on its own: something in between may answer with other ones.
+                Ok(Some(row)) => {
+                    let number = |i: usize| row.get_opt::<Option<u64>, _>(i).and_then(Result::ok).flatten();
+                    if let (Some(id), Some(now)) = (number(1), number(3)) {
+                        there = listed_there(handshake, id, number(2), now, uptime);
+                    }
+                    let answer = row.get_opt::<Option<String>, _>(0).and_then(Result::ok).flatten();
+                    self::performance_schema(answer.as_deref())
+                }
+                Err(e) if e.is_fatal() => return Err((my_error(&e), false)),
+                Ok(None) | Err(_) => Fact::Unknown(Why::NotChecked),
+            }
+        }
         // Read as a value that may be `NULL` (a proxy may answer so): a plain `String` would not
         // read one.
-        None => match conn.query_first::<Option<String>, _>(PERFORMANCE_SCHEMA_SQL).await {
+        (None, None) => match conn.query_first::<Option<String>, _>(PERFORMANCE_SCHEMA_SQL).await {
             Ok(answer) => self::performance_schema(answer.flatten().as_deref()),
             // The connection is gone: the open fails here, not at the session's first statement.
             Err(e) if e.is_fatal() => return Err((my_error(&e), false)),
@@ -1015,7 +1072,7 @@ pub(crate) async fn open(
     };
     let marker = marker_of(token.as_deref());
     let facts = crate::engine::opened_facts(&greeting, &report, own, performance_schema, marker);
-    Ok(Opened { conn, wire, encryption, greeting, facts, tracked, id, read_only_unconfirmed, token, own, shown })
+    Ok(Opened { conn, wire, encryption, greeting, facts, tracked, id, read_only_unconfirmed, token, own, shown, there })
 }
 
 /// The handshake and login over `stream` of `route`, through a [`Wire`]: encrypted as the

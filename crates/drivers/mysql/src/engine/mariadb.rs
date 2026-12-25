@@ -75,6 +75,10 @@ impl Family for MariaDb {
     }
 
     /// [`bound`] before the `SELECT`, with the same limits as MySQL's hints.
+    fn uptime(&self) -> Option<&'static str> {
+        Some("(SELECT VARIABLE_VALUE FROM information_schema.GLOBAL_STATUS WHERE VARIABLE_NAME = 'UPTIME')")
+    }
+
     fn own_read_bounds(&self) -> (String, String) {
         (bound(Some(10), 2), String::new())
     }

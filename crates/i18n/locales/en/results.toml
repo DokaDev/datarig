@@ -79,6 +79,7 @@
 "query.not_known" = "Not known if it was committed, check the data: the connection was lost while the statement ran. Look at the table before you run it again"
 "query.not_known_step" = "Not known if it was committed, check the data: the connection was lost while statement {step} of {total} ran ({sql}). Look at the table before you run it again"
 "query.not_known_later" = "The server may still be running it and commit it later: a change that is not in the table now may still come"
+"query.not_known_ask" = "To see whether it is decided, run this on the same connection. 1: the lost session is still there, and nothing is decided yet. 0: it has ended, and the table shows how. {sql}"
 "query.reconnected" = "Reconnected"
 "query.reconnected_tx" = "Reconnected; the transaction that was open is gone"
 "query.idle_closed" = "This tab's session closed after {time} unused; the next run connects again"

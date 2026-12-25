@@ -3,7 +3,7 @@
 use super::lost::{JUST_FAILED, LostRun, ends_session};
 use crate::app::persist;
 use crate::app::runlog::StatementOutcome;
-use crate::app::tabs::{ResultKey, TxEnd, Uncommitted};
+use crate::app::tabs::{ResultKey, SessionThere, TxEnd, Uncommitted};
 use crate::app::*;
 use datarig_core::driver::{DbError, ReadIn, ServerEnd, TxOutcome};
 use datarig_core::fault::ErrorLog;
@@ -36,6 +36,17 @@ impl App {
                 && t.exec.own == crate::app::tabs::OwnAsk::Asked(request)
             {
                 t.exec.own = crate::app::tabs::OwnAsk::Known(own, shown, now);
+            }
+            return;
+        }
+        // How to see whether the session is still there: asked again when a transaction, open
+        // meanwhile, kept it from being read.
+        if let DbEvent::SessionQuery { request, sql } = ev {
+            if let Some(t) = self.tabs.get_mut(id)
+                && request.is_none_or(|r| t.exec.there == SessionThere::Asked(r))
+            {
+                let again = sql.is_none() && request.is_some() && t.exec.in_block;
+                t.exec.there = if again { SessionThere::NotAsked } else { SessionThere::Known(sql) };
             }
             return;
         }
@@ -420,7 +431,8 @@ impl App {
             | DbEvent::MonitorReplication { .. }
             | DbEvent::MonitorActionDone { .. }
             | DbEvent::MonitorFollowUp { .. }
-            | DbEvent::ServerSession { .. } => None,
+            | DbEvent::ServerSession { .. }
+            | DbEvent::SessionQuery { .. } => None,
             // Statement `index` of the run opened a transaction for manual commit: the block that
             // follows is that one. Said in the run's Messages.
             DbEvent::ManualBegun { id: q, index } => {
@@ -815,6 +827,14 @@ impl App {
                 }
                 // An Apply whose result is not known says so on until the tab's next action.
                 let apply = t.status.clone().filter(|n| n.msg == Msg::Label(Label::EditFailedUnknown));
+                // Whether it is decided: the session, looked for on another connection.
+                let commit = t.exec.run.notes.last().is_some_and(|n| n.msg == Msg::Label(Label::DbCommitUnknown));
+                let there = match std::mem::take(&mut t.exec.there) {
+                    SessionThere::Known(Some(sql)) if not_known.is_some() || apply.is_some() || commit => {
+                        Some(Notice::new(Msg::QueryNotKnownAsk { sql }, Level::Info))
+                    }
+                    _ => None,
+                };
                 t.tx_reset();
                 t.exec.paging = Paging::None;
                 if let DbError::IdleInTransactionTimeout(_) = error {
@@ -862,6 +882,7 @@ impl App {
                     } else {
                         t.exec.run.notes.last().filter(|n| n.msg == unknown).cloned().or(apply)
                     };
+                    t.exec.run.notes.extend(there);
                     match first {
                         Some(n) => {
                             t.exec.run.notes.push(lost);
@@ -1571,6 +1592,9 @@ impl App {
             self.offer_outside(id);
         }
         self.end_answered(id);
+        if run_ended {
+            self.ask_session_query(id);
+        }
         // The summary of a transaction that ended closes.
         if self.overlays.tx_summary().is_some_and(|s| s.tab == id)
             && !self.tabs.get(id).is_some_and(|t| t.exec.user_tx())

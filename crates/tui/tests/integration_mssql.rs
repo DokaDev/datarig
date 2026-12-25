@@ -2638,31 +2638,44 @@ async fn dropped_after(url: &str, p: &str, test: impl Future<Output = ()>) {
 }
 
 /// The connection cut under a statement that writes, once the server committed it and before its
-/// answer came: the row is there, and the app says that it is not known. Makes `dbo.zz_lost_<pid>_t`.
+/// answer came: the row is there, and the app says that it is not known. With the administrator's
+/// login (`DATARIG_TEST_MSSQL_ADMIN_URL`), which may see the server's sessions, it also shows the
+/// query that says whether the lost one is still there. Makes tables `dbo.zz_lost_<pid>_…`.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_write_whose_answer_is_lost_is_not_known() {
     let Some(url) = url("a_write_whose_answer_is_lost_is_not_known") else { return };
     let _schema = SCHEMA.write().await;
     let p = format!("zz_lost_{}_", std::process::id());
+    let admin = std::env::var("DATARIG_TEST_MSSQL_ADMIN_URL").ok().filter(|v| !v.is_empty());
     let test = async {
-        setup(&url, &[&format!("CREATE TABLE dbo.{p}t (x int)")]).await;
-        let line = import_live::run::Proxy::to(lost_live::address(&url)).await;
-        let (mut app, mut rx) = app_with(ConnectionConfig {
-            name: "it-mssql".into(),
-            driver: "sqlserver".into(),
-            dsn: Some(lost_live::through(&url, &line)),
-            sslmode: "require".into(),
-            ..ConnectionConfig::default()
-        });
-        let id = first(&app);
-        key(&mut app, KeyCode::Enter);
-        pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
-        let written = async || {
-            let rows = format!("SELECT CAST(COUNT(*) AS varchar(9)) FROM dbo.{p}t WITH (READPAST)");
-            first_value(&url, &rows).await == Ok(Some("1".into()))
-        };
-        let sql = format!("WAITFOR DELAY '00:00:01.500'; INSERT INTO dbo.{p}t VALUES (1)");
-        lost_live::under_a_write(&mut app, &mut rx, &line, &sql, true, written).await;
+        for (t, login, sees) in [("t", Some(url.clone()), false), ("a", admin.map(|a| in_database(&a, "shop")), true)] {
+            let Some(login) = login else { continue };
+            setup(&url, &[&format!("CREATE TABLE dbo.{p}{t} (x int)")]).await;
+            let line = import_live::run::Proxy::to(lost_live::address(&login)).await;
+            let (mut app, mut rx) = app_with(ConnectionConfig {
+                name: "it-mssql".into(),
+                driver: "sqlserver".into(),
+                dsn: Some(lost_live::through(&login, &line)),
+                sslmode: "require".into(),
+                ..ConnectionConfig::default()
+            });
+            let id = first(&app);
+            key(&mut app, KeyCode::Enter);
+            pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+            let written = async || {
+                let rows = format!("SELECT CAST(COUNT(*) AS varchar(9)) FROM dbo.{p}{t} WITH (READPAST)");
+                first_value(&url, &rows).await == Ok(Some("1".into()))
+            };
+            let sql = format!("WAITFOR DELAY '00:00:01.500'; INSERT INTO dbo.{p}{t} VALUES (1)");
+            let there = lost_live::under_a_write(&mut app, &mut rx, &line, &sql, (true, false), written).await;
+            assert_eq!(there.is_some(), sees, "{there:?}");
+            let Some(there) = there else { continue };
+            let start = Instant::now();
+            while first_value(&login, &there).await != Ok(Some("0".into())) {
+                assert!(start.elapsed() < Duration::from_secs(20), "it is still there: {there}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
     };
     dropped_after(&url, &p, test).await;
 }

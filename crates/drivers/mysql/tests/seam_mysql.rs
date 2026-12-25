@@ -763,7 +763,8 @@ async fn the_facts_say_whether_performance_schema_is_on() {
     use datarig_core::engine::EngineFacts;
     let test = "the_facts_say_whether_performance_schema_is_on";
     let Some((url, _admin)) = urls(test) else { return };
-    const READ: &str = "SELECT @@GLOBAL.performance_schema LIMIT 1";
+    // MariaDB reads with it, on a connection no proxy numbers, how the session can be found.
+    const READ: &str = "SELECT @@GLOBAL.performance_schema";
     let ps_of = |f: &ServerFacts| match &f.detail {
         EngineFacts::MySql(my) | EngineFacts::MariaDb(my) => my.performance_schema.clone(),
         EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) | EngineFacts::SqlServer(_) => panic!("{f:?}"),
@@ -774,7 +775,7 @@ async fn the_facts_say_whether_performance_schema_is_on() {
         EngineFacts::MySql(my) | EngineFacts::MariaDb(my) => my.marker.clone(),
         EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) | EngineFacts::SqlServer(_) => panic!("{f:?}"),
     };
-    let reads = |p: &Proxy| p.queries().iter().filter(|q| q.as_str() == READ).count();
+    let reads = |p: &Proxy| p.queries().iter().filter(|q| q.starts_with(READ)).count();
     // (numbering, marker lookup fails, the read fails) -> (read sent, topology, performance_schema)
     let rows = [
         ((false, false, false), (0, Fact::Known(Topology::Direct), Fact::Known(()))),
@@ -794,6 +795,13 @@ async fn the_facts_say_whether_performance_schema_is_on() {
     assert_eq!(f.topology, Fact::Known(Topology::Pooled), "{f:?}");
     let evs = c.ok(1, "SELECT 1").await;
     assert!(matches!(evs.last(), Some(DbEvent::Page { .. })), "the session goes on: {evs:?}");
+    // So is one with fewer columns than asked, on a connection it does not number.
+    let proxy = Proxy::start(&upstream(&url)).await;
+    proxy.fault_start("SELECT CONNECTION_ID(), ", Fault::Instead("SELECT zz_seam_no_such_column".into()));
+    proxy.fault_start(READ, Fault::Instead("SELECT NULL".into()));
+    let (_c, before) = Conn::start(&proxy.url(&url), SessionRole::Query, test).await;
+    assert!(!proxy.fault_pending(), "both reads met their faults");
+    assert_eq!(ps_of(&facts_first(SessionRole::Query, &before)), Fact::Unknown(Why::NotChecked));
     // The connection lost on that read: the open fails.
     let proxy = Proxy::start(&upstream(&url)).await;
     proxy.offset_ids(0x0100_0000);

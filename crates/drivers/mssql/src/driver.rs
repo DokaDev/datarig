@@ -81,7 +81,7 @@ impl Driver for MssqlDriver {
                     connect::login(&target, dialer.as_ref(), "datarig-test").await.map_err(|(e, _)| e)?;
                 let read = connect::facts(&mut conn).await;
                 let _ = conn.close().await;
-                let (facts, line) = read?;
+                let (facts, line, _) = read?;
                 Ok::<_, DbError>((line, encryption, identity(&facts)))
             };
             // A panic in the attempt fails the test like any other error.
@@ -141,7 +141,7 @@ async fn run_session(
         let LoggedIn { mut conn, encryption } =
             connect::login(&target, opts.dialer.as_ref(), &opts.application_name).await?;
         let settled = async {
-            let (facts, _) = connect::facts(&mut conn).await?;
+            let (facts, _, there) = connect::facts(&mut conn).await?;
             // A read-only profile's session: proved before anything of its own runs.
             if opts.read_only {
                 let proved = crate::read_only::prove(&mut conn, &facts).await;
@@ -158,17 +158,17 @@ async fn run_session(
                 true => Some(connect::context(&mut conn).await?),
                 false => None,
             };
-            Ok::<_, DbError>((facts, context))
+            Ok::<_, DbError>((facts, context, there))
         };
         match settled.await {
-            Ok((facts, context)) => Ok((conn, encryption, facts, context)),
+            Ok((facts, context, there)) => Ok((conn, encryption, facts, context, there)),
             Err(error) => {
                 let _ = conn.close().await;
                 Err((error, false))
             }
         }
     };
-    let (conn, encryption, facts, context) = match tokio::time::timeout(CONNECT_GUARD, open).await {
+    let (conn, encryption, facts, context, there) = match tokio::time::timeout(CONNECT_GUARD, open).await {
         Ok(Ok(opened)) => opened,
         Ok(Err((error, auth))) => return failed(error, auth),
         Err(_) => return failed(DbError::NoAnswer(CONNECT_GUARD), false),
@@ -189,6 +189,7 @@ async fn run_session(
     if role == SessionRole::Query {
         // Opened with `SESSION_OPTIONS`, whose `TEXTSIZE` cuts nothing.
         let _ = events.send(DbEvent::ValuesAsOpened(true));
+        let _ = events.send(DbEvent::SessionQuery { request: None, sql: there });
     }
     let mut served = Served::new(conn, events, rx, opts.page_size, &canceller, target.database.clone());
     served.read_only = opts.read_only;

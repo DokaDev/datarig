@@ -224,6 +224,7 @@ pub(crate) async fn meta_loop(
                 | DbCommand::MonitorAction { .. }
                 | DbCommand::MonitorFollowUp { .. }
                 | DbCommand::ServerSession { .. }
+                | DbCommand::SessionQuery { .. }
                 | DbCommand::Judged { .. }) => cmd.not_supported(),
             }
         };
