@@ -6,6 +6,7 @@ mod term;
 
 use cli::{Cli, HELP, parse_args};
 use datarig_core::config;
+use datarig_core::fault::ErrorLog;
 use datarig_core::secret::{DeletionLog, FileStore, STORE_ENV, StoreKind};
 use datarig_tui::app::effects::Effect;
 use datarig_tui::app::{App, Startup};
@@ -108,6 +109,12 @@ fn main() -> ExitCode {
     });
     // Do not wait for in-flight DB tasks (e.g. a running slow query) on exit.
     rt.shutdown_background();
+    // The terminal is restored and the app gone, its sessions with it. SQLite rolls back in this
+    // process: it gets the time for that.
+    datarig_tui::drivers::wait_closed(
+        datarig_tui::app::QUIT_GRACE,
+        &ErrorLog::new(datarig_core::paths::Paths::from_env().errors_log()),
+    );
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

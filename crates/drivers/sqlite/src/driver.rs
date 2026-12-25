@@ -2,6 +2,7 @@
 //! connection to the profile's file (`session`), and the test connection opens the file
 //! read-only and closes it.
 
+use crate::closing::Writer;
 use crate::engine::{ENGINES, capabilities, identity, library_version};
 use crate::errors::{db_error, path_refused};
 use crate::open::{self, Access, DbFile};
@@ -60,9 +61,13 @@ impl Driver for SqliteDriver {
             Ok(file) => {
                 let weak = Arc::downgrade(&canceller);
                 let failing = events.clone();
-                let spawned = std::thread::Builder::new()
-                    .name(format!("datarig-sqlite-{}", role.tag()))
-                    .spawn(move || session::run(file, role, opts, events, rx, weak));
+                let writer = (role == SessionRole::Query && !opts.read_only).then(Writer::new);
+                let spawned =
+                    std::thread::Builder::new().name(format!("datarig-sqlite-{}", role.tag())).spawn(move || {
+                        // Until the connection closed, however the session ends.
+                        let _writer = writer;
+                        session::run(file, role, opts, events, rx, weak);
+                    });
                 if let Err(e) = spawned {
                     let error = DbError::Connection(Fault::other(format!("the session's thread did not start: {e}")));
                     let _ = failing.send(DbEvent::ConnectFailed { error, auth: false });

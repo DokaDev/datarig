@@ -50,6 +50,10 @@ then locked. A
 read-only profile never writes to the file: it does not connect, and says what the file holds, as
 Test does.
 
+**Quitting.** SQLite works inside datarig, so quitting waits, for 3 seconds at most, until SQLite
+has undone a transaction that is still open and has closed the file. A large one can take longer:
+the file is then left unfinished as above, and `errors.log` has a line about it.
+
 **In a transaction.** Some statements do nothing inside a transaction, and SQLite does not say so:
 `PRAGMA foreign_keys = …` and `PRAGMA journal_mode = …` keep the setting as it was. Others fail
 there: `VACUUM`, `PRAGMA synchronous = …`, `PRAGMA wal_checkpoint`. While a `BEGIN` of yours is
