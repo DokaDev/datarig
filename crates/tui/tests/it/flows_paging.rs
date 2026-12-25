@@ -1460,7 +1460,7 @@ fn a_held_write_whose_connection_is_lost() {
     h.tab_db(0, DbEvent::Failed { id, error: DbError::CommitUnknown, cancelled: false });
     h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
     let status = h.status(200, 45);
-    assert!(status.contains("whether the commit happened is not known"), "{status}");
+    assert!(status.contains("Not known if it was committed, check the data"), "{status}");
     let said = notes(&h).join("\n");
     assert!(!said.contains("rolls") && !said.contains("rolled") && !said.contains("not committed"), "{said}");
     // A failure of the statement's own, and the connection lost later: nothing of it is open.

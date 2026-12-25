@@ -17,6 +17,8 @@ mod pg_clean;
 mod follow_live;
 #[path = "import_live/mod.rs"]
 mod import_live;
+#[path = "lost_live/mod.rs"]
+mod lost_live;
 #[path = "order_live/mod.rs"]
 mod order_live;
 #[path = "stored_live/mod.rs"]
@@ -1578,6 +1580,32 @@ async fn a_held_result_says_what_is_not_committed() {
     // Closed by the next statement: committed, for the rows read only.
     run_and_wait(&mut app, &mut rx, "SELECT 1", None).await;
     assert_eq!(obs.column(&count).await, ["1701"], "a page and the row that tells of more");
+}
+
+/// The connection cut under a statement that writes: the server runs it to its end and commits it
+/// all the same, and the app says that it is not known. Makes table `public.it_lost_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_whose_connection_is_cut_is_committed_and_not_known() {
+    let Some(url) = pg_url("a_write_whose_connection_is_cut_is_committed_and_not_known") else { return };
+    let tag = format!("lost{}", std::process::id());
+    let table = format!("public.it_{tag}");
+    let _guard = pg_clean::TableGuard::new(&url, &[&table]);
+    pg_clean::run_fresh(&url, &format!("CREATE TABLE {table} (x int)")).unwrap();
+    for (x, answer) in [(1, false), (2, true)] {
+        let line = import_live::run::Proxy::to(lost_live::address(&url)).await;
+        let (mut app, mut rx) = safety_app(&lost_live::through(&url, &line), &tag, None).await;
+        let written = async || {
+            let rows = Observer::open(&url).await.column(&format!("SELECT count(*) FROM {table} WHERE x = {x}")).await;
+            rows == ["1"]
+        };
+        let sql = format!("INSERT INTO {table} SELECT {x} FROM pg_sleep(1.5) RETURNING x");
+        lost_live::under_a_write(&mut app, &mut rx, &line, &sql, answer, written).await;
+        let start = Instant::now();
+        while !written().await {
+            assert!(start.elapsed() < Duration::from_secs(15), "the server gave it up");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
 }
 
 /// EXPLAIN ANALYZE of a DELETE of every row asks first (it does run), then keeps nothing:

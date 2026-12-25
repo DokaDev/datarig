@@ -26,10 +26,8 @@ impl App {
 
     /// The function the last statement of tab `id`'s run calls that may change rows, when its
     /// result would be held open with that not committed: one the server keeps open while the user
-    /// reads (not one whose statement is read to its end at once), outside the user's block. A
-    /// built-in never counts, nor does a function known only to read
-    /// ([`KeyCatalog::only_reads`](datarig_core::driver::KeyCatalog::only_reads), read with the
-    /// keys: nothing is asked here).
+    /// reads (not one whose statement is read to its end at once), outside the user's block
+    /// ([`App::unsure_call`]).
     pub(in crate::app) fn may_write_held(&self, id: TabId) -> Option<String> {
         let t = self.tabs.get(id)?;
         if t.exec.in_block || t.exec.session.as_ref()?.caps.reads_held_to_end {
@@ -39,12 +37,7 @@ impl App {
         if risk.writes || risk.explain != datarig_core::sql::risk::Explain::No {
             return None;
         }
-        let keys = self.tab_keys(t).catalog();
-        let unsure = |name: &Vec<String>| !keys.is_some_and(|k| k.only_reads(name));
-        match risk.unchecked_calls.as_slice() {
-            [] => risk.unchecked_call,
-            calls => calls.iter().find(|n| unsure(n)).map(|n| n.join(".")),
-        }
+        self.unsure_call(t, &risk)
     }
 
     /// Rows of the active tab's result could not be read from its spill file (the grid shows

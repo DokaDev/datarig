@@ -1174,7 +1174,7 @@ fn an_apply_whose_result_is_unknown_is_applied_again_only_when_asked() {
     let (id, _, _) = applies(&mut h);
     let why = ApplyError::Db(DbError::CommitUnknown);
     h.db(DbEvent::Applied { id, result: Err(ApplyFailure { step: None, why }) });
-    let unknown = "Apply result unknown: the connection was lost before the server confirmed. Re-run the query to check; what is not there yet may still come while the server has the lost session open.";
+    let unknown = "Apply result unknown, check the data: the connection was lost before the server confirmed. Re-run the query; what is not there yet may still come while the server has the lost session open.";
     assert_eq!(said(&mut h).map(|m| h.app.i18n.msg(&m).to_string()).as_deref(), Some(unknown));
     let v = h.app.edit_preview_view().unwrap();
     assert_eq!(v.lines[0], PreviewLine::Problem(unknown.into()));

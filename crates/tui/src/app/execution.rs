@@ -3,10 +3,13 @@
 
 mod errors;
 mod events;
+mod lost;
 mod meta;
 mod paging;
 mod queue;
 mod run;
 mod tab_event;
+
+pub use lost::LostRun;
 
 pub(super) use errors::network_reason;

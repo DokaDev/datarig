@@ -1,5 +1,6 @@
 //! A tab's driver events turned into results, transaction state and notices.
 
+use super::lost::{JUST_FAILED, LostRun, ends_session};
 use crate::app::persist;
 use crate::app::runlog::StatementOutcome;
 use crate::app::tabs::{ResultKey, TxEnd, Uncommitted};
@@ -279,7 +280,7 @@ impl App {
                         .map(|w| w.text(sql).to_ascii_uppercase());
                     matches!(first.as_deref(), Some("CALL" | "DO"))
                 };
-                let opened = t.exec.sent_manual && t.exec.tx_from.is_none() && !t.exec.path_per_transaction;
+                let opened = t.exec.sent_manual() && t.exec.tx_from.is_none() && !t.exec.path_per_transaction;
                 let sql = t.exec.run.current().and_then(|i| t.exec.run.statements.get(i)).map(|s| s.sql.clone());
                 sql.filter(|s| *q == t.exec.run_id && opened && calls(s))
             }),
@@ -354,6 +355,15 @@ impl App {
         // A first page held open whose statement calls a function that may write.
         let may_write = match &ev {
             DbEvent::Page { columns: Some(_), more: true, .. } => self.may_write_held(id),
+            _ => None,
+        };
+        // The statement that runs as its connection is lost: its failure comes first, then
+        // `Lost`, or `Lost` alone.
+        let lost_run = match &ev {
+            DbEvent::Failed { id: q, error, cancelled: false } if *q == current && ends_session(error) => {
+                self.lost_run(id)
+            }
+            DbEvent::Lost { .. } => self.lost_run(id),
             _ => None,
         };
         let Some(t) = self.tabs.get_mut(id) else { return };
@@ -782,6 +792,22 @@ impl App {
                     }
                     _ => None,
                 };
+                // Else what became of the statement that ran.
+                let failed = t.exec.lost_run.take().filter(|(_, at)| now.duration_since(*at) < JUST_FAILED);
+                let lost_run = failed.map(|(l, _)| l).or(lost_run).filter(|_| uncommitted.is_none());
+                let not_known = match lost_run {
+                    Some(LostRun::NotKnown(i)) => Some(i),
+                    Some(LostRun::RolledBack) | None => None,
+                };
+                let uncommitted =
+                    uncommitted.or((lost_run == Some(LostRun::RolledBack)).then_some(Label::QueryLostWrite));
+                if not_known.is_some() && had_tx {
+                    // It commits by itself: how the transaction ended is not known either.
+                    t.exec.lost_tx = false;
+                    t.block_ended(TxEnd::Unknown);
+                }
+                // An Apply whose result is not known says so on until the tab's next action.
+                let apply = t.status.clone().filter(|n| n.msg == Msg::Label(Label::EditFailedUnknown));
                 t.tx_reset();
                 t.exec.paging = Paging::None;
                 if let DbError::IdleInTransactionTimeout(_) = error {
@@ -802,7 +828,7 @@ impl App {
                     t.exec.run.notes.push(m.clone());
                     Some(m)
                 } else {
-                    if had_tx {
+                    if had_tx && not_known.is_none() {
                         t.exec.run.notes.push(Notice::new(Label::TxLost, Level::Warning));
                     }
                     let lost = Notice::new(Msg::QueryLost { error: text }, Level::Warning);
@@ -811,18 +837,24 @@ impl App {
                     }
                     // Lost while committing: what matters is that the outcome is not known.
                     let unknown = Msg::Label(Label::DbCommitUnknown);
-                    let said = self.i18n.label(Label::DbCommitUnknown).to_string();
-                    let first = match uncommitted {
-                        Some(l) => Some(Notice::new(l, Level::Warning)),
-                        // A statement's own commit: Messages has it as why it failed.
-                        None if t.exec.run.failed().is_some_and(|(_, e)| e == said) => {
-                            Some(Notice::new(unknown, Level::Error))
-                        }
-                        None => t.exec.run.notes.last().filter(|n| n.msg == unknown).cloned(),
-                    };
-                    if let Some(n) = first.as_ref().filter(|_| uncommitted.is_some()) {
+                    let first = if let Some(l) = uncommitted {
+                        let n = Notice::new(l, Level::Warning);
                         t.exec.run.notes.push(n.clone());
-                    }
+                        Some(n)
+                    } else if let Some(i) = not_known {
+                        let m = if t.exec.run.several() {
+                            let sql = crate::app::runlog::excerpt(&t.exec.run.statements[i].sql, 40);
+                            let (step, total) = ((i + 1).to_string(), t.exec.run.len().to_string());
+                            Msg::QueryNotKnownStep { step, total, sql }
+                        } else {
+                            Label::QueryNotKnown.into()
+                        };
+                        let n = Notice::new(m, Level::Error);
+                        t.exec.run.notes.extend([n.clone(), Notice::new(Label::QueryNotKnownLater, Level::Warning)]);
+                        Some(n)
+                    } else {
+                        t.exec.run.notes.last().filter(|n| n.msg == unknown).cloned().or(apply)
+                    };
                     match first {
                         Some(n) => {
                             t.exec.run.notes.push(lost);
@@ -1372,6 +1404,7 @@ impl App {
                 // lost answer. Kept for `Lost`, which follows a failure that ended the connection.
                 let unknown = matches!(error, DbError::CommitUnknown);
                 let wrote = t.exec.uncommitted == Some(Uncommitted::Write) && !unknown;
+                t.exec.lost_run = lost_run.map(|l| (l, now));
                 if cancelled || unknown || !ends_session(&error) {
                     t.exec.uncommitted = None;
                 }
@@ -1634,16 +1667,6 @@ fn info_notices(info: &datarig_core::driver::StatementInfo) -> Vec<Notice> {
         out.push(Notice::new(Msg::QueryInfoNotUndone { tables: info.not_undone.join(", ") }, Level::Warning));
     }
     out
-}
-
-/// Whether a statement's failure `error` ended its connection too ([`DbEvent::Lost`] follows): the
-/// server says so by the severity it starts its message with, anything else is not the server's.
-fn ends_session(error: &DbError) -> bool {
-    match error {
-        DbError::Server(m) => m.starts_with("FATAL:") || m.starts_with("PANIC:"),
-        DbError::Cancelled | DbError::LockTimeout(_) | DbError::LockBusy(_) => false,
-        _ => true,
-    }
 }
 
 fn rows_msg(count: usize, more: bool, elapsed: Duration) -> Notice {

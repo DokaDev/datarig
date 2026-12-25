@@ -23,6 +23,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 mod follow_live;
 #[path = "import_live/mod.rs"]
 mod import_live;
+#[path = "lost_live/mod.rs"]
+mod lost_live;
 #[path = "order_live/mod.rs"]
 mod order_live;
 #[path = "stored_live/mod.rs"]
@@ -2633,6 +2635,36 @@ async fn dropped_after(url: &str, p: &str, test: impl Future<Output = ()>) {
     if let Err(why) = ended {
         std::panic::resume_unwind(why);
     }
+}
+
+/// The connection cut under a statement that writes, once the server committed it and before its
+/// answer came: the row is there, and the app says that it is not known. Makes `dbo.zz_lost_<pid>_t`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_whose_answer_is_lost_is_not_known() {
+    let Some(url) = url("a_write_whose_answer_is_lost_is_not_known") else { return };
+    let _schema = SCHEMA.write().await;
+    let p = format!("zz_lost_{}_", std::process::id());
+    let test = async {
+        setup(&url, &[&format!("CREATE TABLE dbo.{p}t (x int)")]).await;
+        let line = import_live::run::Proxy::to(lost_live::address(&url)).await;
+        let (mut app, mut rx) = app_with(ConnectionConfig {
+            name: "it-mssql".into(),
+            driver: "sqlserver".into(),
+            dsn: Some(lost_live::through(&url, &line)),
+            sslmode: "require".into(),
+            ..ConnectionConfig::default()
+        });
+        let id = first(&app);
+        key(&mut app, KeyCode::Enter);
+        pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+        let written = async || {
+            let rows = format!("SELECT CAST(COUNT(*) AS varchar(9)) FROM dbo.{p}t WITH (READPAST)");
+            first_value(&url, &rows).await == Ok(Some("1".into()))
+        };
+        let sql = format!("WAITFOR DELAY '00:00:01.500'; INSERT INTO dbo.{p}t VALUES (1)");
+        lost_live::under_a_write(&mut app, &mut rx, &line, &sql, true, written).await;
+    };
+    dropped_after(&url, &p, test).await;
 }
 
 /// An import puts every row into the table or none (#362), whatever stops it. Makes tables

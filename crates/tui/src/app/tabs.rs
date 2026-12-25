@@ -367,6 +367,9 @@ pub struct TabSession {
     /// The last statement of the run may have changed what is not committed (see
     /// [`Uncommitted`]).
     pub uncommitted: Option<Uncommitted>,
+    /// The run's statement that failed as its connection ended, and when: `Lost` says why right
+    /// after it.
+    pub lost_run: Option<(super::execution::LostRun, std::time::Instant)>,
     /// The storage classes the driver said of the values of the coming page of run `.0`
     /// (`DbEvent::Classes`, sent right before it), taken by that page.
     pub classes: Option<(u64, datarig_core::driver::StorageClasses)>,
@@ -465,8 +468,8 @@ pub struct TabSession {
     /// its level, its autocommit, a transaction's start or end. Never goes back, so a state that
     /// comes back to earlier values is never the earlier one.
     pub safety_rev: u64,
-    /// The last run went to the session with `TxRule::Manual`.
-    pub sent_manual: bool,
+    /// How the statements of the last run stand to a transaction, as they went to the session.
+    pub sent_tx: datarig_core::driver::TxRule,
     /// A procedure that commits by itself failed as the first statement of a transaction
     /// opened for it: the statement, to offer running it outside a transaction once that
     /// transaction is rolled back.
@@ -546,6 +549,7 @@ impl TabSession {
             want_page: None,
             released: false,
             uncommitted: None,
+            lost_run: None,
             classes: None,
             count_for: None,
             tx_epoch: 0,
@@ -577,7 +581,7 @@ impl TabSession {
             autocommit_off: false,
             isolation: None,
             safety_rev: 0,
-            sent_manual: false,
+            sent_tx: datarig_core::driver::TxRule::Auto,
             outside_offer: None,
             own: OwnAsk::NotAsked,
         }
@@ -588,6 +592,11 @@ impl TabSession {
     /// outside the block is not the user's; it shows as connected.
     pub fn user_tx(&self) -> bool {
         self.tx_open && self.in_block
+    }
+
+    /// The last run went to the session under manual commit.
+    pub fn sent_manual(&self) -> bool {
+        self.sent_tx != datarig_core::driver::TxRule::Auto
     }
 
     /// Ending the session now would roll back something the user may want: the
@@ -1274,6 +1283,14 @@ impl Tab {
             .take(n)
             .map(|t| t.text(sql).to_ascii_uppercase())
             .collect()
+    }
+
+    /// Whether statement `i` of the run commits the user's transaction itself (`COMMIT`, `END`, a
+    /// batch with a `COMMIT` in it).
+    pub fn commits(&self, i: usize) -> bool {
+        let Some(s) = self.exec.run.statements.get(i) else { return false };
+        let words = self.first_words(&s.sql, usize::MAX);
+        words.first().is_some_and(|w| w == "END") || words.iter().any(|w| w == "COMMIT")
     }
 
     /// How the statement that ended the user's transaction ended it, as far as the app can

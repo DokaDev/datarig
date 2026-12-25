@@ -38,6 +38,8 @@ fn env_url(var: &str, test: &str, example: &str) -> Option<String> {
 mod follow_live;
 #[path = "import_live/mod.rs"]
 mod import_live;
+#[path = "lost_live/mod.rs"]
+mod lost_live;
 #[path = "order_live/mod.rs"]
 mod order_live;
 #[path = "stored_live/mod.rs"]
@@ -1879,6 +1881,33 @@ async fn the_setting_an_apply_refusal_advises_keeps_the_pending_change() {
     let v: Option<Option<String>> = c.query_first(format!("SELECT v FROM {t} WHERE id = 1")).await.unwrap();
     let _ = c.disconnect().await;
     assert_eq!(v, Some(None), "set to NULL");
+}
+
+/// The connection cut under a statement that writes: the server runs it to its end and commits it
+/// all the same, and the app says that it is not known. Makes `shop.zz_it_lost_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_whose_connection_is_cut_is_committed_and_not_known() {
+    let Some((url, admin)) = urls("a_write_whose_connection_is_cut_is_committed_and_not_known") else { return };
+    let t = format!("shop.zz_it_lost_{}", std::process::id());
+    let made = [format!("CREATE TABLE {t} (x INT)")];
+    let _made = Made::make(&admin, &made, &[format!("DROP TABLE IF EXISTS {t}")]).await;
+    for (x, answer) in [(1, false), (2, true)] {
+        let line = import_live::run::Proxy::to(lost_live::address(&url)).await;
+        let (mut app, mut rx) = app_on(&lost_live::through(&url, &line), "lost", None).await;
+        let written = async || {
+            let mut c = side(&url).await;
+            let n: Option<u64> = c.query_first(format!("SELECT COUNT(*) FROM {t} WHERE x = {x}")).await.unwrap();
+            let _ = c.disconnect().await;
+            n == Some(1)
+        };
+        let sql = format!("INSERT INTO {t} SELECT {x} FROM (SELECT SLEEP(1.5)) s");
+        lost_live::under_a_write(&mut app, &mut rx, &line, &sql, answer, written).await;
+        let start = Instant::now();
+        while !written().await {
+            assert!(start.elapsed() < Duration::from_secs(15), "the server gave it up");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
 }
 
 /// Values typed, pasted, set to NULL and filled in a grid whose columns were moved (#365), one of

@@ -1,7 +1,6 @@
 //! Running statements: sending to a session, the current statement, approval and the query session.
 
 use crate::app::*;
-use datarig_core::driver::TxRule;
 use datarig_core::sql::lexer::changes_schema_in;
 
 impl App {
@@ -293,6 +292,7 @@ impl App {
             t.exec.resuming = None;
             t.exec.released = false;
             t.exec.uncommitted = None;
+            t.exec.lost_run = None;
             t.exec.query_id = qid;
             // A table tab's query is bound to the run that sends its statement.
             if let Some(tq) = t.doc.table_query.as_mut() {
@@ -329,7 +329,7 @@ impl App {
             t.exec.run.notes.extend(check.notes);
             // The statements of the run run in the open transaction from the first on.
             t.exec.tx_from = t.exec.user_tx().then_some(0);
-            t.exec.sent_manual = tx != TxRule::Auto;
+            t.exec.sent_tx = tx.clone();
             // A statement runs: the open transaction is not idle.
             if let Some(open) = t.exec.tx.as_mut() {
                 open.touch(now, wall);

@@ -141,6 +141,24 @@ the keys already read: nothing is sent. `q` there comes back to the editor.
   rows affected, the error, rolled back, cancelled). The hint is not part of the text and goes
   when you edit the statement. `[editor] run_hints = "off"` turns the hints off.
 
+### When the connection is lost
+
+**Look at your data before you run a write again.** When the connection is lost while a statement
+runs, nobody hears how it ended:
+
+- PostgreSQL, MySQL and MariaDB run it to its end and commit it. The change may show in the table
+  only some time after datarig said that the connection was lost.
+- SQL Server stops it and rolls it back when it sees the connection end. When it had committed
+  already and only its answer was lost, the change is there.
+
+datarig says so for a statement that may write: "Not known if it was committed, check the data". In a
+run of several statements it names the one that ran; those before it are done, those after it did
+not run. A plain read says only that the connection was lost.
+
+Inside an open transaction nothing was committed: the server rolls the transaction back once it
+sees the connection end. A statement that commits by itself is not known there either: `COMMIT`, or
+DDL on MySQL and MariaDB.
+
 ### When the network hangs
 
 A network that hangs carries nothing, and nobody closes the connection. datarig closes its side:
