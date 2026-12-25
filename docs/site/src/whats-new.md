@@ -3,6 +3,50 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.64.1 (2026-12-26)
+
+When the connection is lost while a statement that writes is running, the server may commit it all the same. datarig did not say so until now. It also could not run `VACUUM` on a SQLite file.
+
+**After a lost connection, look at your data before you run a write again.** Otherwise the same rows may go in twice.
+
+**What the server does.** This is about a statement that ran outside a transaction when its connection was lost, for example in a network failure or as a tunnel closed:
+
+- **PostgreSQL, MySQL and MariaDB** run it to its end and commit it. The change may show in the table only some time after the connection was lost.
+- **SQL Server** stops it and rolls it back when it sees the connection end. But if it had committed already and only the answer was lost, the change is there.
+
+**Who may have met this.** Anyone who ran such a write with an earlier version, on one of these four databases. datarig said only that the connection was lost, so running the statement again looked like the right thing to do (0.64.0 already said more for PostgreSQL with `paging = "hold"`). SQLite has no connection that could be lost.
+
+**What to do about past cases.** If you remember a write that you ran again after a lost connection, look for its rows twice:
+
+- With an `INSERT`, look for rows that are the same in every column but a generated key or a time. For example: `SELECT customer_id, amount, count(*) FROM orders GROUP BY customer_id, amount HAVING count(*) > 1`. Rows can also be alike for a good reason, so check each pair before you delete one.
+- With an `UPDATE` that counts from the old value, such as `SET stock = stock - 1`, the change may have been made twice. The table alone does not show it: compare the value with what it should be.
+- A statement that a unique key refused the second time, or an `UPDATE` to a fixed value, did no harm.
+
+**What datarig says now.** For a statement that may write: "Not known if it was committed, check the data". In a run of several statements it names the one that was running; those before it are done, those after it did not run. A plain read says only that the connection was lost, as before. See [When the connection is lost](https://dokadev.github.io/datarig/guide/editor.html#when-the-connection-is-lost).
+
+Inside an open transaction the server rolls everything back, unless the statement that ran commits by itself: a `COMMIT`, or DDL on MySQL and MariaDB. After an Apply in the grid whose result is not known, the status line now keeps saying so.
+
+Also in this version:
+
+- **SQLite, VACUUM works.** It always failed with `authorization denied`, and the file was not changed. `ATTACH`, `DETACH` and `VACUUM INTO` are refused as before, so that a profile reaches its own file only.
+- **SQLite, a file left by a program that was killed.** When another program ended in the middle of a large transaction, datarig could not connect to its file. With a profile that may write it connects again now: SQLite rolls back what was unfinished, and datarig says so. A read-only profile leaves the file alone and says what is wrong with it.
+
+### Fixed
+
+- When the connection is lost while a statement that may write runs, datarig says that it is not known
+  if it was committed, and to check the data. It said only that the connection was lost, though
+  PostgreSQL, MySQL and MariaDB run such a statement to its end and commit it: run again, it may put
+  the same rows in twice. **After a lost connection, look at your data before you run a write again.**
+- After an Apply whose result is not known because the connection was lost, the status bar keeps
+  saying so. It showed for a moment only, and then just the lost connection.
+- SQLite: a file that another program left with an unfinished transaction, as it was killed, can be
+  opened again with a profile that may write. Connecting failed with "attempt to write a readonly
+  database". SQLite rolls the transaction back, and the status line and Messages say so. A read-only
+  profile, Test, and a file or folder that may not be written say what is wrong instead.
+- SQLite: `VACUUM` works. It always failed with `authorization denied`, as SQLite builds the new file in
+  a temporary database of its own, and datarig refuses every `ATTACH`. Only that database is let
+  through, and only while `VACUUM` runs: `ATTACH`, `DETACH` and `VACUUM INTO` are refused as before.
+
 ## 0.64.0 (2026-12-25)
 
 An open transaction is now hard to forget: the status bar shows it in the warning colour from the start, counts what ran in it, and counts down when it is about to end by itself. This version also corrects what datarig said after a commit that did not happen.
