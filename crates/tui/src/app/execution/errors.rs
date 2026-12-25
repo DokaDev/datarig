@@ -94,6 +94,8 @@ impl App {
             DbError::LockTimeout(s) | DbError::ServerLockTimeout(s) => {
                 return self.i18n.msg(&Msg::DbLockTimeoutAny { error: s.clone() }).to_string();
             }
+            // Who asked to end the transaction says that the transaction is still open.
+            DbError::TxStillOpen(error) => return self.db_error_text(error),
             DbError::NoAnswer(d) => return self.i18n.msg(&Msg::DbNoAnswer { elapsed: *d }).to_string(),
             DbError::TimedOut(d) => {
                 return self

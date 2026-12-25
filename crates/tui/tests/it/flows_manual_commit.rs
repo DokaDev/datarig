@@ -672,6 +672,103 @@ fn a_commit_that_fails_or_whose_outcome_is_unknown_says_so() {
     );
 }
 
+/// A commit refused with the transaction still open: said so, nothing is marked as ended, and
+/// the next commit commits all of it.
+#[test]
+fn a_refused_commit_that_leaves_the_transaction_open_says_so() {
+    for lang in [Lang::En, Lang::Ko] {
+        let mut h = connected_in("stg", false, lang);
+        write(&mut h, "UPDATE shop.users SET name = 'x' WHERE id < 4", 3, true);
+        h.keys(" xc");
+        let (id, _) = ends(&mut h)[0];
+        let why = Box::new(DbError::Server("another program reads it".into()));
+        h.tab_db(0, DbEvent::Failed { id, error: DbError::TxStillOpen(why), cancelled: false });
+        let (commit, rollback) = keys();
+        let said = Msg::TxNotCommitted { error: "another program reads it".into(), commit, rollback };
+        assert_eq!(status(&h), Some(said.clone()));
+        assert!(notes(&h).contains(&said), "{:?}", notes(&h));
+        let e = &h.app.tab().exec;
+        assert!(e.user_tx() && e.ending.is_none() && e.closing.is_none());
+        assert_eq!(e.tx.as_ref().map(|t| (t.changes, t.rows)), Some((1, 3)));
+        // Answered to a question, it stops there: the tab stays.
+        h.app.dispatch(Action::CloseTab);
+        h.seen();
+        h.keys("c");
+        let (id, commit) = ends(&mut h)[0];
+        assert!(commit);
+        let why = Box::new(DbError::Server("still read".into()));
+        h.tab_db(0, DbEvent::Failed { id, error: DbError::TxStillOpen(why), cancelled: false });
+        assert!(h.app.end_pending_status().is_none() && h.app.tab().exec.user_tx());
+        // Then it commits.
+        h.keys(" xc");
+        let (id, _) = ends(&mut h)[0];
+        h.tab_db(0, DbEvent::TxEnded { id, outcome: TxOutcome::Committed });
+        end_block(&mut h);
+        assert!(notes(&h).iter().any(|m| matches!(m, Msg::TxCommitted { count: 1, .. })), "{:?}", notes(&h));
+    }
+}
+
+/// A rollback refused with the transaction still open says so; stopped by a cancel, it says to
+/// roll back again (PostgreSQL). Neither says that anything was rolled back.
+#[test]
+fn a_refused_rollback_says_that_the_transaction_is_still_open() {
+    let refused = DbError::TxStillOpen(Box::new(DbError::Server("interrupted".into())));
+    for (error, want) in [
+        (refused, "Not rolled back: interrupted. The transaction is still open: roll back again (Space x r)"),
+        (DbError::TxEndStopped { commit: false }, "still open and aborted: roll it back again with Space x r"),
+    ] {
+        let mut h = connected("stg", false);
+        write(&mut h, "UPDATE shop.users SET name = 'x' WHERE id < 4", 3, true);
+        h.keys(" xr");
+        let (id, _) = ends(&mut h)[0];
+        h.tab_db(0, DbEvent::Failed { id, error, cancelled: false });
+        let screen = h.screen(240, 45);
+        assert!(screen.contains(want) && !screen.contains("Rolled back"), "{screen}");
+        assert!(h.app.tab().exec.user_tx() && h.app.tab().exec.ending.is_none());
+        // Again: this one ends it.
+        h.keys(" xr");
+        let (id, _) = ends(&mut h)[0];
+        h.tab_db(0, DbEvent::TxEnded { id, outcome: TxOutcome::RolledBack });
+        end_block(&mut h);
+        assert!(h.screen(240, 45).contains("Rolled back 1 change"));
+    }
+}
+
+/// A commit the server refused, rolling back (MySQL, SQL Server: its answer, then how the
+/// transaction ended): said once with the server's reason, never as a deadlock.
+#[test]
+fn a_refused_commit_names_no_deadlock() {
+    let mut h = connected("stg", true);
+    write(&mut h, "UPDATE shop.users SET name = 'x' WHERE id < 4", 3, true);
+    h.keys(" xc");
+    let (id, _) = ends(&mut h)[0];
+    h.tab_db(0, DbEvent::Failed { id, error: DbError::Server("read-only server".into()), cancelled: false });
+    h.tab_db(0, DbEvent::TxClosedBy { id, how: ServerEnd::RolledBack });
+    end_block(&mut h);
+    assert!(notes(&h).contains(&Msg::TxCommitFailed { error: "read-only server".into() }), "{:?}", notes(&h));
+    assert!(!notes(&h).iter().any(|m| matches!(m, Msg::TxServerRolledBack { .. })), "{:?}", notes(&h));
+    // A deadlock in the next transaction is still said.
+    let id = write(&mut h, "UPDATE shop.users SET name = 'y' WHERE id < 4", 3, true);
+    h.tab_db(0, DbEvent::TxClosedBy { id, how: ServerEnd::RolledBack });
+    end_block(&mut h);
+    assert!(notes(&h).iter().any(|m| matches!(m, Msg::TxServerRolledBack { .. })), "{:?}", notes(&h));
+}
+
+/// A commit stopped by a cancel did not run (PostgreSQL): the transaction is open, and nothing
+/// says that it was rolled back.
+#[test]
+fn a_commit_stopped_by_a_cancel_does_not_say_it_was_rolled_back() {
+    let mut h = connected("stg", false);
+    write(&mut h, "UPDATE shop.users SET name = 'x' WHERE id < 4", 3, true);
+    h.keys(" xc");
+    let (id, _) = ends(&mut h)[0];
+    h.tab_db(0, DbEvent::Failed { id, error: DbError::TxEndStopped { commit: true }, cancelled: false });
+    h.tab_db(0, DbEvent::TxAborted(true));
+    let screen = h.screen(220, 45);
+    assert!(screen.contains("still open and aborted") && !screen.contains("rolled the transaction back"), "{screen}");
+    assert!(h.app.tab().exec.user_tx() && h.app.tab().exec.closing.is_none());
+}
+
 #[test]
 fn the_server_ending_the_transaction_is_said() {
     // MySQL's deadlock: the whole transaction is gone.
