@@ -1931,3 +1931,28 @@ async fn a_transaction_another_program_left_is_undone_and_said_once() {
         }
     }
 }
+
+/// In a transaction the user began, a statement the library would ignore there without a word is
+/// refused before it runs, naming what ends the transaction; it runs once that ended.
+#[tokio::test]
+async fn a_pragma_a_transaction_would_ignore_is_refused_there() {
+    let dir = Scratch::new("ignored");
+    let (mut app, mut rx) = app_with(profile(&dir.db("CREATE TABLE t(a);")));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    app.run(vec!["BEGIN".into(), "PRAGMA foreign_keys = OFF".into()]);
+    let refused = format!("{:?}", app.status) + &format!("{:?}", app.transient);
+    assert!(refused.contains("TxNoTxBlockRefused") && refused.contains("COMMIT"), "{refused}");
+    app.run(vec!["BEGIN".into()]);
+    pump(&mut app, &mut rx, 10, |a| idle(a) && a.tab().exec.user_tx()).await;
+    app.run(vec!["PRAGMA foreign_keys = OFF".into()]);
+    assert!(!app.tab_busy(app.tab().id), "nothing was sent");
+    app.run(vec!["COMMIT".into()]);
+    pump(&mut app, &mut rx, 10, |a| idle(a) && !a.tab().exec.user_tx()).await;
+    app.run(vec!["PRAGMA foreign_keys = OFF".into()]);
+    pump(&mut app, &mut rx, 10, idle).await;
+    app.run(vec!["PRAGMA foreign_keys".into()]);
+    pump(&mut app, &mut rx, 10, |a| idle(a) && cell(a).is_some()).await;
+    assert_eq!(cell(&app).as_deref(), Some("0"));
+}

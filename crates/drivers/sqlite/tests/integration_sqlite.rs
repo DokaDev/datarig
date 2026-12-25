@@ -727,3 +727,46 @@ async fn a_read_only_session_refuses_vacuum() {
     drop(session);
     assert_eq!(bytes(&path), before);
 }
+
+/// What `SqliteTx` refuses in a transaction does fail there, or changes nothing without a word,
+/// in both kinds of journal; the settings and the checkpoint work outside one.
+#[tokio::test]
+async fn what_the_rules_keep_out_of_a_transaction_does_not_work_there() {
+    for mode in ["DELETE", "WAL"] {
+        let dir = Scratch::new("notx");
+        let cfg = profile(&dir.db("f.db", &format!("PRAGMA journal_mode = {mode}; {TABLE}")));
+        let (session, mut rx) = query(&cfg, options(100)).await;
+        let other = if mode == "WAL" { "DELETE" } else { "WAL" };
+        let journal = format!("PRAGMA journal_mode = {other}");
+        let mut id = 0;
+        for (sql, ask) in [
+            ("VACUUM", ""),
+            ("PRAGMA wal_checkpoint", ""),
+            ("PRAGMA foreign_keys = OFF", "PRAGMA foreign_keys"),
+            ("PRAGMA synchronous = OFF", "PRAGMA synchronous"),
+            (journal.as_str(), "PRAGMA journal_mode"),
+        ] {
+            let mut run = async |sql: &str| {
+                id += 1;
+                execute(&session, id, &[sql]);
+                match answer(&mut rx, id).await.pop() {
+                    Some(DbEvent::Page { rows, .. }) => Ok(rows.first().and_then(|r| r[0].clone())),
+                    Some(DbEvent::Done { .. }) => Ok(None),
+                    Some(DbEvent::Failed { error, .. }) => Err(error),
+                    other => panic!("{sql}: {other:?}"),
+                }
+            };
+            let before = if ask.is_empty() { Ok(None) } else { run(ask).await };
+            run("BEGIN IMMEDIATE").await.unwrap();
+            run("UPDATE t SET score = 3 WHERE id = 1").await.unwrap();
+            let ran = run(sql).await;
+            let ignored = !ask.is_empty() && run(ask).await.unwrap() == *before.as_ref().unwrap();
+            assert!(ran.is_err() || ignored, "{mode}: {sql} works in a transaction: {ran:?}");
+            run("ROLLBACK").await.unwrap();
+            run(sql).await.unwrap();
+            if !ask.is_empty() {
+                assert_ne!(run(ask).await.unwrap(), before.unwrap(), "{mode}: {sql} does nothing outside one either");
+            }
+        }
+    }
+}

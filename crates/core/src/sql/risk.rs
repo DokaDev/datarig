@@ -345,6 +345,10 @@ pub struct Risk {
     /// [`no_tx_block`]). It takes effect at once and cannot be rolled back. Where whether it
     /// does depends on the catalog (`DROP SUBSCRIPTION` drops a replication slot only when the
     /// subscription has one), it is set. MySQL never sets it.
+    ///
+    /// SQLite: the library refuses it inside a transaction (`VACUUM`, `PRAGMA synchronous = …`,
+    /// a checkpoint) or, worse, ignores it there without a word (`PRAGMA foreign_keys = …`,
+    /// `PRAGMA journal_mode = …`).
     pub no_tx_block: bool,
     /// PostgreSQL: `ALTER TYPE … ADD VALUE`. It may run inside a transaction block, but the new
     /// value cannot be used there until the transaction commits (SQLSTATE 55P04). MySQL never

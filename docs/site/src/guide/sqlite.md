@@ -50,6 +50,11 @@ then locked. A
 read-only profile never writes to the file: it does not connect, and says what the file holds, as
 Test does.
 
+**In a transaction.** Some statements do nothing inside a transaction, and SQLite does not say so:
+`PRAGMA foreign_keys = …` and `PRAGMA journal_mode = …` keep the setting as it was. Others fail
+there: `VACUUM`, `PRAGMA synchronous = …`, `PRAGMA wal_checkpoint`. While a `BEGIN` of yours is
+open, datarig does not send them and says to commit or roll back first.
+
 **One file, one schema.** The explorer shows the file's `main` schema. SQLite's own tables
 (`sqlite_schema`, `sqlite_sequence`, `sqlite_stat1`, …) are left out of the tree; a statement can
 still read them. `ATTACH`, `DETACH`, `VACUUM INTO` and loading extensions are always refused: a

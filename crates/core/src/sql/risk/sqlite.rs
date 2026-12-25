@@ -35,7 +35,7 @@
 
 use super::repeat::NotRepeatable;
 use super::session_set::{SessionSet, SetProblem, judge};
-use super::{Class, Danger, Explain, Form, MAX_BYTES, NoWhere, Risk};
+use super::{Class, Danger, Explain, Form, MAX_BYTES, NoWhere, Risk, TxStep};
 use crate::sql::lexer::sqlite::{lex, unreadable};
 use crate::sql::lexer::{Tok, Token};
 use crate::sql::split::split_sqlite;
@@ -55,6 +55,15 @@ pub const PRAGMAS: &str = include_str!("sqlite_pragmas.txt");
 
 /// The pragmas a session may start with ([`session_set`]): settings of the connection only.
 const STARTUP_PRAGMAS: &[&str] = &["cache_size", "foreign_keys", "recursive_triggers", "temp_store"];
+
+/// The pragmas that do nothing inside a transaction when they are given a value, or fail there
+/// ([`Risk::no_tx_block`]): the library keeps `foreign_keys` and `journal_mode` as they were and
+/// says nothing, and refuses `synchronous`.
+const NOT_IN_TX: &[&str] = &["foreign_keys", "journal_mode", "synchronous"];
+
+/// The pragmas of the file's making that write nothing when they are set: the connection keeps
+/// the value for a file without tables, or for the next `VACUUM` (a rollback does not undo it).
+const KEPT_FOR_LATER: &[&str] = &["encoding", "page_size"];
 
 /// Built-ins whose value differs from one run to the next.
 const VOLATILE: &[&str] = &["changes", "last_insert_rowid", "random", "randomblob", "total_changes"];
@@ -348,7 +357,8 @@ fn statement(ws: &[W]) -> Risk {
             Risk { danger, target, ..Risk::of(Class::Ddl) }
         }
         "VACUUM" if ws.iter().any(|w| w.is("INTO")) => Risk::danger(Class::Maintenance, Danger::FileAccess),
-        "VACUUM" | "REINDEX" | "ANALYZE" => Risk::of(Class::Maintenance),
+        "VACUUM" => Risk { no_tx_block: true, ..Risk::of(Class::Maintenance) },
+        "REINDEX" | "ANALYZE" => Risk::of(Class::Maintenance),
         "ATTACH" | "DETACH" => Risk::danger(Class::Unknown, Danger::FileAccess),
         "BEGIN" | "SAVEPOINT" => Risk { read_write: true, ..Risk::of(Class::Tx) },
         "COMMIT" | "END" | "ROLLBACK" | "RELEASE" => Risk::of(Class::Tx),
@@ -466,7 +476,35 @@ fn calls<'a>(ws: &[W<'a>]) -> Vec<Call<'a>> {
 fn pragma_risk(ws: &[W]) -> Risk {
     let Some((name, value)) = pragma_parts(ws) else { return unrecognized() };
     let Some((bare, with)) = pragma(&name) else { return unrecognized() };
-    if value.is_some() { with.risk() } else { bare.risk() }
+    let risk = if value.is_some() { with.risk() } else { bare.risk() };
+    let no_tx_block = name == "wal_checkpoint" || (value.is_some() && NOT_IN_TX.contains(&name.as_str()));
+    Risk { no_tx_block, ..risk }
+}
+
+/// Whether `sql` is one `PRAGMA`.
+pub fn is_pragma(sql: &str) -> bool {
+    statements(sql).is_ok_and(|s| matches!(s.as_slice(), [ws] if ws.first().is_some_and(|w| w.is("PRAGMA"))))
+}
+
+/// Where `sql` runs on a session that commits by hand while no transaction is open
+/// ([`super::Classifier::tx_step`]). Opening one takes the file's write lock, so a query never
+/// does, whatever it calls (`random()`, `datetime('now')`): the library has no query that writes,
+/// and the driver has it say so of the statement before it runs. Of the rest as
+/// [`super::tx_step`] tells.
+pub(super) fn tx_step(sql: &str) -> TxStep {
+    let Ok(stmts) = statements(sql) else { return TxStep::Opens };
+    let [ws] = stmts.as_slice() else { return TxStep::Opens };
+    let risk = statement(ws);
+    if is_query(ws) && risk.danger.is_none() {
+        return TxStep::ReadOutside;
+    }
+    if ws.first().is_some_and(|w| w.is("PRAGMA"))
+        && let Some((name, Some(_))) = pragma_parts(&ws[1..])
+        && KEPT_FOR_LATER.contains(&name.as_str())
+    {
+        return TxStep::Outside;
+    }
+    super::tx_step(&risk, form(sql) == Some(Form::Plain), false)
 }
 
 /// The name of a pragma (lower case, unquoted, without its schema) and its value's words, if it
@@ -533,11 +571,11 @@ pub fn repeatable(sql: &str) -> Result<(), NotRepeatable> {
 }
 
 /// The form of `sql` when it is exactly one statement the library reads, as far as
-/// [`super::Classifier::tx_step`] needs it: a query, a plain read (an `EXPLAIN` of a query or
+/// [`tx_step`] needs it: a query, a plain read (an `EXPLAIN` of a query or
 /// of a write, which prepares the statement and runs none of it, and a `PRAGMA` that only
 /// reads) or anything else; `None` for several statements, none, a text the library cannot read
 /// and one over [`MAX_BYTES`].
-pub(super) fn form(sql: &str) -> Option<Form> {
+fn form(sql: &str) -> Option<Form> {
     let stmts = statements(sql).ok()?;
     let [ws] = stmts.as_slice() else { return None };
     if is_query(ws) {

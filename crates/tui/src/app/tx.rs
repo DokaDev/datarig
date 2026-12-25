@@ -305,12 +305,16 @@ impl App {
     /// Tab `id` commits by hand: its rules say so and its driver can (the session's word once it
     /// is open, else the driver's).
     pub fn manual_commit(&self, id: TabId) -> bool {
-        let Some(t) = self.tabs.get(id) else { return false };
-        let can = match &t.exec.session {
+        self.tabs.get(id).is_some_and(|t| self.ends_tx_on_request(t) && self.tab_rules(t).commit.manual())
+    }
+
+    /// Tab `t`'s session commits and rolls back when the app asks it to (the session's word once
+    /// it is open, else the driver's).
+    fn ends_tx_on_request(&self, t: &Tab) -> bool {
+        match &t.exec.session {
             Some(s) => s.caps.manual_commit,
             None => self.profile_capabilities(t.profile).is_some_and(|c| c.manual_commit),
-        };
-        can && self.tab_rules(t).commit.manual()
+        }
     }
 
     /// How the statements of a run in tab `id` stand to a transaction: `TxRule::Auto` unless the
@@ -379,7 +383,11 @@ impl App {
             if let Some(refused) = v.refused {
                 out.refused = Some(match refused {
                     TxRefusal::NoTxBlock => {
-                        let (commit, rollback) = self.tx_keys();
+                        let (commit, rollback) = match self.ends_tx_on_request(t) {
+                            true => self.tx_keys(),
+                            // No key ends it there: the statements do.
+                            false => ("COMMIT".to_string(), "ROLLBACK".to_string()),
+                        };
                         let sql = super::runlog::excerpt(sql, 40);
                         Notice::new(Msg::TxNoTxBlockRefused { sql, commit, rollback }, Level::Error)
                     }
