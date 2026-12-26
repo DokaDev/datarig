@@ -14,7 +14,8 @@
 //! until the last session on the file ended.
 //!
 //! Replacing a held file (a rename over it) keeps the locks, but the session goes on with a file
-//! that has no name any more: refused as well ([`check`]), on every system.
+//! that has no name any more, and a replaced `-wal` loses rows that were saved: refused as well
+//! ([`check_replace`]), on every system.
 //!
 //! **A file that went away.** Another program may move, delete or replace the file while a session
 //! has it open. The session goes on with the old one, so what it writes is not in the file that its
@@ -98,9 +99,12 @@ impl Held {
     /// Whether `id` is the file, or the `-shm` file beside it. Looked up now, as SQLite makes
     /// that one when it first needs it (a session may change the journal mode).
     fn is(&self, id: &Id) -> bool {
-        let mut shm = self.path.clone().into_os_string();
-        shm.push("-shm");
-        self.id == *id || Id::of(Path::new(&shm)).is_ok_and(|s| s == *id)
+        self.id == *id || self.is_beside(&["-shm"], id)
+    }
+
+    /// Whether `id` is a file SQLite keeps beside it, of those that end so.
+    fn is_beside(&self, ends: &[&str], id: &Id) -> bool {
+        ends.iter().any(|end| Id::of(&with(&self.path, end)).is_ok_and(|b| b == *id))
     }
 
     /// Whether a session still has the file open (else only what it left beside its path counts).
@@ -276,16 +280,27 @@ pub fn is_held(e: &io::Error) -> bool {
     e.get_ref().is_some_and(|inner| inner.is::<IsHeld>())
 }
 
-/// Refuses `path` when a session has the file open. One that cannot be looked at is not held as
+/// Refuses to replace the file at `path`: a database that a session has open, or one of the files
+/// SQLite keeps beside it. In a `-wal` are saved rows that are not in the database yet, and in a
+/// `-journal` what undoes an open transaction.
+pub fn check_replace(path: &Path) -> Result<(), IsHeld> {
+    find(path, |h, id| h.is(id) || h.is_beside(&["-wal", "-journal"], id))
+}
+
+/// Refuses to open `path` when a session has the file open. One that cannot be looked at is not held as
 /// far as anybody can tell: what is done next with it says what is wrong.
 pub fn check(path: &Path) -> Result<(), IsHeld> {
+    find(path, Held::is)
+}
+
+fn find(path: &Path, is: impl Fn(&Held, &Id) -> bool) -> Result<(), IsHeld> {
     let all = held();
     // Nothing is looked up for the many who have no SQLite file open.
     if all.is_empty() {
         return Ok(());
     }
     let Ok(id) = Id::of(path) else { return Ok(()) };
-    match all.iter().find(|h| h.live() && h.is(&id)) {
+    match all.iter().find(|h| h.live() && is(h, &id)) {
         Some(h) => Err(IsHeld { database: h.path.clone() }),
         None => Ok(()),
     }
@@ -319,6 +334,13 @@ pub fn open(path: &Path) -> io::Result<UserFile> {
     // A session may have taken it meanwhile: then it is not read, and dropped as below.
     check(path).map_err(io::Error::other)?;
     Ok(file)
+}
+
+/// Reads the whole of the user's file at `path` as UTF-8 text.
+pub fn read_to_string(path: &Path) -> io::Result<String> {
+    let mut text = String::new();
+    io::Read::read_to_string(&mut &*open(path)?, &mut text)?;
+    Ok(text)
 }
 
 /// Reads the whole of the user's file at `path`.

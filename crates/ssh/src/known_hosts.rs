@@ -134,7 +134,7 @@ impl KnownHosts {
     pub fn trust(&self, host: &str, port: u16, key: &PublicKey) -> Result<(), FileError> {
         let spec = host_spec(host, port);
         let fail = |e: &io::Error| FileError { file: self.app.clone(), fault: Fault::io_at(e, &self.app) };
-        let text = match std::fs::read_to_string(&self.app) {
+        let text = match datarig_core::held::read_to_string(&self.app) {
             Ok(t) => t,
             Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
             Err(e) => return Err(fail(&e)),
@@ -171,7 +171,7 @@ fn stored(file: &Path, e: &Entry) -> Stored {
 /// The usable lines of a file; a file that is not there has none. One that cannot be read is
 /// an error.
 fn read(path: &Path) -> Result<Vec<Entry>, FileError> {
-    let text = match std::fs::read(path) {
+    let text = match datarig_core::held::read(path) {
         Ok(b) => String::from_utf8_lossy(&b).into_owned(),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(FileError { file: path.to_path_buf(), fault: Fault::io_at(&e, path) }),

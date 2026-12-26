@@ -63,7 +63,7 @@ fn looks_encrypted(text: &str) -> bool {
 /// Read the key at `path`, with `passphrase` when it is encrypted (a passphrase given for a key
 /// that is not is ignored).
 pub fn load(path: &Path, passphrase: Option<&str>) -> Result<LoadedKey, KeyError> {
-    let bytes = std::fs::read(path).map_err(|e| KeyError::Unreadable(Fault::io_at(&e, path)))?;
+    let bytes = datarig_core::held::read(path).map_err(|e| KeyError::Unreadable(Fault::io_at(&e, path)))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -92,7 +92,9 @@ pub fn load(path: &Path, passphrase: Option<&str>) -> Result<LoadedKey, KeyError
             Some(p) => russh::keys::decode_secret_key(&text, Some(p)).map_err(|_| KeyError::WrongPassphrase)?,
         },
     };
-    let cert = std::fs::read_to_string(cert_path(path)).ok().and_then(|t| Certificate::from_openssh(t.trim()).ok());
+    let cert = datarig_core::held::read_to_string(&cert_path(path))
+        .ok()
+        .and_then(|t| Certificate::from_openssh(t.trim()).ok());
     Ok(LoadedKey { key: Arc::new(key), cert })
 }
 

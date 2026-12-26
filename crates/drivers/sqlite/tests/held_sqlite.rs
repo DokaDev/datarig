@@ -108,6 +108,12 @@ async fn what_the_user_names_never_drops_a_sessions_lock() {
         for name in ["-journal", "-wal"] {
             let _ = textfile::read(&beside(&path, name), Rules::DISK);
             kept(name);
+            // Read it may be; replaced, saved rows or the way back would be lost.
+            if beside(&path, name).exists() {
+                let new = Expect::New { replace: true };
+                let e = textfile::write(&beside(&path, name), "text", seen.format, new).unwrap_err();
+                assert_eq!(e.problem, Problem::OpenDatabase, "{mode} {name}");
+            }
         }
         // More sessions on the same file, and a connection test.
         let (meta, mut events) = connect(
@@ -151,21 +157,28 @@ async fn a_read_that_began_before_the_session_leaves_its_lock() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_commit_that_fails_in_the_file_is_not_said_undone() {
-    let dir = Scratch::new("held-commit");
-    let (path, session, mut rx) = writing(&dir, "DELETE").await;
-    drop(std::fs::File::open(&path).unwrap());
-    assert!(other_writes(&path, "INSERT INTO t VALUES (50)"), "the lock is gone");
-    execute(&session, 2, &["COMMIT"]);
-    let events = until(&mut rx, |ev| matches!(ev, DbEvent::TxOpen(false))).await;
-    let failed = events
-        .iter()
-        .any(|ev| matches!(ev, DbEvent::Failed { error: datarig_core::driver::DbError::WriteUnknown(_), .. }));
-    let ended =
-        events.iter().any(|ev| matches!(ev, DbEvent::TxClosedBy { how: datarig_core::driver::ServerEnd::Unknown, .. }));
-    assert!(failed && ended, "{events:?}");
-    let n: i64 = Connection::open(&path).unwrap().query_row("SELECT a FROM t LIMIT 1", [], |r| r.get(0)).unwrap();
-    assert_eq!(n, 2, "it was kept: \"rolled back\" would have been false");
-    // The session goes on, and is asked again by the next statement.
-    execute(&session, 3, &["SELECT 1"]);
-    assert!(matches!(answer(&mut rx, 3).await.last(), Some(DbEvent::Page { .. })));
+    for (begin, commit) in [("BEGIN", "COMMIT"), ("SAVEPOINT s", "RELEASE s")] {
+        let dir = Scratch::new("held-commit");
+        let path = dir.db("f.db", "CREATE TABLE t(a); INSERT INTO t VALUES (1);");
+        let (session, mut rx) = query(&profile(&path), options(10)).await;
+        execute(&session, 1, &[begin, "UPDATE t SET a = 2"]);
+        until(&mut rx, |ev| matches!(ev, DbEvent::Done { .. })).await;
+        assert!(!other_writes(&path, WRITE));
+        drop(std::fs::File::open(&path).unwrap());
+        assert!(other_writes(&path, "INSERT INTO t VALUES (50)"), "the lock is gone");
+        execute(&session, 2, &[commit]);
+        let events = until(&mut rx, |ev| matches!(ev, DbEvent::TxOpen(false))).await;
+        let failed = events
+            .iter()
+            .any(|ev| matches!(ev, DbEvent::Failed { error: datarig_core::driver::DbError::WriteUnknown(_), .. }));
+        let ended = events
+            .iter()
+            .any(|ev| matches!(ev, DbEvent::TxClosedBy { how: datarig_core::driver::ServerEnd::Unknown, .. }));
+        assert!(failed && ended, "{commit}: {events:?}");
+        let n: i64 = Connection::open(&path).unwrap().query_row("SELECT a FROM t LIMIT 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2, "it was kept: \"rolled back\" would have been false");
+        // The session goes on, and is asked again by the next statement.
+        execute(&session, 3, &["SELECT 1"]);
+        assert!(matches!(answer(&mut rx, 3).await.last(), Some(DbEvent::Page { .. })));
+    }
 }

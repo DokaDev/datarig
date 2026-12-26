@@ -197,7 +197,7 @@ pub fn load(dir: &Path, name: &str, tokens: Tokens) -> Result<ThemeSpec, ThemeEr
         return Err(ThemeError::Unknown { name: name.to_string(), dir: Some(dir.to_path_buf()) });
     }
     let path = path(dir, name);
-    let text = match std::fs::read_to_string(&path) {
+    let text = match crate::held::read_to_string(&path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err(ThemeError::Unknown { name: name.to_string(), dir: Some(dir.to_path_buf()) });

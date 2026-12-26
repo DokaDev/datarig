@@ -259,7 +259,7 @@ fn a_statement_that_cannot_run_in_a_transaction_is_refused_while_one_is_open() {
     let mut h = connected("stg", false);
     run_all(&mut h, "INSERT INTO shop.users (name) VALUES ('a');\nVACUUM shop.users;");
     assert!(executes(&mut h).is_empty());
-    assert!(matches!(status(&h), Some(Msg::TxNoTxBlockRefused { .. })));
+    assert!(matches!(status(&h), Some(Msg::TxNoTxBlockInRun { .. })));
     let mut h = connected("plain", false);
     run_all(&mut h, "BEGIN;\nVACUUM shop.users;");
     assert!(executes(&mut h).is_empty());

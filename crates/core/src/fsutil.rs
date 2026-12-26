@@ -41,7 +41,7 @@ fn write_atomically_named(
 ) -> io::Result<()> {
     let target = write_target(path)?;
     // Replaced, an open database would go on without a name.
-    crate::held::check(&target).map_err(io::Error::other)?;
+    crate::held::check_replace(&target).map_err(io::Error::other)?;
     let dir = parent_of(&target);
     fs::create_dir_all(&dir)?;
     let (access, mode) = temp_access(&target, private)?;

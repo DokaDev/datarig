@@ -231,7 +231,7 @@ fn expand(path: &str) -> std::path::PathBuf {
 
 /// The bytes of a file of the settings.
 fn read(file: TlsFile, path: &str) -> Result<Vec<u8>, TlsProblem> {
-    std::fs::read(expand(path)).map_err(|e| TlsProblem::File {
+    datarig_core::held::read(&expand(path)).map_err(|e| TlsProblem::File {
         file,
         path: path.to_string(),
         problem: FileProblem::Unreadable(Fault::io(&e)),

@@ -132,7 +132,12 @@ fn run(
                 false => stmt.execute([]).map(drop),
             };
             if let Err(e) = ran {
-                let typed = matches!(word.as_str(), "COMMIT" | "END");
+                // The outermost savepoint's: the library goes on saying that a transaction is open,
+                // though the commit may be in the file. It is ended, so that nothing rests on it.
+                if word == "RELEASE" && e.sqlite_error_code() == Some(rusqlite::ErrorCode::SystemIoFailure) {
+                    let _ = s.conn.execute_batch("ROLLBACK");
+                }
+                let typed = COMMITS.contains(&word.as_str());
                 let error = ended_with(s, e, commits);
                 return failed_commit(s, id, error, typed);
             }
