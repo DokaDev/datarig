@@ -40,6 +40,7 @@ impl App {
             | DbEvent::Failed { .. }
             | DbEvent::TxOpen(_)
             | DbEvent::FileLocked(_)
+            | DbEvent::ReadersWait
             | DbEvent::UnfinishedRolledBack
             | DbEvent::FileAstray { .. }
             | DbEvent::TxAborted(_)

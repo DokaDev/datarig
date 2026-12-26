@@ -220,6 +220,15 @@ impl Served<'_> {
         ended
     }
 
+    /// Says that a commit which was held up keeps new readers out: the library holds on to the
+    /// lock it waited with while the transaction is open. In WAL a commit waits for no reader.
+    pub(crate) fn readers_wait(&self) {
+        let mode = self.conn.pragma_query_value(Some("main"), "journal_mode", |r| r.get::<_, String>(0));
+        if !self.conn.is_autocommit() && mode.is_ok_and(|m| !m.eq_ignore_ascii_case("wal")) {
+            self.send(DbEvent::ReadersWait);
+        }
+    }
+
     /// Whether the user stopped `EndTx` `id`.
     pub(crate) fn end_stopped(&self, id: u64) -> bool {
         self.stopped.load(Ordering::SeqCst) == id

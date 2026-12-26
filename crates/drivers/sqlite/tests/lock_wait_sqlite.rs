@@ -150,7 +150,16 @@ async fn a_waiting_commit_stops_and_leaves_the_transaction_open() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(rx.try_recv().is_err(), "it waits");
     session.stop_commit(3);
-    assert_eq!(failed(&mut rx).await, DbError::TxStillOpen(Box::new(DbError::Cancelled)));
+    let stopped = DbError::TxStillOpen(Box::new(DbError::Cancelled));
+    let said = until(&mut rx, |ev| matches!(ev, DbEvent::Failed { .. })).await;
+    assert!(
+        matches!(&said[..], [DbEvent::ReadersWait, DbEvent::Failed { error, .. }] if *error == stopped),
+        "{said:?}"
+    );
+    // As it says: nobody begins to read until the transaction ends.
+    let late = rusqlite::Connection::open(reader.path().unwrap()).unwrap();
+    late.busy_timeout(Duration::ZERO).unwrap();
+    assert!(late.query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0)).is_err());
     assert!(started.elapsed() < LONG / 4, "{:?}", started.elapsed());
     session.stop_commit(4);
     session.send(DbCommand::EndTx { id: 4, commit: true });
@@ -158,6 +167,7 @@ async fn a_waiting_commit_stops_and_leaves_the_transaction_open() {
     session.send(DbCommand::EndTx { id: 5, commit: false });
     let ended = until(&mut rx, |ev| matches!(ev, DbEvent::TxEnded { .. })).await;
     assert!(matches!(ended.last(), Some(DbEvent::TxEnded { outcome: TxOutcome::RolledBack, .. })));
+    assert_eq!(rows(&late), 1);
     reader.execute_batch("COMMIT").unwrap();
     assert_eq!(rows(&reader), 1);
 }

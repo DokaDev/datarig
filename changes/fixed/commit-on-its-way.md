@@ -6,3 +6,5 @@
 - An Apply that ended the whole transaction (a trigger's `RAISE(ROLLBACK)`, a deadlock) says in the
   status line how many earlier changes went with it, not in Messages alone.
 - SQLite: an Apply that waited for a file another tab holds names that tab.
+- SQLite: a commit that failed or was stopped because another program reads the file says that no
+  program can read the file until you commit again or roll back.

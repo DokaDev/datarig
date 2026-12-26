@@ -960,3 +960,42 @@ fn a_typed_commit_on_a_file_is_known_to_have_committed() {
     h.tab_db(0, DbEvent::Block(false));
     assert_eq!(h.app.tab().exec.tx_ended, Some((epoch, datarig_tui::app::tabs::TxEnd::Committed)));
 }
+
+/// A commit that a reader held up keeps other programs from reading the file until the transaction
+/// ends: said in the status line and in Messages, typed or not, stopped or refused. Not of a commit
+/// that was stopped before it was tried.
+#[test]
+fn a_commit_that_a_reader_held_up_says_that_nobody_can_read_the_file() {
+    let locked = || DbError::LockTimeout("database is locked".into());
+    let said = |h: &Harness| {
+        let m = status(h).expect("it says so");
+        assert!(h.app.tab().exec.run.notes.iter().any(|n| n.msg == m), "in Messages too: {m:?}");
+        assert!(h.app.tab().exec.user_tx() && !h.app.tab().exec.readers_wait);
+        let (msg, text) = (m.clone(), h.app.i18n.msg(&m).to_string());
+        assert!(text.ends_with("other programs can't read the file either"), "{text}");
+        msg
+    };
+    let (mut h, id) = committing(true);
+    h.tab_db(0, DbEvent::ReadersWait);
+    h.tab_db(0, still_open(id));
+    assert!(matches!(said(&h), Msg::TxFileCommitStopped { .. }));
+
+    let (mut h, id) = committing(true);
+    h.tab_db(0, DbEvent::ReadersWait);
+    h.tab_db(0, DbEvent::Failed { id, error: DbError::TxStillOpen(Box::new(locked())), cancelled: false });
+    assert!(matches!(said(&h), Msg::TxFileNotCommitted { .. }));
+
+    let (mut h, id) = typing_commit(true, "COMMIT");
+    h.tab_db(0, DbEvent::ReadersWait);
+    h.tab_db(0, stopped(id));
+    assert!(matches!(said(&h), Msg::TxFileCommitStopped { .. }));
+
+    let (mut h, id) = typing_commit(true, "COMMIT");
+    h.tab_db(0, DbEvent::ReadersWait);
+    h.tab_db(0, DbEvent::Failed { id, error: locked(), cancelled: false });
+    assert!(matches!(said(&h), Msg::TxFileNotCommitted { .. }));
+
+    let (mut h, id) = committing(true);
+    h.tab_db(0, still_open(id));
+    assert!(matches!(status(&h), Some(Msg::TxCommitCancelled { .. })), "never tried");
+}

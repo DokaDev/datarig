@@ -17,7 +17,7 @@
 "tx.commit_failed" = "Commit failed: {error}. The server rolled the transaction back"
 "tx.file_commit_failed" = "Commit failed: {error}. SQLite rolled the transaction back"
 "tx.not_committed" = "Still open, not committed: {error}. Commit again ({commit}) or roll back ({rollback})"
-"tx.file_not_committed" = "Still open, not committed: another program is reading the file. Commit again once it is done ({commit}), or roll back ({rollback})"
+"tx.file_not_committed" = "Still open, not committed: another program is reading the file. Commit again once it is done ({commit}), or roll back ({rollback}). Until you commit again or roll back, other programs can't read the file either"
 "tx.not_rolled_back" = "Not rolled back: {error}. The transaction is still open: roll back again ({rollback})"
 "tx.commit_stopped" = "Not committed: {error}"
 "tx.rollback_failed" = "Rollback failed: {error}"
@@ -104,3 +104,4 @@
 "tx.button.stop_commit" = "Stop and roll back"
 "tx.commit_got_through" = "Tab {tab}: the commit got through before it could be stopped, so its changes are saved. Nothing was closed"
 "tx.commit_cancelled" = "Nothing was committed, as you stopped it. The transaction is still open: commit ({commit}) or roll back ({rollback})"
+"tx.file_commit_stopped" = "Nothing was committed, as you stopped it. The transaction is still open: commit ({commit}) or roll back ({rollback}). Until you commit again or roll back, other programs can't read the file either"

@@ -86,6 +86,7 @@ fn words(ev: &DbEvent) -> Option<String> {
             return None;
         }
         DbEvent::FileLocked(_) => return None,
+        DbEvent::ReadersWait => "readers wait".into(),
         DbEvent::Done { outcome: Outcome::Affected(n), .. } => format!("{n} rows"),
         DbEvent::Done { .. } => "done".into(),
         DbEvent::Page { rows, .. } => format!("page {}", rows.len()),
@@ -240,7 +241,7 @@ async fn a_refused_commit_leaves_it_open_and_a_second_one_commits() {
             let said = db.end(true).await;
             match mode {
                 "WAL" => assert_eq!(said[0], "committed"),
-                _ => assert_eq!(said, ["still open: locked"]),
+                _ => assert_eq!(said, ["readers wait", "still open: locked"]),
             }
         }
         if mode != "WAL" {

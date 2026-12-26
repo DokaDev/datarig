@@ -242,7 +242,11 @@ pub(crate) fn end_tx(s: &mut Served<'_>, id: u64, commit: bool) -> Next {
             if commit && s.dropped() {
                 closing::give_up(id);
             }
-            let why = match db_error(e) {
+            let why = db_error(e);
+            if commit && matches!(why, DbError::LockTimeout(_)) {
+                s.readers_wait();
+            }
+            let why = match why {
                 DbError::LockTimeout(_) if commit && s.end_stopped(id) => DbError::Cancelled,
                 e => e,
             };

@@ -476,7 +476,11 @@ fn failed_commit(s: &mut Served<'_>, id: u64, error: DbError, commits: bool) -> 
     if commits && s.dropped() && !s.conn.is_autocommit() {
         closing::give_up(id);
     }
+    let held_up = commits && matches!(error, DbError::LockTimeout(_));
     let error = s.or_cancelled(s.why(error));
+    if held_up && !matches!(error, DbError::FileAstray { .. }) {
+        s.readers_wait();
+    }
     s.unknown = matches!(error, DbError::WriteUnknown(_));
     let refused = matches!(error, DbError::FileAstray { .. }).then(|| error.clone());
     let next = fail(s, id, error);

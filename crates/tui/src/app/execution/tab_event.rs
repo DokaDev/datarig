@@ -335,8 +335,9 @@ impl App {
         // A transaction opened for manual commit now keeps the rollback limit of this moment.
         let rollback = self.tabs.get(id).and_then(|t| self.tx_rollback_limit(t));
         let tx_keys =
-            matches!(ev, DbEvent::ManualBegun { .. } | DbEvent::Failed { error: DbError::TxStillOpen(_), .. })
-                .then(|| self.tx_keys());
+            (matches!(ev, DbEvent::ManualBegun { .. } | DbEvent::Failed { error: DbError::TxStillOpen(_), .. })
+                || self.tabs.get(id).is_some_and(|t| t.exec.readers_wait))
+            .then(|| self.tx_keys());
         // The transaction the session opened for the run was rolled back: ask about running the
         // procedure outside one now.
         let mut offer = false;
@@ -576,6 +577,7 @@ impl App {
             DbEvent::Failed { id: q, error, .. } if t.exec.ending.is_some_and(|e| e.id == q) => {
                 let commit = t.exec.ending.take().is_some_and(|e| e.commit);
                 t.exec.last_end = Some(false);
+                let readers_wait = std::mem::take(&mut t.exec.readers_wait);
                 let m = match error {
                     DbError::NoTransaction => Notice::new(Label::TxNone, Level::Warning),
                     // The connection ended while committing: the transaction may have been
@@ -592,10 +594,14 @@ impl App {
                     // The user stopped it where it waited.
                     DbError::TxStillOpen(why) if commit && matches!(*why, DbError::Cancelled) => {
                         let (commit, rollback) = tx_keys.unwrap_or_default();
-                        Notice::new(Msg::TxCommitCancelled { commit, rollback }, Level::Warning)
+                        let m = match readers_wait {
+                            true => Msg::TxFileCommitStopped { commit, rollback },
+                            false => Msg::TxCommitCancelled { commit, rollback },
+                        };
+                        Notice::new(m, Level::Warning)
                     }
                     // A commit waits for whoever reads the file.
-                    DbError::TxStillOpen(why) if commit && file && matches!(*why, DbError::LockTimeout(_)) => {
+                    DbError::TxStillOpen(why) if commit && readers_wait && matches!(*why, DbError::LockTimeout(_)) => {
                         let (commit, rollback) = tx_keys.unwrap_or_default();
                         Notice::new(Msg::TxFileNotCommitted { commit, rollback }, Level::Error)
                     }
@@ -764,6 +770,10 @@ impl App {
             }
             DbEvent::FileLocked(locked) => {
                 t.exec.file_locked = locked;
+                None
+            }
+            DbEvent::ReadersWait => {
+                t.exec.readers_wait = true;
                 None
             }
             DbEvent::TxAborted(aborted) => {
@@ -1600,7 +1610,19 @@ impl App {
                 if !was_fetch || complete {
                     t.run_ended(true);
                 }
-                Some(m)
+                // A typed commit that a reader held up: said as the app's own.
+                Some(match std::mem::take(&mut t.exec.readers_wait) {
+                    true => {
+                        let (commit, rollback) = tx_keys.unwrap_or_default();
+                        let m = match cancelled {
+                            true => Notice::new(Msg::TxFileCommitStopped { commit, rollback }, Level::Warning),
+                            false => Notice::new(Msg::TxFileNotCommitted { commit, rollback }, Level::Error),
+                        };
+                        t.exec.run.notes.push(m.clone());
+                        m
+                    }
+                    false => m,
+                })
             }
         };
         if let Some(m) = notice {

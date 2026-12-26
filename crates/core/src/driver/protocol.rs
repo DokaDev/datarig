@@ -2224,6 +2224,10 @@ pub enum DbEvent {
     /// SQLite: whether the session's open transaction holds the file's write lock, as the library
     /// says after each command: no other connection can write to the file until it ends.
     FileLocked(bool),
+    /// SQLite: a commit waited for a connection that reads the file and did not get through. It
+    /// keeps a lock from it on, until the open transaction ends: no other connection can begin to
+    /// read the file. Sent before the `Failed` of that commit.
+    ReadersWait,
     /// How many levels the open transaction block has, when more than one may be (SQL Server's
     /// `@@TRANCOUNT`: a `BEGIN TRANSACTION` inside it adds one, and only the outermost `COMMIT`
     /// ends it): sent after the `Block(true)` that opened it when it opened with more than one,
