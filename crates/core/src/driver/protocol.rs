@@ -404,6 +404,13 @@ pub enum DbError {
     /// SQLite: what was to be committed ended with this error of the file: the library says that
     /// the transaction is over, not whether it was kept. The connection goes on.
     WriteUnknown(String),
+    /// SQLite: the path of the session's file leads to another file now, or to none. Nothing was
+    /// written or committed for it (a transaction stays as it was); `committed`: it was, into the
+    /// file that the path led to before.
+    FileAstray { astray: crate::held::Astray, committed: bool },
+    /// SQLite: the file was not opened, as files of the one that was at its path before lie beside
+    /// it ([`crate::held::left_beside`]): the library would write the old rows over it.
+    OldFilesBeside(crate::held::Astray),
     /// A MySQL login would encrypt the password with the server's RSA public key, and the
     /// password is too long for that key: `max` bytes at most (UTF-8; 213 with a 2048-bit key,
     /// RSA-OAEP's limit less the zero byte the client ends it with). Nothing about the password
@@ -625,6 +632,7 @@ impl DbError {
             DbError::AuthUnsupported(s) | DbError::AccessDenied(s) => Cow::Borrowed(s),
             DbError::Tls(p) => Cow::Borrowed(p.raw()),
             DbError::DatabaseFile { refused, .. } => Cow::Owned(refused.to_string()),
+            DbError::FileAstray { astray, .. } | DbError::OldFilesBeside(astray) => Cow::Borrowed(&astray.path),
             DbError::ServerKeyFile { fault, .. } => {
                 fault.as_ref().map_or(Cow::Borrowed(""), |f| Cow::Borrowed(&f.detail))
             }
@@ -2263,6 +2271,12 @@ pub enum DbEvent {
     /// SQLite: opening the session's file rolled back a transaction that another program had left
     /// unfinished in it as it ended. Sent right after `Connected`.
     UnfinishedRolledBack,
+    /// SQLite: the path of the session's file leads elsewhere ([`DbError::FileAstray`], which a
+    /// refused statement or commit comes with). Sent after the answer it belongs to.
+    FileAstray {
+        astray: crate::held::Astray,
+        committed: bool,
+    },
     /// Whether the session runs with autocommit, as the server says (MySQL's
     /// `SERVER_STATUS_AUTOCOMMIT`), when that changed: sessions start with it on; a statement
     /// of the user's (`SET autocommit = 0`) turns it off for the session, and every statement

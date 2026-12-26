@@ -72,6 +72,11 @@ pub(crate) fn apply(s: &mut Served<'_>, id: u64, steps: &[Step], rule: ApplyTx) 
         answer(s, Ok(Vec::new()));
         return Next::Wait;
     }
+    if let Err(e) = s.in_place() {
+        answer(s, Err(fail(None, e.clone())));
+        s.say_refused(Some(e));
+        return Next::Wait;
+    }
     let start = if savepoint { format!("SAVEPOINT {SAVEPOINT}") } else { "BEGIN IMMEDIATE".to_string() };
     if let Err(e) = s.conn.execute_batch(&start) {
         answer(s, Err(fail(None, db_error(e))));
@@ -98,7 +103,7 @@ pub(crate) fn apply(s: &mut Served<'_>, id: u64, steps: &[Step], rule: ApplyTx) 
             }
             Ok((count, _)) => done.push(AppliedStep { count, ..AppliedStep::default() }),
             Err(e) => {
-                failed = Some(fail(Some(i), db_error(e)));
+                failed = Some(fail(Some(i), s.why(db_error(e))));
                 break;
             }
         }
@@ -106,6 +111,10 @@ pub(crate) fn apply(s: &mut Served<'_>, id: u64, steps: &[Step], rule: ApplyTx) 
     // A cancel asked for once the last step ran: nothing is kept.
     if failed.is_none() && s.mark.asked() {
         failed = Some(fail(None, DbError::Cancelled));
+    }
+    // The steps took their time: looked again before the commit.
+    if failed.is_none() && !savepoint && !keep {
+        failed = s.in_place().err().map(|e| fail(None, e));
     }
     let failed = match failed {
         Some(f) => Some(f),
@@ -125,7 +134,14 @@ pub(crate) fn apply(s: &mut Served<'_>, id: u64, steps: &[Step], rule: ApplyTx) 
             s.manual.began(0);
         }
         s.tx_after(id, false);
+        if !savepoint && !keep {
+            s.say_committed();
+        }
         return Next::Wait;
+    };
+    let astray = match &failure.why {
+        ApplyError::Db(e @ DbError::FileAstray { .. }) => Some(e.clone()),
+        _ => None,
     };
     if !undone(s.conn, savepoint) {
         // What the steps did may stay: the session ends, and the library rolls back the
@@ -137,6 +153,7 @@ pub(crate) fn apply(s: &mut Served<'_>, id: u64, steps: &[Step], rule: ApplyTx) 
     }
     answer(s, Err(failure));
     s.tx_after(id, true);
+    s.say_refused(astray);
     Next::Wait
 }
 

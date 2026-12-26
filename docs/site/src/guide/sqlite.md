@@ -59,6 +59,44 @@ file) as text or for an import, and does not replace it by a save or an export: 
 has it. On Linux and macOS, a program that opens and closes a database file it also uses through
 SQLite loses SQLite's locks on it, and another program could then write in the middle of your transaction.
 
+<a id="file-gone"></a>**When another program moves, deletes or replaces the file.** An editor that saves by a rename and
+some sync tools do that. The connection goes on with the old file, so what it wrote would not be in
+the file at the path. datarig looks before each statement that may write and before each commit, and
+refuses them then. An open transaction stays open: you can read and export its rows, and commit it
+once the file is back in its place. When the file goes in the moment between that look and the
+commit, datarig says that it was committed, but not into the file at the path. On Windows, where an open
+file can usually not be replaced, datarig only sees that the file is gone.
+
+**A copy into the same file is not noticed.** `cp backup.db shop.db` writes into the file that is open,
+so the path still leads to it. Your open transaction then commits over the new content, and in WAL mode
+every program goes on reading the old rows from `shop.db-wal`. Disconnect the profile, and close the file in
+other programs, before you restore a backup that way.
+
+**The files left beside the path.** SQLite finds its own files by the name of the database, so those of
+the old file (`shop.db-wal`, `shop.db-shm`, `shop.db-journal`) can harm a new one: a program that opens it
+reads old rows, or SQLite writes them over it. They can also hold the last rows committed to the old
+file, and nothing else has those. datarig does not touch them. It names them in Messages, as you
+disconnect and as you quit, and opens no new connection to that path while they are there. It
+knows of them until you quit datarig, not after.
+
+What to do:
+
+1. Disconnect the profile, and close the file in every other program.
+2. Copy everything into a new folder: the file at the path; `shop.db-wal`, `shop.db-shm` and
+   `shop.db-journal`, where they are there; and the old file if you still have it (under its new name, or as
+   a backup), with files of the same kind beside it (`moved.db-wal`). Do step 3 with these copies.
+3. To get the last rows of the old file: give the copy of `shop.db-wal` the name of the old file's copy
+   with `-wal` at its end (`moved.db-wal` for `moved.db`), and open that copy. **This is right only if no
+   program has written to the old file since it was moved**; one has if there is a `moved.db-wal` already,
+   which must not be replaced. Else the rows of that program are lost in the copy, and
+   `PRAGMA integrity_check` still says `ok`. When you are not sure, compare it with a second copy that you
+   open without `shop.db-wal`.
+4. To use the new file at the path: move `shop.db-wal`, `shop.db-shm` and `shop.db-journal` out of its folder.
+   Keep them until you are sure that you have the rows you need.
+
+Better: disconnect before you move or replace the file. SQLite then writes everything into it and removes
+its own files.
+
 **An error of the file at a commit.** When the disk fails as something is committed, SQLite says that
 the transaction is over and not whether it was kept. datarig then says that this is not known: check
 the data.

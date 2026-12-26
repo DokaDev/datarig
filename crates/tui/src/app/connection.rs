@@ -625,6 +625,8 @@ impl App {
         if self.tables_exporting_on(id) {
             self.stop_tables_export();
         }
+        // Asked while its sessions still have the file.
+        let left = self.left_beside(id).map(|m| Notice::new(m, Level::Warning));
         // What waits for this connection is dropped (it never runs).
         let queued = self.conns.get_mut(id).map(|c| std::mem::take(&mut c.pending)).unwrap_or_default();
         for q in &queued {
@@ -648,6 +650,10 @@ impl App {
             // Closed by the user, who was told: the next run does not say it again.
             t.exec.lost_tx = false;
             t.exec.paging = Paging::None;
+            // A run that was refused for it says it already.
+            if !left.as_ref().is_some_and(|n| t.exec.run.notes.contains(n)) {
+                t.exec.run.notes.extend(left.clone());
+            }
         }
         self.conns.next_generation(id);
         self.conns.entry(id).reset();
@@ -664,6 +670,7 @@ impl App {
         } else {
             Notice::new(Msg::ConnDisconnected { name }, Level::Info)
         };
+        let m = left.unwrap_or(m);
         self.show_status(m.clone());
         self.flash(m);
         if reconnect {

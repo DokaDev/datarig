@@ -116,7 +116,13 @@ fn main() -> ExitCode {
         &ErrorLog::new(datarig_core::paths::Paths::from_env().errors_log()),
     );
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(parting) => {
+            // The terminal may be gone (it hung up).
+            for line in parting {
+                let _ = writeln!(io::stderr(), "{line}");
+            }
+            ExitCode::SUCCESS
+        }
         Err(e) => {
             eprintln!("{e}");
             ExitCode::FAILURE
@@ -130,7 +136,7 @@ async fn run(
     mut rx: tokio::sync::mpsc::UnboundedReceiver<datarig_tui::app::AppEvent>,
     mut stats: Option<bench::Stats>,
     enhanced: bool,
-) -> io::Result<()> {
+) -> io::Result<Vec<String>> {
     let mut events = EventStream::new();
     let mut signals = Signals::new()?;
     let mut cursor = Cursor::default();
@@ -195,7 +201,7 @@ async fn run(
     if let Some(s) = stats.as_mut() {
         s.write();
     }
-    Ok(())
+    Ok(app.parting)
 }
 
 /// Wait for the next input event, background event or timer deadline ([`App::next_tick`]) and

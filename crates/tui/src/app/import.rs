@@ -1029,6 +1029,11 @@ impl App {
             Report::Failed { failure, .. } if failure.left == Left::Unknown => {
                 Notice::new(Msg::ImportUnknown { table, file, elapsed }, Level::Error)
             }
+            Report::Failed { failure, .. }
+                if matches!(failure.why, ImportError::Db(DbError::FileAstray { committed: true, .. })) =>
+            {
+                Notice::new(Msg::ImportNotInFile { table, file, elapsed }, Level::Error)
+            }
             Report::Failed { .. } => Notice::new(Msg::ImportFailed { table, file, elapsed }, Level::Error),
         };
         if let Some(s) = i.session.take() {
@@ -1178,6 +1183,7 @@ impl App {
                     | Msg::ImportStopped { .. }
                     | Msg::ImportFailed { .. }
                     | Msg::ImportUnknown { .. }
+                    | Msg::ImportNotInFile { .. }
             )
         };
         self.importing() || (self.import.is_some() && self.status.as_ref().is_some_and(|s| said(&s.msg)))

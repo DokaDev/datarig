@@ -97,7 +97,13 @@ pub enum Access {
 pub struct Opened {
     // Dropped in this order.
     conn: Connection,
-    _hold: Hold,
+    hold: Hold,
+}
+
+impl Opened {
+    pub(crate) fn hold(&self) -> &Hold {
+        &self.hold
+    }
 }
 
 impl Deref for Opened {
@@ -129,7 +135,7 @@ pub(crate) fn open_with(file: &DbFile, access: Access, busy: Duration) -> rusqli
         Access::ReadWrite => OpenFlags::SQLITE_OPEN_READ_WRITE,
     } | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let hold = Hold::on(file.path()).map_err(|_| rusqlite::Error::InvalidPath(file.path().to_owned()))?;
-    let mut conn = Opened { conn: Connection::open_with_flags(file.path(), flags)?, _hold: hold };
+    let mut conn = Opened { conn: Connection::open_with_flags(file.path(), flags)?, hold };
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
     conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;

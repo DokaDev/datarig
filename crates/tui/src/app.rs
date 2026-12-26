@@ -48,6 +48,7 @@ pub mod explorer;
 pub mod export;
 pub mod export_form;
 pub mod export_path_pick;
+mod file_gone;
 mod file_ops;
 pub mod filter_dialog;
 pub mod filter_history;
@@ -492,6 +493,8 @@ pub struct App {
     /// Shorter forms of the notice `transient` holds when it is this message.
     pub(crate) transient_shorter: Option<(Msg, Vec<Msg>)>,
     pub quit: bool,
+    /// What is said once the terminal is given back ([`App::parting_words`]).
+    pub parting: Vec<String>,
     pub layout: Layout,
     pub keymap: Keymap,
     /// An unfinished key sequence (`g …`, `Space c …`).
@@ -846,6 +849,7 @@ impl App {
             transient: None,
             transient_shorter: None,
             quit: false,
+            parting: Vec::new(),
             layout: Layout::default(),
             keymap,
             key_state: KeyState::default(),

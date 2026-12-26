@@ -33,7 +33,8 @@ use crate::session::{Next, Served};
 use crate::values;
 use datarig_core::driver::{Cell, ColumnMeta, DbError, DbEvent, Outcome, PagingMode, StorageClasses, TxStep};
 use datarig_core::sql::lexer::{Tok, sqlite::lex};
-use datarig_core::sql::risk::sqlite::{plain_vacuum, repeatable};
+use datarig_core::sql::risk::Class;
+use datarig_core::sql::risk::sqlite::{classify, plain_vacuum, repeatable};
 use rusqlite::Rows;
 use std::time::{Duration, Instant};
 
@@ -61,8 +62,13 @@ pub(crate) fn execute(
     if let Err(e) = manual::run_starts(s, statements, !steps.is_empty()) {
         return fail(s, id, e);
     }
+    s.committed = false;
     let next = run(s, id, statements, steps, paging, max_rows);
-    manual::run_over(s, id, next)
+    let next = manual::run_over(s, id, next);
+    if std::mem::take(&mut s.committed) {
+        s.say_committed();
+    }
+    next
 }
 
 fn run(
@@ -94,11 +100,21 @@ fn run(
             Err(e) => return failed_statement(s, id, db_error(e)),
         };
         let writes = QUERIES.contains(&word.as_str()) && !stmt.readonly();
+        // What may write (a transaction that takes the write lock too), and a commit.
+        // Some pragmas write though the library calls them read-only: `optimize` may analyse the
+        // tables, and a checkpoint moves rows from the `-wal` file.
+        let maintains = word == "PRAGMA" && classify(sql).class == Class::Maintenance;
+        let needs_file = (!s.read_only && (maintains || !stmt.readonly()))
+            || (COMMITS.contains(&word.as_str()) && !s.conn.is_autocommit());
+        if needs_file && let Err(e) = s.in_place() {
+            drop(stmt);
+            return failed_statement(s, id, e);
+        }
         if let Err(e) = manual::before(s, index, steps.get(index).copied(), writes) {
             return failed_statement(s, id, e);
         }
         // A write outside a transaction commits itself.
-        let commits = COMMITS.contains(&word.as_str()) || (s.conn.is_autocommit() && !stmt.readonly());
+        let commits = COMMITS.contains(&word.as_str()) || (s.conn.is_autocommit() && (maintains || !stmt.readonly()));
         if stmt.column_count() == 0 {
             let readonly = stmt.readonly();
             // A read-only session's is refused by the barrier, as before.
@@ -110,6 +126,7 @@ fn run(
                 return failed_statement(s, id, ended_with(s, e, commits));
             }
             drop(stmt);
+            s.committed |= commits && s.conn.is_autocommit();
             if let Some(next) = left_in_tx(s, id) {
                 return next;
             }
@@ -162,6 +179,7 @@ fn run(
                 ahead = next;
             }
             drop(rows);
+            s.committed |= commits && s.conn.is_autocommit();
             if let Some(next) = left_in_tx(s, id) {
                 return next;
             }
@@ -179,6 +197,7 @@ fn run(
                 Ok(all) => all,
                 Err(e) => return failed_statement(s, id, e),
             };
+            s.committed |= commits && s.conn.is_autocommit();
             if let Some(next) = left_in_tx(s, id) {
                 return next;
             }
@@ -193,6 +212,7 @@ fn run(
         }
         let next = rows_answer(s, id, &mut rows, columns, start, paging, max_rows);
         drop(rows);
+        s.committed |= commits && s.conn.is_autocommit();
         return match next {
             Next::End => Next::End,
             next => left_in_tx(s, id).unwrap_or(next),
@@ -431,9 +451,12 @@ fn failed_statement(s: &mut Served<'_>, id: u64, error: DbError) -> Next {
     if let Some(next) = left_in_tx(s, id) {
         return next;
     }
+    let error = s.why(error);
     s.unknown = matches!(error, DbError::WriteUnknown(_));
+    let refused = matches!(error, DbError::FileAstray { .. }).then(|| error.clone());
     let next = fail(s, id, error);
     s.tx_after(id, true);
+    s.say_refused(refused);
     next
 }
 

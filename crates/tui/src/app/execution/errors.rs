@@ -261,6 +261,15 @@ impl App {
             DbError::KeyRetrievalRefused => Label::DbKeyRetrievalRefused,
             DbError::PasswordNeeded => Label::DbPasswordNeeded,
             DbError::UnfinishedTransaction => Label::DbUnfinishedTransaction,
+            DbError::OldFilesBeside(astray) => {
+                return self.i18n.msg(&super::super::file_gone::not_opened(astray)).to_string();
+            }
+            DbError::FileAstray { astray, committed: true } => {
+                return self.i18n.msg(&super::super::file_gone::committed(astray)).to_string();
+            }
+            DbError::FileAstray { astray, committed: false } => {
+                return self.i18n.msg(&super::super::file_gone::refused(astray)).to_string();
+            }
             DbError::WriteUnknown(error) => {
                 return self.i18n.msg(&Msg::DbWriteUnknown { error: error.clone() }).to_string();
             }

@@ -184,6 +184,7 @@
 "import.stopped" = "Import of {file} into {table} stopped: no row was kept · {elapsed}"
 "import.failed" = "Import of {file} into {table} failed: no row was kept · {elapsed}"
 "import.unknown" = "Import of {file} into {table}: not known whether it was committed · {elapsed}"
+"import.not_in_file" = "Import of {file} into {table}: committed, but not into the file at its path · {elapsed}"
 "import.read_again" = "A tab shows this table as it was: r reads it again."
 "import.nothing_kept" = "No row was kept: {table} is as it was."
 "import.closed" = "The connection was closed before every row was in."
