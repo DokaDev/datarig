@@ -295,6 +295,25 @@ async fn the_users_transaction_control_and_the_drivers_savepoints() {
     assert_eq!(seen(&db.path, ALL), "a,b,c,d,e");
 }
 
+/// A write whose cancel comes before it started never reaches the library: the transaction
+/// stays with all it held, and nothing is said of its end.
+#[tokio::test]
+async fn a_write_cancelled_before_it_started_loses_nothing() {
+    for mode in ["DELETE", "WAL"] {
+        let mut db = Db::new("before", mode).await;
+        assert_eq!(db.run(&[("INSERT INTO t VALUES (4, 'd')", OPEN)]).await, BEGUN, "{mode}");
+        // The session is at this read when the cancel of the write behind it comes.
+        let read =
+            "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000) SELECT max(x) FROM c";
+        db.send(&[(read, READ)]);
+        db.send(&[(ENDLESS_WRITE, OPEN)]);
+        db.session.cancel();
+        assert_eq!(db.settled().await, ["page 1", "cancelled"], "{mode}");
+        assert_eq!(db.end(true).await[0], "committed", "{mode}");
+        assert_eq!(seen(&db.path, ALL), "a,b,c,d", "{mode}");
+    }
+}
+
 /// `VACUUM` opens nothing: it runs outside, by itself, and the barrier against attaching a
 /// database is up again after it. In the open transaction it fails and takes nothing with it.
 #[tokio::test]

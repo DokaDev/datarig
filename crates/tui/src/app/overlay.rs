@@ -203,6 +203,10 @@ pub enum ConfirmAction {
     TablesStart,
     /// Stop the explorer's export. Keeping it going is the default.
     TablesStop,
+    /// Stop the write that tab `tab` runs, statement `statement` of query `query` (`None`: an
+    /// Apply), which SQLite can only do by rolling back the whole open transaction. Letting it
+    /// run is the default.
+    CancelWrite { tab: super::TabId, query: u64, statement: Option<usize> },
     /// Stop the import: no row of it is kept.
     ImportStop,
     /// Wait no longer for the answer to the import's commit: whether its rows are in stays unknown. Waiting
@@ -386,6 +390,7 @@ impl Confirm {
                 (Label::DialogButtonKeep, Label::DialogButtonReplace)
             }
             ConfirmAction::TablesStart => (Label::DialogButtonCancel, Label::DialogButtonExport),
+            ConfirmAction::CancelWrite { .. } => (Label::DialogButtonKeepGoing, Label::DialogButtonStop),
             ConfirmAction::ImportStop => (Label::DialogButtonKeepGoing, Label::DialogButtonStop),
             ConfirmAction::ImportLeave => (Label::DialogButtonKeepWaiting, Label::DialogButtonStopWaiting),
             ConfirmAction::TablesStop => (Label::DialogButtonKeepGoing, Label::DialogButtonStop),

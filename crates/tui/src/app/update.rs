@@ -211,6 +211,7 @@ impl App {
             app.sweep_cell_edit();
             app.sweep_as_plan();
             app.sweep_exports();
+            app.follow_cancel_write();
             app.keychain_offer_check();
             app.forms_follow_keychain();
         });
