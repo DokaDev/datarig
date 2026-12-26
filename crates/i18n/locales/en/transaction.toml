@@ -87,3 +87,7 @@
 "tx.idle_warning_aborted" = "Tab {tab}: the failed transaction has been idle for {time} and holds its locks: roll back ({rollback})"
 "tx.ddl_lock_drop_index" = "Statement {step} holds an ACCESS EXCLUSIVE lock on the table of index {target} until you commit or roll back: other sessions' reads of it wait"
 "tx.ddl_lock_kept" = "Statement {step} keeps locks on {target} until you commit or roll back"
+"tx.cancel_write_title" = "Stop the write?"
+"tx.cancel_write_text" = { one = "The write is still running. SQLite can only stop it by rolling back the whole transaction: {count} earlier change would be gone too.", other = "The write is still running. SQLite can only stop it by rolling back the whole transaction: {count} earlier changes would be gone too." }
+"tx.cancel_write_keys" = "Enter keep going · y stop and roll back"
+"tx.cancel_write_ended" = "The write ended before you answered, so nothing was stopped"

@@ -106,6 +106,11 @@ the data.
 there: `VACUUM`, `PRAGMA synchronous = …`, `PRAGMA wal_checkpoint`. While a `BEGIN` of yours is
 open, datarig does not send them and says to commit or roll back first.
 
+SQLite can stop a running write only by rolling back the whole transaction, `SAVEPOINT`s too. When
+the transaction holds earlier changes, `Ctrl+C` asks first: the write goes on until you press `y`,
+and the question goes away if the write ends before that. A write after another program changed the
+file can fail with "the file changed after this transaction's first read": roll back and begin again.
+
 **One file, one schema.** The explorer shows the file's `main` schema. SQLite's own tables
 (`sqlite_schema`, `sqlite_sequence`, `sqlite_stat1`, …) are left out of the tree; a statement can
 still read them. `ATTACH`, `DETACH`, `VACUUM INTO` and loading extensions are always refused: a

@@ -2176,3 +2176,128 @@ async fn what_ends_or_stops_a_transaction_is_said_in_sqlites_words() {
         assert!(!text.contains("server") && !text.contains("deadlock"), "{text}");
     }
 }
+
+/// Stopping a write takes the whole transaction with it in SQLite: asked first when it holds
+/// earlier changes. A second `Ctrl+C` is no answer, `Enter` lets the write run, and a write that
+/// ends before the answer takes the question away.
+#[tokio::test]
+async fn a_cancel_that_loses_the_transaction_asks_first() {
+    use datarig_tui::app::overlay::ConfirmAction;
+    let dir = Scratch::new("cancel-asks");
+    let path = dir.db("CREATE TABLE t(a);");
+    let (mut app, mut rx) = app_with(profile(&path));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    let asks = |a: &App| a.overlays.confirm().is_some_and(|c| matches!(c.action, ConfirmAction::CancelWrite { .. }));
+    let stopping = |a: &App| a.tab().exec.running.is_some_and(|r| r.cancelling.is_some());
+    let rows = |n: &str| {
+        format!("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c {n}) INSERT INTO t SELECT x FROM c")
+    };
+    let endless = rows("");
+    // The write is past the library's cache, so it has begun: a cancel that comes before the
+    // session began it loses nothing, and the transaction stays (the driver's tests show that).
+    let size = || std::fs::metadata(&path).unwrap().len();
+    let writing = async |from: u64| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while size() <= from {
+            assert!(Instant::now() < deadline, "the write did not begin");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+
+    // With nothing before it in the transaction the write is stopped at once.
+    told(&mut app, &mut rx, &["BEGIN"]).await;
+    let before = size();
+    app.run(vec![endless.clone()]);
+    writing(before).await;
+    ctrl(&mut app, 'c');
+    assert!(!asks(&app) && stopping(&app));
+    pump(&mut app, &mut rx, 10, |a| idle(a) && !a.tab().exec.user_tx()).await;
+
+    told(&mut app, &mut rx, &["BEGIN", "INSERT INTO t VALUES (1)", "INSERT INTO t VALUES (2)"]).await;
+    // A read loses nothing.
+    app.run(vec!["WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c".into()]);
+    ctrl(&mut app, 'c');
+    assert!(!asks(&app) && stopping(&app));
+    pump(&mut app, &mut rx, 10, idle).await;
+    assert!(app.tab().exec.user_tx());
+
+    let before = size();
+    app.run(vec![endless]);
+    for _ in 0..2 {
+        ctrl(&mut app, 'c');
+        assert!(asks(&app) && !stopping(&app), "a second Ctrl+C is no answer");
+    }
+    key(&mut app, KeyCode::Enter);
+    assert!(!asks(&app) && !stopping(&app), "it runs on");
+    writing(before).await;
+    ctrl(&mut app, 'c');
+    key(&mut app, KeyCode::Char('y'));
+    assert!(stopping(&app));
+    pump(&mut app, &mut rx, 10, |a| idle(a) && !a.tab().exec.user_tx()).await;
+    let run = &app.tab().exec.run;
+    let notes = run.notes.iter().map(|n| app.i18n.msg(&n.msg).to_string()).collect::<Vec<_>>();
+    assert!(
+        notes.iter().any(|n| n.contains("SQLite rolled back the whole transaction: 2 changes are gone")),
+        "{notes:?}"
+    );
+
+    // One that ends first: nothing is stopped, and it stays in the transaction.
+    told(&mut app, &mut rx, &["BEGIN", "INSERT INTO t VALUES (1)"]).await;
+    app.run(vec![rows("WHERE x < 200000")]);
+    ctrl(&mut app, 'c');
+    assert!(asks(&app));
+    pump(&mut app, &mut rx, 20, |a| !asks(a)).await;
+    assert!(idle(&app) && app.tab().exec.user_tx());
+    assert!(said(&app).contains("ended before you answered"), "{}", said(&app));
+    let n = "SELECT count(*) FROM t";
+    app.run(vec![n.into()]);
+    pump(&mut app, &mut rx, 10, |a| idle(a) && cell(a).is_some()).await;
+    assert_eq!(cell(&app).as_deref(), Some("200001"));
+}
+
+/// In a run of several statements the question is about the write that runs now: it counts the
+/// run's own writes before it, and goes when that write ends, so no `y` stops a later one.
+#[tokio::test]
+async fn the_cancel_question_is_about_one_statement_of_the_run() {
+    use datarig_tui::app::overlay::ConfirmAction;
+    let dir = Scratch::new("cancel-one");
+    let path = dir.db("CREATE TABLE t(a);");
+    let (mut app, mut rx) = app_with(profile(&path));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    let asked = |a: &App| {
+        a.overlays.confirm().and_then(|c| match c.action {
+            ConfirmAction::CancelWrite { statement, .. } => {
+                Some((statement, a.i18n.msg(&c.text).to_string(), a.tab().exec.run.current()))
+            }
+            _ => None,
+        })
+    };
+    let rows = |n: &str| {
+        format!("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c {n}) INSERT INTO t SELECT x FROM c")
+    };
+    told(&mut app, &mut rx, &["BEGIN", "INSERT INTO t VALUES (1)"]).await;
+    app.run(vec!["INSERT INTO t VALUES (2)".into(), rows("WHERE x < 300000"), rows("")]);
+    pump(&mut app, &mut rx, 10, |a| a.tab().exec.run.current() == Some(1)).await;
+    ctrl(&mut app, 'c');
+    let (statement, text, _) = asked(&app).expect("it asks");
+    assert_eq!(statement, Some(1));
+    assert!(text.contains("2 earlier changes"), "{text}");
+    // The write ended and the endless one runs: the question is gone, and `y` stops nothing.
+    pump(&mut app, &mut rx, 30, |a| a.tab().exec.run.current() == Some(2)).await;
+    assert_eq!(asked(&app), None);
+    assert!(said(&app).contains("ended before you answered"), "{}", said(&app));
+    key(&mut app, KeyCode::Char('y'));
+    assert!(app.tab().exec.running.is_some_and(|r| r.cancelling.is_none()));
+    // Asked again, about that one (`Esc`: the `y` is the editor's now, and waits for a motion).
+    key(&mut app, KeyCode::Esc);
+    ctrl(&mut app, 'c');
+    let (statement, text, _) = asked(&app).expect("it asks");
+    assert_eq!(statement, Some(2));
+    assert!(text.contains("3 earlier changes"), "{text}");
+    key(&mut app, KeyCode::Char('y'));
+    pump(&mut app, &mut rx, 30, idle).await;
+}

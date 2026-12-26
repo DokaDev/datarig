@@ -5,10 +5,81 @@ use crate::app::*;
 use datarig_core::engine::Fact;
 
 impl App {
-    /// Cancel the statement running in the active tab (only there).
+    /// Cancel the statement running in the active tab (only there); asked first when that takes
+    /// the open transaction's earlier changes with it ([`App::cancel_loses`]).
     pub fn cancel(&mut self) {
         let id = self.tab().id;
-        self.cancel_in(id);
+        // The writes of this run that ended already are in the transaction too.
+        if let Some(t) = self.tabs.get_mut(id) {
+            t.book_tx();
+        }
+        match self.cancel_loses(id) {
+            Some((query, statement, count)) => {
+                self.make_way_for_question();
+                self.overlays.push(Overlay::Confirm(Confirm {
+                    title: Label::TxCancelWriteTitle,
+                    text: Msg::TxCancelWriteText { count },
+                    details: Vec::new(),
+                    keys: Label::TxCancelWriteKeys,
+                    action: ConfirmAction::CancelWrite { tab: id, query, statement },
+                    folder: None,
+                    path: None,
+                    tx: None,
+                    statement: None,
+                    buttons: Default::default(),
+                }));
+            }
+            None => self.cancel_in(id),
+        }
+    }
+
+    /// The write tab `id` runs (its query, and which statement of the run, `None` for an Apply)
+    /// and how many changes a cancel of it loses besides its own: SQLite rolls back the whole
+    /// transaction, savepoints too, when it stops a write. `None` when it loses none, or a cancel
+    /// was asked for already.
+    fn cancel_loses(&self, id: TabId) -> Option<(u64, Option<usize>, u64)> {
+        let t = self.tabs.get(id)?;
+        if !t.profile.and_then(|p| self.profile(p))?.expected().opens_file() {
+            return None;
+        }
+        let r = t.exec.running.filter(|r| r.cancelling.is_none() && !r.fetch && !r.count && !r.export && !r.peek)?;
+        let statement = if r.apply { None } else { Some(t.exec.run.current()?) };
+        let writes = statement.is_none_or(|i| {
+            let step = |sql: &str| t.exec.prepared.clone().tx_step(sql);
+            t.exec.run.statements.get(i).is_some_and(|s| step(&s.sql) == datarig_core::sql::risk::TxStep::Opens)
+        });
+        let changes = t.exec.tx.as_ref().map_or(0, |x| x.changes);
+        (writes && changes > 0).then_some((t.exec.query_id, statement, changes))
+    }
+
+    /// Whether tab `id` still runs the write a question before a cancel was about.
+    fn still_writes(&self, id: TabId, query: u64, statement: Option<usize>) -> bool {
+        self.tabs.get(id).is_some_and(|t| {
+            let e = &t.exec;
+            e.running.is_some() && e.query_id == query && statement.is_none_or(|i| e.run.current() == Some(i))
+        })
+    }
+
+    /// `y` to the question before a cancel: the write asked about is stopped, if it still runs.
+    pub(in crate::app) fn cancel_write_confirmed(&mut self, id: TabId, query: u64, statement: Option<usize>) {
+        if self.still_writes(id, query, statement) {
+            self.cancel_in(id);
+        }
+    }
+
+    /// The question before a cancel goes once the write asked about ended by itself, also when
+    /// the run goes on with its next statement: nothing was stopped, and the tab says how the
+    /// write ended.
+    pub(in crate::app) fn follow_cancel_write(&mut self) {
+        let Some(ConfirmAction::CancelWrite { tab, query, statement }) = self.overlays.confirm().map(|c| c.action)
+        else {
+            return;
+        };
+        if self.still_writes(tab, query, statement) {
+            return;
+        }
+        self.overlays.close(OverlayKind::Confirm);
+        self.flash(Notice::new(Label::TxCancelWriteEnded, Level::Info));
     }
 
     /// Cancel what runs in tab `id`: its running statement, or the statement that waits for
