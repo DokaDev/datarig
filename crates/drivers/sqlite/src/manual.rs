@@ -15,6 +15,10 @@
 //! control of its own gets none. Some failures end the whole transaction in the library, the
 //! savepoint too (`RAISE(ROLLBACK)`, a write that was interrupted): said with `TxClosedBy`.
 //!
+//! **The file.** Nothing is written or committed once the path of the file leads to another file
+//! or to none ([`Served::in_place`]): the transaction stays open, its rows can be read, and it can
+//! be committed when the file is back.
+//!
 //! Whether a transaction is open is always the library's word (`sqlite3_get_autocommit`), never
 //! told from an error.
 
@@ -170,11 +174,20 @@ pub(crate) fn end_tx(s: &mut Served<'_>, id: u64, commit: bool) -> Next {
         failed(s, DbError::NoTransaction);
         return Next::Wait;
     }
+    // A rollback needs no file to go to.
+    if commit && let Err(e) = s.in_place() {
+        failed(s, DbError::TxStillOpen(Box::new(e.clone())));
+        s.say_refused(Some(e));
+        return Next::Wait;
+    }
     let ended = s.conn.execute_batch(if commit { "COMMIT" } else { "ROLLBACK" });
     match (ended, s.conn.is_autocommit()) {
         (Ok(()), true) => {
             let outcome = if commit { TxOutcome::Committed } else { TxOutcome::RolledBack };
             s.send(DbEvent::TxEnded { id, outcome });
+            if commit {
+                s.say_committed();
+            }
         }
         (Err(e), false) => failed(s, DbError::TxStillOpen(Box::new(db_error(e)))),
         (Ok(()), false) => failed(s, DbError::TxStillOpen(Box::new(DbError::NoResult))),

@@ -67,7 +67,7 @@ fn a_file_a_session_takes_while_it_is_read_is_closed_after_the_session() {
         fs::rename(d.join("new"), &db).unwrap();
         (file, session)
     };
-    let id = file.1.0.clone();
+    let id = file.1.id.clone();
     // What the path leads to now is another file, free to read; the session's own stays guarded.
     assert_eq!(read(&db).unwrap(), b"y");
     assert!(is_held(&open(&old).unwrap_err()));

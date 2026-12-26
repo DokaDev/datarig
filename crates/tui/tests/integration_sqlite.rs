@@ -202,6 +202,70 @@ fn tested(app: &App) -> bool {
     app.conn_test.as_ref().is_some_and(|t| !matches!(t.state, datarig_tui::app::TestState::Running))
 }
 
+/// Another file takes the place of the open one (#1173): a write is refused with the path, and what
+/// SQLite left beside it is named in Messages, as the profile disconnects and as datarig quits.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_replaced_file_is_said_with_what_stays_beside_it() {
+    for quits in [false, true] {
+        let dir = Scratch::new("replaced");
+        let path = dir.db("PRAGMA journal_mode = WAL; CREATE TABLE t(a);");
+        let (mut app, mut rx) = app_with(profile(&path));
+        let id = first(&app);
+        key(&mut app, KeyCode::Enter);
+        pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+        app.run(vec!["INSERT INTO t VALUES (1)".into()]);
+        pump(&mut app, &mut rx, 10, |a| a.tab().exec.session.is_some() && idle(a)).await;
+        assert!(app.parting_words().is_empty(), "the file is in its place");
+        let new = dir.0.join("new.db");
+        rusqlite::Connection::open(&new).unwrap().execute_batch("CREATE TABLE t(a)").unwrap();
+        std::fs::rename(&new, &path).unwrap();
+        app.run(vec!["INSERT INTO t VALUES (2)".into()]);
+        // What is left is said after the answer.
+        let left = |a: &App| {
+            a.tab().exec.run.notes.iter().any(|n| matches!(&n.msg, datarig_i18n::Msg::DbFileLeftReplaced { .. }))
+        };
+        pump(&mut app, &mut rx, 10, |a| idle(a) && left(a)).await;
+        assert!(said(&app).contains(&format!("another file is at {} now", path.display())), "{}", said(&app));
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let named = format!("Once disconnected, move {name}-wal, {name}-shm to another folder");
+        if quits {
+            app.quit_on_signal();
+            assert!(matches!(&app.parting[..], [one] if one.contains(&named)), "{:?}", app.parting);
+        } else {
+            command(&mut app, "disconnect");
+            assert!(said(&app).contains(&named), "{}", said(&app));
+            let notes = &app.tab().exec.run.notes;
+            let left = notes.iter().filter(|n| matches!(n.msg, datarig_i18n::Msg::DbFileLeftReplaced { .. }));
+            assert_eq!(left.count(), 1, "said once");
+        }
+    }
+}
+
+/// An import whose file is replaced while its rows go in commits nothing (#1173).
+#[cfg(unix)]
+#[tokio::test]
+async fn an_import_is_not_committed_into_a_file_that_was_replaced() {
+    use datarig_core::driver::{DbError, ImportError, Left};
+    use import_live::run::rows;
+    let dir = Scratch::new("import-replaced");
+    let path = dir.db("CREATE TABLE start (id int)");
+    let im = imports(&path);
+    im.new_table("gone").await;
+    let (plan, statements) = im.ready("gone", &rows(10)).await;
+    let mut going = im.start(plan).await;
+    going.send(&statements[0]).await;
+    let old = dir.0.join("old.db");
+    std::fs::rename(&path, &old).unwrap();
+    rusqlite::Connection::open(&path).unwrap().execute_batch("CREATE TABLE other (id int)").unwrap();
+    going.end(10).await;
+    let failure = going.answer().await.unwrap_err();
+    assert!(matches!(failure.why, ImportError::Db(DbError::FileAstray { committed: false, .. })), "{failure:?}");
+    assert_eq!(failure.left, Left::Nothing);
+    std::fs::rename(&old, &path).unwrap();
+    assert_eq!(im.rows_in("gone").await, 1, "the row the table was made with");
+}
+
 /// A new SQLite profile made in the form: the driver row, its name and its file; the test
 /// connection reaches the file (in-process, no network), the save keeps the path, and the
 /// profile connects. Its file changed while connected is another database: it disconnects.

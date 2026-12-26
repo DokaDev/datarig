@@ -59,6 +59,25 @@ file) as text or for an import, and does not replace it by a save or an export: 
 has it. On Linux and macOS, a program that opens and closes a database file it also uses through
 SQLite loses SQLite's locks on it, and another program could then write in the middle of your transaction.
 
+<a id="file-gone"></a>**When another program moves, deletes or replaces the file.** An editor that saves by a rename, a
+restored backup and some sync tools do that. The connection goes on with the old file, so what it wrote
+would not be in the file at the path. datarig looks before each statement that may write and before each
+commit, and refuses them then. An open transaction stays open: you can read and export its rows, and
+commit it once the file is back in its place. When the file goes in the moment between that look and the
+commit, datarig says that it was committed, but not into the file at the path. On Windows, where an open
+file can usually not be replaced, datarig only sees that the file is gone.
+
+SQLite finds its own files beside the database by their names, so after a replacement the old ones can
+harm the new file: a program that opens it may read old rows from `<name>-wal`, or play an old
+`<name>-journal` back into it. datarig does not touch them, as they can hold committed rows. It names
+them in Messages, as you disconnect and as you quit. What to do, once you are disconnected:
+
+- **The file was replaced:** move `<name>-wal`, `<name>-shm` and `<name>-journal`, where they are there, to
+  another folder before anything opens the new file.
+- **The file was moved:** rename `<name>-wal` to go with the file's new name. It holds the last changes.
+
+Better: disconnect before you replace the file. SQLite then writes everything into it and removes its own files.
+
 **An error of the file at a commit.** When the disk fails as something is committed, SQLite says that
 the transaction is over and not whether it was kept. datarig then says that this is not known: check
 the data.

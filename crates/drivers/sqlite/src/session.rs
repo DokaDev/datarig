@@ -19,7 +19,7 @@
 
 use crate::apply;
 use crate::engine::{capabilities, facts};
-use crate::errors::db_error;
+use crate::errors::{db_error, not_writable};
 use crate::import;
 use crate::manual::{self, ManualTx};
 use crate::meta;
@@ -32,6 +32,7 @@ use datarig_core::driver::{
 };
 use datarig_core::engine::{OpenVerdict, ReadOnlyProof};
 use datarig_core::fault::Fault;
+use datarig_core::held::Hold;
 use datarig_core::tls::Encryption;
 use rusqlite::{Connection, InterruptHandle};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -113,6 +114,8 @@ impl Canceller for SqliteCanceller {
 /// What a session's loop works with.
 pub(crate) struct Served<'c> {
     pub(crate) conn: &'c Connection,
+    /// Its file, as it was when it was opened.
+    pub(crate) hold: &'c Hold,
     /// What keeps the connection to its own file, but for its `VACUUM`.
     pub(crate) barrier: Barrier,
     pub(crate) events: UnboundedSender<DbEvent>,
@@ -129,6 +132,8 @@ pub(crate) struct Served<'c> {
     pub(crate) manual: ManualTx,
     /// The statement that just failed may have committed ([`DbError::WriteUnknown`]).
     pub(crate) unknown: bool,
+    /// The run going on committed something.
+    pub(crate) committed: bool,
     /// When the running statement must stop, if it must.
     pub(crate) deadline: Deadline,
 }
@@ -147,6 +152,39 @@ impl Served<'_> {
     pub(crate) fn send(&self, event: DbEvent) {
         // A closed channel: the app dropped the session, and waits for nothing.
         let _ = self.events.send(event);
+    }
+
+    /// Refuses to write or commit when the path of the file leads elsewhere now: what is written
+    /// would not be in the file the user finds there.
+    pub(crate) fn in_place(&self) -> Result<(), DbError> {
+        match self.hold.astray() {
+            Some(astray) => Err(DbError::FileAstray { astray, committed: false }),
+            None => Ok(()),
+        }
+    }
+
+    /// Failure `error`, as what it is when the file went after the look before it and the library
+    /// refused to write for that.
+    pub(crate) fn why(&self, error: DbError) -> DbError {
+        match not_writable(&error) && !self.read_only {
+            true => self.in_place().err().unwrap_or(error),
+            false => error,
+        }
+    }
+
+    /// Something was refused for `error`: which files are left beside the path is said too.
+    pub(crate) fn say_refused(&self, error: Option<DbError>) {
+        if let Some(DbError::FileAstray { astray, .. }) = error.filter(|_| !self.read_only) {
+            self.send(DbEvent::FileAstray { astray, committed: false });
+        }
+    }
+
+    /// Something was committed, and its answer sent: whether it is in the file at the path. The
+    /// look before it cannot tell, as the file may go between the two.
+    pub(crate) fn say_committed(&self) {
+        if let Some(astray) = self.hold.astray().filter(|_| !self.read_only) {
+            self.send(DbEvent::FileAstray { astray, committed: true });
+        }
     }
 
     /// Whether the app dropped the session.
@@ -300,6 +338,7 @@ fn serve(
     }
     let mut s = Served {
         conn: &conn,
+        hold: conn.hold(),
         barrier,
         events,
         rx,
@@ -310,6 +349,7 @@ fn serve(
         block: false,
         manual: ManualTx::default(),
         unknown: false,
+        committed: false,
         deadline,
     };
     if role == SessionRole::Meta {

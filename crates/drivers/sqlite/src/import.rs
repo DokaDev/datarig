@@ -108,10 +108,16 @@ pub(crate) fn import(s: &mut Served<'_>, id: u64, plan: &ImportPlan, rows: &Impo
     } else {
         let mut count = ImportCount::new(plan);
         run(s, id, plan, rows, &mut count).map(|()| count.rows()).map_err(|why| {
+            let why = match why {
+                ImportError::Db(e) => ImportError::Db(s.why(e)),
+                why => why,
+            };
             // Fails when the library rolled back already.
             let _ = s.conn.execute_batch("ROLLBACK");
             let left = match why {
-                ImportError::Db(DbError::WriteUnknown(_)) => Left::Unknown,
+                ImportError::Db(DbError::WriteUnknown(_) | DbError::FileAstray { committed: true, .. }) => {
+                    Left::Unknown
+                }
                 _ => Left::Nothing,
             };
             let mut failure = count.failed(why, left);
@@ -187,6 +193,7 @@ fn run(
 ) -> Result<(), ImportError> {
     plan.same_place(&place(s)?)?;
     s.conn.busy_timeout(IMPORT_LOCK_WAIT).map_err(db_error)?;
+    s.in_place()?;
     s.conn.execute_batch("BEGIN IMMEDIATE").map_err(db_error)?;
     let table = &plan.target.table;
     count.still(plan, &meta::structure(s.conn, &table.schema, &table.name)?, &beside(s, table)?)?;
@@ -207,9 +214,14 @@ fn run(
             }
             Some(ImportBatch::End { rows }) => {
                 count.end(rows)?;
+                s.in_place()?;
                 commit()?;
                 s.send(DbEvent::ImportCommitting { id, mark: None });
-                return s.conn.execute_batch("COMMIT").map_err(|e| commit_error(e).into());
+                s.conn.execute_batch("COMMIT").map_err(commit_error)?;
+                return match s.hold.astray() {
+                    Some(astray) => Err(DbError::FileAstray { astray, committed: true }.into()),
+                    None => Ok(()),
+                };
             }
             None if stopped() => return Err(DbError::Cancelled.into()),
             None => return Err(ImportError::Source),

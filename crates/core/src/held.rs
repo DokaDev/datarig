@@ -16,6 +16,10 @@
 //! Replacing a held file (a rename over it) keeps the locks, but the session goes on with a file
 //! that has no name any more: refused as well ([`check`]), on every system.
 //!
+//! **A file that went away.** Another program may move, delete or replace the file while a session
+//! has it open. The session goes on with the old one, so what it writes is not in the file that its
+//! path leads to: [`Hold::astray`] says so, and the driver asks before and after it writes.
+//!
 //! Looking a file up (`metadata`, `canonicalize`, listing its folder) opens nothing.
 
 use std::fs::{self, File};
@@ -58,12 +62,27 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
     a == b || matches!((Id::of(a), Id::of(b)), (Ok(a), Ok(b)) if a == b)
 }
 
+/// The file a session has open is not the one its path leads to any more.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Astray {
+    /// The path, as the profile names it.
+    pub path: String,
+    /// Another file is there now; none, when it was only moved or deleted.
+    pub replaced: bool,
+    /// Files of SQLite's beside the path (their names) that hold something of the file that was
+    /// there: the library finds them by name, so it would read them into whatever file is there
+    /// when it is opened next. By their names only: whose they are cannot be told for sure.
+    pub beside: Vec<String>,
+}
+
 /// A file sessions have open.
 struct Held {
     /// The file as it was when the session opened it, wherever its path leads now.
     id: Id,
     /// Its path, links resolved: SQLite keeps the `-shm` file beside that one.
     path: PathBuf,
+    /// The paths the sessions named it by.
+    named: Vec<PathBuf>,
     sessions: usize,
     /// Descriptors that would have dropped the locks had they been closed.
     #[cfg(unix)]
@@ -78,6 +97,41 @@ impl Held {
         shm.push("-shm");
         self.id == *id || Id::of(Path::new(&shm)).is_ok_and(|s| s == *id)
     }
+
+    /// Where `named` leads now, when that is not the file. A path that cannot be looked at for
+    /// another reason than that nothing is there says nothing.
+    fn astray(&self, named: &Path) -> Option<Astray> {
+        let there = |path: &Path| match Id::of(path) {
+            Ok(id) if id == self.id => None,
+            Ok(_) => Some(true),
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Some(false),
+            Err(_) => None,
+        };
+        let replaced = there(named)?;
+        // Links resolved: SQLite keeps its files beside that one. A link that leads elsewhere now
+        // leaves the file, and those, where they were.
+        let beside = there(&self.path).map(|other| self.beside(other)).unwrap_or_default();
+        Some(Astray { path: named.display().to_string(), replaced, beside })
+    }
+
+    /// The names of the library's files beside the path that are not empty: a `-wal` file, with
+    /// its `-shm` file (alone that one is made anew), or a `-journal` file when there is another
+    /// file it could be played back into. The session removes its own one as it rolls back.
+    fn beside(&self, replaced: bool) -> Vec<String> {
+        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+        let holds = |end: &str| {
+            let mut path = self.path.clone().into_os_string();
+            path.push(end);
+            fs::metadata(path).is_ok_and(|m| m.len() > 0)
+        };
+        let ends: &[&str] = match (holds("-wal"), holds("-shm"), replaced && holds("-journal")) {
+            (true, true, _) => &["-wal", "-shm"],
+            (true, false, _) => &["-wal"],
+            (false, _, true) => &["-journal"],
+            (false, _, false) => &[],
+        };
+        ends.iter().map(|end| format!("{name}{end}")).collect()
+    }
 }
 
 static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
@@ -89,31 +143,46 @@ fn held() -> MutexGuard<'static, Vec<Held>> {
 /// A session's hold on its database file: taken before SQLite opens it, dropped once SQLite
 /// closed it.
 #[derive(Debug)]
-pub struct Hold(Id);
+pub struct Hold {
+    id: Id,
+    named: PathBuf,
+}
 
 impl Hold {
     pub fn on(path: &Path) -> io::Result<Self> {
+        let named = path.to_path_buf();
         let path = fs::canonicalize(path)?;
         let mut all = held();
         let id = Id::of(&path)?;
         match all.iter_mut().find(|h| h.id == id) {
-            Some(h) => h.sessions += 1,
+            Some(h) => {
+                h.sessions += 1;
+                if !h.named.contains(&named) {
+                    h.named.push(named.clone());
+                }
+            }
             None => all.push(Held {
                 id: id.clone(),
                 path,
+                named: vec![named.clone()],
                 sessions: 1,
                 #[cfg(unix)]
                 kept: Vec::new(),
             }),
         }
-        Ok(Self(id))
+        Ok(Self { id, named })
+    }
+
+    /// Whether the path the session named leads to another file now, or to none.
+    pub fn astray(&self) -> Option<Astray> {
+        held().iter().find(|h| h.id == self.id)?.astray(&self.named)
     }
 }
 
 impl Drop for Hold {
     fn drop(&mut self) {
         let mut all = held();
-        let Some(i) = all.iter().position(|h| h.id == self.0) else { return };
+        let Some(i) = all.iter().position(|h| h.id == self.id) else { return };
         all[i].sessions -= 1;
         if all[i].sessions == 0 {
             // What was kept is closed here, before another session can take the file.
@@ -155,6 +224,12 @@ pub fn check(path: &Path) -> Result<(), IsHeld> {
         Some(h) => Err(IsHeld { database: h.path.clone() }),
         None => Ok(()),
     }
+}
+
+/// A file that sessions opened by `path` and still have open, when the path leads elsewhere now
+/// ([`Hold::astray`]).
+pub fn astray(path: &Path) -> Option<Astray> {
+    held().iter().filter(|h| h.named.iter().any(|n| n == path)).find_map(|h| h.astray(path))
 }
 
 /// Opens the user's file at `path` for reading.

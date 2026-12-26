@@ -696,11 +696,16 @@ impl App {
                 Left::Unknown => {
                     // SQLite: no server goes on with it, so it is decided already.
                     let of_file = match &failure.why {
-                        ImportError::Db(DbError::WriteUnknown(error)) => Some(escape_controls(error)),
+                        ImportError::Db(DbError::WriteUnknown(error)) => {
+                            Some(Msg::ImportUnknownFileWhy { error: escape_controls(error) })
+                        }
+                        ImportError::Db(DbError::FileAstray { astray, .. }) => {
+                            Some(super::super::file_gone::committed(astray))
+                        }
                         _ => None,
                     };
                     match of_file.clone() {
-                        Some(error) => l.say(Msg::ImportUnknownFileWhy { error }, Look::Error),
+                        Some(why) => l.say(why, Look::Error),
                         None => l.say(Label::ImportUnknownWhy, Look::Error),
                     }
                     l.blank();

@@ -412,6 +412,16 @@ impl App {
                 t.exec.run.notes.push(n.clone());
                 Some(n)
             }
+            // After the answer it belongs to: a refusal said why itself.
+            DbEvent::FileAstray { astray, committed } => {
+                let mut said = Vec::new();
+                if committed {
+                    said.push(Notice::new(super::super::file_gone::committed(&astray), Level::Error));
+                }
+                said.extend(super::super::file_gone::left(&astray).map(|m| Notice::new(m, Level::Warning)));
+                t.exec.run.notes.extend(said.iter().cloned());
+                said.into_iter().next().filter(|_| committed)
+            }
             // Only a metadata or monitor session opens with it (a query session is refused).
             DbEvent::ReadOnlyUnconfirmed(_) => None,
             // Handled first (`statement_cache_off`, `sync_tab_language`, the cancel's clock).
