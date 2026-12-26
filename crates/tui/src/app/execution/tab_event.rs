@@ -477,6 +477,15 @@ impl App {
             }
             // The failed run was undone to its savepoint: the transaction keeps what earlier runs
             // did, and nothing of this one.
+            // The failed run stays in the transaction as far as it went.
+            DbEvent::RunKept { id: q } => {
+                t.book_tx();
+                let count = t.exec.tx.as_ref().map_or(0, |x| x.changes_of(q));
+                if count > 0 && q == t.exec.run_id {
+                    t.exec.run.notes.push(Notice::new(Msg::TxRunKept { count }, Level::Warning));
+                }
+                None
+            }
             DbEvent::RunRolledBack { id: q } => {
                 if let Some(tx) = t.exec.tx.as_mut() {
                     tx.undo_run(q);

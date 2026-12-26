@@ -32,7 +32,9 @@
 "tx.file_closed_unknown" = "The transaction is over, and whether its changes were kept is not known: check the data"
 "tx.manual_rolled_back" = "Statement {step} and the ones after it were rolled back with the transaction opened for it"
 "tx.run_rolled_back" = "This run was undone; the open transaction keeps what earlier runs did"
+"tx.run_kept" = { one = "This run was not undone, as it has transaction control of its own: {count} change of it stays in the open transaction", other = "This run was not undone, as it has transaction control of its own: {count} changes of it stay in the open transaction" }
 "tx.no_tx_block_refused" = "Not run: {sql} can't run inside a transaction. Commit ({commit}) or roll back ({rollback}) first"
+"tx.no_tx_block_in_run" = "Nothing was run: {sql} can't run in a transaction, and a statement before it opens one. Run it on its own"
 "tx.lock_tables_refused" = "Not run: LOCK TABLES doesn't work with manual commit (the next write would start a transaction and release the locks). Use automatic commit for this"
 "tx.enum_value" = "Statement {step} adds an enum value: it can't be used until the transaction commits"
 "tx.mysql_ddl" = "Statement {step}: MySQL applies DDL at once; it can't be rolled back"

@@ -116,6 +116,15 @@ write to the file. The status bar says `file locked` then. Your other tabs wait 
 there fails after the lock wait and names the tab that holds the file, and an import into the file
 does not start until you commit or roll back in that tab.
 
+A `SAVEPOINT` with nothing open begins a transaction, and the `RELEASE` of that outermost savepoint
+commits it, as SQLite has it. After `PRAGMA locking_mode = EXCLUSIVE` the session keeps the file
+locked after a commit too, for reads as well, until it ends; the status bar does not show that.
+
+**A commit that waits.** In a rollback journal mode a commit waits for programs that read the file, as
+long as the profile's lock wait. `Ctrl+C` stops it: nothing is committed and the transaction stays
+open. Ended from outside meanwhile (a signal, the terminal closed), datarig gives the commit up, SQLite
+rolls the transaction back, and `errors.log` says how many changes were not saved.
+
 **One file, one schema.** The explorer shows the file's `main` schema. SQLite's own tables
 (`sqlite_schema`, `sqlite_sequence`, `sqlite_stat1`, …) are left out of the tree; a statement can
 still read them. `ATTACH`, `DETACH`, `VACUUM INTO` and loading extensions are always refused: a

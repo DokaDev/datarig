@@ -92,6 +92,7 @@ fn words(ev: &DbEvent) -> Option<String> {
         DbEvent::ManualBegun { index, .. } => format!("begun {index}"),
         DbEvent::ManualRolledBack { index, .. } => format!("rolled back {index}"),
         DbEvent::RunRolledBack { .. } => "run undone".into(),
+        DbEvent::RunKept { .. } => "run kept".into(),
         DbEvent::Block(open) => format!("block {open}"),
         DbEvent::TxOpen(open) => format!("open {open}"),
         DbEvent::TxClosedBy { how: ServerEnd::RolledBack, .. } => "ended by the library".into(),
@@ -462,4 +463,37 @@ async fn a_commit_the_file_failed_is_not_said_rolled_back() {
         assert_eq!(began, BEGUN);
         assert_eq!(said, ["CommitUnknown", "block false", "open false"]);
     }
+}
+
+/// A failed run with savepoints of its own is undone whole when they begin and end in it. One that
+/// leaves a savepoint open, or goes back to one of an earlier run, cannot be: it is said to stay.
+#[tokio::test]
+async fn a_failed_run_with_savepoints_of_its_own_is_undone_or_said_to_stay() {
+    const TWICE: &str = "INSERT INTO t VALUES (7, 'a')";
+    const TEN: &str = "INSERT INTO t VALUES (10, 'x')";
+    let unique = "error UNIQUE constraint failed: t.v";
+    for (run, undone) in [
+        (&["SAVEPOINT z", TEN, "RELEASE z", TWICE][..], true),
+        (&["savepoint \"Z\"", TEN, "ROLLBACK TO z", "RELEASE SAVEPOINT z", TEN, TWICE], true),
+        (&["SAVEPOINT z", TEN, TWICE], false),
+        (&["SAVEPOINT z", TEN, "RELEASE y", TWICE], false),
+    ] {
+        let mut db = Db::new("own-savepoint", "DELETE").await;
+        assert_eq!(db.run(&[("INSERT INTO t VALUES (9, 'i')", OPEN)]).await, BEGUN);
+        let steps: Vec<_> = run.iter().map(|s| (*s, if s.starts_with("INSERT") { OPEN } else { AS_IS })).collect();
+        let said = db.run(&steps).await;
+        let last = if undone { "run undone" } else { "run kept" };
+        assert_eq!(said.last().unwrap(), last, "{run:?}: {said:?}");
+        assert!(said[0] == unique || said[0].contains("no such savepoint"), "{said:?}");
+        assert_eq!(db.end(true).await[0], "committed", "{run:?}");
+        let want = if undone { "a,b,c,i" } else { "a,b,c,i,x" };
+        assert_eq!(seen(&db.path, ALL), want, "{run:?}");
+    }
+    // One left open on purpose is there for the next run, which may go back to it.
+    let mut db = Db::new("own-savepoint-kept", "DELETE").await;
+    db.run(&[("INSERT INTO t VALUES (9, 'i')", OPEN)]).await;
+    db.run(&[("SAVEPOINT z", AS_IS), (TEN, OPEN)]).await;
+    assert_eq!(db.run(&[("ROLLBACK TO z", AS_IS)]).await, ["done"]);
+    db.end(true).await;
+    assert_eq!(seen(&db.path, ALL), "a,b,c,i");
 }

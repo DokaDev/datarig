@@ -2041,12 +2041,15 @@ async fn a_pragma_a_transaction_would_ignore_is_refused_there() {
     key(&mut app, KeyCode::Enter);
     pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
     app.run(vec!["BEGIN".into(), "PRAGMA foreign_keys = OFF".into()]);
-    let refused = format!("{:?}", app.status) + &format!("{:?}", app.transient);
-    assert!(refused.contains("TxNoTxBlockRefused") && refused.contains("COMMIT"), "{refused}");
+    // The run itself would open the transaction: there is none to end first.
+    let refused = |app: &App| format!("{:?}", app.status) + &format!("{:?}", app.transient);
+    assert!(refused(&app).contains("TxNoTxBlockInRun"), "{}", refused(&app));
     app.run(vec!["BEGIN".into()]);
     pump(&mut app, &mut rx, 10, |a| idle(a) && a.tab().exec.user_tx()).await;
     app.run(vec!["PRAGMA foreign_keys = OFF".into()]);
     assert!(!app.tab_busy(app.tab().id), "nothing was sent");
+    let said = refused(&app);
+    assert!(said.contains("TxNoTxBlockRefused") && said.contains("COMMIT"), "{said}");
     app.run(vec!["COMMIT".into()]);
     pump(&mut app, &mut rx, 10, |a| idle(a) && !a.tab().exec.user_tx()).await;
     app.run(vec!["PRAGMA foreign_keys = OFF".into()]);

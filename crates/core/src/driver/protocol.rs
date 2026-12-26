@@ -2350,6 +2350,12 @@ pub enum DbEvent {
         id: u64,
         index: usize,
     },
+    /// The run `id` failed in the transaction opened for manual commit and was **not** undone, as
+    /// it has transaction control of its own: what it did before it failed is still in the
+    /// transaction.
+    RunKept {
+        id: u64,
+    },
     /// Run `id` failed or was cancelled in a transaction the driver opened for manual commit
     /// before the run ([`TxRule::Manual`]): everything the run did was rolled back to the
     /// driver's savepoint taken at its start, and the transaction stays open (not aborted) with

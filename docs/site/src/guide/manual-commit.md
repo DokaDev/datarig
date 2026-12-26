@@ -198,6 +198,10 @@ or deleting the profile with a transaction open asks first, with what it holds:
   offers only `r` and `y`; when only some did (quitting or disconnecting with several tabs),
   `c` rolls those back and commits the others, and the question names them.
 - After `c` or `r` it goes on only once the server confirmed; one that fails stops there.
+- While a commit is on its way the question says so. `c` waits for it and then goes on. On a SQLite
+  file `r` stops the commit and rolls back; if the commit got through first, datarig says that the
+  changes are saved and closes nothing. On a server, which may have the commit already, `y` goes on
+  without knowing how it ended.
 - Quitting with several tabs ends them one at a time and stops at the first that fails.
 
 A signal (SIGTERM, SIGHUP, the terminal gone), a crash or a kill cannot ask: the connection

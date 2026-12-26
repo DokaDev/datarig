@@ -172,6 +172,11 @@ impl OpenTx {
         self.log.push_back(e);
     }
 
+    /// How many changes run `run` booked.
+    pub fn changes_of(&self, run: u64) -> u64 {
+        self.last_run.as_ref().filter(|b| b.run == run).map_or(0, |b| b.changes)
+    }
+
     /// Run `run` was rolled back by the session: what it did is not in the transaction.
     pub fn undo_run(&mut self, run: u64) {
         if let Some(b) = self.last_run.take_if(|b| b.run == run) {
@@ -390,7 +395,12 @@ impl App {
                             false => ("COMMIT".to_string(), "ROLLBACK".to_string()),
                         };
                         let sql = super::runlog::excerpt(sql, 40);
-                        Notice::new(Msg::TxNoTxBlockRefused { sql, commit, rollback }, Level::Error)
+                        // The transaction is this run's: there is none to end first.
+                        let m = match t.exec.user_tx() {
+                            true => Msg::TxNoTxBlockRefused { sql, commit, rollback },
+                            false => Msg::TxNoTxBlockInRun { sql },
+                        };
+                        Notice::new(m, Level::Error)
                     }
                     TxRefusal::LockTables => Notice::new(Label::TxLockTablesRefused, Level::Error),
                 });
