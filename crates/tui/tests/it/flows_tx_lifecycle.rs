@@ -806,3 +806,157 @@ fn a_cancelled_commit_says_that_nothing_was_committed() {
     assert!(matches!(status(&h), Some(Msg::TxCommitCancelled { .. })), "{:?}", status(&h));
     assert!(h.app.tab().exec.user_tx());
 }
+
+/// A tab with an open transaction in which `sql` was run and has no answer; on a SQLite file with
+/// `file`. The run's number.
+fn typing_commit(file: bool, sql: &str) -> (Harness, u64) {
+    let mut h = connected();
+    write(&mut h, "INSERT INTO shop.users (name) VALUES ('a')", 1);
+    let id = run(&mut h, sql);
+    if file {
+        h.app.profiles[0].driver = "sqlite".into();
+        h.app.profiles[0].path = Some("/data/shop.db".into());
+    }
+    h.sent();
+    (h, id)
+}
+
+fn stopped(id: u64) -> DbEvent {
+    DbEvent::Failed { id, error: DbError::Cancelled, cancelled: true }
+}
+
+/// What the database says when the typed `COMMIT` got through: the end of the transaction `before`
+/// the run's answer, as a file's session does, or after it.
+fn got_through(h: &mut Harness, before: bool, id: u64) {
+    let done = DbEvent::Done { id, outcome: Outcome::Command("COMMIT".into()), elapsed: MS };
+    let ends = [DbEvent::Block(false), DbEvent::TxOpen(false)];
+    let events: Vec<DbEvent> =
+        if before { ends.into_iter().chain([done]).collect() } else { [done].into_iter().chain(ends).collect() };
+    for ev in events {
+        assert!(!h.app.quit && !h.app.tabs.is_empty(), "gone on before the end was said");
+        h.tab_db(0, ev);
+    }
+}
+
+/// The ways out that end the tab's session: each asks about a commit that is on its way.
+const WAYS_OUT: [Action; 3] = [Action::Quit, Action::CloseTab, Action::DisconnectCurrent];
+
+fn went(h: &Harness, action: &Action) -> bool {
+    match action {
+        Action::Quit => h.app.quit,
+        Action::CloseTab => h.app.tabs.is_empty(),
+        _ => h.app.tabs.iter().all(|t| t.exec.session.is_none()),
+    }
+}
+
+/// A typed `COMMIT` that is stopped leaves the transaction open: it is rolled back then, and what
+/// was asked for goes on.
+#[test]
+fn a_typed_commit_that_is_stopped_is_rolled_back() {
+    for action in WAYS_OUT {
+        let (mut h, id) = typing_commit(true, "COMMIT");
+        h.app.dispatch(action);
+        assert_eq!(h.app.overlays.confirm().expect("it asks").text, Msg::TxCommitWayFile { tabs: "1".into() });
+        h.keys("r");
+        assert!(ends(&mut h).is_empty(), "its answer comes first");
+        h.tab_db(0, stopped(id));
+        let back = ends(&mut h);
+        assert!(matches!(back[..], [(_, false)]), "{action:?}: {back:?}");
+        assert!(!went(&h, &action));
+        ended(&mut h, 0, back[0].0, TxOutcome::RolledBack);
+        assert!(went(&h, &action), "{action:?}");
+    }
+}
+
+/// A typed `COMMIT` that is waited for: on when it is through, whichever is said first; not when it
+/// was refused or stopped.
+#[test]
+fn a_typed_commit_is_waited_for() {
+    for action in WAYS_OUT {
+        for file in [true, false] {
+            for before in [true, false] {
+                let (mut h, id) = typing_commit(file, "COMMIT");
+                h.app.dispatch(action);
+                h.keys("c");
+                got_through(&mut h, before, id);
+                assert!(went(&h, &action), "{action:?} on a file: {file}, its end said first: {before}");
+            }
+
+            let (mut h, id) = typing_commit(file, "COMMIT");
+            h.app.dispatch(action);
+            h.keys("c");
+            h.tab_db(0, stopped(id));
+            assert!(!went(&h, &action) && h.app.tab().exec.user_tx());
+            assert_eq!(status(&h), Some(Msg::TxEndStoppedCommit { tab: "1".into() }), "{action:?}: {file}");
+            assert!(h.app.end_pending_status().is_none(), "nothing waits any more");
+        }
+    }
+    // It got through before it was stopped: said, and not closed over.
+    let (mut h, id) = typing_commit(true, "COMMIT");
+    h.app.dispatch(Action::Quit);
+    h.keys("r");
+    got_through(&mut h, true, id);
+    assert!(!h.app.quit);
+    assert_eq!(status(&h), Some(Msg::TxCommitGotThrough { tab: "1".into() }));
+}
+
+/// A run that commits and begins again: the new transaction is asked about, not waited for.
+#[test]
+fn a_transaction_begun_after_the_commit_is_asked_about() {
+    let (mut h, id) = typing_commit(true, "COMMIT; BEGIN");
+    h.tab_db(0, DbEvent::Started { id, index: 0 });
+    h.app.dispatch(Action::Quit);
+    h.keys("c");
+    h.tab_db(0, DbEvent::Block(false));
+    h.tab_db(0, DbEvent::TxOpen(false));
+    h.tab_db(0, DbEvent::Finished { id, index: 0, outcome: Outcome::Command("COMMIT".into()), elapsed: MS });
+    h.tab_db(0, DbEvent::Started { id, index: 1 });
+    h.tab_db(0, DbEvent::Block(true));
+    h.tab_db(0, DbEvent::TxOpen(true));
+    h.tab_db(0, DbEvent::Done { id, outcome: Outcome::Command("BEGIN".into()), elapsed: MS });
+    assert!(!h.app.quit && h.app.end_pending_status().is_none());
+    assert!(h.app.overlays.confirm().is_some(), "asked again, about the new one");
+}
+
+/// SQL Server: a `COMMIT` of an inner level ends nothing, so nothing waits for the end.
+#[test]
+fn an_inner_commit_is_no_commit_on_its_way() {
+    let (mut h, _) = typing_commit(false, "SELECT 1");
+    h.tab_db(0, DbEvent::TxLevels(2));
+    run(&mut h, "COMMIT");
+    h.app.dispatch(Action::Quit);
+    let text = &h.app.overlays.confirm().expect("it asks").text;
+    assert!(!matches!(text, Msg::TxCommitWayServer { .. }), "{text:?}");
+}
+
+/// A session lost while its typed `COMMIT` is waited for: how it ended is not known, nothing goes on
+/// and nothing waits for good.
+#[test]
+fn a_session_lost_under_a_typed_commit_stops_what_waited() {
+    let (mut h, _) = typing_commit(false, "COMMIT");
+    h.app.dispatch(Action::Quit);
+    h.keys("c");
+    h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+    assert!(!h.app.quit && h.app.end_pending_status().is_none(), "{:?}", status(&h));
+}
+
+/// A `COMMIT` that was cancelled and whose transaction is gone may have committed or not: an Apply
+/// in it is not said to be in the table.
+#[test]
+fn a_cancelled_commit_that_ended_the_transaction_is_not_said_to_be_committed() {
+    let (mut h, id) = typing_commit(false, "COMMIT");
+    let epoch = h.app.tab().exec.tx_epoch;
+    h.tab_db(0, stopped(id));
+    h.tab_db(0, DbEvent::Block(false));
+    assert_eq!(h.app.tab().exec.tx_ended, Some((epoch, datarig_tui::app::tabs::TxEnd::Unknown)));
+}
+
+/// A file's session says that the transaction ended before the answer of the `COMMIT` that did it:
+/// known to be committed all the same.
+#[test]
+fn a_typed_commit_on_a_file_is_known_to_have_committed() {
+    let (mut h, _) = typing_commit(true, "COMMIT");
+    let epoch = h.app.tab().exec.tx_epoch;
+    h.tab_db(0, DbEvent::Block(false));
+    assert_eq!(h.app.tab().exec.tx_ended, Some((epoch, datarig_tui::app::tabs::TxEnd::Committed)));
+}

@@ -810,6 +810,15 @@ impl App {
                 None
             }
             DbEvent::Block(false) => {
+                // A file's session says it before the answer of a statement that succeeded (after
+                // the answer of one that failed): of a run of one statement, that one ended it.
+                if file
+                    && t.exec.running.is_some()
+                    && t.exec.run.statements.len() == 1
+                    && t.exec.run.current() == Some(0)
+                {
+                    t.exec.run.started(0);
+                }
                 let end = match t.exec.closing.take() {
                     Some(end) => end,
                     None => {

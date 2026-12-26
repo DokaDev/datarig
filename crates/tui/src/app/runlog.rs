@@ -38,6 +38,12 @@ impl StatementOutcome {
     fn ended(&self) -> bool {
         !matches!(self, StatementOutcome::Waiting | StatementOutcome::Running)
     }
+
+    /// The database answered that it did what it was asked.
+    pub fn succeeded(&self) -> bool {
+        use StatementOutcome as O;
+        matches!(self, O::Rows { .. } | O::Affected(_) | O::Command(_))
+    }
 }
 
 /// One statement of a run.

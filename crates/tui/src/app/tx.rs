@@ -21,6 +21,7 @@
 use super::action::Action;
 use super::idle::TX_ROLLBACK_SERVER_MARGIN;
 use super::overlay::CommitWay;
+use super::tabs::TxEnd;
 use super::*;
 use crate::keymap::Ctx;
 use datarig_core::driver::{TxRule, TxStep as Step};
@@ -980,7 +981,7 @@ impl App {
                         s.stop_commit(n);
                     }
                 }
-                CommitWay::Typed(_) => self.cancel_in(id),
+                CommitWay::Typed { .. } => self.cancel_in(id),
             }
             return;
         }
@@ -1038,19 +1039,31 @@ impl App {
     /// Tab `id`, whose commit was on its `way` when the pending answer came to it, said something.
     fn way_answered(&mut self, id: TabId, way: CommitWay) {
         let Some(t) = self.tabs.get(id) else { return };
-        // The end of a typed one's transaction is said before its run ends.
-        let runs = matches!(way, CommitWay::Typed(q) if t.exec.running.is_some() && t.exec.query_id == q);
+        // A typed one's run may go on after it.
+        let runs = matches!(way, CommitWay::Typed { run, .. } if t.exec.running.is_some() && t.exec.query_id == run);
         if runs || Self::commit_way(t) == Some(way) {
             return;
         }
+        let succeeded = |i: usize| t.exec.run.statements.get(i).is_some_and(|s| s.outcome.succeeded());
         let through = match way {
+            // The end of its transaction is said right after.
+            CommitWay::Asked(_) if t.exec.last_end == Some(true) && t.exec.tx_at_risk() => return,
             CommitWay::Asked(_) => t.exec.last_end == Some(true),
-            CommitWay::Typed(_) => t.exec.run.failed().is_none() && !t.exec.run.statements.is_empty(),
+            CommitWay::Typed { statement, epoch, .. } => match t.exec.tx_ended {
+                Some((ended, how)) if ended == epoch => {
+                    // Said in two events; what a statement after it holds open is no part of that.
+                    if t.exec.tx_open && !t.exec.in_block && statement + 1 == t.exec.run.len() {
+                        return;
+                    }
+                    // Said before the answer, how was not known yet: the answer tells.
+                    how == TxEnd::Committed || how == TxEnd::Unknown && succeeded(statement)
+                }
+                // It succeeded, and a server says after the run's answer that the transaction ended.
+                _ if succeeded(statement) => return,
+                // Refused or stopped: the transaction is as it was.
+                _ => false,
+            },
         };
-        // Its end is said right after.
-        if through && t.exec.tx_at_risk() {
-            return;
-        }
         let open = t.exec.user_tx();
         let commit = self.pending_end.as_ref().is_some_and(|p| p.commit);
         if let Some(p) = self.pending_end.as_mut() {
@@ -1075,12 +1088,18 @@ impl App {
             return e.commit.then_some(CommitWay::Asked(e.id));
         }
         t.exec.running.filter(|r| !(r.fetch || r.count || r.export || r.apply || r.peek))?;
-        let sql = &t.exec.run.statements.get(t.exec.run.current()?)?.sql;
+        // Of a transaction with several levels only the outermost `COMMIT` ends it.
+        if t.exec.tx.as_ref().is_some_and(|tx| tx.levels > 1) {
+            return None;
+        }
+        let statement = t.exec.run.current()?;
+        let sql = &t.exec.run.statements.get(statement)?.sql;
         let word = datarig_core::sql::lexer::lex_in(sql, t.exec.prepared.language().dialect())
             .into_iter()
             .find(|w| w.is_word())
             .map(|w| w.text(sql).to_ascii_uppercase())?;
-        (t.exec.user_tx() && ["COMMIT", "END"].contains(&word.as_str())).then_some(CommitWay::Typed(t.exec.query_id))
+        let way = CommitWay::Typed { run: t.exec.query_id, statement, epoch: t.exec.tx_epoch };
+        (t.exec.user_tx() && ["COMMIT", "END"].contains(&word.as_str())).then_some(way)
     }
 
     /// Tab `t`'s session is on a database file: it commits in this process.
@@ -1111,7 +1130,7 @@ impl App {
     pub(super) fn commits_on_files(&self) -> Vec<crate::drivers::WaitingCommit> {
         let mine = self.tabs.iter().filter(|t| self.on_file(t));
         mine.filter_map(|t| {
-            let (CommitWay::Asked(id) | CommitWay::Typed(id)) = Self::commit_way(t)?;
+            let (CommitWay::Asked(id) | CommitWay::Typed { run: id, .. }) = Self::commit_way(t)?;
             let profile = t.profile.and_then(|p| self.profile(p))?.name.clone();
             Some(crate::drivers::WaitingCommit { id, profile, changes: t.exec.tx.as_ref().map_or(0, |x| x.changes) })
         })

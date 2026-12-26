@@ -382,6 +382,8 @@ pub struct TabSession {
     pub count_for: Option<usize>,
     /// How many of the user's transactions began in this tab (the open one's number).
     pub tx_epoch: u64,
+    /// The last of the user's transactions that ended (its `tx_epoch`), and how.
+    pub tx_ended: Option<(u64, TxEnd)>,
     /// An Apply the server confirmed wrote in the user's transaction with this number: its
     /// commit marks the other tabs of the table, also once the rows the Apply changed are gone.
     pub applied_in_tx: Option<u64>,
@@ -575,6 +577,7 @@ impl TabSession {
             classes: None,
             count_for: None,
             tx_epoch: 0,
+            tx_ended: None,
             applied_in_tx: None,
             rerun_ok: false,
             read_only: false,
@@ -1246,6 +1249,7 @@ impl Tab {
         }
         self.exec.in_block = false;
         let epoch = self.exec.tx_epoch;
+        self.exec.tx_ended = Some((epoch, end));
         // Only a commit the app knows of puts an Apply's changes in the table.
         let wrote = self.exec.applied_in_tx.take_if(|e| *e <= epoch);
         self.wrote_table |= end == TxEnd::Committed && wrote == Some(epoch);
@@ -1332,6 +1336,8 @@ impl Tab {
         match first {
             Some("ROLLBACK" | "ABORT") if !to => TxEnd::RolledBack,
             Some("COMMIT" | "END") if self.exec.tx_aborted || matches!(s.outcome, O::Failed(_)) => TxEnd::RolledBack,
+            // Stopped, and the transaction is gone: which of the two came first is not known.
+            Some("COMMIT" | "END") if s.outcome == O::Cancelled => TxEnd::Unknown,
             Some("COMMIT" | "END") => TxEnd::Committed,
             _ => TxEnd::Unknown,
         }

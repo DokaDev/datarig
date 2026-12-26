@@ -337,8 +337,8 @@ pub struct TxChoices {
 pub enum CommitWay {
     /// The app's own, by its number.
     Asked(u64),
-    /// The user's `COMMIT`, by the number of its run.
-    Typed(u64),
+    /// The user's `COMMIT`: its run, its place in it, and the transaction it ends (`tx_epoch`).
+    Typed { run: u64, statement: usize, epoch: u64 },
 }
 
 impl Confirm {
