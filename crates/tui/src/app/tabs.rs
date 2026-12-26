@@ -299,6 +299,9 @@ pub struct TabSession {
     pub tx_open: bool,
     /// That transaction holds the write lock of the session's file (SQLite).
     pub file_locked: bool,
+    /// Why the last Apply applied nothing, until the next command of the tab: what it did to the
+    /// open transaction is said right after it.
+    pub apply_failed: Option<String>,
     /// That transaction is aborted: only `ROLLBACK` works until it ends.
     pub tx_aborted: bool,
     /// The user's own transaction block is open (`DbEvent::Block`): `tx_open` also counts the
@@ -541,6 +544,7 @@ impl TabSession {
             running: None,
             tx_open: false,
             file_locked: false,
+            apply_failed: None,
             tx_aborted: false,
             in_block: false,
             query_id: 0,

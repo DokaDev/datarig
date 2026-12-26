@@ -251,21 +251,7 @@ impl App {
             ) => self.i18n.msg(&Msg::DbFileHeldByTab { tab }).to_string(),
             _ => match &ev {
                 // How long it waited, when the session was opened with a limit the app knows.
-                DbEvent::Failed { error: DbError::LockTimeout(s), .. } => {
-                    match self.tabs.get(id).and_then(|t| t.exec.lock_wait) {
-                        Some(w) => {
-                            let wait = crate::app::sessions::wait_text(w);
-                            let error = s.clone();
-                            let m = match file {
-                                true => Msg::DbFileLockTimeout { wait, error },
-                                false => Msg::DbLockTimeout { wait, error },
-                            };
-                            self.i18n.msg(&m).to_string()
-                        }
-                        None if file => self.i18n.msg(&Msg::DbFileLockTimeoutAny { error: s.clone() }).to_string(),
-                        None => self.event_error_text(&ev),
-                    }
-                }
+                DbEvent::Failed { error: DbError::LockTimeout(s), .. } => self.lock_text(id, s),
                 // A start-up statement failed: which one, of what.
                 DbEvent::ConnectFailed { error: DbError::SessionSql { index, statement, error }, .. } => {
                     self.session_failed_text(profile, *index, statement, &self.db_error_text(error))
@@ -356,6 +342,7 @@ impl App {
         let mut offer = false;
         // The rollback the app sent for an idle transaction: confirmed (said in the status bar
         // too), or refused (`Err`: the session closes instead).
+        let mut apply_lost: Option<Notice> = None;
         let mut idle_end: Option<Result<Notice, (Duration, crate::app::idle::RollbackFailed)>> = None;
         // The plan format a result of the tab may be in (one shows as a plan).
         let explain = self.tab_explain(id);
@@ -598,6 +585,11 @@ impl App {
                         let (commit, rollback) = tx_keys.unwrap_or_default();
                         Notice::new(Msg::TxCommitCancelled { commit, rollback }, Level::Warning)
                     }
+                    // A commit waits for whoever reads the file.
+                    DbError::TxStillOpen(why) if commit && file && matches!(*why, DbError::LockTimeout(_)) => {
+                        let (commit, rollback) = tx_keys.unwrap_or_default();
+                        Notice::new(Msg::TxFileNotCommitted { commit, rollback }, Level::Error)
+                    }
                     // The transaction is still open: nothing ended.
                     DbError::TxStillOpen(_) => {
                         let (again, rollback) = tx_keys.unwrap_or_default();
@@ -634,6 +626,13 @@ impl App {
                     t.book_tx();
                 }
                 let count = t.exec.tx.as_ref().map_or(0, |x| x.changes);
+                // An Apply that took it along said only that it applied nothing.
+                if matches!(how, ServerEnd::RolledBack)
+                    && count > 0
+                    && let Some(why) = t.exec.apply_failed.take()
+                {
+                    apply_lost = Some(Notice::new(Msg::EditFailedTxGone { count, why }, Level::Error));
+                }
                 let step = (t.exec.run.current().or_else(|| t.ending_statement()).unwrap_or(0) + 1).to_string();
                 let (m, end) = match how {
                     ServerEnd::RolledBack => {
@@ -1599,6 +1598,12 @@ impl App {
             self.remember_values(id);
             self.table_view_sync(id);
             self.filter_dialog_columns_came(id);
+        }
+        if let Some(n) = apply_lost {
+            if self.tab().id == id {
+                self.flash(n.clone());
+            }
+            self.tab_status(id, n);
         }
         match idle_end {
             // Said where the user looks, from another tab too.

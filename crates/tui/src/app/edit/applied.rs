@@ -257,6 +257,9 @@ impl App {
                     rs.edit.failed = Some(ApplyFailed { text, sql, revision: rs.edit.batch.revision() });
                     rs.edit.cursor.seek = true;
                 }
+                if let Some(t) = self.tabs.get_mut(tab) {
+                    t.exec.apply_failed = Some(self.i18n.msg(&msg).to_string());
+                }
                 self.changes_body = None;
                 Notice::new(msg, level)
             }
@@ -335,6 +338,11 @@ impl App {
             (ApplyError::Db(e @ (DbError::ReadWriteRefused | DbError::NotSupported)), _) => {
                 Msg::EditFailedPlain { error: self.db_error_text(e) }
             }
+            (ApplyError::Db(DbError::LockTimeout(s)), Some(row)) => {
+                let sql = step.map(|s| crate::app::runlog::excerpt(&s.sql, 200)).unwrap_or_default();
+                Msg::EditFailedDb { row, error: self.lock_text(tab, s), sql }
+            }
+            (ApplyError::Db(DbError::LockTimeout(s)), None) => Msg::EditFailedPlain { error: self.lock_text(tab, s) },
             (ApplyError::Db(e), Some(row)) => {
                 let sql = step.map(|s| crate::app::runlog::excerpt(&s.sql, 200)).unwrap_or_default();
                 Msg::EditFailedDb { row, error: self.db_error_text(e), sql }

@@ -494,6 +494,7 @@ impl App {
         if let Some(t) = self.tabs.get_mut(id) {
             t.exec.ending = Some(Ending { id: qid, commit, idle: None });
             t.exec.last_end = None;
+            t.exec.apply_failed = None;
         }
         let label = if commit { Label::TxCommitting } else { Label::TxRollingBack };
         self.tab_status(id, Notice::new(label, Level::Info));
@@ -1075,6 +1076,25 @@ impl App {
     /// Tab `t`'s session is on a database file: it commits in this process.
     pub(super) fn on_file(&self, t: &Tab) -> bool {
         t.profile.and_then(|p| self.profile(p)).is_some_and(|p| p.expected().opens_file())
+    }
+
+    /// A statement of tab `id` waited too long for a lock, as the server or the library said it
+    /// (`error`): the tab that holds the file when it is one of ours, and how long it waited where
+    /// the app knows the limit.
+    pub(super) fn lock_text(&self, id: TabId, error: &str) -> String {
+        let error = error.to_string();
+        let Some(t) = self.tabs.get(id) else { return error };
+        let file = self.on_file(t);
+        let m = match (self.file_holder(t.profile, Some(id)).filter(|_| file), t.exec.lock_wait) {
+            (Some(tab), _) => Msg::DbFileHeldByTab { tab },
+            (None, Some(w)) => {
+                let wait = super::sessions::wait_text(w);
+                if file { Msg::DbFileLockTimeout { wait, error } } else { Msg::DbLockTimeout { wait, error } }
+            }
+            (None, None) if file => Msg::DbFileLockTimeoutAny { error },
+            (None, None) => Msg::DbLockTimeoutAny { error },
+        };
+        self.i18n.msg(&m).to_string()
     }
 
     /// The commits on database files that are on their way now.

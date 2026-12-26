@@ -619,6 +619,7 @@ impl App {
         let name = self.profile(id).map(|p| p.name.clone()).unwrap_or_default();
         let tabs: Vec<TabId> = self.tabs.iter().filter(|t| t.profile == Some(id)).map(|t| t.id).collect();
         let tx = self.tabs.iter().any(|t| t.profile == Some(id) && t.exec.tx_at_risk());
+        let file = self.profile(id).is_some_and(|p| p.expected().opens_file());
         let running =
             self.tabs.iter().any(|t| t.profile == Some(id) && t.exec.running.is_some()) || self.tables_exporting_on(id);
         // The explorer's export on it stops as its cancel stops it.
@@ -662,7 +663,8 @@ impl App {
         }
         self.cursor_off_profile(id);
         let m = if tx {
-            Notice::new(Msg::ConnDisconnectedTx { name }, Level::Warning)
+            let m = if file { Msg::ConnDisconnectedFileTx { name } } else { Msg::ConnDisconnectedTx { name } };
+            Notice::new(m, Level::Warning)
         } else if running {
             Notice::new(Msg::ConnDisconnectedQuery { name }, Level::Warning)
         } else if !queued.is_empty() {

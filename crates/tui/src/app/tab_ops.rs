@@ -290,6 +290,7 @@ impl App {
         }
         let Some(t) = self.tabs.get(id) else { return };
         let (running, tx) = (t.exec.running.is_some(), t.exec.tx_at_risk());
+        let file = self.on_file(t);
         let console =
             (t.script().is_none() && t.is_query() && !t.is_file()).then(|| (t.doc.console_id.clone(), t.editor.text()));
         // A file tab's copy of its text not saved goes with it (its file stays as it is).
@@ -331,7 +332,8 @@ impl App {
             self.focus = Focus::Tree;
         }
         if tx {
-            self.flash(Notice::new(Label::TabClosedTx, Level::Warning));
+            let l = if file { Label::TabClosedFileTx } else { Label::TabClosedTx };
+            self.flash(Notice::new(l, Level::Warning));
         } else if running {
             self.flash(Notice::new(Label::TabClosedQuery, Level::Warning));
         } else if queued {

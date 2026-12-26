@@ -2750,3 +2750,65 @@ fn a_second_y_after_the_first_closed_the_dialog_is_ignored() {
 fn applies_none(h: &mut Harness) -> bool {
     !h.sent().iter().any(|c| matches!(c, DbCommand::ApplyEdits { .. }))
 }
+
+/// An Apply whose failure ended the whole transaction (a trigger's `RAISE(ROLLBACK)`, a deadlock)
+/// took the earlier changes along: that is said where the Apply's failure is, not in the Messages
+/// alone, and only for that Apply.
+#[test]
+fn an_apply_that_lost_the_transaction_says_how_much_went() {
+    use datarig_core::driver::{ApplyError, ApplyFailure, DbEvent as E, ServerEnd};
+    let mut h = ready(Lang::En);
+    h.db(E::Block(true));
+    h.db(E::TxOpen(true));
+    h.app.tab_mut().exec.tx.as_mut().expect("it is open").changes = 3;
+    let lost = |h: &Harness| match &h.app.tab().status.as_ref().expect("said").msg {
+        Msg::EditFailedTxGone { count, why } => Some((*count, why.clone())),
+        _ => None,
+    };
+    type_cell(&mut h, "z@x");
+    h.command("apply");
+    h.key(KeyCode::Char('y'));
+    let (id, ..) = applies(&mut h);
+    let why = ApplyError::Db(DbError::Server("trigger says no".into()));
+    h.db(E::Applied { id, result: Err(ApplyFailure { step: None, why }) });
+    assert_eq!(lost(&h), None);
+    h.tab_db(0, E::TxClosedBy { id, how: ServerEnd::RolledBack });
+    h.db(E::Block(false));
+    h.db(E::TxOpen(false));
+    let (count, why) = lost(&h).unwrap_or_else(|| panic!("{:?} {:?}", h.app.tab().status, h.app.tab().exec.run.notes));
+    assert_eq!(count, 3);
+    assert!(why.contains("trigger says no") && why.contains("Nothing was applied"), "{why}");
+}
+
+/// An Apply that waited for a file another tab holds names that tab, as a typed statement does.
+#[test]
+fn an_apply_behind_another_tabs_lock_names_the_tab() {
+    use datarig_core::driver::{ApplyError, ApplyFailure, DbEvent as E};
+    for held in [true, false] {
+        let mut h = ready(Lang::En);
+        h.app.profiles[0].driver = "sqlite".into();
+        h.app.profiles[0].path = Some("/data/shop.db".into());
+        let id = h.app.profiles[0].id;
+        h.app.tabs.open(
+            datarig_tui::app::tabs::TabKind::Console,
+            Some(id),
+            datarig_tui::widgets::editor::Editor::new(""),
+        );
+        let last = h.app.tabs.len();
+        h.app.tabs.iter_mut().last().unwrap().exec.file_locked = held;
+        h.app.tabs.activate(0);
+        type_cell(&mut h, "z@x");
+        h.command("apply");
+        h.key(KeyCode::Char('y'));
+        let (id, ..) = applies(&mut h);
+        let why = ApplyError::Db(DbError::LockTimeout("database is locked".into()));
+        h.db(E::Applied { id, result: Err(ApplyFailure { step: None, why }) });
+        let said = h.app.i18n.msg(&h.app.tab().status.as_ref().unwrap().msg).to_string();
+        let want = if held {
+            format!("Tab {last}'s open transaction holds the file's lock")
+        } else {
+            "Another connection holds the file's lock".into()
+        };
+        assert!(said.contains(&want) && !said.contains("server"), "{said}");
+    }
+}
