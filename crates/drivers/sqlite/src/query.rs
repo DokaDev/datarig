@@ -28,6 +28,7 @@
 //! * Manual commit: what opens a transaction, and what a failed run leaves of it, is `manual`'s.
 
 use crate::busy;
+use crate::closing;
 use crate::errors::{commit_error, db_error, interrupted};
 use crate::manual;
 use crate::session::{Next, Served};
@@ -131,7 +132,9 @@ fn run(
                 false => stmt.execute([]).map(drop),
             };
             if let Err(e) = ran {
-                return failed_statement(s, id, ended_with(s, e, commits));
+                let typed = matches!(word.as_str(), "COMMIT" | "END");
+                let error = ended_with(s, e, commits);
+                return failed_commit(s, id, error, typed);
             }
             drop(stmt);
             s.committed |= commits && s.conn.is_autocommit();
@@ -456,8 +459,17 @@ fn ended_with(s: &Served<'_>, e: rusqlite::Error, commits: bool) -> DbError {
 
 /// A statement of run `id` failed: the run's answer, then what it did to the transaction.
 fn failed_statement(s: &mut Served<'_>, id: u64, error: DbError) -> Next {
+    failed_commit(s, id, error, false)
+}
+
+/// [`failed_statement`], one that was to commit the open transaction with `commits`.
+fn failed_commit(s: &mut Served<'_>, id: u64, error: DbError, commits: bool) -> Next {
     if let Some(next) = left_in_tx(s, id) {
         return next;
+    }
+    // A typed commit that waited, with the app gone meanwhile.
+    if commits && s.dropped() && !s.conn.is_autocommit() {
+        closing::give_up(id);
     }
     let error = s.or_cancelled(s.why(error));
     s.unknown = matches!(error, DbError::WriteUnknown(_));

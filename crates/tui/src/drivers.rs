@@ -9,7 +9,7 @@ use datarig_core::fault::{ErrorLog, Fault};
 use datarig_driver_mssql::MssqlDriver;
 use datarig_driver_mysql::MyDriver;
 use datarig_driver_postgres::PgDriver;
-use datarig_driver_sqlite::SqliteDriver;
+use datarig_driver_sqlite::{Closed, SqliteDriver};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,12 +38,33 @@ fn serving(id: EngineId) -> Arc<dyn Driver> {
     }
 }
 
+/// A commit on a SQLite file that was on its way when the app was ended from outside.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaitingCommit {
+    /// Its number (`DbCommand::EndTx`, or the run of a typed `COMMIT`).
+    pub id: u64,
+    /// The profile's name.
+    pub profile: String,
+    /// The changes of its transaction.
+    pub changes: u64,
+}
+
 /// The process ends: waits until the SQLite sessions that may write have closed their files, for
 /// `limit` at most. The library runs in this process, so what it has not rolled back by then stays
-/// in the file, with a journal to undo it (the next session that may write does); the log says so.
+/// in the file, with a journal to undo it (the next session that may write does); the log says so. It also has a
+/// line for each of `commits` that was given up, as nobody could be asked.
 /// The other engines' servers roll back by themselves.
-pub fn wait_closed(limit: Duration, log: &ErrorLog) {
-    let open = datarig_driver_sqlite::wait_closed(limit);
+pub fn wait_closed(limit: Duration, log: &ErrorLog, commits: &[WaitingCommit]) {
+    let Closed { open, given_up } = datarig_driver_sqlite::wait_closed(limit);
+    for c in commits.iter().filter(|c| given_up.contains(&c.id)) {
+        let (profile, changes) = (&c.profile, c.changes);
+        log.record(
+            "quit.not_committed",
+            &Fault::other(format!(
+                "{profile}: datarig was ended while a commit waited for the file: it was given up, and {changes} change(s) were not saved"
+            )),
+        );
+    }
     if open > 0 {
         log.record(
             "quit.sqlite_open",

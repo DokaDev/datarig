@@ -22,6 +22,7 @@
 //! Whether a transaction is open is always the library's word (`sqlite3_get_autocommit`), never
 //! told from an error.
 
+use crate::closing;
 use crate::errors::{commit_undecided, db_error};
 use crate::session::{Next, Served};
 use datarig_core::driver::{DbError, DbEvent, TxOutcome, TxStep};
@@ -195,6 +196,9 @@ pub(crate) fn end_tx(s: &mut Served<'_>, id: u64, commit: bool) -> Next {
             }
         }
         (Err(e), false) => {
+            if commit && s.dropped() {
+                closing::give_up(id);
+            }
             let why = match db_error(e) {
                 DbError::LockTimeout(_) if commit && s.end_stopped(id) => DbError::Cancelled,
                 e => e,

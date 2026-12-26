@@ -762,6 +762,7 @@ impl App {
     /// saved query that changed on disk is left alone), the sessions close (the server stops
     /// what runs and rolls back open transactions) and the app quits without asking.
     pub fn quit_on_signal(&mut self) {
+        self.waiting_commits = self.commits_on_files();
         self.finish_quit();
     }
 

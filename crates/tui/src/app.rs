@@ -758,6 +758,8 @@ pub struct App {
     pending_context: Option<(TabId, datarig_core::driver::SessionContext)>,
     /// A question's answer waiting for open transactions to be committed or rolled back first.
     pending_end: Option<tx::PendingEnd>,
+    /// The commits on their way when the process was asked to end ([`App::quit_on_signal`]).
+    pub waiting_commits: Vec<crate::drivers::WaitingCommit>,
     /// A `:use` whose name a list read earlier does not have, while the server is asked again.
     pending_use: Option<cmdline::PendingUse>,
     /// The small clickable target under the pointer (drawn highlighted).
@@ -984,6 +986,7 @@ impl App {
             updates: updates::Updates::default(),
             pending_context: None,
             pending_end: None,
+            waiting_commits: Vec::new(),
             pending_use: None,
             last_save_folder: None,
         };

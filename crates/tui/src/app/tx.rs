@@ -1077,6 +1077,17 @@ impl App {
         t.profile.and_then(|p| self.profile(p)).is_some_and(|p| p.expected().opens_file())
     }
 
+    /// The commits on database files that are on their way now.
+    pub(super) fn commits_on_files(&self) -> Vec<crate::drivers::WaitingCommit> {
+        let mine = self.tabs.iter().filter(|t| self.on_file(t));
+        mine.filter_map(|t| {
+            let (CommitWay::Asked(id) | CommitWay::Typed(id)) = Self::commit_way(t)?;
+            let profile = t.profile.and_then(|p| self.profile(p))?.name.clone();
+            Some(crate::drivers::WaitingCommit { id, profile, changes: t.exec.tx.as_ref().map_or(0, |x| x.changes) })
+        })
+        .collect()
+    }
+
     /// The question just asked is about tabs of which some have a commit on its way: what it says
     /// of a rollback would not hold, so it offers to wait instead, and to stop the commit where
     /// that can be done for sure. Whether it is such a question.

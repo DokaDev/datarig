@@ -27,7 +27,7 @@ mod query;
 mod session;
 mod values;
 
-pub use closing::wait_closed;
+pub use closing::{Closed, wait_closed};
 pub use driver::SqliteDriver;
 pub use session::OWN_READS_WAIT;
 #[doc(hidden)]
