@@ -1956,3 +1956,78 @@ async fn a_pragma_a_transaction_would_ignore_is_refused_there() {
     pump(&mut app, &mut rx, 10, |a| idle(a) && cell(a).is_some()).await;
     assert_eq!(cell(&app).as_deref(), Some("0"));
 }
+
+/// Whether another process can write to the file at `path`: this test program, run again.
+#[cfg(unix)]
+fn other_process_writes(path: &std::path::Path) -> bool {
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["a_process_that_writes_to_a_file", "--exact", "--test-threads=1"])
+        .env("DATARIG_TEST_SQLITE_WRITES", path)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    match status.code() {
+        Some(0) => true,
+        Some(7) => false,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The other process, when it is one.
+#[test]
+fn a_process_that_writes_to_a_file() {
+    let Some(path) = std::env::var_os("DATARIG_TEST_SQLITE_WRITES") else { return };
+    let conn = rusqlite::Connection::open(PathBuf::from(path)).unwrap();
+    conn.busy_timeout(Duration::ZERO).unwrap();
+    let locked = conn.execute_batch("BEGIN IMMEDIATE; ROLLBACK").is_err();
+    std::process::exit(if locked { 7 } else { 0 });
+}
+
+/// The database file opened as a text file, chosen for an import and named to save a console as,
+/// while a transaction is open in it: each is refused, says which tab has it, and leaves the lock.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_database_is_no_file_to_open_import_or_replace() {
+    let dir = Scratch::new("held");
+    let path = dir.db("CREATE TABLE t(a); INSERT INTO t VALUES (1);");
+    let link = dir.0.join("link.db");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    let (mut app, mut rx) = app_with(profile(&path));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    app.run(vec!["BEGIN".into(), "UPDATE t SET a = 2 WHERE a = 1".into()]);
+    pump(&mut app, &mut rx, 10, |a| idle(a) && a.tab().exec.user_tx()).await;
+    assert!(!other_process_writes(&path));
+    let tab = "a SQLite database that is open in tab 1";
+    for file in [&path, &link] {
+        command(&mut app, &format!("e {}", file.display()));
+        assert!(said(&app).contains(tab), "{}", said(&app));
+        assert!(!other_process_writes(&path), "opened as text, the lock is gone");
+        command(&mut app, &format!("w {}", file.display()));
+        assert!(said(&app).contains(tab), "refused before anything is asked: {}", said(&app));
+        assert!(app.overlays.confirm().is_none());
+        command(&mut app, &format!("w! {}", file.display()));
+        assert!(!other_process_writes(&path), "saved over, the lock is gone");
+    }
+    key(&mut app, KeyCode::Esc);
+    let table = datarig_core::edit::TableRef { schema: "main".into(), name: "t".into() };
+    app.open_import(id, None, table);
+    type_text(&mut app, &path.display().to_string());
+    key(&mut app, KeyCode::Enter);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let shown = |a: &App| a.import()?.form.head.as_ref()?.as_ref().err().map(|e| a.import_file_error(e));
+    while shown(&app).is_none() {
+        assert!(Instant::now() < deadline, "the import does not answer");
+        app.pump_import(Duration::from_millis(20));
+        while let Ok(ev) = rx.try_recv() {
+            app.on_app_event(ev);
+        }
+    }
+    let why = shown(&app).unwrap();
+    assert!(why.contains(tab), "{why}");
+    assert!(!other_process_writes(&path), "chosen for an import, the lock is gone");
+    // Still the same database, and the transaction commits.
+    let n: i64 = rusqlite::Connection::open(&path).unwrap().query_row("SELECT a FROM t", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1);
+}

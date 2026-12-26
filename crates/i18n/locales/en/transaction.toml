@@ -24,6 +24,7 @@
 "tx.server_rolled_back" = { one = "The server rolled back the whole transaction (a deadlock or a lock wait timeout): {count} change is gone", other = "The server rolled back the whole transaction (a deadlock or a lock wait timeout): {count} changes are gone" }
 "tx.committed_implicitly" = { one = "Statement {step} committed the open transaction implicitly: {count} change was kept", other = "Statement {step} committed the open transaction implicitly: {count} changes were kept" }
 "tx.closed_unknown" = "The transaction ended while server code failed: its changes may or may not have been kept, so check the data"
+"tx.file_closed_unknown" = "The transaction is over, and whether its changes were kept is not known: check the data"
 "tx.manual_rolled_back" = "Statement {step} and the ones after it were rolled back with the transaction opened for it"
 "tx.run_rolled_back" = "This run was undone; the open transaction keeps what earlier runs did"
 "tx.no_tx_block_refused" = "Not run: {sql} can't run inside a transaction. Commit ({commit}) or roll back ({rollback}) first"

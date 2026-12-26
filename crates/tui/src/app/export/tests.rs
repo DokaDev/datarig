@@ -259,3 +259,26 @@ fn quitting_waits_for_a_text_being_written() {
     assert_eq!(std::fs::metadata(&path).map(|m| m.len() as usize).ok(), Some(len), "the file whole");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A database a session has open is never replaced: neither when the export starts, nor when the
+/// session came while it ran.
+#[test]
+fn an_open_database_is_not_replaced() {
+    let dir = std::env::temp_dir().join(format!("datarig-export-held-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("f.db");
+    std::fs::write(&path, "x").unwrap();
+    let (path, partial, file) = open_partial(path, true, None).expect("it is free");
+    drop(file);
+    let hold = datarig_core::held::Hold::on(&path).unwrap();
+    assert!(matches!(place(&partial, &path, true), Err(Failure::OpenDatabase(_))));
+    std::fs::remove_file(&partial).unwrap();
+    for overwrite in [false, true] {
+        let refused = open_partial(path.clone(), overwrite, None);
+        assert!(matches!(refused, Err(Some(Failure::OpenDatabase(_)))), "asked first: {overwrite}");
+    }
+    assert!(!partial.exists() && std::fs::read(&path).unwrap() == b"x");
+    drop(hold);
+    assert!(open_partial(path, true, None).is_ok());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

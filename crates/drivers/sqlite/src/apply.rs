@@ -20,7 +20,7 @@
 //! the Apply stays. Should the undo itself fail with the transaction still open, the session
 //! ends: closing the connection rolls it back.
 
-use crate::errors::db_error;
+use crate::errors::{commit_error, db_error};
 use crate::session::{Next, Served};
 use datarig_core::driver::{AppliedStep, ApplyError, ApplyFailure, ApplyTx, DbError, DbEvent};
 use datarig_core::edit::{Expect, Step};
@@ -112,7 +112,11 @@ pub(crate) fn apply(s: &mut Served<'_>, id: u64, steps: &[Step], rule: ApplyTx) 
         None if keep => None,
         None => {
             let end = if savepoint { format!("RELEASE {SAVEPOINT}") } else { "COMMIT".to_string() };
-            s.conn.execute_batch(&end).err().map(|e| fail(None, db_error(e)))
+            let error = |e| match savepoint || !s.conn.is_autocommit() {
+                true => db_error(e),
+                false => commit_error(e),
+            };
+            s.conn.execute_batch(&end).err().map(|e| fail(None, error(e)))
         }
     };
     let Some(failure) = failed else {

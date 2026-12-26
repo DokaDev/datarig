@@ -27,9 +27,10 @@
 pub mod path;
 
 use crate::fsutil::{atomic_write, create_new, parent_of, write_target};
+use crate::held;
 use std::borrow::Cow;
 use std::fmt;
-use std::fs::{self, File};
+use std::fs;
 use std::hash::Hasher;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -187,6 +188,8 @@ pub enum Problem {
     FolderReadOnly,
     /// The folder is not there.
     NoFolder,
+    /// A SQLite database a session has open ([`crate::held`]), or its `-shm` file.
+    OpenDatabase,
     /// The file system failed, with this kind of error.
     Io(io::ErrorKind),
 }
@@ -201,7 +204,7 @@ impl Problem {
             Problem::Missing | Problem::NoFolder => io::ErrorKind::NotFound,
             Problem::Exists => io::ErrorKind::AlreadyExists,
             Problem::ReadOnly | Problem::FolderReadOnly => io::ErrorKind::PermissionDenied,
-            Problem::Conflict => io::ErrorKind::Other,
+            Problem::Conflict | Problem::OpenDatabase => io::ErrorKind::Other,
             Problem::Io(kind) => kind,
         }
     }
@@ -212,6 +215,7 @@ impl fmt::Display for Problem {
         match self {
             Problem::PathNotUtf8 => f.write_str("the path is not UTF-8"),
             Problem::NotAFile => f.write_str("not a regular file"),
+            Problem::OpenDatabase => f.write_str("a SQLite database that is open in datarig"),
             Problem::TooBig { len, limit } => write!(f, "{len} bytes, more than the limit of {limit}"),
             Problem::NotUtf8 => f.write_str("not UTF-8 text"),
             Problem::BadUtf16 => f.write_str("not valid UTF-16 text"),
@@ -240,7 +244,7 @@ impl FileError {
     }
 
     fn io(path: &Path, e: &io::Error) -> FileError {
-        FileError::at(path, Problem::Io(e.kind()))
+        FileError::at(path, if held::is_held(e) { Problem::OpenDatabase } else { Problem::Io(e.kind()) })
     }
 }
 
@@ -271,7 +275,7 @@ pub fn read(path: &Path, rules: Rules) -> Result<TextFile, FileError> {
     if !meta.is_file() {
         return Err(FileError::at(path, Problem::NotAFile));
     }
-    let mut f = File::open(path).map_err(|e| FileError::io(path, &e))?;
+    let f = held::open(path).map_err(|e| FileError::io(path, &e))?;
     let meta = f.metadata().map_err(|e| FileError::io(path, &e))?;
     if !meta.is_file() {
         return Err(FileError::at(path, Problem::NotAFile));
@@ -282,7 +286,7 @@ pub fn read(path: &Path, rules: Rules) -> Result<TextFile, FileError> {
     }
     let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
     // A file that grows while it is read is read one byte past the limit at most.
-    f.by_ref().take(limit.saturating_add(1)).read_to_end(&mut bytes).map_err(|e| FileError::io(path, &e))?;
+    (&*f).take(limit.saturating_add(1)).read_to_end(&mut bytes).map_err(|e| FileError::io(path, &e))?;
     if bytes.len() as u64 > limit {
         let len = f.metadata().map_or(bytes.len() as u64, |m| m.len());
         return Err(FileError::at(path, Problem::TooBig { len, limit }));
@@ -416,7 +420,7 @@ pub fn check(path: &Path, seen: &Seen) -> Result<Disk, FileError> {
     if Stamp::from_meta(&meta) != seen.stamp {
         return Ok(Disk::Changed);
     }
-    match fs::read(path) {
+    match held::read(path) {
         Ok(bytes) if hash(&bytes) == seen.hash => Ok(Disk::Same),
         Ok(_) => Ok(Disk::Changed),
         Err(e) if gone(&e) => Ok(Disk::Gone),
@@ -453,6 +457,8 @@ pub fn write(path: &Path, text: &str, format: Format, expect: Expect) -> Result<
         },
         Expect::Any => {}
         Expect::New { replace } => match fs::symlink_metadata(path) {
+            // Before anybody is asked whether to replace it.
+            Ok(_) if held::check(path).is_err() => return Err(FileError::at(path, Problem::OpenDatabase)),
             Ok(_) if !replace => return Err(FileError::at(path, Problem::Exists)),
             Ok(_) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}

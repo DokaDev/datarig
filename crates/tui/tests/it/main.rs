@@ -148,6 +148,7 @@ mod no_emoji;
 #[cfg(unix)]
 mod signals;
 mod ui_snapshots;
+mod user_files;
 
 /// Every `.rs` file of this folder is declared above, so none is left out of the build.
 #[test]

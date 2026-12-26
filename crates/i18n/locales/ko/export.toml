@@ -170,6 +170,7 @@
 "export.runs_in_chunks" = "내보내기용으로 테이블을 키 기준으로 나눠 읽습니다. 첫 묶음: {sql}"
 "export.cancelled_closed" = "내보내기를 취소했습니다. 세션이 닫혔으며 쓴 내용이 있다면 {path}에 있습니다"
 "export.why.not_a_file" = "{path} 경로는 쓸 수 있는 파일이 아니라 폴더나 링크입니다. 파일 이름을 지정하세요"
+"export.why.open_database" = "{path} 파일을 바꾸지 않았습니다: {why}"
 "export.bad_option" = "내보내기 옵션이 아닙니다: {option} (예: delim=; delim=tab quote=necessary|always|non_numeric|never header=on|off null=NULL)"
 "export.dialog.title" = "{name} 내보내기"
 "export.dialog.keys" = "Tab/↑↓ 항목 · Enter 목록/내보내기 · ←→ 변경 · Esc 취소"

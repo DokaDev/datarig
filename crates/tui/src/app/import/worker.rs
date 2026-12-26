@@ -8,6 +8,7 @@ use datarig_core::driver::{
 };
 use datarig_core::edit::format;
 use datarig_core::fault::Fault;
+use datarig_core::held::{self, UserFile};
 use datarig_core::import::json::{Form, NotRead, Object, Objects, WhyNot};
 use datarig_core::import::{
     Charset, Checker, Format, Found, KeyToAsk, Keys, Line, MAX_ROW_BYTES, MOST_SHOWN, Mapping, ReadError, Reader, Row,
@@ -86,6 +87,8 @@ impl std::fmt::Debug for News {
 pub enum FileError {
     /// It cannot be opened.
     Open(Fault),
+    /// It is a SQLite database that a session has open ([`datarig_core::held`]).
+    OpenDatabase(PathBuf),
     /// It is a folder, a pipe or a device.
     NotAFile,
     /// It cannot be read as the options say.
@@ -256,7 +259,7 @@ impl Record {
 
 /// A file every row of which was read, and what was found.
 pub struct Checked {
-    pub(super) file: Arc<File>,
+    pub(super) file: Arc<UserFile>,
     pub layout: Layout,
     pub whole: Whole,
     pub found: Found,
@@ -345,14 +348,17 @@ pub(super) struct Options {
     pub(super) charset: Charset,
 }
 
-fn open(path: &Path) -> Result<(File, u64), FileError> {
-    let fault = |e: std::io::Error| FileError::Open(Fault::io_at(&e, path));
+fn open(path: &Path) -> Result<(UserFile, u64), FileError> {
+    let fault = |e: std::io::Error| match held::is_held(&e) {
+        true => FileError::OpenDatabase(path.to_path_buf()),
+        false => FileError::Open(Fault::io_at(&e, path)),
+    };
     // Looked at before it is opened: a pipe nobody writes to would never open.
     let meta = std::fs::metadata(path).map_err(fault)?;
     if !meta.is_file() {
         return Err(FileError::NotAFile);
     }
-    Ok((File::open(path).map_err(fault)?, meta.len()))
+    Ok((held::open(path).map_err(fault)?, meta.len()))
 }
 
 /// The first rows of the file at `path`.
@@ -365,7 +371,7 @@ fn read_head(path: &Path, options: &Options) -> Result<Head, FileError> {
     let (file, bytes) = open(path)?;
     let (mut start, mut most) = (Vec::new(), HEAD_BYTES);
     loop {
-        let more = (&file).take(most - start.len() as u64).read_to_end(&mut start);
+        let more = (&*file).take(most - start.len() as u64).read_to_end(&mut start);
         more.map_err(|e| FileError::Open(Fault::io_at(&e, path)))?;
         let read = start.len() as u64;
         let head = match options.json {

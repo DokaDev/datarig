@@ -240,6 +240,8 @@ impl App {
         // What a result read now is bound to: its edits are taken only while that holds.
         let bound = self.tabs.get(id).and_then(|t| self.edit_bound(t));
         let now = self.now();
+        // SQLite works in this process: no server does what a server's texts say.
+        let file = profile.and_then(|p| self.profile(p)).is_some_and(|p| p.expected().opens_file());
         let text = match &ev {
             // How long it waited, when the session was opened with a limit the app knows.
             DbEvent::Failed { error: DbError::LockTimeout(s), .. } => {
@@ -601,7 +603,10 @@ impl App {
                     ServerEnd::Committed => {
                         (Notice::new(Msg::TxCommittedImplicitly { step, count }, Level::Warning), TxEnd::Committed)
                     }
-                    ServerEnd::Unknown => (Notice::new(Label::TxClosedUnknown, Level::Warning), TxEnd::Unknown),
+                    ServerEnd::Unknown => {
+                        let l = if file { Label::TxFileClosedUnknown } else { Label::TxClosedUnknown };
+                        (Notice::new(l, Level::Warning), TxEnd::Unknown)
+                    }
                 };
                 // A commit the server refused said so itself (its answer comes first, and says
                 // that the transaction was rolled back), with the server's reason.
@@ -1430,7 +1435,7 @@ impl App {
             DbEvent::Failed { cancelled, error, .. } => {
                 // Changes not committed yet: rolled back, unless the failure is the `COMMIT`'s own
                 // lost answer. Kept for `Lost`, which follows a failure that ended the connection.
-                let unknown = matches!(error, DbError::CommitUnknown);
+                let unknown = matches!(error, DbError::CommitUnknown | DbError::WriteUnknown(_));
                 let wrote = t.exec.uncommitted == Some(Uncommitted::Write) && !unknown;
                 t.exec.lost_run = lost_run.map(|l| (l, now));
                 if cancelled || unknown || !ends_session(&error) {

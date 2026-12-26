@@ -21,12 +21,14 @@
 //! `sqlite3_enable_load_extension`), SQLite keeps it off on a new connection, and the authorizer
 //! refuses the SQL function as well.
 
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use std::{fs, io};
 
+use datarig_core::held::Hold;
 use datarig_core::profile::file;
 use rusqlite::config::DbConfig;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
@@ -88,21 +90,45 @@ pub enum Access {
     ReadWrite,
 }
 
+/// An open connection, its file held against being opened or replaced by the rest of the program
+/// ([`datarig_core::held`]) until the library closed it.
+#[derive(Debug)]
+pub struct Opened {
+    // Dropped in this order.
+    conn: Connection,
+    _hold: Hold,
+}
+
+impl Deref for Opened {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        &self.conn
+    }
+}
+
+impl DerefMut for Opened {
+    fn deref_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
+}
+
 /// Opens `file` as the module documentation says. The first read of `sqlite_schema` is made
 /// here, so a file that is not a database (or is encrypted) fails at open, not at the first
 /// statement.
-pub fn open(file: &DbFile, access: Access, busy: Duration) -> rusqlite::Result<Connection> {
+pub fn open(file: &DbFile, access: Access, busy: Duration) -> rusqlite::Result<Opened> {
     open_with(file, access, busy).map(|(conn, _)| conn)
 }
 
 /// [`open`], with what lets the connection's own `VACUUM` through ([`Barrier`]).
-pub(crate) fn open_with(file: &DbFile, access: Access, busy: Duration) -> rusqlite::Result<(Connection, Barrier)> {
+pub(crate) fn open_with(file: &DbFile, access: Access, busy: Duration) -> rusqlite::Result<(Opened, Barrier)> {
     // Neither SQLITE_OPEN_CREATE nor SQLITE_OPEN_URI (rusqlite's defaults have both).
     let flags = match access {
         Access::ReadOnly => OpenFlags::SQLITE_OPEN_READ_ONLY,
         Access::ReadWrite => OpenFlags::SQLITE_OPEN_READ_WRITE,
     } | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let mut conn = Connection::open_with_flags(file.path(), flags)?;
+    let hold = Hold::on(file.path()).map_err(|_| rusqlite::Error::InvalidPath(file.path().to_owned()))?;
+    let mut conn = Opened { conn: Connection::open_with_flags(file.path(), flags)?, _hold: hold };
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
     conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;

@@ -1,0 +1,79 @@
+use super::*;
+
+fn dir(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("datarig-held-{}-{tag}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[cfg(unix)]
+fn kept(path: &Path) -> usize {
+    let id = Id::of(path).unwrap();
+    held().iter().find(|h| h.id == id).map_or(0, |h| h.kept.len())
+}
+
+#[test]
+fn a_held_file_is_refused_by_every_path_until_its_last_session_ended() {
+    let d = dir("refused");
+    let db = d.join("f.db");
+    fs::write(&db, "x").unwrap();
+    assert_eq!(read(&db).unwrap(), b"x");
+    let (one, two) = (Hold::on(&db).unwrap(), Hold::on(&db).unwrap());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&db, d.join("link")).unwrap();
+        fs::hard_link(&db, d.join("hard")).unwrap();
+        for name in ["link", "hard"] {
+            assert!(is_held(&open(&d.join(name)).unwrap_err()), "{name}");
+        }
+    }
+    assert!(is_held(&open(&db).unwrap_err()));
+    assert_eq!(check(&db).unwrap_err().database, fs::canonicalize(&db).unwrap());
+    drop(one);
+    assert!(check(&db).is_err(), "the other session has it");
+    // The `-shm` file is looked for each time: it comes with the first use of WAL.
+    let shm = d.join("f.db-shm");
+    assert!(check(&shm).is_ok(), "none yet");
+    fs::write(&shm, "").unwrap();
+    assert!(check(&shm).is_err());
+    fs::write(d.join("other"), "").unwrap();
+    assert!(check(&d.join("other")).is_ok());
+    drop(two);
+    assert!(check(&db).is_ok() && check(&shm).is_ok());
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// A session that connects while the file is read: the descriptor outlives the reader, and goes
+/// with the session.
+#[cfg(unix)]
+#[test]
+fn a_file_a_session_takes_while_it_is_read_is_closed_after_the_session() {
+    let d = dir("kept");
+    let db = d.join("f.db");
+    fs::write(&db, "x").unwrap();
+    let file = open(&db).unwrap();
+    let session = Hold::on(&db).unwrap();
+    drop(file);
+    assert_eq!(kept(&db), 1);
+    // The file replaced meanwhile: the session still has the one it opened.
+    let old = d.join("old");
+    let file = {
+        drop(session);
+        let file = open(&db).unwrap();
+        let session = Hold::on(&db).unwrap();
+        fs::write(d.join("new"), "y").unwrap();
+        fs::hard_link(&db, &old).unwrap();
+        fs::rename(d.join("new"), &db).unwrap();
+        (file, session)
+    };
+    let id = file.1.0.clone();
+    // What the path leads to now is another file, free to read; the session's own stays guarded.
+    assert_eq!(read(&db).unwrap(), b"y");
+    assert!(is_held(&open(&old).unwrap_err()));
+    drop(file.0);
+    assert_eq!(held().iter().find(|h| h.id == id).unwrap().kept.len(), 1);
+    drop(file.1);
+    assert!(!held().iter().any(|h| h.id == id));
+    fs::remove_dir_all(&d).unwrap();
+}

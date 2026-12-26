@@ -54,6 +54,15 @@ Test does.
 has undone a transaction that is still open and has closed the file. A large one can take longer:
 the file is then left unfinished as above, and `errors.log` has a line about it.
 
+**The file itself.** While a connection has the file open, datarig does not open it (or its `-shm`
+file) as text or for an import, and does not replace it by a save or an export: it names the tab that
+has it. On Linux and macOS, a program that opens and closes a database file it also uses through
+SQLite loses SQLite's locks on it, and another program could then write in the middle of your transaction.
+
+**An error of the file at a commit.** When the disk fails as something is committed, SQLite says that
+the transaction is over and not whether it was kept. datarig then says that this is not known: check
+the data.
+
 **In a transaction.** Some statements do nothing inside a transaction, and SQLite does not say so:
 `PRAGMA foreign_keys = …` and `PRAGMA journal_mode = …` keep the setting as it was. Others fail
 there: `VACUUM`, `PRAGMA synchronous = …`, `PRAGMA wal_checkpoint`. While a `BEGIN` of yours is
