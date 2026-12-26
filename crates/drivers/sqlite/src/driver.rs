@@ -12,6 +12,7 @@ use datarig_core::driver::{
 };
 use datarig_core::engine::EngineId;
 use datarig_core::fault::Fault;
+use datarig_core::held;
 use datarig_core::profile::ConnectionConfig;
 use datarig_core::tls::Encryption;
 use datarig_core::transport::DialerRef;
@@ -24,10 +25,15 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 /// The SQLite driver.
 pub struct SqliteDriver;
 
-/// The file a profile names (`path`), checked.
+/// The file a profile names (`path`), checked. No session and no test opens one beside which files
+/// of another lie: even a read may play them into it.
 fn file(cfg: &ConnectionConfig) -> Result<DbFile, DbError> {
     let path = cfg.path.as_deref().unwrap_or("");
-    open::file_of(Path::new(path)).map_err(|why| path_refused(path, &why))
+    let file = open::file_of(Path::new(path)).map_err(|why| path_refused(path, &why))?;
+    match held::left_beside(file.path()) {
+        Some(astray) => Err(DbError::OldFilesBeside(astray)),
+        None => Ok(file),
+    }
 }
 
 impl Driver for SqliteDriver {

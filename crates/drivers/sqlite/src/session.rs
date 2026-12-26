@@ -329,6 +329,8 @@ fn serve(
     if let Err(e) = conn.progress_handler(STEPS_BETWEEN_LOOKS, Some(stop)) {
         return failed(db_error(e));
     }
+    // The first read may have made the files of WAL.
+    conn.hold().note();
     let _ = events.send(DbEvent::Server(facts()));
     let _ = events.send(DbEvent::Encryption(Encryption::Local));
     connected.store(true, Ordering::SeqCst);
@@ -384,6 +386,7 @@ fn serve(
             }
         }
         next = answer(&mut s, role, cmd);
+        s.hold.note();
     }
 }
 

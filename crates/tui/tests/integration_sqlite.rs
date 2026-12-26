@@ -228,7 +228,7 @@ async fn a_replaced_file_is_said_with_what_stays_beside_it() {
         pump(&mut app, &mut rx, 10, |a| idle(a) && left(a)).await;
         assert!(said(&app).contains(&format!("another file is at {} now", path.display())), "{}", said(&app));
         let name = path.file_name().unwrap().to_str().unwrap();
-        let named = format!("Once disconnected, move {name}-wal, {name}-shm to another folder");
+        let named = format!("Open the new file with no program yet: {name}-wal, {name}-shm beside");
         if quits {
             app.quit_on_signal();
             assert!(matches!(&app.parting[..], [one] if one.contains(&named)), "{:?}", app.parting);
@@ -238,6 +238,11 @@ async fn a_replaced_file_is_said_with_what_stays_beside_it() {
             let notes = &app.tab().exec.run.notes;
             let left = notes.iter().filter(|n| matches!(n.msg, datarig_i18n::Msg::DbFileLeftReplaced { .. }));
             assert_eq!(left.count(), 1, "said once");
+            // It is not opened again beside them, by a reconnect or a new tab.
+            app.run(vec!["SELECT a FROM t".into()]);
+            let refused = |a: &App| format!("{:?}", a.status).contains("not opened, to protect the file");
+            pump(&mut app, &mut rx, 10, refused).await;
+            assert!(!app.conns.is_connected(id));
         }
     }
 }

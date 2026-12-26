@@ -575,6 +575,34 @@ fn a_commit_cannot_be_stopped_and_one_without_an_answer_is_all_or_none() {
     }
 }
 
+/// An import stopped for its database file (#1173): committed into the old one, refused, or not
+/// opened. Each says what is known, and none speaks of a server or of rows to correct.
+#[test]
+fn an_import_stopped_for_its_file_says_what_is_known() {
+    use datarig_core::held::Astray;
+    let astray = Astray { path: "/d/app.db".into(), replaced: true, beside: vec!["app.db-wal".into()] };
+    let refused = DbError::FileAstray { astray: astray.clone(), committed: false };
+    let committed = DbError::FileAstray { astray: astray.clone(), committed: true };
+    for (tag, why, says, kept) in [
+        ("file-in", committed, "Committed, but the file at /d/app.db does not have it", false),
+        ("file-refused", refused, "another file is at /d/app.db now", true),
+        ("file-shut", DbError::OldFilesBeside(astray), "not opened, to protect the file", true),
+    ] {
+        let mut s = shop(Lang::En, tag);
+        let id = committing(&mut s, table(), USERS);
+        let failure = ImportFailure::before(why.into());
+        s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
+        s.says(says);
+        let report = s.h.app.import_report().into_iter().map(|l| l.text).collect::<Vec<_>>().join("\n");
+        assert_eq!(report.contains("No row was kept"), kept, "{report}");
+        for wrong in ["server", "every row is in", "Correct the file", "Import again"] {
+            assert!(!report.contains(wrong), "{tag}: {wrong}: {report}");
+        }
+        let said = s.messages().join("\n");
+        assert_eq!(said.contains("not into the file at its path"), !kept, "{said}");
+    }
+}
+
 /// The first row is looked for by a unique key whose value is stored as it is sent: not by a `FLOAT`, and by
 /// none where a trigger may change it. Else the query says when it is decided, and the report why no key is
 /// asked by; never that no row is in.

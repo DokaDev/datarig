@@ -115,13 +115,12 @@ pub(crate) fn import(s: &mut Served<'_>, id: u64, plan: &ImportPlan, rows: &Impo
             // Fails when the library rolled back already.
             let _ = s.conn.execute_batch("ROLLBACK");
             let left = match why {
-                ImportError::Db(DbError::WriteUnknown(_) | DbError::FileAstray { committed: true, .. }) => {
-                    Left::Unknown
-                }
+                ImportError::Db(DbError::WriteUnknown(_)) => Left::Unknown,
                 _ => Left::Nothing,
             };
             let mut failure = count.failed(why, left);
             if failure.left == Left::Nothing
+                && !matches!(failure.why, ImportError::Db(DbError::FileAstray { .. }))
                 && s.conn.is_autocommit()
                 && failure.row.is_none()
                 && let Some(mut rows) = count.search()

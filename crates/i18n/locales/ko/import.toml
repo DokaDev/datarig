@@ -183,6 +183,7 @@
 "import.stopped" = "가져오기를 중지했습니다: 저장된 행 없음 · {file} → {table} · {elapsed}"
 "import.failed" = "가져오기에 실패했습니다: 저장된 행 없음 · {file} → {table} · {elapsed}"
 "import.unknown" = "커밋됐는지 알 수 없습니다 · {file} → {table} · {elapsed}"
+"import.not_in_file" = "{file} → {table} 가져오기: 커밋했지만 그 경로의 파일에는 들어가지 않음 · {elapsed}"
 "import.read_again" = "이 테이블을 연 탭에는 이전 데이터가 표시되고 있습니다: r로 다시 불러오세요."
 "import.nothing_kept" = "저장된 행이 없습니다: {table} 테이블은 그대로입니다."
 "import.closed" = "모든 행이 들어가기 전에 연결이 닫혔습니다."

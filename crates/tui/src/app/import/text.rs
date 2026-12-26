@@ -692,15 +692,27 @@ impl App {
                 l.blank();
                 l.say(Label::ImportNoAnswer, Look::Plain);
             }
+            // The file at the path: no server, and nothing of the rows to correct.
+            Report::Failed { failure, .. } if file_gone::of_the_file(&failure.why) => {
+                let ImportError::Db(error) = &failure.why else { return l.out };
+                if !matches!(error, DbError::FileAstray { committed: true, .. }) {
+                    l.say(Msg::ImportNothingKept { table }, Look::Plain);
+                    l.blank();
+                }
+                l.text(self.db_error_text(error), Look::Error);
+                if let DbError::FileAstray { astray, .. } = error
+                    && let Some(left) = file_gone::left(astray)
+                {
+                    l.blank();
+                    l.say(left, Look::Warning);
+                }
+            }
             Report::Failed { failure, source, lines } => match &failure.left {
                 Left::Unknown => {
                     // SQLite: no server goes on with it, so it is decided already.
                     let of_file = match &failure.why {
                         ImportError::Db(DbError::WriteUnknown(error)) => {
                             Some(Msg::ImportUnknownFileWhy { error: escape_controls(error) })
-                        }
-                        ImportError::Db(DbError::FileAstray { astray, .. }) => {
-                            Some(super::super::file_gone::committed(astray))
                         }
                         _ => None,
                     };

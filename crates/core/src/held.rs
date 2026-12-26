@@ -27,6 +27,7 @@ use std::io;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::SystemTime;
 
 /// What tells a file from another, whatever path or link leads to it.
 #[cfg(unix)]
@@ -71,18 +72,22 @@ pub struct Astray {
     pub replaced: bool,
     /// Files of SQLite's beside the path (their names) that hold something of the file that was
     /// there: the library finds them by name, so it would read them into whatever file is there
-    /// when it is opened next. By their names only: whose they are cannot be told for sure.
+    /// when it is opened next.
     pub beside: Vec<String>,
 }
 
-/// A file sessions have open.
+/// A file sessions have open, or had ([`left_beside`]).
 struct Held {
     /// The file as it was when the session opened it, wherever its path leads now.
     id: Id,
     /// Its path, links resolved: SQLite keeps the `-shm` file beside that one.
     path: PathBuf,
+    born: Option<SystemTime>,
     /// The paths the sessions named it by.
     named: Vec<PathBuf>,
+    /// The library's files beside it, as last seen while it was in its place.
+    own: Vec<(&'static str, Id, Option<SystemTime>)>,
+    /// None: every one ended, and files of its own were left beside a path that leads elsewhere.
     sessions: usize,
     /// Descriptors that would have dropped the locks had they been closed.
     #[cfg(unix)]
@@ -98,31 +103,58 @@ impl Held {
         self.id == *id || Id::of(Path::new(&shm)).is_ok_and(|s| s == *id)
     }
 
-    /// Where `named` leads now, when that is not the file. A path that cannot be looked at for
-    /// another reason than that nothing is there says nothing.
-    fn astray(&self, named: &Path) -> Option<Astray> {
-        let there = |path: &Path| match Id::of(path) {
-            Ok(id) if id == self.id => None,
+    /// Whether a session still has the file open (else only what it left beside its path counts).
+    fn live(&self) -> bool {
+        self.sessions > 0
+    }
+
+    /// Where `path` leads now: `None` to the file, `Some(true)` to another one, `Some(false)` to
+    /// none. A path that cannot be looked at for another reason than that nothing is there says
+    /// nothing.
+    fn elsewhere(&self, path: &Path) -> Option<bool> {
+        match Id::of(path) {
+            // Once it is closed, a file made anew may get its number.
+            Ok(id) if id == self.id && (self.live() || born(path) == self.born) => None,
             Ok(_) => Some(true),
             Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Some(false),
             Err(_) => None,
-        };
-        let replaced = there(named)?;
+        }
+    }
+
+    /// Where `named` leads now, when that is not the file.
+    fn astray(&self, named: &Path) -> Option<Astray> {
+        let replaced = self.elsewhere(named)?;
         // Links resolved: SQLite keeps its files beside that one. A link that leads elsewhere now
         // leaves the file, and those, where they were.
-        let beside = there(&self.path).map(|other| self.beside(other)).unwrap_or_default();
+        let beside = self.elsewhere(&self.path).map(|other| self.beside(other)).unwrap_or_default();
         Some(Astray { path: named.display().to_string(), replaced, beside })
     }
 
-    /// The names of the library's files beside the path that are not empty: a `-wal` file, with
-    /// its `-shm` file (alone that one is made anew), or a `-journal` file when there is another
-    /// file it could be played back into. The session removes its own one as it rolls back.
+    /// Remembers which files of the library's are the file's, while it is in its place: later
+    /// another program may keep files of the same names there for another database.
+    fn note(&mut self) {
+        if self.elsewhere(&self.path).is_none() {
+            let seen = |end: &&'static str| {
+                let path = with(&self.path, end);
+                Some((*end, Id::of(&path).ok()?, born(&path)))
+            };
+            self.own = ENDS.iter().filter_map(seen).collect();
+        }
+    }
+
+    /// The names of the file's own files of the library beside the path that are not empty: a
+    /// `-wal` file, with its `-shm` file (alone that one is made anew), or a `-journal` file when
+    /// there is another file it could be played back into. The session removes its own one as it
+    /// rolls back.
     fn beside(&self, replaced: bool) -> Vec<String> {
         let name = self.path.file_name().unwrap_or_default().to_string_lossy();
         let holds = |end: &str| {
-            let mut path = self.path.clone().into_os_string();
-            path.push(end);
-            fs::metadata(path).is_ok_and(|m| m.len() > 0)
+            let path = with(&self.path, end);
+            // By its number and when it was made: a file made after one was removed may get its number.
+            let is =
+                |id: &Id, made: &Option<SystemTime>| Id::of(&path).is_ok_and(|now| now == *id) && born(&path) == *made;
+            let own = self.own.iter().any(|(e, id, made)| *e == end && is(id, made));
+            own && fs::metadata(path).is_ok_and(|m| m.len() > 0)
         };
         let ends: &[&str] = match (holds("-wal"), holds("-shm"), replaced && holds("-journal")) {
             (true, true, _) => &["-wal", "-shm"],
@@ -132,6 +164,20 @@ impl Held {
         };
         ends.iter().map(|end| format!("{name}{end}")).collect()
     }
+}
+
+/// What the names of the library's files beside a database end with.
+const ENDS: [&str; 3] = ["-wal", "-shm", "-journal"];
+
+fn with(path: &Path, end: &str) -> PathBuf {
+    let mut path = path.to_path_buf().into_os_string();
+    path.push(end);
+    path.into()
+}
+
+/// When the file at `path` was made, where the system tells.
+fn born(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).ok()?.created().ok()
 }
 
 static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
@@ -154,7 +200,7 @@ impl Hold {
         let path = fs::canonicalize(path)?;
         let mut all = held();
         let id = Id::of(&path)?;
-        match all.iter_mut().find(|h| h.id == id) {
+        match all.iter_mut().find(|h| h.id == id && h.live()) {
             Some(h) => {
                 h.sessions += 1;
                 if !h.named.contains(&named) {
@@ -163,31 +209,51 @@ impl Hold {
             }
             None => all.push(Held {
                 id: id.clone(),
+                born: born(&path),
                 path,
                 named: vec![named.clone()],
+                own: Vec::new(),
                 sessions: 1,
                 #[cfg(unix)]
                 kept: Vec::new(),
             }),
         }
-        Ok(Self { id, named })
+        drop(all);
+        let hold = Self { id, named };
+        hold.note();
+        Ok(hold)
+    }
+
+    /// The library may have made files of its own beside the file since the last look: asked
+    /// after what the session did, so that they are known for the file's should it go.
+    pub fn note(&self) {
+        if let Some(h) = held().iter_mut().find(|h| h.id == self.id && h.live()) {
+            h.note();
+        }
     }
 
     /// Whether the path the session named leads to another file now, or to none.
     pub fn astray(&self) -> Option<Astray> {
-        held().iter().find(|h| h.id == self.id)?.astray(&self.named)
+        held().iter().find(|h| h.id == self.id && h.live())?.astray(&self.named)
     }
 }
 
 impl Drop for Hold {
     fn drop(&mut self) {
         let mut all = held();
-        let Some(i) = all.iter().position(|h| h.id == self.id) else { return };
+        let Some(i) = all.iter().position(|h| h.id == self.id && h.live()) else { return };
         all[i].sessions -= 1;
-        if all[i].sessions == 0 {
-            // What was kept is closed here, before another session can take the file.
-            all.swap_remove(i);
+        if all[i].live() {
+            return;
         }
+        // What was kept is closed here, before another session can take the file.
+        let left = all[i].elsewhere(&all[i].path).is_some() && !all[i].beside(true).is_empty();
+        if !left {
+            all.swap_remove(i);
+            return;
+        }
+        #[cfg(unix)]
+        all[i].kept.clear();
     }
 }
 
@@ -220,7 +286,7 @@ pub fn check(path: &Path) -> Result<(), IsHeld> {
         return Ok(());
     }
     let Ok(id) = Id::of(path) else { return Ok(()) };
-    match all.iter().find(|h| h.is(&id)) {
+    match all.iter().find(|h| h.live() && h.is(&id)) {
         Some(h) => Err(IsHeld { database: h.path.clone() }),
         None => Ok(()),
     }
@@ -229,7 +295,22 @@ pub fn check(path: &Path) -> Result<(), IsHeld> {
 /// A file that sessions opened by `path` and still have open, when the path leads elsewhere now
 /// ([`Hold::astray`]).
 pub fn astray(path: &Path) -> Option<Astray> {
-    held().iter().filter(|h| h.named.iter().any(|n| n == path)).find_map(|h| h.astray(path))
+    held().iter().filter(|h| h.live() && h.named.iter().any(|n| n == path)).find_map(|h| h.astray(path))
+}
+
+/// Files of another database that lie beside the one at `path`: one that a session had open there
+/// before, whether it still has or not. The library would take them for the new file's, and write
+/// the old rows over it. Known for as long as the program runs, or until they are gone. Only what a
+/// session here saw counts: files that a program left beside its own database as it was killed are
+/// the library's to repair, and no reason to keep the database shut.
+pub fn left_beside(path: &Path) -> Option<Astray> {
+    let real = fs::canonicalize(path).ok()?;
+    let mut all = held();
+    all.retain(|h| h.live() || !h.beside(true).is_empty());
+    all.iter().filter(|h| h.path == real && h.elsewhere(&real).is_some()).find_map(|h| {
+        let beside = h.beside(true);
+        (!beside.is_empty()).then(|| Astray { path: path.display().to_string(), replaced: true, beside })
+    })
 }
 
 /// Opens the user's file at `path` for reading.
@@ -282,7 +363,7 @@ impl Drop for UserFile {
         let mut all = held();
         // One that cannot be looked at is kept too, when a session is there it may belong to.
         let id = file.metadata().map(|m| Id::from_meta(&m));
-        if let Some(h) = all.iter_mut().find(|h| id.as_ref().map_or(true, |id| h.is(id))) {
+        if let Some(h) = all.iter_mut().filter(|h| h.live()).find(|h| id.as_ref().map_or(true, |id| h.is(id))) {
             h.kept.push(file);
             return;
         }

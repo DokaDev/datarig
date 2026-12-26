@@ -8,9 +8,13 @@
 mod common;
 
 use common::*;
-use datarig_core::driver::{ApplyError, ApplyTx, DbCommand, DbError, DbEvent, Outcome, Session, TxOutcome};
+use datarig_core::driver::{
+    ApplyError, ApplyTx, ConnectOptions, DbCommand, DbError, DbEvent, Driver, Outcome, PingError, Session, SessionRole,
+    TxOutcome,
+};
 use datarig_core::edit::{Expect, Origin, Step};
 use datarig_core::held::Astray;
+use datarig_driver_sqlite::SqliteDriver;
 use rusqlite::Connection;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -281,6 +285,144 @@ async fn the_files_left_beside_the_path_are_named() {
             Fate::Replaced => assert_eq!(beside, &["f.db-journal"]),
             Fate::Moved | Fate::Deleted => assert!(beside.is_empty(), "{beside:?}"),
         }
+    }
+}
+
+fn aside(dir: &Scratch, names: &[&str]) {
+    let kept = dir.path().join("kept");
+    fs::create_dir_all(&kept).unwrap();
+    for name in names {
+        fs::rename(dir.path().join(name), kept.join(name)).unwrap();
+    }
+}
+
+async fn not_opened(path: &Path, role: SessionRole) -> Option<Vec<String>> {
+    let (_session, mut rx) = connect(&profile(path), role, ConnectOptions::new(10, role, "it"));
+    match next(&mut rx).await {
+        DbEvent::ConnectFailed { error: DbError::OldFilesBeside(a), .. } => Some(a.beside),
+        DbEvent::Server(_) => None,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// While the old file's `-wal` lies beside a new file, nothing here opens the new one: the library
+/// would write the old rows over it. That holds with the old session open and after it, for a
+/// file that comes to the path later too, and ends when the files are gone from there.
+#[tokio::test]
+async fn a_file_beside_old_files_is_not_opened() {
+    const LEFT: [&str; 2] = ["f.db-wal", "f.db-shm"];
+    for (fate, late) in [(Fate::Replaced, false), (Fate::Deleted, true), (Fate::Moved, true)] {
+        let (dir, path, session, mut rx) = opened(&format!("shut-{fate:?}"), "WAL").await;
+        run(&session, &mut rx, 1, &["INSERT INTO t VALUES (2)"]).await;
+        meet(fate, &path);
+        if !late {
+            for role in [SessionRole::Query, SessionRole::Meta] {
+                assert_eq!(not_opened(&path, role).await.unwrap(), LEFT, "{fate:?}: the old session is open");
+            }
+        }
+        session.close();
+        while rx.recv().await.is_some() {}
+        if late {
+            let new = Connection::open(dir.path().join("new.db")).unwrap();
+            new.execute_batch("CREATE TABLE t(a); INSERT INTO t VALUES ('new');").unwrap();
+            new.close().unwrap();
+            fs::rename(dir.path().join("new.db"), &path).unwrap();
+        }
+        let before = listed(&path);
+        for role in [SessionRole::Query, SessionRole::Meta] {
+            assert_eq!(not_opened(&path, role).await.unwrap(), LEFT, "{fate:?}: after the old session");
+        }
+        let ping = SqliteDriver.ping(&profile(&path), std::time::Duration::from_secs(5), None).await;
+        assert!(matches!(ping, Err(PingError::Failed(DbError::OldFilesBeside(_)))), "{ping:?}");
+        assert_eq!(listed(&path), before, "{fate:?}: nothing was touched");
+        aside(&dir, &LEFT);
+        let (again, mut rx) = query(&profile(&path), options(10)).await;
+        run(&again, &mut rx, 1, &["INSERT INTO t VALUES (3)"]).await;
+        assert_eq!(rows(&path), "new,3", "{fate:?}");
+    }
+}
+
+/// The old file back at its path belongs to its `-wal`, and opens with the rows in it.
+#[tokio::test]
+async fn the_old_file_back_in_its_place_is_opened() {
+    let (dir, path, session, mut rx) = opened("back", "WAL").await;
+    run(&session, &mut rx, 1, &["INSERT INTO t VALUES (2)"]).await;
+    meet(Fate::Moved, &path);
+    session.close();
+    while rx.recv().await.is_some() {}
+    fs::rename(dir.path().join("moved.db"), &path).unwrap();
+    assert_eq!(not_opened(&path, SessionRole::Query).await, None);
+    assert_eq!(rows(&path), "1,2");
+}
+
+/// Files of the same names that another program keeps for the new file are not the old file's:
+/// they are not named, and the new file opens.
+#[tokio::test]
+async fn the_files_of_the_new_file_are_its_own() {
+    let (dir, path, session, mut rx) = opened("own", "WAL").await;
+    run(&session, &mut rx, 1, &["INSERT INTO t VALUES (2)"]).await;
+    meet(Fate::Replaced, &path);
+    aside(&dir, &["f.db-wal", "f.db-shm"]);
+    let other = Connection::open(&path).unwrap();
+    other.execute_batch("PRAGMA journal_mode = WAL; INSERT INTO t VALUES ('theirs');").unwrap();
+    assert!(dir.path().join("f.db-wal").exists());
+    let events = run(&session, &mut rx, 2, &["INSERT INTO t VALUES (3)"]).await;
+    assert!(refused(&events).unwrap().beside.is_empty(), "{events:?}");
+    let (new, mut new_rx) = query(&profile(&path), options(10)).await;
+    run(&new, &mut new_rx, 1, &["INSERT INTO t VALUES ('ours')"]).await;
+    assert_eq!(rows(&path), "new,theirs,ours");
+}
+
+/// What a program that was killed left beside its own database is no reason to refuse it: the
+/// library brings it in order as it opens. Also at a path where an old file's were before.
+#[tokio::test]
+async fn a_database_with_files_of_a_killed_program_is_opened() {
+    // As a killed program leaves it: the files copied while it has them open.
+    let killed = |dir: &Scratch, mode: &str| {
+        let work = dir.path().join("work");
+        let to = dir.path().join("killed");
+        fs::create_dir_all(&work).unwrap();
+        fs::create_dir_all(&to).unwrap();
+        let conn = Connection::open(work.join("f.db")).unwrap();
+        let start = format!("PRAGMA journal_mode = {mode}; CREATE TABLE t(a); INSERT INTO t VALUES ('kept');");
+        conn.execute_batch(&start).unwrap();
+        if mode == "DELETE" {
+            // Past the library's cache, so that a part of the transaction is in the file.
+            conn.execute_batch("PRAGMA cache_size = 1; PRAGMA cache_spill = 1; BEGIN; CREATE TABLE big(b);").unwrap();
+            for _ in 0..200 {
+                conn.execute_batch("INSERT INTO big VALUES (zeroblob(3000));").unwrap();
+            }
+        }
+        let mut names = Vec::new();
+        for e in fs::read_dir(&work).unwrap().map(|e| e.unwrap()) {
+            fs::copy(e.path(), to.join(e.file_name())).unwrap();
+            names.push(e.file_name().into_string().unwrap());
+        }
+        names.sort();
+        assert_eq!(
+            names,
+            if mode == "WAL" { vec!["f.db", "f.db-shm", "f.db-wal"] } else { vec!["f.db", "f.db-journal"] }
+        );
+        (to, names)
+    };
+    for mode in MODES {
+        let dir = Scratch::new(&format!("astray-killed-{mode}"));
+        let (to, _) = killed(&dir, mode);
+        let (session, mut rx) = query(&profile(&to.join("f.db")), options(10)).await;
+        run(&session, &mut rx, 1, &["INSERT INTO t VALUES (2)"]).await;
+        assert_eq!(rows(&to.join("f.db")), "kept,2", "{mode}: never seen before");
+
+        let (dir, path, session, mut rx) = opened("killed-after", "WAL").await;
+        run(&session, &mut rx, 1, &["INSERT INTO t VALUES (2)"]).await;
+        meet(Fate::Moved, &path);
+        aside(&dir, &["f.db-wal", "f.db-shm"]);
+        let (from, names) = killed(&dir, mode);
+        for name in names {
+            fs::rename(from.join(&name), dir.path().join(&name)).unwrap();
+        }
+        let (again, mut rx) = query(&profile(&path), options(10)).await;
+        run(&again, &mut rx, 1, &["INSERT INTO t VALUES (3)"]).await;
+        assert_eq!(rows(&path), "kept,3", "{mode}: the old session still open");
     }
 }
 

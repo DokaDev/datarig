@@ -261,6 +261,9 @@ impl App {
             DbError::KeyRetrievalRefused => Label::DbKeyRetrievalRefused,
             DbError::PasswordNeeded => Label::DbPasswordNeeded,
             DbError::UnfinishedTransaction => Label::DbUnfinishedTransaction,
+            DbError::OldFilesBeside(astray) => {
+                return self.i18n.msg(&super::super::file_gone::not_opened(astray)).to_string();
+            }
             DbError::FileAstray { astray, committed: true } => {
                 return self.i18n.msg(&super::super::file_gone::committed(astray)).to_string();
             }
