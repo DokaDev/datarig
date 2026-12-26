@@ -134,7 +134,8 @@ file can fail with "the file changed after this transaction's first read": roll 
 
 From its first write a transaction holds the file's write lock until it ends: no other program can
 write to the file. The status bar says `file locked` then. Your other tabs wait for it too: a write
-there fails after the lock wait and names the tab that holds the file, and an import into the file
+there fails after the lock wait and names the tab that holds the file (also when its profile gives
+another path to the same file, such as a symbolic link), and an import into the file
 does not start until you commit or roll back in that tab.
 
 A `SAVEPOINT` with nothing open begins a transaction, and the `RELEASE` of that outermost savepoint
@@ -145,6 +146,18 @@ locked after a commit too, for reads as well, until it ends; the status bar does
 long as the profile's lock wait. `Ctrl+C` stops it: nothing is committed and the transaction stays
 open. Ended from outside meanwhile (a signal, the terminal closed), datarig gives the commit up, SQLite
 rolls the transaction back, and `errors.log` says how many changes were not saved.
+
+<a id="manual-commit"></a>**Manual commit.** With `commit = "manual"` in the profile's environment, the first statement that may
+write opens a transaction that waits for you ([Manual commit](manual-commit.md)). What it does to
+other programs depends on the file's journal mode. The explorer and your other tabs are other
+programs in this sense:
+
+- **Writes** of other programs wait and then fail, in every journal mode.
+- **Reads** of other programs go on and see the rows as they were. In a rollback journal mode (`DELETE`,
+  the default) they fail once your changes are more than SQLite's page cache holds (2 MB by default),
+  and after a commit was refused because of a reader. In `WAL` mode they always go on.
+
+Commit or roll back soon, or let `tx_idle_rollback` do it.
 
 **One file, one schema.** The explorer shows the file's `main` schema. SQLite's own tables
 (`sqlite_schema`, `sqlite_sequence`, `sqlite_stat1`, …) are left out of the tree; a statement can
@@ -181,7 +194,7 @@ of values, an export in chunks by a `BLOB` key and an edit that must find its ro
 | Export | Yes | CSV, JSON and SQL; a table with a primary key in chunks ([Export](export.md)). |
 | Copy as SQL | Yes | Each value as what it holds, whatever its column's type: a blob `X'…'`, an infinity `9e999`, text as text; text that is not UTF-8 is refused (see Values of any kind, above). |
 | Edit and apply | Yes | One transaction per apply, holding the file for writing from its start; never by the rowid ([Editing data](editing.md)). |
-| Manual commit | No | Not built for SQLite: a write held open by hand would keep the file locked for every other program. A `BEGIN` you type is followed. |
+| Manual commit | Yes | The open transaction keeps the file locked for every other program that writes (see Manual commit, above). |
 | Show and open DDL | Yes | The `CREATE` text as the file keeps it. |
 | Query plans | Yes | `EXPLAIN QUERY PLAN`, steps only: SQLite gives no cost and no time, and measures nothing, so never with `ANALYZE` ([Plans](plans.md)). |
 | Row estimates | No | SQLite's plans have no row estimates; the exact count works. |

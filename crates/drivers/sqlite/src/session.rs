@@ -268,9 +268,12 @@ impl Served<'_> {
         }
     }
 
-    /// Reports that the session began or ended to keep a lock to read the file, when it did.
+    /// Reports that the session began or ended to keep a lock to read the file, when it did. After
+    /// `PRAGMA locking_mode = EXCLUSIVE` it keeps what it locked also once a transaction ended.
     pub(crate) fn say_reading(&mut self) {
-        let reading = matches!(self.conn.transaction_state(Some(MAIN_DB)), Ok(TransactionState::Read));
+        let mode = self.conn.pragma_query_value(Some("main"), "locking_mode", |r| r.get::<_, String>(0));
+        let reading = matches!(self.conn.transaction_state(Some(MAIN_DB)), Ok(TransactionState::Read))
+            || mode.is_ok_and(|m| m.eq_ignore_ascii_case("exclusive"));
         if reading != self.reading {
             self.reading = reading;
             self.send(DbEvent::FileRead(reading));

@@ -29,7 +29,9 @@ datarig keeps what it learnt in `update.toml` in its state directory (see
 [where datarig keeps its files](../faq.md#where-does-datarig-keep-its-files)): when it last
 asked and how that ended, GitHub's tag for the answer, the latest version with its date and the
 opening paragraph of its notes (as one line, at most 300 characters), the newest version that
-ran here, a version you skipped, and when you last closed the notice.
+ran here, a version you skipped, when you last closed the notice, and, after
+an update from a version before 0.65.0, that it still has to tell you that writes to SQLite files
+[wait for a commit](manual-commit.md).
 
 ## The notice
 

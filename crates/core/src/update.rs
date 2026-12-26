@@ -127,6 +127,9 @@ pub struct State {
     pub skipped: Option<Version>,
     /// The version whose notice was last closed, and when.
     pub reminded: Option<(Version, Timestamp)>,
+    /// The user is still to be told that writes to SQLite files wait for a commit: a version
+    /// before 0.65.0, where they did not, ran here ([`State::ran`]).
+    pub tell_sqlite_waits: bool,
 }
 
 /// What an attempt learnt.
@@ -141,6 +144,14 @@ pub enum Answer {
 }
 
 impl State {
+    /// `seen` is the newest version that ran here from now on (`existing`: datarig ran here
+    /// before, also when no version was kept).
+    pub fn ran(&mut self, seen: Version, existing: bool) {
+        let before = Version::parse("0.65.0").is_some_and(|v| self.seen.map_or(existing, |s| s < v));
+        self.tell_sqlite_waits |= before;
+        self.seen = Some(seen);
+    }
+
     /// An attempt starts now: it counts as the day's even if it never ends.
     pub fn claim(&mut self, now: Timestamp) {
         self.last_attempt = Some(now);
@@ -240,6 +251,7 @@ fn read_state(doc: &toml_edit::DocumentMut) -> Result<State, Unreadable> {
             Some((v, at))
         }
     };
+    let tell_sqlite_waits = doc.get("tell_sqlite_waits").map_or(Ok(false), |i| i.as_bool().ok_or(Unreadable))?;
     Ok(State {
         last_attempt: time("last_attempt")?,
         result: text("result")?.map(|r| Outcome::from_name(&r)),
@@ -250,6 +262,7 @@ fn read_state(doc: &toml_edit::DocumentMut) -> Result<State, Unreadable> {
         seen: version("seen")?,
         skipped: version("skipped")?,
         reminded,
+        tell_sqlite_waits,
     })
 }
 
@@ -281,6 +294,7 @@ pub fn save(path: &Path, state: &State) -> std::io::Result<()> {
     put("summary", state.summary.as_deref().map(Into::into));
     put("seen", state.seen.map(|v| v.to_string().into()));
     put("skipped", state.skipped.map(|v| v.to_string().into()));
+    put("tell_sqlite_waits", state.tell_sqlite_waits.then(|| true.into()));
     put(
         "reminded",
         state.reminded.map(|(v, at)| {

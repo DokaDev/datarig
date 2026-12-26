@@ -6,9 +6,10 @@ until you commit or roll it back. **datarig never sends a `COMMIT` on its own** 
 you run or edit (an [import](import.md) commits its own transaction, on a connection of its own); on MySQL,
 statements that commit by themselves are covered [below](#limits). The default,
 `commit = "auto"`, commits each statement that runs outside your own `BEGIN` block by itself.
-Manual commit works on PostgreSQL, MySQL, MariaDB and SQL Server. It is not built for SQLite:
-its profiles commit as `auto` does whatever the environment says, and a transaction you begin
-yourself is followed ([SQLite](sqlite.md)).
+Manual commit works on PostgreSQL, MySQL, MariaDB, SQL Server and, from 0.65.0, on SQLite. Up to
+0.64 SQLite profiles committed as `auto` does whatever the environment said; after an update from
+such a version, the first transaction datarig opens on a SQLite file says once that writes wait now. To keep the old way,
+give those profiles an environment with `commit = "auto"`.
 
 ```toml
 [policy.staging]
@@ -54,6 +55,13 @@ status bar then shows the levels (`2 levels (@@TRANCOUNT)`; your own `COMMIT` en
 innermost one): commit (`c`) commits every level, and roll back (`r`) rolls back all of it, as a `ROLLBACK`
 does. With `IMPLICIT_TRANSACTIONS ON` the server opens transactions by itself, as it always
 does with that setting.
+
+**SQLite.** DDL is transactional. The transaction opens with `BEGIN IMMEDIATE`, so it holds the
+file's write lock from its first statement: no other program, and none of your other tabs, can write
+to the file until you commit or roll back, and the status bar says `file locked`. If another
+program holds the lock, the statement waits as long as the profile's lock wait and then fails with
+nothing opened. A query never opens it, whatever it calls. What large changes and a journal mode
+mean for programs that read the file is on [SQLite](sqlite.md#manual-commit).
 
 ## Commit, roll back, look
 
@@ -116,7 +124,7 @@ Per environment, in its form (Commit, Idle warning, Idle rollback) or in `[polic
     It ends with the transaction, so nothing stays on a pooled connection, and acts only when
     datarig could not: the laptop asleep, datarig killed or stuck, the tunnel gone. `"off"`
     leaves the server's setting.
-  - MySQL and SQL Server have no server-side limit for a transaction, so there the rule holds
+  - MySQL, SQL Server and SQLite have no such limit of their own, so there the rule holds
     only while datarig runs and the machine is awake.
 - The rule is read at each run. Switched to `"auto"` while a transaction is open, that
   transaction stays until you end it, and datarig says so.
@@ -136,6 +144,10 @@ Per environment, in its form (Commit, Idle warning, Idle rollback) or in `[polic
   uncommittable is rolled back by the server as the batch ends. datarig asks the server after
   each failure and says when the transaction is gone. A procedure or dynamic SQL that commits
   the transaction is said too.
+- **SQLite**: each run in a transaction opened for manual commit goes under a savepoint, as on
+  PostgreSQL, so a run that fails is undone and the earlier ones stay. Some failures end the whole
+  transaction in SQLite (`RAISE(ROLLBACK)`, `ON CONFLICT ROLLBACK`, a write that was stopped):
+  datarig says how many changes are gone, and asks before `Ctrl+C` does that.
 - A run that opened the transaction and then fails rolls it back at once: nothing of it is
   kept.
 
@@ -150,8 +162,11 @@ back and asks whether to run it once outside one.
 server (a deferred constraint, a serialisation failure), which then rolls back, with its error.
 A PostgreSQL transaction that had failed is reported as rolled back, never as committed. When the
 server says that the transaction is still open after a commit or a rollback that did not happen (on
-PostgreSQL one that a cancel stopped), datarig says that instead, and you end it yourself. When
-the connection ends while a commit is on its way, whether it happened is not known, and
+PostgreSQL one that a cancel stopped), datarig says that instead, and you end it yourself.
+SQLite refuses a commit while another program reads the file (not in WAL mode) or while a deferred
+foreign key is broken: the transaction stays open, and a second commit works once the reason is gone.
+After a commit that a reader held up, no program can start to read the file until you commit again or roll
+back, so do not leave it at that. When the connection ends while a commit is on its way, whether it happened is not known, and
 datarig says so: check the data. A change that is not there yet may still come, while the server has
 the lost session open.
 

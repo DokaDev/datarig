@@ -187,10 +187,10 @@ impl TxRules for SqliteTx {
         true
     }
 
-    /// Not yet: a write's transaction held open by hand would hold the file's write lock.
+    /// Yes. The open transaction holds the file's write lock until the user ends it (or the
+    /// idle rollback does), and the app says so.
     fn manual_commit(&self) -> Support {
-        // Manual commit on SQLite: not offered yet (Known once it is).
-        Fact::No(Why::NotBuilt)
+        Fact::Known(())
     }
 }
 

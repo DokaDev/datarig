@@ -253,6 +253,7 @@ impl App {
             _ => match &ev {
                 // How long it waited, when the session was opened with a limit the app knows.
                 DbEvent::Failed { error: DbError::LockTimeout(s), .. } => self.lock_text(id, s),
+                DbEvent::ConnectFailed { error: DbError::LockTimeout(s), .. } if file => self.lock_text(id, s),
                 // A start-up statement failed: which one, of what.
                 DbEvent::ConnectFailed { error: DbError::SessionSql { index, statement, error }, .. } => {
                     self.session_failed_text(profile, *index, statement, &self.db_error_text(error))
@@ -462,6 +463,10 @@ impl App {
                         },
                         Level::Info,
                     ));
+                } else if file {
+                    // An Apply opened it.
+                    let (commit, rollback) = tx_keys.unwrap_or_default();
+                    t.exec.run.notes.push(Notice::new(Msg::TxFileBeganApply { commit, rollback }, Level::Info));
                 }
                 None
             }
@@ -1693,6 +1698,7 @@ impl App {
         if offer {
             self.offer_outside(id);
         }
+        self.tell_sqlite_waits(id);
         self.end_answered(id);
         if run_ended {
             self.ask_session_query(id);
@@ -1833,12 +1839,13 @@ fn shown_cap(t: &crate::app::Tab) -> Option<u64> {
 }
 
 /// Whether `sql` may change the session's lock wait limit: it names it (PostgreSQL's
-/// `lock_timeout`, MySQL's `lock_wait_timeout` and `innodb_lock_wait_timeout`) or `set_config`,
+/// `lock_timeout`, MySQL's `lock_wait_timeout` and `innodb_lock_wait_timeout`, SQLite's
+/// `busy_timeout`) or `set_config`,
 /// or it resets settings or runs code the text does not show (`RESET`, `DISCARD`, `CALL`, `DO`,
 /// `EXECUTE`). A cheap look that errs towards "may".
 fn may_set_lock_wait(sql: &str, d: datarig_core::sql::dialect::Dialect) -> bool {
     let l = sql.to_ascii_lowercase();
-    if ["lock_timeout", "lock_wait_timeout", "set_config"].iter().any(|w| l.contains(w)) {
+    if ["lock_timeout", "lock_wait_timeout", "busy_timeout", "set_config"].iter().any(|w| l.contains(w)) {
         return true;
     }
     let first = datarig_core::sql::lexer::lex_in(sql, d).into_iter().find(|w| w.is_word());

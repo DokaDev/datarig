@@ -26,10 +26,12 @@ use super::*;
 use crate::keymap::Ctx;
 use datarig_core::driver::{TxRule, TxStep as Step};
 use datarig_core::engine::{DdlLock, Fact, TxAsk, TxNote, TxRefusal, TxStatement};
+use datarig_core::held;
 use datarig_core::policy::format_timeout;
 use datarig_core::sql::dialect::Dialect;
 use datarig_core::sql::risk::{Class, TxStep};
 use std::collections::VecDeque;
+use std::path::Path;
 use std::time::SystemTime;
 
 /// The most statements a tab's transaction log keeps (the oldest go first; the counts go on).
@@ -664,7 +666,7 @@ impl App {
     }
 
     /// The number of the tab whose open transaction holds the write lock of the file that profile
-    /// `profile` names, but for tab `but`.
+    /// `profile` names, but for tab `but`; by whatever path it names the file.
     pub(super) fn file_holder(&self, profile: Option<ProfileId>, but: Option<TabId>) -> Option<String> {
         self.file_user(profile, but, |t| t.exec.file_locked)
     }
@@ -685,7 +687,11 @@ impl App {
 
     fn file_user(&self, profile: Option<ProfileId>, but: Option<TabId>, uses: impl Fn(&Tab) -> bool) -> Option<String> {
         let path = self.profile(profile?)?.path.as_deref()?;
-        let same = |t: &Tab| t.profile.and_then(|p| self.profile(p)).is_some_and(|p| p.path.as_deref() == Some(path));
+        let same = |t: &Tab| {
+            t.profile
+                .and_then(|p| self.profile(p))
+                .is_some_and(|p| p.path.as_deref().is_some_and(|p| held::same_file(Path::new(p), Path::new(path))))
+        };
         let holds = |t: &Tab| uses(t) && Some(t.id) != but && same(t);
         self.tabs.iter().position(holds).map(|i| (i + 1).to_string())
     }
@@ -1201,6 +1207,11 @@ impl App {
         let error = error.to_string();
         let Some(t) = self.tabs.get(id) else { return error };
         let file = self.on_file(t);
+        if let (true, None, Some(tab)) = (file, self.file_holder(t.profile, Some(id)), self.file_reader(t.profile, id))
+        {
+            // No open write: it reads, or keeps the file for itself (`locking_mode = EXCLUSIVE`).
+            return self.i18n.msg(&Msg::DbFileKeptByTab { tab }).to_string();
+        }
         let m = match (self.file_holder(t.profile, Some(id)).filter(|_| file), t.exec.lock_wait) {
             (Some(tab), _) => Msg::DbFileHeldByTab { tab },
             (None, Some(w)) => {

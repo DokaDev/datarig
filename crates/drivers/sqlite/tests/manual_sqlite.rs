@@ -441,7 +441,13 @@ async fn closing_the_session_rolls_it_back() {
             assert!(start.elapsed() < Duration::from_secs(5), "{mode}: the lock is still held");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert_eq!(seen(&path, ALL), "a,b,c", "{mode}");
+        // Rolled back, it still empties the `-wal` file and closes: the file is locked for a moment.
+        let mut rows = seen(&path, ALL);
+        while rows == "database is locked" && start.elapsed() < Duration::from_secs(5) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            rows = seen(&path, ALL);
+        }
+        assert_eq!(rows, "a,b,c", "{mode}");
     }
 }
 

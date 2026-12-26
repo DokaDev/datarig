@@ -218,7 +218,7 @@ impl App {
         }
         if let (Some(seen), Cache::Known(path, state)) = (plan.seen, &cache) {
             let mut state = (**state).clone();
-            state.seen = Some(seen);
+            state.ran(seen, existing);
             if let Err(e) = update::save(path, &state) {
                 // Not kept: showing it would show it again at every launch.
                 datarig_core::fault::ErrorLog::new(self.paths.errors_log())
