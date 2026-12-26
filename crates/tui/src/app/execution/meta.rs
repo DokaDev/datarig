@@ -137,13 +137,18 @@ impl App {
             }
             DbEvent::Structure { schema, table, result } => {
                 let (profile, database) = (a.profile, a.database.clone());
-                self.tables_structure_came(profile, Some(&database), &schema, &table, result.as_deref());
-                self.edit_structure_came(profile, Some(&database), &schema, &table, result.as_deref(), &text);
+                let (db, came) = (Some(database.as_str()), result.as_deref());
+                let answer = self.structure_answer(profile, db);
+                if !self.structure_held(profile, db, &schema, &table, answer, came) {
+                    self.tables_structure_came(profile, db, &schema, &table, came);
+                    self.edit_structure_came(profile, db, &schema, &table, answer, came.map_err(|_| &*text));
+                }
+                let held = result.is_err() && self.structure_tree_held(profile, db, &schema, &table);
                 self.table_text_came(profile, Some(&database), &schema, &table, result.as_deref().map_err(|_| &*text));
                 let came = self.checks_came(profile, Some(&database), &schema, &table, result.as_deref());
                 // A failure the explorer does not wait for (completion's) is not its.
                 if let Some(a) = self.conns.aux_by_id(id)
-                    && (result.is_ok() || a.tree.structure_awaited(&schema, &table))
+                    && (result.is_ok() || (!held && a.tree.structure_awaited(&schema, &table)))
                 {
                     a.tree.set_structure(&schema, &table, result.map_err(|_| text));
                 }
@@ -334,14 +339,19 @@ impl App {
                 self.revealed(id, None, &schema);
             }
             DbEvent::Structure { schema, table, result } => {
-                self.export_structure_came(id, &schema, &table, result.as_deref());
-                self.tables_structure_came(id, None, &schema, &table, result.as_deref());
-                self.edit_structure_came(id, None, &schema, &table, result.as_deref(), &text);
+                let came = result.as_deref();
+                let answer = self.structure_answer(id, None);
+                if !self.structure_held(id, None, &schema, &table, answer, came) {
+                    self.export_structure_came(id, &schema, &table, came);
+                    self.tables_structure_came(id, None, &schema, &table, came);
+                    self.edit_structure_came(id, None, &schema, &table, answer, came.map_err(|_| &*text));
+                }
+                let held = result.is_err() && self.structure_tree_held(id, None, &schema, &table);
                 self.table_text_came(id, None, &schema, &table, result.as_deref().map_err(|_| &*text));
                 let came = self.checks_came(id, None, &schema, &table, result.as_deref());
                 // A failure the explorer does not wait for (completion's) is not its.
                 let tree = &mut self.conns.entry(id).tree;
-                if result.is_ok() || tree.structure_awaited(&schema, &table) {
+                if result.is_ok() || (!held && tree.structure_awaited(&schema, &table)) {
                     tree.set_structure(&schema, &table, result.map_err(|_| text));
                 }
                 if came {

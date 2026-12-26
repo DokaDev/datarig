@@ -7,7 +7,8 @@ statements that apply them and say yes; then they run in one go, each row checke
 ## What can be edited
 
 The first key that changes a cell or a row reads the table's details fresh (the status bar
-says "Loading the table's details…") and then does what was pressed. From then on the result tab
+says "Loading the table's details…") and then does what was pressed. On PostgreSQL a table that another
+session locks is read once more after half a second, before the key is refused. From then on the result tab
 strip says what the rows are to editing: `editable · shop.users · key id` (the key that finds a
 row), `rows matched by values` (no key in the result: a row is found by the values it shows), or
 `read-only · <reason>` for a reason about the statement, the table or finding the rows. The

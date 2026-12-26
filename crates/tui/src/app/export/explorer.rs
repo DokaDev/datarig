@@ -408,6 +408,33 @@ impl App {
         }
     }
 
+    /// The export dialog that is open waits for the structure of `schema.table` in `profile`'s
+    /// `database`, to say how its rows will be read.
+    pub(in crate::app) fn export_dialog_awaits(
+        &self,
+        profile: ProfileId,
+        database: Option<&str>,
+        schema: &str,
+        table: &str,
+    ) -> bool {
+        let Some(f) = self.overlays.export_form() else { return false };
+        let of_form = match f.tables.as_deref() {
+            Some(t) => {
+                t.profile == profile
+                    && t.database.as_deref() == database
+                    && t.schema == schema
+                    && t.ticked().any(|e| e.name == table)
+            }
+            None => {
+                database.is_none()
+                    && self
+                        .export_keyset_table(f.tab)
+                        .is_some_and(|(p, t)| p == profile && t.schema == schema && t.name == table)
+            }
+        };
+        of_form && self.export_tree(profile, database).is_some_and(|t| t.structure_awaited(schema, table))
+    }
+
     /// The parts of the schema's tables came (`id`: the ask): the parts of a ticked table are
     /// left out, its file has their rows.
     pub(in crate::app) fn tables_children_came(&mut self, id: u64, result: Result<Children, DbError>) {

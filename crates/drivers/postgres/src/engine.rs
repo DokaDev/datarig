@@ -31,6 +31,7 @@ pub(crate) const CAPABILITIES: Capabilities = Capabilities {
     key_metadata: true,
     contexts: true,
     structure: true,
+    structure_at_once: true,
     routines: true,
     ddl: true,
     explain: Some(PG_PLAN),

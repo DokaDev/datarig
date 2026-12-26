@@ -84,7 +84,8 @@ a `VACUUM FULL`, a migration waiting for its lock) says the structure is unavail
 the table is locked, without queueing behind that lock: at once when the lock is already there,
 after at most 2 s when it is taken while the structure is read. On SQL Server it asks again a few
 times first, and says so after about 0.6 s ([SQL Server](sqlserver.md)). An import does wait for the
-table, for a few seconds at most ([Importing](import.md)).
+table, for a few seconds at most ([Importing](import.md)). On PostgreSQL an edit and an export of a
+locked table look once more after half a second.
 
 ## Procedures and functions
 

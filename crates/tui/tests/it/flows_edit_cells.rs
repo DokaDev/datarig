@@ -347,6 +347,106 @@ fn a_structure_that_could_not_be_read_is_asked_again() {
     assert_eq!(h.app.key_context(), Ctx::CellEdit);
 }
 
+/// How long after a lock was in the way the structure is read once more.
+const AGAIN: Duration = Duration::from_millis(500);
+
+#[test]
+fn a_table_locked_for_a_moment_is_read_once_more_and_the_press_is_done() {
+    let mut h = users(Lang::En);
+    h.keys("le");
+    assert_eq!(asked(&mut h).len(), 1);
+    structure(&mut h, Err(DbError::Locked));
+    // Not refused: it still reads, and says so, also when the key is pressed again.
+    assert_eq!(said(&mut h), Some(Label::EditLoading.into()));
+    h.keys("e");
+    assert_eq!(said(&mut h), Some(Label::EditLoading.into()));
+    h.advance(AGAIN - Duration::from_millis(1));
+    assert!(asked(&mut h).is_empty(), "not before its time");
+    h.advance(Duration::from_millis(1));
+    assert_eq!(asked(&mut h), [("shop".to_string(), "users".to_string())]);
+    structure(&mut h, Ok(users_structure()));
+    assert_eq!(h.app.key_context(), Ctx::CellEdit);
+    assert_eq!(editor_text(&h), "a@x");
+    h.advance(AGAIN * 4);
+    assert!(asked(&mut h).is_empty());
+}
+
+#[test]
+fn a_table_still_locked_after_the_second_read_is_said_to_be_locked() {
+    let mut h = users(Lang::En);
+    h.keys("e");
+    structure(&mut h, Err(DbError::Locked));
+    h.advance(AGAIN);
+    assert_eq!(asked(&mut h).len(), 2);
+    said(&mut h);
+    structure(&mut h, Err(DbError::Locked));
+    let Some(Msg::EditReadOnly { reason }) = said(&mut h) else { panic!("read-only") };
+    assert!(reason.contains("locked by another session"), "{reason}");
+    h.advance(AGAIN * 4);
+    assert!(asked(&mut h).is_empty(), "once more, not again and again");
+    // The next press starts over.
+    h.keys("e");
+    assert_eq!(asked(&mut h).len(), 1);
+    structure(&mut h, Err(DbError::Locked));
+    assert_eq!(said(&mut h), Some(Label::EditLoading.into()));
+}
+
+#[test]
+fn edits_of_two_tabs_wait_for_one_second_read() {
+    let mut h = users(Lang::En);
+    h.keys("e");
+    structure(&mut h, Err(DbError::Locked));
+    h.ctrl('t');
+    answer(&mut h, "SELECT id, email, nickname FROM shop.users", users_columns(), users_rows());
+    h.sent();
+    h.keys("le");
+    assert_eq!(asked(&mut h).len(), 1);
+    // Its own first answer comes while the other's second read is not sent yet.
+    structure(&mut h, Err(DbError::Locked));
+    h.advance(AGAIN);
+    assert_eq!(asked(&mut h).len(), 1);
+    structure(&mut h, Ok(users_structure()));
+    assert_eq!(h.app.key_context(), Ctx::CellEdit);
+    h.key(KeyCode::Esc);
+    let ready = |h: &Harness| {
+        let targets = h.app.tabs.iter().map(|t| match &t.results {
+            Results::Rows(rs) => matches!(rs.edit.target, Target::Ready(_)),
+            _ => false,
+        });
+        targets.collect::<Vec<_>>()
+    };
+    assert_eq!(ready(&h), [true, true]);
+}
+
+#[test]
+fn a_session_that_answers_after_its_own_wait_is_not_asked_again() {
+    let mut h = mysql_users("+00:00", "utf8mb4");
+    h.sent();
+    h.keys("le");
+    assert_eq!(asked(&mut h).len(), 1);
+    said(&mut h);
+    structure(&mut h, Err(DbError::Locked));
+    assert!(matches!(said(&mut h), Some(Msg::EditReadOnly { .. })));
+    h.advance(AGAIN * 4);
+    assert!(asked(&mut h).is_empty());
+}
+
+#[test]
+fn a_second_read_is_not_sent_to_another_attempts_session() {
+    let mut h = users(Lang::En);
+    h.keys("e");
+    assert_eq!(asked(&mut h).len(), 1);
+    structure(&mut h, Err(DbError::Locked));
+    let id = h.app.profiles[0].id;
+    h.app.conns.next_generation(id);
+    h.advance(AGAIN);
+    assert!(asked(&mut h).is_empty());
+    h.keys("e");
+    assert_eq!(asked(&mut h).len(), 1, "the next press asks the session of now");
+    structure(&mut h, Ok(users_structure()));
+    assert_eq!(h.app.key_context(), Ctx::CellEdit);
+}
+
 #[test]
 fn a_structure_for_another_attempt_or_result_makes_nothing() {
     let mut h = users(Lang::En);

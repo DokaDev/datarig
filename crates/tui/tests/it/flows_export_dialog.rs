@@ -341,6 +341,12 @@ fn a_table_tab_says_it_is_read_in_chunks_by_its_key() {
             .any(|c| matches!(c, DbCommand::LoadStructure { schema, table } if schema == "shop" && table == "users"))
     );
     assert!(screen(&mut h).contains("Reading the table's key"));
+    // Locked for a moment: read once more, and said to be read until then.
+    let result = Err(datarig_core::driver::DbError::Locked);
+    h.meta_db("local-pg", DbEvent::Structure { schema: "shop".into(), table: "users".into(), result });
+    assert!(screen(&mut h).contains("Reading the table's key"));
+    h.advance(Duration::from_millis(500));
+    assert!(h.sent().iter().any(|c| matches!(c, DbCommand::LoadStructure { .. })));
     h.meta_db(
         "local-pg",
         DbEvent::Structure { schema: "shop".into(), table: "users".into(), result: Ok(Box::new(users_structure())) },

@@ -93,6 +93,7 @@ pub mod sessions;
 pub mod settings;
 mod startup;
 mod status;
+mod structure_again;
 pub mod tab_drag;
 pub mod tab_list;
 mod tab_ops;
@@ -741,6 +742,8 @@ pub struct App {
     pub workspace_newer: Option<i64>,
     /// When the workspace state is written next (cursor moves, restored layout).
     workspace_due: Option<Instant>,
+    /// The structures a lock was in the way of that are read once more.
+    structures_again: Vec<structure_again::Again>,
     /// The focus after the last input (a change of focus refreshes or connects).
     last_focus: Focus,
     /// Tabs of `workspace.toml` of a kind this version does not know: written back as they
@@ -964,6 +967,7 @@ impl App {
             read_only: false,
             workspace_newer: None,
             workspace_due: None,
+            structures_again: Vec::new(),
             last_focus: Focus::Tree,
             unknown_tabs: Vec::new(),
             pointer_on: None,

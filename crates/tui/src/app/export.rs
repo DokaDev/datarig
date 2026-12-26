@@ -1031,6 +1031,15 @@ impl App {
         Ok(())
     }
 
+    /// An export of a tab waits for the structure of `schema.table` in `profile`'s `database`.
+    pub(super) fn export_awaits(&self, profile: ProfileId, database: Option<&str>, schema: &str, table: &str) -> bool {
+        database.is_none()
+            && self.exports.jobs.values().any(|j| {
+                matches!(&j.stage, Stage::Structure { profile: p, schema: s, table: t, .. }
+                    if *p == profile && s == schema && t == table)
+            })
+    }
+
     /// The table's structure came for an export waiting for its key: read by its key when it
     /// has one that fits, else with one statement. `Some` for a structure an export waited for.
     pub(super) fn export_structure_came(

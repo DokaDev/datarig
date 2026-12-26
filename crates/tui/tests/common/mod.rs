@@ -168,6 +168,7 @@ impl Driver for FakeDriver {
             key_metadata: true,
             contexts: true,
             structure: !self.no_structure.load(Ordering::SeqCst),
+            structure_at_once: !self.mysql.load(Ordering::SeqCst),
             routines: self.routines.load(Ordering::SeqCst),
             ddl: !self.no_ddl.load(Ordering::SeqCst),
             explain: (!self.no_explain.load(Ordering::SeqCst)).then(|| match self.mysql.load(Ordering::SeqCst) {

@@ -402,7 +402,7 @@ pub struct EditWait {
     aux: Option<u64>,
     result: u64,
     /// Which `LoadStructure` of its session it waits for the answer to (they come in order).
-    ticket: u64,
+    pub(super) ticket: u64,
     source: EditSource,
     format: EditFormat,
     then: Press,
@@ -1811,8 +1811,37 @@ impl App {
         }
     }
 
-    /// The structure of `schema.table` in `profile`'s `database` came (`error`: why it could not
-    /// be read): every result waiting for this answer (not an earlier request's, which may be of
+    /// The edit keys, of every tab's results, that wait for the structure of `schema.table` in
+    /// `profile`'s `database`.
+    pub(super) fn edit_waits(
+        &mut self,
+        profile: ProfileId,
+        database: Option<&str>,
+        schema: &str,
+        table: &str,
+    ) -> impl Iterator<Item = &mut EditWait> {
+        let results = self.tabs.iter_mut().flat_map(|t| {
+            let shown = match &mut t.results {
+                Results::Rows(rs) => Some(rs.as_mut()),
+                _ => None,
+            };
+            shown.into_iter().chain(t.exec.steps.values_mut().map(|p| &mut p.rs))
+        });
+        results
+            .filter_map(|rs| match &mut rs.edit.target {
+                Target::Loading(w) => Some(w.as_mut()),
+                _ => None,
+            })
+            .filter(move |w| {
+                w.profile == profile
+                    && w.database.as_deref() == database
+                    && w.source.table.schema == schema
+                    && w.source.table.name == table
+            })
+    }
+
+    /// The structure of `schema.table` in `profile`'s `database` came as `answer`
+    /// ([`App::structure_answer`]; an error: why it could not be read, in words): every result waiting for this answer (not an earlier request's, which may be of
     /// the table before it changed) whose tab is bound as it was is resolved; the others wait no
     /// more (their next edit key asks again). A press waiting in the active tab's shown result
     /// is done, if the cursor and the selection are where they were.
@@ -1822,14 +1851,9 @@ impl App {
         database: Option<&str>,
         schema: &str,
         table: &str,
-        result: Result<&TableStructure, &DbError>,
-        error: &str,
+        answer: u64,
+        result: Result<&TableStructure, &str>,
     ) {
-        let session = match database {
-            None => self.conns.get(profile).and_then(|c| c.meta.as_ref()),
-            Some(db) => self.conns.aux(profile, db).and_then(|a| a.session.as_ref()),
-        };
-        let answer = session.map_or(0, |s| s.structure_answered());
         let aux = self.open_aux(profile, database);
         let generation = self.conns.get(profile).map(|c| c.generation);
         let active = (!self.tabs.is_empty()).then(|| self.tab().id);
@@ -1867,7 +1891,7 @@ impl App {
                     continue;
                 }
                 rs.edit.target = match result {
-                    Err(_) => Target::ReadOnly { why: Why::Structure(error.to_string()), retry: true },
+                    Err(error) => Target::ReadOnly { why: Why::Structure(error.to_string()), retry: true },
                     Ok(s) => match w.source.target(s, &*edit::format(w.format)) {
                         Ok(t) => {
                             let session = match (&w.database, w.aux) {
