@@ -8,6 +8,7 @@
 "tx.committing" = "커밋하는 중…"
 "tx.rolling_back" = "롤백하는 중…"
 "tx.began" = "{step}번째 SQL 문이 트랜잭션을 시작했습니다. 커밋({commit})하거나 롤백({rollback})할 때까지 열려 있습니다"
+"tx.file_began" = "{step}번째 SQL 문이 트랜잭션을 시작했고 파일의 쓰기 잠금을 잡고 있습니다. 커밋({commit})하거나 롤백({rollback})할 때까지 다른 프로그램은 이 파일에 쓸 수 없습니다"
 "tx.committed" = "변경 {count}건 커밋 · {rows} · {time}"
 "tx.rolled_back" = "변경 {count}건 롤백 · {time}"
 "tx.rolled_back_instead" = "커밋하지 못했습니다. 트랜잭션이 이미 실패한 상태라 서버가 롤백했고, 변경된 내용은 모두 취소되었습니다"

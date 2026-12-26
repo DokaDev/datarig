@@ -10,6 +10,7 @@
 "tx.committing" = "Committing…"
 "tx.rolling_back" = "Rolling back…"
 "tx.began" = "Statement {step} started a transaction: it stays open until you commit ({commit}) or roll back ({rollback})"
+"tx.file_began" = "Statement {step} started a transaction, which holds the file's write lock: no other program can write to the file until you commit ({commit}) or roll back ({rollback})"
 "tx.committed" = { one = "Committed {count} change · {rows} · {time}", other = "Committed {count} changes · {rows} · {time}" }
 "tx.rolled_back" = { one = "Rolled back {count} change · {time}", other = "Rolled back {count} changes · {time}" }
 "tx.rolled_back_instead" = "Not committed: the transaction had failed, so the server rolled it back; nothing of it was kept"

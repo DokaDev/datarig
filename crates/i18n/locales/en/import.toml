@@ -141,6 +141,7 @@
 "import.unsure_one" = "row {row}, {column}: {value}"
 "import.keys_left_out" = "Keys that are twice in the file were not looked for: it has too many rows."
 "import.open_tx" = "A tab of this connection has an open transaction: if it holds locks on this table, the import gives up after 5 seconds, with no row kept."
+"import.file_held" = "Tab {tab}'s open transaction holds the file's write lock, so the import can't start: commit or roll back there first"
 "import.fact_connection" = "Connection"
 "import.fact_environment" = "Environment"
 "import.fact_table" = "Table"

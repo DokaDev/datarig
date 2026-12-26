@@ -242,28 +242,36 @@ impl App {
         let now = self.now();
         // SQLite works in this process: no server does what a server's texts say.
         let file = profile.and_then(|p| self.profile(p)).is_some_and(|p| p.expected().opens_file());
-        let text = match &ev {
-            // How long it waited, when the session was opened with a limit the app knows.
-            DbEvent::Failed { error: DbError::LockTimeout(s), .. } => {
-                match self.tabs.get(id).and_then(|t| t.exec.lock_wait) {
-                    Some(w) => {
-                        let wait = crate::app::sessions::wait_text(w);
-                        let error = s.clone();
-                        let m = match file {
-                            true => Msg::DbFileLockTimeout { wait, error },
-                            false => Msg::DbLockTimeout { wait, error },
-                        };
-                        self.i18n.msg(&m).to_string()
+        let holder = file.then(|| self.file_holder(profile, Some(id))).flatten();
+        let text = match (&ev, holder) {
+            (
+                DbEvent::Failed { error: DbError::LockTimeout(_), .. }
+                | DbEvent::ConnectFailed { error: DbError::LockTimeout(_) | DbError::Locked, .. },
+                Some(tab),
+            ) => self.i18n.msg(&Msg::DbFileHeldByTab { tab }).to_string(),
+            _ => match &ev {
+                // How long it waited, when the session was opened with a limit the app knows.
+                DbEvent::Failed { error: DbError::LockTimeout(s), .. } => {
+                    match self.tabs.get(id).and_then(|t| t.exec.lock_wait) {
+                        Some(w) => {
+                            let wait = crate::app::sessions::wait_text(w);
+                            let error = s.clone();
+                            let m = match file {
+                                true => Msg::DbFileLockTimeout { wait, error },
+                                false => Msg::DbLockTimeout { wait, error },
+                            };
+                            self.i18n.msg(&m).to_string()
+                        }
+                        None if file => self.i18n.msg(&Msg::DbFileLockTimeoutAny { error: s.clone() }).to_string(),
+                        None => self.event_error_text(&ev),
                     }
-                    None if file => self.i18n.msg(&Msg::DbFileLockTimeoutAny { error: s.clone() }).to_string(),
-                    None => self.event_error_text(&ev),
                 }
-            }
-            // A start-up statement failed: which one, of what.
-            DbEvent::ConnectFailed { error: DbError::SessionSql { index, statement, error }, .. } => {
-                self.session_failed_text(profile, *index, statement, &self.db_error_text(error))
-            }
-            _ => self.event_error_text(&ev),
+                // A start-up statement failed: which one, of what.
+                DbEvent::ConnectFailed { error: DbError::SessionSql { index, statement, error }, .. } => {
+                    self.session_failed_text(profile, *index, statement, &self.db_error_text(error))
+                }
+                _ => self.event_error_text(&ev),
+            },
         };
         // Behind a pooler the start-up statements go in each transaction: said once, with those
         // that were not sent.
@@ -448,7 +456,13 @@ impl App {
                 if q == t.exec.run_id {
                     let (commit, rollback) = tx_keys.unwrap_or_default();
                     let step = (index + 1).to_string();
-                    t.exec.run.notes.push(Notice::new(Msg::TxBegan { step, commit, rollback }, Level::Info));
+                    t.exec.run.notes.push(Notice::new(
+                        match file {
+                            true => Msg::TxFileBegan { step, commit, rollback },
+                            false => Msg::TxBegan { step, commit, rollback },
+                        },
+                        Level::Info,
+                    ));
                 }
                 None
             }
@@ -563,6 +577,7 @@ impl App {
                     // of a rollback (nor does the next run): only that the outcome is unknown.
                     DbError::CommitUnknown => {
                         t.exec.tx_open = false;
+                        t.exec.file_locked = false;
                         t.block_ended(TxEnd::Unknown);
                         let l = if file { Label::DbFileCommitUnknown } else { Label::DbCommitUnknown };
                         Notice::new(l, Level::Error)
@@ -718,6 +733,11 @@ impl App {
             DbEvent::TxOpen(open) => {
                 t.exec.tx_open = open;
                 t.exec.tx_aborted &= open;
+                t.exec.file_locked &= open;
+                None
+            }
+            DbEvent::FileLocked(locked) => {
+                t.exec.file_locked = locked;
                 None
             }
             DbEvent::TxAborted(aborted) => {

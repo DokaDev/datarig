@@ -150,6 +150,7 @@
 "status.tx_session_closes" = "session closes in {time}"
 "status.tx_tab" = "tab {tab}: {what}"
 "status.tx_holding_locks" = "holding locks"
+"status.tx_file_locked" = "file locked"
 "status.tx_levels" = { one = "{count} level (@@TRANCOUNT)", other = "{count} levels (@@TRANCOUNT)" }
 "quit.tx_tabs" = { one = "A transaction is open in {count} tab. Quitting rolls it back; its uncommitted changes are lost.", other = "Transactions are open in {count} tabs. Quitting rolls them back; their uncommitted changes are lost." }
 "dialog.button.keep_editing" = "Keep editing"

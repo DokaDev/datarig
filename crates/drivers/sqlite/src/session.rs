@@ -32,7 +32,7 @@ use datarig_core::driver::{
 use datarig_core::engine::{OpenVerdict, ReadOnlyProof};
 use datarig_core::fault::Fault;
 use datarig_core::tls::Encryption;
-use rusqlite::{Connection, InterruptHandle};
+use rusqlite::{Connection, InterruptHandle, TransactionState};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -124,6 +124,8 @@ pub(crate) struct Served<'c> {
     pub(crate) read_only: bool,
     /// A transaction block is open (the connection is out of autocommit), as last said.
     pub(crate) block: bool,
+    /// The open transaction holds the file's write lock, as last said.
+    pub(crate) locked: bool,
     /// The transaction opened for manual commit, and what the run going on did about it.
     pub(crate) manual: ManualTx,
     /// When the running statement must stop, if it must.
@@ -161,6 +163,16 @@ impl Served<'_> {
     /// (`failed`: one that failed, so a block it closed was rolled back by the library). One the
     /// run opened for manual commit is said open only once its statement succeeded.
     pub(crate) fn tx_after(&mut self, id: u64, failed: bool) {
+        self.block_after(id, failed);
+        // Not for a transaction that is not said open yet (it goes with its failed run).
+        let locked = self.block && matches!(self.conn.transaction_state(None::<&str>), Ok(TransactionState::Write));
+        if locked != self.locked {
+            self.locked = locked;
+            self.send(DbEvent::FileLocked(locked));
+        }
+    }
+
+    fn block_after(&mut self, id: u64, failed: bool) {
         let block = !self.conn.is_autocommit();
         if !block {
             self.manual.closed();
@@ -303,6 +315,7 @@ fn serve(
         page: opts.page_size.max(1),
         read_only: access == Access::ReadOnly,
         block: false,
+        locked: false,
         manual: ManualTx::default(),
         deadline,
     };
