@@ -322,6 +322,23 @@ pub struct TxChoices {
     /// ended meanwhile (its session closed for being idle, the server ended it) stops the
     /// answer: nothing is said to be committed or rolled back that was not.
     pub ends: Vec<(super::TabId, u64)>,
+    /// Commits are on their way in these tabs: `c` waits for them, and the answer goes on once
+    /// they are through. Empty: the question is about transactions nobody asked to end yet.
+    pub ways: Vec<(super::TabId, CommitWay)>,
+    /// `r` stops those commits and rolls back ([`Session::stop_commit`]); else `y` goes on
+    /// without knowing how they end.
+    ///
+    /// [`Session::stop_commit`]: datarig_core::driver::Session::stop_commit
+    pub stop: bool,
+}
+
+/// A commit the session was asked for and has not answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommitWay {
+    /// The app's own, by its number.
+    Asked(u64),
+    /// The user's `COMMIT`, by the number of its run.
+    Typed(u64),
 }
 
 impl Confirm {
@@ -410,6 +427,13 @@ impl Confirm {
             }
         };
         // Roll back first, commit first, then go on anyway (the server rolls back); Enter stays.
+        if let Some(tx) = self.tx.as_ref().filter(|tx| !tx.ways.is_empty()) {
+            let last = match tx.stop {
+                true => (Label::TxButtonStopCommit, KeyCode::Char('r')),
+                false => (yes, KeyCode::Char('y')),
+            };
+            return (vec![(no, KeyCode::Char('n')), (Label::TxButtonWait, KeyCode::Char('c')), last], Some(0));
+        }
         if let Some(tx) = &self.tx {
             let mut b = vec![(no, KeyCode::Char('n')), (Label::TxButtonRollback, KeyCode::Char('r'))];
             if tx.commit {

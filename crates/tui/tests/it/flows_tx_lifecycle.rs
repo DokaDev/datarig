@@ -693,3 +693,116 @@ fn a_procedure_failing_otherwise_says_nothing_about_transactions() {
     h.tab_db(0, DbEvent::RunRolledBack { id });
     assert!(!h.app.tab().exec.run.notes.iter().any(|n| n.msg == Msg::Label(Label::TxCallInTx)));
 }
+
+// ── A commit that is on its way ─────────────────────────────────────────────
+
+/// A tab with an open transaction whose commit was sent and has no answer; on a SQLite file with
+/// `file`. The commit's number.
+fn committing(file: bool) -> (Harness, u64) {
+    let mut h = connected();
+    write(&mut h, "INSERT INTO shop.users (name) VALUES ('a')", 1);
+    if file {
+        h.app.profiles[0].driver = "sqlite".into();
+        h.app.profiles[0].path = Some("/data/shop.db".into());
+    }
+    h.sent();
+    h.app.dispatch(Action::TxCommit);
+    let sent = ends(&mut h);
+    assert_eq!(sent.len(), 1);
+    (h, sent[0].0)
+}
+
+fn still_open(id: u64) -> DbEvent {
+    let error = DbError::TxStillOpen(Box::new(DbError::Cancelled));
+    DbEvent::Failed { id, error, cancelled: false }
+}
+
+/// While a commit is on its way nothing says that closing rolls back. On a file it can be waited
+/// for, or stopped and rolled back; on a server it may have arrived, so how it ends is not known.
+#[test]
+fn a_commit_on_its_way_is_asked_about_as_that() {
+    for file in [true, false] {
+        for action in [Action::Quit, Action::CloseTab] {
+            let (mut h, id) = committing(file);
+            h.app.dispatch(action);
+            let text = h.app.overlays.confirm().expect("it asks").text.clone();
+            let last = if file {
+                assert_eq!(text, Msg::TxCommitWayFile { tabs: "1".into() });
+                Label::TxButtonStopCommit
+            } else {
+                assert_eq!(text, Msg::TxCommitWayServer { tabs: "1".into() });
+                buttons(&h)[2]
+            };
+            assert_eq!(buttons(&h)[1..], [Label::TxButtonWait, last], "{action:?}");
+            // Without a word on how it ends nothing goes on.
+            if file {
+                h.keys("y");
+                assert!(h.app.overlays.confirm().is_some(), "{action:?}: y is no answer");
+            }
+            h.key(KeyCode::Enter);
+            assert!(h.app.overlays.confirm().is_none() && !h.app.quit && h.app.tabs.len() == 1);
+            // Waited for: it goes on once the commit is through.
+            h.app.dispatch(action);
+            h.keys("c");
+            assert!(!h.app.quit && ends(&mut h).is_empty(), "nothing more is asked");
+            ended(&mut h, 0, id, TxOutcome::Committed);
+            let gone = if action == Action::Quit { h.app.quit } else { h.app.tabs.is_empty() };
+            assert!(gone, "{action:?} on a file: {file}");
+        }
+    }
+}
+
+/// `r` stops the commit and rolls back; one that got through first is saved: said, and nothing is
+/// closed over it.
+#[test]
+fn a_commit_that_is_stopped_is_rolled_back_or_said_to_be_saved() {
+    let (mut h, id) = committing(true);
+    h.app.dispatch(Action::Quit);
+    h.keys("r");
+    assert!(ends(&mut h).is_empty(), "its answer comes first");
+    h.tab_db(0, still_open(id));
+    let back = ends(&mut h);
+    assert!(matches!(back[..], [(_, false)]), "{back:?}");
+    assert!(!h.app.quit);
+    ended(&mut h, 0, back[0].0, TxOutcome::RolledBack);
+    assert!(h.app.quit);
+
+    let (mut h, id) = committing(true);
+    h.app.dispatch(Action::Quit);
+    h.keys("r");
+    ended(&mut h, 0, id, TxOutcome::Committed);
+    assert!(!h.app.quit);
+    assert_eq!(status(&h), Some(Msg::TxCommitGotThrough { tab: "1".into() }));
+}
+
+/// A commit that does not happen stops the answer that waited for it.
+#[test]
+fn a_refused_commit_stops_what_waited_for_it() {
+    let (mut h, id) = committing(true);
+    h.app.dispatch(Action::Quit);
+    h.keys("c");
+    let error = DbError::TxStillOpen(Box::new(DbError::Server("busy".into())));
+    h.tab_db(0, DbEvent::Failed { id, error, cancelled: false });
+    assert!(!h.app.quit && h.app.tab().exec.user_tx());
+    assert_eq!(status(&h), Some(Msg::TxEndStoppedCommit { tab: "1".into() }));
+}
+
+/// The question goes when the commit ends before it is answered, and its keys do nothing after.
+#[test]
+fn the_question_goes_when_the_commit_ends() {
+    let (mut h, id) = committing(true);
+    h.app.dispatch(Action::Quit);
+    ended(&mut h, 0, id, TxOutcome::Committed);
+    assert!(h.app.overlays.confirm().is_none() && !h.app.quit);
+}
+
+/// `Ctrl+C` while a commit waits: said to be stopped, with the transaction open.
+#[test]
+fn a_cancelled_commit_says_that_nothing_was_committed() {
+    let (mut h, id) = committing(true);
+    h.app.dispatch(Action::CancelQuery);
+    assert_eq!(status(&h), Some(Msg::Label(Label::QueryCancelling)));
+    h.tab_db(0, still_open(id));
+    assert!(matches!(status(&h), Some(Msg::TxCommitCancelled { .. })), "{:?}", status(&h));
+    assert!(h.app.tab().exec.user_tx());
+}

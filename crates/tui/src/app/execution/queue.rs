@@ -1,5 +1,6 @@
 //! Cancelling runs and the queue of statements waiting for a tab's session.
 
+use crate::app::overlay::CommitWay;
 use crate::app::runlog::StatementOutcome;
 use crate::app::*;
 use datarig_core::engine::Fact;
@@ -9,6 +10,15 @@ impl App {
     /// the open transaction's earlier changes with it ([`App::cancel_loses`]).
     pub fn cancel(&mut self) {
         let id = self.tab().id;
+        // A commit that waits for the file is no run: it is stopped by its number.
+        if let Some(CommitWay::Asked(commit)) = self.tabs.get(id).and_then(Self::commit_way)
+            && self.tabs.get(id).is_some_and(|t| self.on_file(t))
+        {
+            if let Some(s) = self.tabs.get(id).and_then(|t| t.exec.session.as_ref()) {
+                s.stop_commit(commit);
+            }
+            return self.tab_status(id, Notice::new(Label::QueryCancelling, Level::Info));
+        }
         // The writes of this run that ended already are in the transaction too.
         if let Some(t) = self.tabs.get_mut(id) {
             t.book_tx();

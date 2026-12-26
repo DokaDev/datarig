@@ -92,3 +92,12 @@
 "tx.cancel_write_text" = { one = "The write is still running. SQLite can only stop it by rolling back the whole transaction: {count} earlier change would be gone too.", other = "The write is still running. SQLite can only stop it by rolling back the whole transaction: {count} earlier changes would be gone too." }
 "tx.cancel_write_keys" = "Enter keep going · y stop and roll back"
 "tx.cancel_write_ended" = "The write ended before you answered, so nothing was stopped"
+"tx.commit_way_file" = "The commit in tab {tabs} is still on its way: it waits for another program to let the file go. Wait for it, or stop it and roll back?"
+"tx.commit_way_server" = "The commit in tab {tabs} is still on its way. If you go on now, you will not learn whether it was kept."
+"tx.commit_way_keys_stop" = "c wait · r stop and roll back · Enter/n stay"
+"tx.commit_way_keys" = "c wait · y {go} · Enter/n stay"
+"tx.commit_way_ended" = "The commit ended meanwhile, its tab says how"
+"tx.button.wait" = "Wait"
+"tx.button.stop_commit" = "Stop and roll back"
+"tx.commit_got_through" = "Tab {tab}: the commit got through before it could be stopped, so its changes are saved. Nothing was closed"
+"tx.commit_cancelled" = "Nothing was committed, as you stopped it. The transaction is still open: commit ({commit}) or roll back ({rollback})"

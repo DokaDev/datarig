@@ -20,6 +20,7 @@
 
 use super::action::Action;
 use super::idle::TX_ROLLBACK_SERVER_MARGIN;
+use super::overlay::CommitWay;
 use super::*;
 use crate::keymap::Ctx;
 use datarig_core::driver::{TxRule, TxStep as Step};
@@ -777,6 +778,9 @@ pub(super) struct PendingEnd {
     /// How many tabs it ends in all, and how many were asked for so far.
     pub total: usize,
     pub asked: usize,
+    /// The commit of the current tab that was on its way already: waited for, or stopped so
+    /// that the transaction can be rolled back.
+    pub way: Option<CommitWay>,
 }
 
 impl App {
@@ -809,6 +813,9 @@ impl App {
     /// transactions to end. Its lines say what each holds. The question is the one just asked
     /// (open, or waiting to open).
     pub(super) fn offer_tx_choices(&mut self) {
+        if self.offer_commit_way() {
+            return;
+        }
         let Some(action) = self.overlays.pushed_confirm().map(|c| c.action) else { return };
         if self.pending_end.is_some() {
             return;
@@ -850,7 +857,7 @@ impl App {
         let ends = at_risk.iter().filter_map(|id| self.tabs.get(*id).map(|t| (*id, t.exec.tx_epoch))).collect();
         if let Some(c) = self.overlays.pushed_confirm_mut() {
             let failed_ids = failed_tabs.iter().map(|(_, id)| *id).collect();
-            c.tx = Some(super::overlay::TxChoices { commit, failed: failed_ids, ends });
+            c.tx = Some(super::overlay::TxChoices { commit, failed: failed_ids, ends, ways: Vec::new(), stop: false });
             // Several tabs' transactions: said so.
             if action == ConfirmAction::Quit && n > 1 {
                 c.text = Msg::QuitTxTabs { count: n };
@@ -866,6 +873,13 @@ impl App {
     /// The keys line of a question that offers to commit or roll back first.
     pub fn tx_choice_keys(&self, action: ConfirmAction, commit: bool) -> Localized {
         let go = self.i18n.label(Self::go_label(action)).to_string();
+        let way = self.overlays.confirm().and_then(|c| c.tx.as_ref()).filter(|x| !x.ways.is_empty()).map(|x| x.stop);
+        if let Some(stop) = way {
+            return match stop {
+                true => self.i18n.label(Label::TxCommitWayKeysStop),
+                false => self.i18n.msg(&Msg::TxCommitWayKeys { go }),
+            };
+        }
         self.i18n.msg(&match commit {
             true => Msg::TxChoiceKeys { go },
             false => Msg::TxChoiceKeysRollback { go },
@@ -881,9 +895,17 @@ impl App {
         let Some(action) = self.overlays.confirm().map(|c| c.action) else { return };
         let ends = self.overlays.confirm().and_then(|c| c.tx.as_ref()).map(|x| x.ends.clone()).unwrap_or_default();
         let failed = self.overlays.confirm().and_then(|c| c.tx.as_ref()).map(|x| x.failed.clone()).unwrap_or_default();
+        let ways = self.overlays.confirm().and_then(|c| c.tx.as_ref()).map(|x| x.ways.clone()).unwrap_or_default();
         self.overlays.close(OverlayKind::Confirm);
         if self.pending_end.is_some() {
             return self.flash(Notice::new(Label::TxEndBusy, Level::Warning));
+        }
+        if !ways.is_empty() {
+            let tabs: VecDeque<_> = ways.iter().map(|(id, _)| (*id, commit)).collect();
+            let total = tabs.len();
+            let p = PendingEnd { action, commit, mixed: false, tabs, current: None, total, asked: 0, way: None };
+            self.pending_end = Some(p);
+            return self.end_next();
         }
         // A transaction the question offered to end is being rolled back for sitting idle: the
         // tab says how that ends; nothing else is done.
@@ -915,7 +937,7 @@ impl App {
             .collect();
         let total = tabs.len();
         let mixed = commit && tabs.iter().any(|(_, c)| !c);
-        self.pending_end = Some(PendingEnd { action, commit, mixed, tabs, current: None, total, asked: 0 });
+        self.pending_end = Some(PendingEnd { action, commit, mixed, tabs, current: None, total, asked: 0, way: None });
         self.end_next();
     }
 
@@ -937,6 +959,20 @@ impl App {
         };
         p.current = Some(id);
         p.asked += 1;
+        // Asked for already: waited for, or stopped first.
+        p.way = self.tabs.get(id).and_then(Self::commit_way);
+        if let Some(way) = p.way {
+            match way {
+                _ if commit => {}
+                CommitWay::Asked(n) => {
+                    if let Some(s) = self.tabs.get(id).and_then(|t| t.exec.session.as_ref()) {
+                        s.stop_commit(n);
+                    }
+                }
+                CommitWay::Typed(_) => self.cancel_in(id),
+            }
+            return;
+        }
         if !self.tabs.get(id).is_some_and(|t| t.exec.user_tx()) {
             // Ended meanwhile (by the user, by the server, rolled back for sitting idle): a
             // rollback has nothing to do there; a commit asked for did not happen, so nothing
@@ -973,6 +1009,9 @@ impl App {
             return;
         }
         let Some(t) = self.tabs.get(id) else { return self.end_stopped(id) };
+        if let Some(way) = self.pending_end.as_ref().and_then(|p| p.way) {
+            return self.way_answered(id, way);
+        }
         match t.exec.last_end {
             // Once the session says no transaction is open any more (`TxOpen(false)` after the
             // block's end): what goes on then sees nothing open, nothing rolled back.
@@ -982,6 +1021,98 @@ impl App {
             // Its session ended without an answer (closed, lost).
             None if t.exec.ending.is_none() && !t.exec.user_tx() => self.end_stopped(id),
             None => {}
+        }
+    }
+
+    /// Tab `id`, whose commit was on its `way` when the pending answer came to it, said something.
+    fn way_answered(&mut self, id: TabId, way: CommitWay) {
+        let Some(t) = self.tabs.get(id) else { return };
+        // The end of a typed one's transaction is said before its run ends.
+        let runs = matches!(way, CommitWay::Typed(q) if t.exec.running.is_some() && t.exec.query_id == q);
+        if runs || Self::commit_way(t) == Some(way) {
+            return;
+        }
+        let through = match way {
+            CommitWay::Asked(_) => t.exec.last_end == Some(true),
+            CommitWay::Typed(_) => t.exec.run.failed().is_none() && !t.exec.run.statements.is_empty(),
+        };
+        // Its end is said right after.
+        if through && t.exec.tx_at_risk() {
+            return;
+        }
+        let open = t.exec.user_tx();
+        let commit = self.pending_end.as_ref().is_some_and(|p| p.commit);
+        if let Some(p) = self.pending_end.as_mut() {
+            p.way = None;
+        }
+        match (commit, through) {
+            (true, true) => self.end_next(),
+            // It was to be rolled back, and is saved: said, and not closed over.
+            (false, true) => {
+                self.pending_end = None;
+                let tab = self.tabs.iter().position(|t| t.id == id).map_or_else(String::new, |i| (i + 1).to_string());
+                self.status = Some(Notice::new(Msg::TxCommitGotThrough { tab }, Level::Warning));
+            }
+            (false, false) if open && self.end_tx_in(id, false) => {}
+            _ => self.end_stopped(id),
+        }
+    }
+
+    /// The commit tab `t`'s session was asked for and has not answered.
+    pub(super) fn commit_way(t: &Tab) -> Option<CommitWay> {
+        if let Some(e) = t.exec.ending {
+            return e.commit.then_some(CommitWay::Asked(e.id));
+        }
+        t.exec.running.filter(|r| !(r.fetch || r.count || r.export || r.apply || r.peek))?;
+        let sql = &t.exec.run.statements.get(t.exec.run.current()?)?.sql;
+        let word = datarig_core::sql::lexer::lex_in(sql, t.exec.prepared.language().dialect())
+            .into_iter()
+            .find(|w| w.is_word())
+            .map(|w| w.text(sql).to_ascii_uppercase())?;
+        (t.exec.user_tx() && ["COMMIT", "END"].contains(&word.as_str())).then_some(CommitWay::Typed(t.exec.query_id))
+    }
+
+    /// Tab `t`'s session is on a database file: it commits in this process.
+    pub(super) fn on_file(&self, t: &Tab) -> bool {
+        t.profile.and_then(|p| self.profile(p)).is_some_and(|p| p.expected().opens_file())
+    }
+
+    /// The question just asked is about tabs of which some have a commit on its way: what it says
+    /// of a rollback would not hold, so it offers to wait instead, and to stop the commit where
+    /// that can be done for sure. Whether it is such a question.
+    pub(super) fn offer_commit_way(&mut self) -> bool {
+        let Some(action) = self.overlays.pushed_confirm().map(|c| c.action) else { return false };
+        if self.pending_end.is_some() {
+            return false;
+        }
+        let tabs = self.ended_by(action);
+        let mine: Vec<(usize, &Tab, CommitWay)> = (self.tabs.iter().enumerate())
+            .filter(|(_, t)| tabs.contains(&t.id))
+            .filter_map(|(i, t)| Some((i, t, Self::commit_way(t)?)))
+            .collect();
+        if mine.is_empty() {
+            return false;
+        }
+        // Stopped, it is rolled back on request, which the session must take.
+        let stop = mine.iter().all(|(_, t, _)| self.on_file(t) && self.ends_tx_on_request(t));
+        let names = mine.iter().map(|(i, ..)| (i + 1).to_string()).collect::<Vec<_>>().join(", ");
+        let ways = mine.iter().map(|(_, t, w)| (t.id, *w)).collect();
+        if let Some(c) = self.overlays.pushed_confirm_mut() {
+            c.text = if stop { Msg::TxCommitWayFile { tabs: names } } else { Msg::TxCommitWayServer { tabs: names } };
+            c.tx = Some(super::overlay::TxChoices { commit: true, failed: Vec::new(), ends: Vec::new(), ways, stop });
+        }
+        true
+    }
+
+    /// The question about a commit on its way goes once one of them ended: the tab says how, and
+    /// nothing else was done.
+    pub(super) fn follow_commit_way(&mut self) {
+        let ways = self.overlays.confirm().and_then(|c| c.tx.as_ref()).map(|x| x.ways.clone()).unwrap_or_default();
+        let ended = |(id, w): &(TabId, CommitWay)| self.tabs.get(*id).and_then(Self::commit_way) != Some(*w);
+        if ways.iter().any(ended) {
+            self.overlays.close(OverlayKind::Confirm);
+            self.guard_answers(Label::TxCommitWayEnded);
+            self.flash(Notice::new(Label::TxCommitWayEnded, Level::Info));
         }
     }
 

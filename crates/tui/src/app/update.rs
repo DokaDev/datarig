@@ -212,6 +212,7 @@ impl App {
             app.sweep_as_plan();
             app.sweep_exports();
             app.follow_cancel_write();
+            app.follow_commit_way();
             app.keychain_offer_check();
             app.forms_follow_keychain();
         });

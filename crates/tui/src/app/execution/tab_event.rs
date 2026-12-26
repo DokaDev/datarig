@@ -593,6 +593,11 @@ impl App {
                         Notice::new(l, Level::Error)
                     }
                     DbError::NotSupported => Notice::new(Label::TxNotSupported, Level::Warning),
+                    // The user stopped it where it waited.
+                    DbError::TxStillOpen(why) if commit && matches!(*why, DbError::Cancelled) => {
+                        let (commit, rollback) = tx_keys.unwrap_or_default();
+                        Notice::new(Msg::TxCommitCancelled { commit, rollback }, Level::Warning)
+                    }
                     // The transaction is still open: nothing ended.
                     DbError::TxStillOpen(_) => {
                         let (again, rollback) = tx_keys.unwrap_or_default();
