@@ -178,6 +178,7 @@
 "edit.failed.plain" = "{error}. Nothing was applied."
 "edit.failed.cancelled" = "Apply cancelled; nothing was applied."
 "edit.failed.unknown" = "Apply result unknown, check the data: the connection was lost before the server confirmed. Re-run the query; what is not there yet may still come while the server has the lost session open."
+"edit.failed.file_unknown" = "Apply result unknown, check the data: the file failed as the changes were written ({error}). Re-run the query."
 "edit.preview.again" = "The last Apply's result is unknown: its changes may be in the table already, or still come while the server has the lost session open. y applies them again; Enter or Esc keeps them as they are."
 "edit.preview.read" = "Run the query again on a new connection and compare its rows with these changes. A run in another tab keeps them here; a run in this tab drops them."
 "edit.preview.read_footer" = "Only to read: the session of the Apply is gone."

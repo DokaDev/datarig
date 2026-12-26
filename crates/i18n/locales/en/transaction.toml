@@ -10,10 +10,12 @@
 "tx.committing" = "Committing…"
 "tx.rolling_back" = "Rolling back…"
 "tx.began" = "Statement {step} started a transaction: it stays open until you commit ({commit}) or roll back ({rollback})"
+"tx.file_began" = "Statement {step} started a transaction, which holds the file's write lock: no other program can write to the file until you commit ({commit}) or roll back ({rollback})"
 "tx.committed" = { one = "Committed {count} change · {rows} · {time}", other = "Committed {count} changes · {rows} · {time}" }
 "tx.rolled_back" = { one = "Rolled back {count} change · {time}", other = "Rolled back {count} changes · {time}" }
 "tx.rolled_back_instead" = "Not committed: the transaction had failed, so the server rolled it back; nothing of it was kept"
 "tx.commit_failed" = "Commit failed: {error}. The server rolled the transaction back"
+"tx.file_commit_failed" = "Commit failed: {error}. SQLite rolled the transaction back"
 "tx.not_committed" = "Not committed: {error}. The transaction is still open: commit again ({commit}) or roll back ({rollback})"
 "tx.not_rolled_back" = "Not rolled back: {error}. The transaction is still open: roll back again ({rollback})"
 "tx.commit_stopped" = "Not committed: {error}"
@@ -21,7 +23,9 @@
 "tx.only_rollback" = "The transaction failed: only rollback is possible ({key})"
 "tx.idle_timeout" = "The server ended the session because the transaction was idle too long, and rolled it back: {error}"
 "tx.lost" = "The server rolls the transaction that was open back once it sees the connection end"
+"tx.file_lost" = "The transaction that was open is not committed: SQLite rolls it back as the session closes the file"
 "tx.server_rolled_back" = { one = "The server rolled back the whole transaction (a deadlock or a lock wait timeout): {count} change is gone", other = "The server rolled back the whole transaction (a deadlock or a lock wait timeout): {count} changes are gone" }
+"tx.file_rolled_back" = { one = "SQLite rolled back the whole transaction: {count} change is gone", other = "SQLite rolled back the whole transaction: {count} changes are gone" }
 "tx.committed_implicitly" = { one = "Statement {step} committed the open transaction implicitly: {count} change was kept", other = "Statement {step} committed the open transaction implicitly: {count} changes were kept" }
 "tx.closed_unknown" = "The transaction ended while server code failed: its changes may or may not have been kept, so check the data"
 "tx.file_closed_unknown" = "The transaction is over, and whether its changes were kept is not known: check the data"
@@ -48,6 +52,7 @@
 "tx.idle_rolled_back" = { one = "Rolled back after {time} idle: {count} change undone; the session stays open", other = "Rolled back after {time} idle: {count} changes undone; the session stays open" }
 "tx.end_idle_rolling_back" = "Nothing done: tab {tab}'s transaction is being rolled back for sitting idle (that tab says how it ends); nothing was committed or rolled back on request"
 "tx.idle_close_warning" = "Tab {tab}: the session closes in {time} for being unused, and the server rolls back its open transaction then: commit ({commit}) or roll back ({rollback})"
+"tx.file_idle_close_warning" = "Tab {tab}: the session closes in {time} for being unused, and its open transaction is rolled back then: commit ({commit}) or roll back ({rollback})"
 "tx.button.rollback_now" = "Roll back"
 "tx.button.commit_now" = "Commit"
 "tx.summary_title" = "Open transaction ({how})"
@@ -83,3 +88,7 @@
 "tx.idle_warning_aborted" = "Tab {tab}: the failed transaction has been idle for {time} and holds its locks: roll back ({rollback})"
 "tx.ddl_lock_drop_index" = "Statement {step} holds an ACCESS EXCLUSIVE lock on the table of index {target} until you commit or roll back: other sessions' reads of it wait"
 "tx.ddl_lock_kept" = "Statement {step} keeps locks on {target} until you commit or roll back"
+"tx.cancel_write_title" = "Stop the write?"
+"tx.cancel_write_text" = { one = "The write is still running. SQLite can only stop it by rolling back the whole transaction: {count} earlier change would be gone too.", other = "The write is still running. SQLite can only stop it by rolling back the whole transaction: {count} earlier changes would be gone too." }
+"tx.cancel_write_keys" = "Enter keep going · y stop and roll back"
+"tx.cancel_write_ended" = "The write ended before you answered, so nothing was stopped"

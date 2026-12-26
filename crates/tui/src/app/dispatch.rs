@@ -718,6 +718,7 @@ impl App {
             ConfirmAction::ExportReplace => self.export_answered(true, true),
             ConfirmAction::TablesReplace => self.tables_replace_answered(true),
             ConfirmAction::TablesStart => self.tables_start_answered(true),
+            ConfirmAction::CancelWrite { tab, query, statement } => self.cancel_write_confirmed(tab, query, statement),
             ConfirmAction::ImportStop => self.import_stop_confirmed(),
             ConfirmAction::ImportLeave => self.import_leave_confirmed(),
             ConfirmAction::TablesStop => {

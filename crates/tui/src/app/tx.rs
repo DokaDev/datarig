@@ -581,13 +581,18 @@ impl App {
         let i18n = &self.i18n;
         let rows = i18n.msg(&Msg::TxRows { count: tx.rows }).to_string();
         let time = fmt_clock(self.tx_elapsed(tx));
-        // Idle a minute or more: for how long; past the warning, that what it changed is locked.
+        // Idle a minute or more: for how long; past the warning, that what it changed is locked
+        // (a file's write lock is known, and said from the start).
         let idle = tx.idle(self.now(), self.tab_busy(self.tab().id));
         let warned = Self::tx_idle_warned(self.tab());
         let ends = self.tx_ends_text(self.tab());
         let idle =
             (idle >= IDLE_SHOWN || warned).then(|| i18n.msg(&Msg::StatusTxIdle { time: fmt_clock(idle) }).to_string());
-        let locks = (warned && tx.changes > 0).then(|| i18n.label(Label::StatusTxHoldingLocks).to_string());
+        let locks = match e.file_locked {
+            true => Some(Label::StatusTxFileLocked),
+            false => (warned && tx.changes > 0).then_some(Label::StatusTxHoldingLocks),
+        };
+        let locks = locks.map(|l| i18n.label(l).to_string());
         // Nested: a `COMMIT` of the user's ends only the innermost level.
         let levels =
             (tx.levels > 1).then(|| i18n.msg(&Msg::StatusTxLevels { count: u64::from(tx.levels) }).to_string());
@@ -630,6 +635,15 @@ impl App {
         let time = fmt_clock(left);
         let m = if rollback { Msg::StatusTxRollsBack { time } } else { Msg::StatusTxSessionCloses { time } };
         Some(self.i18n.msg(&m).to_string())
+    }
+
+    /// The number of the tab whose open transaction holds the write lock of the file that profile
+    /// `profile` names, but for tab `but`.
+    pub(super) fn file_holder(&self, profile: Option<ProfileId>, but: Option<TabId>) -> Option<String> {
+        let path = self.profile(profile?)?.path.as_deref()?;
+        let same = |t: &Tab| t.profile.and_then(|p| self.profile(p)).is_some_and(|p| p.path.as_deref() == Some(path));
+        let holds = |t: &Tab| t.exec.file_locked && Some(t.id) != but && same(t);
+        self.tabs.iter().position(holds).map(|i| (i + 1).to_string())
     }
 
     /// The other tabs whose open transaction the user was warned about.

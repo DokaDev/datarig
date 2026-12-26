@@ -1164,6 +1164,25 @@ fn the_review_shows_what_has_to_be_known_first() {
     }
 }
 
+/// A tab whose open transaction holds the file's write lock would only make the import wait and
+/// fail: the review names the tab, and `y` sends nothing until the transaction ended.
+#[test]
+fn an_import_into_a_file_a_tab_holds_is_not_started() {
+    let mut s = shop(Lang::En, "held");
+    s.columns(table(), "users.csv", USERS);
+    s.h.app.profiles[0].path = Some("/data/shop.db".into());
+    let id = s.h.app.profiles[0].id;
+    let t = s.h.app.tabs.iter_mut().next().expect("a tab");
+    (t.profile, t.exec.file_locked) = (Some(id), true);
+    s.check();
+    s.says("Tab 1's open transaction holds the file's write lock, so the import can't start");
+    s.h.keys("y");
+    assert_eq!(s.step(), Some(Step::Check));
+    assert!(!s.h.sent().iter().any(|c| matches!(c, DbCommand::Import { .. })));
+    s.h.app.tabs.iter_mut().for_each(|t| t.exec.file_locked = false);
+    s.start();
+}
+
 /// The table cannot be read again after an import: said, and no step is left without a word.
 /// The triggers the rows meet in a partition are named with it; one that is off, and the copy of one
 /// of the whole table, are not.

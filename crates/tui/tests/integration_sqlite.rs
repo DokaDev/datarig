@@ -2130,3 +2130,196 @@ async fn an_open_database_is_no_file_to_open_import_or_replace() {
     let n: i64 = rusqlite::Connection::open(&path).unwrap().query_row("SELECT a FROM t", [], |r| r.get(0)).unwrap();
     assert_eq!(n, 1);
 }
+
+/// Runs `sql` and waits for its answer and what the session says right after it; what its
+/// Messages say, in words.
+async fn told(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>, sql: &[&str]) -> String {
+    app.run(sql.iter().map(|s| s.to_string()).collect());
+    pump(app, rx, 10, idle).await;
+    while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(200), rx.recv()).await {
+        app.on_app_event(ev);
+    }
+    let run = &app.tab().exec.run;
+    let errors = run.statements.iter().map(|s| format!("{:?}", s.outcome));
+    let notes = run.notes.iter().map(|n| app.i18n.msg(&n.msg).to_string());
+    errors.chain(notes).collect::<Vec<_>>().join("\n")
+}
+
+/// No server's words for what the library does in this process: a transaction it ended, a file
+/// that changed after the transaction's first read, and a file another connection locks.
+#[tokio::test]
+async fn what_ends_or_stops_a_transaction_is_said_in_sqlites_words() {
+    let dir = Scratch::new("words");
+    let path = dir.db("PRAGMA journal_mode = WAL; CREATE TABLE t(a);
+         CREATE TRIGGER no_nines BEFORE INSERT ON t WHEN new.a = 9 BEGIN SELECT RAISE(ROLLBACK, 'no nines'); END;");
+    let (mut app, mut rx) = app_with(profile(&path));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    told(&mut app, &mut rx, &["BEGIN", "INSERT INTO t VALUES (1)"]).await;
+    let ended = told(&mut app, &mut rx, &["INSERT INTO t VALUES (9)"]).await;
+    assert!(ended.contains("SQLite rolled back the whole transaction: 1 change is gone"), "{ended}");
+    assert!(!app.tab().exec.user_tx());
+
+    told(&mut app, &mut rx, &["BEGIN", "SELECT count(*) FROM t"]).await;
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other.execute_batch("INSERT INTO t VALUES (2)").unwrap();
+    let changed = told(&mut app, &mut rx, &["INSERT INTO t VALUES (3)"]).await;
+    assert!(changed.contains("the file changed after this transaction's first read"), "{changed}");
+    assert!(app.tab().exec.user_tx(), "it is still open");
+    told(&mut app, &mut rx, &["ROLLBACK"]).await;
+
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let locked = told(&mut app, &mut rx, &["INSERT INTO t VALUES (3)"]).await;
+    assert!(locked.contains("Another connection holds the file's lock"), "{locked}");
+    for text in [&ended, &changed, &locked] {
+        assert!(!text.contains("server") && !text.contains("deadlock"), "{text}");
+    }
+}
+
+/// Stopping a write takes the whole transaction with it in SQLite: asked first when it holds
+/// earlier changes. A second `Ctrl+C` is no answer, `Enter` lets the write run, and a write that
+/// ends before the answer takes the question away.
+#[tokio::test]
+async fn a_cancel_that_loses_the_transaction_asks_first() {
+    use datarig_tui::app::overlay::ConfirmAction;
+    let dir = Scratch::new("cancel-asks");
+    let path = dir.db("CREATE TABLE t(a);");
+    let (mut app, mut rx) = app_with(profile(&path));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    let asks = |a: &App| a.overlays.confirm().is_some_and(|c| matches!(c.action, ConfirmAction::CancelWrite { .. }));
+    let stopping = |a: &App| a.tab().exec.running.is_some_and(|r| r.cancelling.is_some());
+    let rows = |n: &str| {
+        format!("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c {n}) INSERT INTO t SELECT x FROM c")
+    };
+    let endless = rows("");
+    // The write is past the library's cache, so it has begun: a cancel that comes before the
+    // session began it loses nothing, and the transaction stays (the driver's tests show that).
+    let size = || std::fs::metadata(&path).unwrap().len();
+    let writing = async |from: u64| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while size() <= from {
+            assert!(Instant::now() < deadline, "the write did not begin");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+
+    // With nothing before it in the transaction the write is stopped at once.
+    told(&mut app, &mut rx, &["BEGIN"]).await;
+    let before = size();
+    app.run(vec![endless.clone()]);
+    writing(before).await;
+    ctrl(&mut app, 'c');
+    assert!(!asks(&app) && stopping(&app));
+    pump(&mut app, &mut rx, 10, |a| idle(a) && !a.tab().exec.user_tx()).await;
+
+    told(&mut app, &mut rx, &["BEGIN", "INSERT INTO t VALUES (1)", "INSERT INTO t VALUES (2)"]).await;
+    // A read loses nothing.
+    app.run(vec!["WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c".into()]);
+    ctrl(&mut app, 'c');
+    assert!(!asks(&app) && stopping(&app));
+    pump(&mut app, &mut rx, 10, idle).await;
+    assert!(app.tab().exec.user_tx());
+
+    let before = size();
+    app.run(vec![endless]);
+    for _ in 0..2 {
+        ctrl(&mut app, 'c');
+        assert!(asks(&app) && !stopping(&app), "a second Ctrl+C is no answer");
+    }
+    key(&mut app, KeyCode::Enter);
+    assert!(!asks(&app) && !stopping(&app), "it runs on");
+    writing(before).await;
+    ctrl(&mut app, 'c');
+    key(&mut app, KeyCode::Char('y'));
+    assert!(stopping(&app));
+    pump(&mut app, &mut rx, 10, |a| idle(a) && !a.tab().exec.user_tx()).await;
+    let run = &app.tab().exec.run;
+    let notes = run.notes.iter().map(|n| app.i18n.msg(&n.msg).to_string()).collect::<Vec<_>>();
+    assert!(
+        notes.iter().any(|n| n.contains("SQLite rolled back the whole transaction: 2 changes are gone")),
+        "{notes:?}"
+    );
+
+    // One that ends first: nothing is stopped, and it stays in the transaction.
+    told(&mut app, &mut rx, &["BEGIN", "INSERT INTO t VALUES (1)"]).await;
+    app.run(vec![rows("WHERE x < 200000")]);
+    ctrl(&mut app, 'c');
+    assert!(asks(&app));
+    pump(&mut app, &mut rx, 20, |a| !asks(a)).await;
+    assert!(idle(&app) && app.tab().exec.user_tx());
+    assert!(said(&app).contains("ended before you answered"), "{}", said(&app));
+    let n = "SELECT count(*) FROM t";
+    app.run(vec![n.into()]);
+    pump(&mut app, &mut rx, 10, |a| idle(a) && cell(a).is_some()).await;
+    assert_eq!(cell(&app).as_deref(), Some("200001"));
+}
+
+/// In a run of several statements the question is about the write that runs now: it counts the
+/// run's own writes before it, and goes when that write ends, so no `y` stops a later one.
+#[tokio::test]
+async fn the_cancel_question_is_about_one_statement_of_the_run() {
+    use datarig_tui::app::overlay::ConfirmAction;
+    let dir = Scratch::new("cancel-one");
+    let path = dir.db("CREATE TABLE t(a);");
+    let (mut app, mut rx) = app_with(profile(&path));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    let asked = |a: &App| {
+        a.overlays.confirm().and_then(|c| match c.action {
+            ConfirmAction::CancelWrite { statement, .. } => {
+                Some((statement, a.i18n.msg(&c.text).to_string(), a.tab().exec.run.current()))
+            }
+            _ => None,
+        })
+    };
+    let rows = |n: &str| {
+        format!("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c {n}) INSERT INTO t SELECT x FROM c")
+    };
+    told(&mut app, &mut rx, &["BEGIN", "INSERT INTO t VALUES (1)"]).await;
+    app.run(vec!["INSERT INTO t VALUES (2)".into(), rows("WHERE x < 300000"), rows("")]);
+    pump(&mut app, &mut rx, 10, |a| a.tab().exec.run.current() == Some(1)).await;
+    ctrl(&mut app, 'c');
+    let (statement, text, _) = asked(&app).expect("it asks");
+    assert_eq!(statement, Some(1));
+    assert!(text.contains("2 earlier changes"), "{text}");
+    // The write ended and the endless one runs: the question is gone, and `y` stops nothing.
+    pump(&mut app, &mut rx, 30, |a| a.tab().exec.run.current() == Some(2)).await;
+    assert_eq!(asked(&app), None);
+    assert!(said(&app).contains("ended before you answered"), "{}", said(&app));
+    key(&mut app, KeyCode::Char('y'));
+    assert!(app.tab().exec.running.is_some_and(|r| r.cancelling.is_none()));
+    // Asked again, about that one (`Esc`: the `y` is the editor's now, and waits for a motion).
+    key(&mut app, KeyCode::Esc);
+    ctrl(&mut app, 'c');
+    let (statement, text, _) = asked(&app).expect("it asks");
+    assert_eq!(statement, Some(2));
+    assert!(text.contains("3 earlier changes"), "{text}");
+    key(&mut app, KeyCode::Char('y'));
+    pump(&mut app, &mut rx, 30, idle).await;
+}
+
+/// The status bar says that the open transaction locks the file, and a write in another tab that
+/// waited for that lock names the tab that holds it.
+#[tokio::test]
+async fn a_tab_that_holds_the_file_is_named() {
+    let dir = Scratch::new("holder");
+    let (mut app, mut rx) = app_with(profile(&dir.db("CREATE TABLE t(a);")));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    told(&mut app, &mut rx, &["BEGIN", "SELECT 1"]).await;
+    assert!(!app.tx_status().unwrap().contains("file locked"), "it only reads: {:?}", app.tx_status());
+    told(&mut app, &mut rx, &["INSERT INTO t VALUES (1)"]).await;
+    assert!(app.tx_status().unwrap().contains("file locked"), "{:?}", app.tx_status());
+    app.dispatch(datarig_tui::app::action::Action::NewTab);
+    app.tab_mut().profile = Some(id);
+    let held = told(&mut app, &mut rx, &["INSERT INTO t VALUES (2)"]).await;
+    assert!(held.contains("Tab 1's open transaction holds the file's lock"), "{held}");
+    app.tabs.iter_mut().for_each(|t| t.exec.file_locked = false);
+    let held = told(&mut app, &mut rx, &["INSERT INTO t VALUES (2)"]).await;
+    assert!(held.contains("Another connection holds the file's lock"), "another program's: {held}");
+}

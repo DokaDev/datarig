@@ -140,6 +140,7 @@
 "import.unsure_one" = "{row}행, {column}: {value}"
 "import.keys_left_out" = "행이 너무 많아 파일 안에 두 번 있는 키는 찾지 않았습니다."
 "import.open_tx" = "이 연결의 다른 탭에 열린 트랜잭션이 있습니다. 이 테이블에 잠금이 걸려 있으면 5초 뒤 포기하며 어떤 행도 저장하지 않습니다."
+"import.file_held" = "{tab}번 탭의 열린 트랜잭션이 파일의 쓰기 잠금을 잡고 있어 가져오기를 시작할 수 없습니다. 먼저 그 탭에서 커밋하거나 롤백하세요"
 "import.fact_connection" = "연결"
 "import.fact_environment" = "환경"
 "import.fact_table" = "테이블"

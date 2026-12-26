@@ -297,6 +297,8 @@ pub struct TabSession {
     pub running: Option<Running>,
     /// The server reports an open transaction on this session.
     pub tx_open: bool,
+    /// That transaction holds the write lock of the session's file (SQLite).
+    pub file_locked: bool,
     /// That transaction is aborted: only `ROLLBACK` works until it ends.
     pub tx_aborted: bool,
     /// The user's own transaction block is open (`DbEvent::Block`): `tx_open` also counts the
@@ -538,6 +540,7 @@ impl TabSession {
             state: SessionState::Idle,
             running: None,
             tx_open: false,
+            file_locked: false,
             tx_aborted: false,
             in_block: false,
             query_id: 0,
@@ -1194,6 +1197,7 @@ impl Tab {
     /// nothing asked of it is answered.
     pub fn tx_reset(&mut self) {
         self.exec.tx_open = false;
+        self.exec.file_locked = false;
         self.apply_unanswered();
         // The server rolls the user's transaction back when its session ends.
         self.block_ended(TxEnd::Session);

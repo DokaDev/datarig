@@ -829,6 +829,13 @@ impl App {
             }
             return;
         }
+        // The import writes on a session of its own, which would only wait for that tab.
+        if let Some(tab) = self.import.as_deref().and_then(|i| self.file_holder(Some(i.profile), None)) {
+            if let Some(i) = self.import.as_deref_mut() {
+                i.error = Some(Notice::new(Msg::ImportFileHeld { tab }, Level::Error));
+            }
+            return;
+        }
         let opened = self.import_session();
         let (now, out) = (self.now(), self.import_out());
         let Some(i) = self.import.as_deref_mut() else { return };

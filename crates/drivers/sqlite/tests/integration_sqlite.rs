@@ -401,7 +401,10 @@ async fn transactions_are_tracked_from_the_library() {
     execute(&session, 2, &["INSERT INTO t(name) VALUES ('c')", "COMMIT"]);
     let events = answer(&mut rx, 2).await;
     assert!(
-        matches!(events.as_slice(), [.., DbEvent::Block(false), DbEvent::TxOpen(false), DbEvent::Done { .. }]),
+        matches!(
+            events.as_slice(),
+            [.., DbEvent::Block(false), DbEvent::TxOpen(false), DbEvent::FileLocked(false), DbEvent::Done { .. }]
+        ),
         "{events:?}"
     );
     execute(&session, 4, &["SELECT count(*) FROM t"]);

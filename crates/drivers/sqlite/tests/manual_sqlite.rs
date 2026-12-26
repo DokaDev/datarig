@@ -85,6 +85,7 @@ fn words(ev: &DbEvent) -> Option<String> {
         DbEvent::Started { .. } | DbEvent::Finished { .. } | DbEvent::StepRows { .. } | DbEvent::Released { .. } => {
             return None;
         }
+        DbEvent::FileLocked(_) => return None,
         DbEvent::Done { outcome: Outcome::Affected(n), .. } => format!("{n} rows"),
         DbEvent::Done { .. } => "done".into(),
         DbEvent::Page { rows, .. } => format!("page {}", rows.len()),
@@ -293,6 +294,62 @@ async fn the_users_transaction_control_and_the_drivers_savepoints() {
     assert_eq!(db.run(&[("SELEC 1", OPEN)]).await.len(), 1);
     assert_eq!(db.end(false).await, ["rolled back", "block false", "open false"]);
     assert_eq!(seen(&db.path, ALL), "a,b,c,d,e");
+}
+
+/// A write whose cancel comes before it started never reaches the library: the transaction
+/// stays with all it held, and nothing is said of its end.
+#[tokio::test]
+async fn a_write_cancelled_before_it_started_loses_nothing() {
+    for mode in ["DELETE", "WAL"] {
+        let mut db = Db::new("before", mode).await;
+        assert_eq!(db.run(&[("INSERT INTO t VALUES (4, 'd')", OPEN)]).await, BEGUN, "{mode}");
+        // The session is at this read when the cancel of the write behind it comes.
+        let read =
+            "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000) SELECT max(x) FROM c";
+        db.send(&[(read, READ)]);
+        db.send(&[(ENDLESS_WRITE, OPEN)]);
+        db.session.cancel();
+        assert_eq!(db.settled().await, ["page 1", "cancelled"], "{mode}");
+        assert_eq!(db.end(true).await[0], "committed", "{mode}");
+        assert_eq!(seen(&db.path, ALL), "a,b,c,d", "{mode}");
+    }
+}
+
+/// Who holds the file's write lock is the library's word: a transaction of the user's holds none
+/// until its first write, one opened for manual commit from its start, and its end lets it go.
+#[tokio::test]
+async fn the_files_write_lock_is_said_as_it_is_taken_and_let_go() {
+    for mode in ["DELETE", "WAL"] {
+        let mut db = Db::new("lock", mode).await;
+        let mut lock = async |statements: &[(&str, TxStep)], end: Option<bool>| {
+            db.id += 1;
+            match end {
+                Some(commit) => db.session.send(DbCommand::EndTx { id: db.id, commit }),
+                None => db.send(statements),
+            };
+            db.session.send(DbCommand::FetchMore { id: u64::MAX });
+            let events = until(&mut db.rx, |ev| matches!(ev, DbEvent::Page { id: u64::MAX, .. })).await;
+            let said = |ev: &DbEvent| if let DbEvent::FileLocked(l) = ev { Some(*l) } else { None };
+            events.iter().filter_map(said).collect::<Vec<_>>()
+        };
+        assert_eq!(lock(&[("INSERT INTO t VALUES (4, 'd')", OPEN)], None).await, [true], "{mode}");
+        assert_eq!(
+            lock(&[("INSERT INTO t VALUES (5, 'a')", OPEN)], None).await,
+            [false; 0],
+            "{mode}: a failed run keeps it"
+        );
+        assert_eq!(lock(&[], Some(true)).await, [false], "{mode}");
+        assert_eq!(lock(&[("INSERT INTO t VALUES (5, 'a')", OPEN)], None).await, [false; 0], "{mode}: never said open");
+        assert_eq!(
+            lock(&[("BEGIN", AS_IS), ("SELECT * FROM t", READ)], None).await,
+            [false; 0],
+            "{mode}: it only reads"
+        );
+        let temporary = [("CREATE TEMP TABLE s(a)", AS_IS), ("INSERT INTO s VALUES (1)", AS_IS)];
+        assert_eq!(lock(&temporary, None).await, [false; 0], "{mode}: a temporary table is not in the file");
+        assert_eq!(lock(&[("DELETE FROM t WHERE id = 1", OPEN)], None).await, [true], "{mode}");
+        assert_eq!(lock(&[("ROLLBACK", AS_IS)], None).await, [false], "{mode}");
+    }
 }
 
 /// `VACUUM` opens nothing: it runs outside, by itself, and the barrier against attaching a
