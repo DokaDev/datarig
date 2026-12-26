@@ -299,6 +299,19 @@ pub struct TabSession {
     pub tx_open: bool,
     /// That transaction holds the write lock of the session's file (SQLite).
     pub file_locked: bool,
+    /// The session reads its file: a commit of another connection waits for it
+    /// ([`DbEvent::FileRead`]).
+    ///
+    /// [`DbEvent::FileRead`]: datarig_core::driver::DbEvent::FileRead
+    pub file_read: bool,
+    /// The commit that is about to be said failed keeps other programs from reading the file
+    /// ([`DbEvent::ReadersWait`]).
+    ///
+    /// [`DbEvent::ReadersWait`]: datarig_core::driver::DbEvent::ReadersWait
+    pub readers_wait: bool,
+    /// Why the last Apply applied nothing, until the next command of the tab: what it did to the
+    /// open transaction is said right after it.
+    pub apply_failed: Option<String>,
     /// That transaction is aborted: only `ROLLBACK` works until it ends.
     pub tx_aborted: bool,
     /// The user's own transaction block is open (`DbEvent::Block`): `tx_open` also counts the
@@ -379,6 +392,8 @@ pub struct TabSession {
     pub count_for: Option<usize>,
     /// How many of the user's transactions began in this tab (the open one's number).
     pub tx_epoch: u64,
+    /// The last of the user's transactions that ended (its `tx_epoch`), and how.
+    pub tx_ended: Option<(u64, TxEnd)>,
     /// An Apply the server confirmed wrote in the user's transaction with this number: its
     /// commit marks the other tabs of the table, also once the rows the Apply changed are gone.
     pub applied_in_tx: Option<u64>,
@@ -541,6 +556,9 @@ impl TabSession {
             running: None,
             tx_open: false,
             file_locked: false,
+            file_read: false,
+            readers_wait: false,
+            apply_failed: None,
             tx_aborted: false,
             in_block: false,
             query_id: 0,
@@ -571,6 +589,7 @@ impl TabSession {
             classes: None,
             count_for: None,
             tx_epoch: 0,
+            tx_ended: None,
             applied_in_tx: None,
             rerun_ok: false,
             read_only: false,
@@ -1198,9 +1217,13 @@ impl Tab {
     pub fn tx_reset(&mut self) {
         self.exec.tx_open = false;
         self.exec.file_locked = false;
+        self.exec.file_read = false;
+        self.exec.readers_wait = false;
         self.apply_unanswered();
-        // The server rolls the user's transaction back when its session ends.
-        self.block_ended(TxEnd::Session);
+        // The server rolls the user's transaction back when its session ends, unless a commit got
+        // there first.
+        let end = self.exec.closing.take().unwrap_or(TxEnd::Session);
+        self.block_ended(end);
         // So it does the one an Apply left open whose opening was not reported yet (the Apply's
         // answer comes first).
         self.applied_gone(datarig_i18n::Label::EditAppliedSession);
@@ -1242,6 +1265,7 @@ impl Tab {
         }
         self.exec.in_block = false;
         let epoch = self.exec.tx_epoch;
+        self.exec.tx_ended = Some((epoch, end));
         // Only a commit the app knows of puts an Apply's changes in the table.
         let wrote = self.exec.applied_in_tx.take_if(|e| *e <= epoch);
         self.wrote_table |= end == TxEnd::Committed && wrote == Some(epoch);
@@ -1328,6 +1352,8 @@ impl Tab {
         match first {
             Some("ROLLBACK" | "ABORT") if !to => TxEnd::RolledBack,
             Some("COMMIT" | "END") if self.exec.tx_aborted || matches!(s.outcome, O::Failed(_)) => TxEnd::RolledBack,
+            // Stopped, and the transaction is gone: which of the two came first is not known.
+            Some("COMMIT" | "END") if s.outcome == O::Cancelled => TxEnd::Unknown,
             Some("COMMIT" | "END") => TxEnd::Committed,
             _ => TxEnd::Unknown,
         }

@@ -176,6 +176,7 @@
 "edit.failed.kept" = "{row} · the change failed, and undoing it left some changes in place: a table they changed does not take part in transactions. Re-run the query to see the current values."
 "edit.failed.kept_plain" = "The changes failed, and undoing them left some in place: a table they changed does not take part in transactions. Re-run the query to see the current values."
 "edit.failed.plain" = "{error}. Nothing was applied."
+"edit.failed.tx_gone" = { one = "The whole transaction was rolled back, and {count} earlier change with it. {why}", other = "The whole transaction was rolled back, and {count} earlier changes with it. {why}" }
 "edit.failed.cancelled" = "Apply cancelled; nothing was applied."
 "edit.failed.unknown" = "Apply result unknown, check the data: the connection was lost before the server confirmed. Re-run the query; what is not there yet may still come while the server has the lost session open."
 "edit.failed.file_unknown" = "Apply result unknown, check the data: the file failed as the changes were written ({error}). Re-run the query."

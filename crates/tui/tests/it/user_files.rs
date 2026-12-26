@@ -6,14 +6,17 @@
 use std::path::{Path, PathBuf};
 
 /// What opens a file, or replaces one by a name, without asking.
-const DIRECT: [&str; 7] = [
+const DIRECT: [&str; 10] = [
     "File::open(",
-    "OpenOptions::new(",
+    "File::create(",
     "File::options(",
+    "OpenOptions::new(",
     "fs::read(",
     "fs::read_to_string(",
     "fs::copy(",
     "fs::write(",
+    "fs::rename(",
+    "fs::hard_link(",
 ];
 
 /// The sources that may, each with the files it opens so.
@@ -30,21 +33,15 @@ const ALLOWED: &[(&str, &str)] = &[
     ("core/src/secret/log.rs", "the passwords' log"),
     ("core/src/secret/offer.rs", "the program's own state"),
     ("core/src/shown.rs", "the program's own state"),
-    ("core/src/theme.rs", "a theme of the themes' folder"),
     ("core/src/update.rs", "update.toml"),
     ("core/src/update/install.rs", "the package manager's record of this installation"),
     ("core/src/usage.rs", "usage.toml"),
     ("core/src/workspace.rs", "the program's own state"),
     ("tui/src/app/chooser.rs", "the trash of the consoles"),
-    ("tui/src/app/export.rs", "the new `.partial` file of an export"),
+    ("tui/src/app/export.rs", "the new `.partial` file of an export, put in place after held let it be"),
     ("tui/src/bench.rs", "the statistics of a benchmark"),
     ("tui/src/external.rs", "the temporary file for the external editor"),
-    ("tui/src/theme/authoring.rs", "a theme of the themes' folder"),
-    // Named in a profile, but nobody has a key or a certificate that is an open database.
-    ("drivers/mysql/src/server_key.rs", "the server's public key"),
-    ("ssh/src/keys.rs", "an SSH key and its certificate"),
-    ("ssh/src/known_hosts.rs", "the known hosts"),
-    ("tls/src/lib.rs", "certificates and their keys"),
+    ("tui/src/theme/authoring.rs", "whether a theme may be written, once held let it be read"),
 ];
 
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -85,7 +82,11 @@ fn every_file_the_user_names_is_opened_through_held() {
             None => wrong.extend(found.iter().map(|l| format!("{name}:{l}"))),
         }
     }
-    assert!(wrong.is_empty(), "opened directly, not through datarig_core::held: {wrong:#?}");
+    assert!(
+        wrong.is_empty(),
+        "opened or replaced directly. A path the user names goes through datarig_core::held (open, read, \
+         check_replace); a file that datarig itself finds or makes goes on ALLOWED, with the reason: {wrong:#?}"
+    );
     let idle: Vec<&str> = ALLOWED.iter().map(|(f, _)| *f).filter(|f| !used.contains(f)).collect();
     assert!(idle.is_empty(), "allowed, and opens nothing: {idle:?}");
 }

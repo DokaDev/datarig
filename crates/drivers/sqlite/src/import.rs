@@ -6,6 +6,7 @@
 //! after that would stay on its own. Whatever the end, the session ends too, and closing its
 //! connection rolls back what is open.
 
+use crate::busy;
 use crate::engine::{DIALECT, EDIT};
 use crate::errors::{commit_error, db_error};
 use crate::meta;
@@ -30,7 +31,7 @@ pub(crate) fn prepare(s: &mut Served<'_>, id: u64, table: &TableRef) -> Next {
 }
 
 fn facts(s: &Served<'_>, table: &TableRef) -> Result<ImportFacts, DbError> {
-    s.conn.busy_timeout(IMPORT_LOCK_WAIT).map_err(db_error)?;
+    busy::set(s.conn, IMPORT_LOCK_WAIT).map_err(db_error)?;
     let structure = meta::structure(s.conn, &table.schema, &table.name)?;
     let read = Target::read(table, &structure, &*format(EDIT));
     let columns = values::columns(&s.conn.prepare(&read).map_err(db_error)?);
@@ -76,7 +77,7 @@ pub(crate) fn ask_keys(s: &mut Served<'_>, id: u64, plan: &ImportPlan, questions
 
 fn ask_each(s: &Served<'_>, plan: &ImportPlan, questions: &KeyQuestions) -> Result<(), ImportError> {
     plan.same_place(&place(s)?)?;
-    s.conn.busy_timeout(IMPORT_LOCK_WAIT).map_err(db_error)?;
+    busy::set(s.conn, IMPORT_LOCK_WAIT).map_err(db_error)?;
     let stopped = || s.mark.asked() || s.dropped();
     while let Some(question) = questions.next_blocking(stopped) {
         let answers = ask(s.conn, &question.rows.sql)?;
@@ -170,7 +171,7 @@ fn search(s: &Served<'_>, id: u64, search: &mut RowSearch) {
     s.send(DbEvent::ImportSearching { id });
     let Ok(_goes_on) = stopped_after(s.conn, search.left()) else { return };
     while let Some(sql) = search.next().filter(|_| !s.mark.asked() && !s.dropped()) {
-        let begun = s.conn.busy_timeout(search.left().min(IMPORT_LOCK_WAIT));
+        let begun = busy::set(s.conn, search.left().min(IMPORT_LOCK_WAIT));
         let tried = match begun.and_then(|()| s.conn.execute_batch("BEGIN IMMEDIATE")) {
             Err(_) => Tried::Failed,
             Ok(()) => match s.conn.execute(&sql, []) {
@@ -191,7 +192,7 @@ fn run(
     count: &mut ImportCount,
 ) -> Result<(), ImportError> {
     plan.same_place(&place(s)?)?;
-    s.conn.busy_timeout(IMPORT_LOCK_WAIT).map_err(db_error)?;
+    busy::set(s.conn, IMPORT_LOCK_WAIT).map_err(db_error)?;
     s.in_place()?;
     s.conn.execute_batch("BEGIN IMMEDIATE").map_err(db_error)?;
     let table = &plan.target.table;

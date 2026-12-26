@@ -458,7 +458,7 @@ pub fn write(path: &Path, text: &str, format: Format, expect: Expect) -> Result<
         Expect::Any => {}
         Expect::New { replace } => match fs::symlink_metadata(path) {
             // Before anybody is asked whether to replace it.
-            Ok(_) if held::check(path).is_err() => return Err(FileError::at(path, Problem::OpenDatabase)),
+            Ok(_) if held::check_replace(path).is_err() => return Err(FileError::at(path, Problem::OpenDatabase)),
             Ok(_) if !replace => return Err(FileError::at(path, Problem::Exists)),
             Ok(_) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}

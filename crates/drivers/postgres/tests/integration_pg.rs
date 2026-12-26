@@ -2613,6 +2613,49 @@ async fn commit_and_chain_keeps_a_block_open() {
     assert_eq!(s.scalar("SELECT string_agg(x::text, ',') FROM t").await.as_deref(), Some("1"), "1 committed");
 }
 
+/// A chained block is another one: the end of the old one is said, then the new one, once each.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chained_block_ends_the_one_before_it() {
+    let Some(url) = pg_url("a_chained_block_ends_the_one_before_it") else { return };
+    let mut c = Conn::open(&url, SessionRole::Query).await;
+    let mut blocks = async |id: u64, sql: &str| {
+        c.session.send(DbCommand::Execute {
+            id,
+            statements: vec![sql.to_string()],
+            tx: TxRule::Auto,
+            paging: PagingMode::Hold,
+            max_rows: None,
+        });
+        // `Done` comes first; what follows it comes before the next answer.
+        let mut said = Vec::new();
+        for answer in [id, id + 1] {
+            if answer != id {
+                c.session.send(DbCommand::Execute {
+                    id: answer,
+                    statements: vec!["SET lock_timeout = 0".to_string()],
+                    tx: TxRule::Auto,
+                    paging: PagingMode::Hold,
+                    max_rows: None,
+                });
+            }
+            loop {
+                match tokio::time::timeout(Duration::from_secs(20), c.rx.recv()).await.unwrap().unwrap() {
+                    DbEvent::Block(open) => said.push(open),
+                    DbEvent::Done { id: i, .. } if i == answer => break,
+                    DbEvent::Failed { error, .. } => panic!("{sql}: {error:?}"),
+                    _ => {}
+                }
+            }
+        }
+        said
+    };
+    assert_eq!(blocks(1, "BEGIN").await, [true]);
+    assert_eq!(blocks(3, "COMMIT AND CHAIN").await, [false, true]);
+    assert_eq!(blocks(5, "ROLLBACK AND CHAIN").await, [false, true]);
+    assert_eq!(blocks(7, "SAVEPOINT s").await, [false; 0]);
+    assert_eq!(blocks(9, "COMMIT").await, [false]);
+}
+
 /// A procedure may commit: after `CALL` the session asks, whatever happened inside.
 #[tokio::test(flavor = "multi_thread")]
 async fn call_of_a_procedure_that_commits() {
@@ -6916,7 +6959,8 @@ async fn the_idle_limit_ends_an_idle_manual_transaction() {
     let events = q.manual_with(1, &[&insert(1), "COMMIT AND CHAIN", &insert(2), show], rule).await;
     let DbEvent::Page { rows, .. } = answer(&events) else { panic!("{events:?}") };
     assert_eq!(rows[0][0].as_deref(), Some("3s"), "set again in the chained transaction");
-    assert_eq!(facts(&events), OPENED);
+    let chained = ["block false", "open false", "begun 1", "block true", "open true"];
+    assert_eq!(facts(&events), [&OPENED[..], &chained].concat());
     assert_eq!(obs.value(1, &format!("SELECT count(*) FROM {s}.t")).await, "1", "the chain committed");
     let lost = q.wait(|e| matches!(e, DbEvent::Lost { .. }), 30).await;
     let DbEvent::Lost { error: DbError::IdleInTransactionTimeout(msg) } = lost else { panic!("{lost:?}") };
@@ -7363,7 +7407,9 @@ async fn commit_and_chain_in_a_manual_run_keeps_what_it_committed() {
     let insert = |x| format!("INSERT INTO {s}.t VALUES ({x})");
     let events = q.manual(1, &[&insert(1), "COMMIT AND CHAIN", &insert(1)], &[true, false, true]).await;
     assert!(matches!(answer(&events), DbEvent::Failed { id: 1, .. }), "{events:?}");
-    assert_eq!(facts(&events), [&OPENED[..], &["aborted true"]].concat(), "{events:?}");
+    // The old transaction ended, and the chained one is the session's as well.
+    let chained = ["block false", "open false", "begun 1", "block true", "open true", "aborted true"];
+    assert_eq!(facts(&events), [&OPENED[..], &chained].concat(), "{events:?}");
     assert_eq!(obs.value(1, &format!("SELECT count(*) FROM {s}.t")).await, "1", "committed by the chain");
     let events = q.end_tx(2, true).await;
     assert!(matches!(answer(&events), DbEvent::TxEnded { outcome: TxOutcome::RolledBackInstead, .. }), "{events:?}");

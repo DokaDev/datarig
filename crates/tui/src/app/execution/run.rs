@@ -295,6 +295,7 @@ impl App {
             t.exec.uncommitted = None;
             t.exec.lost_run = None;
             t.exec.query_id = qid;
+            t.exec.apply_failed = None;
             // A table tab's query is bound to the run that sends its statement.
             if let Some(tq) = t.doc.table_query.as_mut() {
                 tq.sent(qid, &statements);

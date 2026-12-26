@@ -205,6 +205,9 @@ const NAMES_A_PLACE: [&str; 3] = ["data_store_directory", "lock_proxy_file", "te
 
 /// `vacuum`: a plain `VACUUM` runs now ([`Barrier::vacuum`]).
 fn authorize(ctx: &AuthContext<'_>, vacuum: bool) -> Authorization {
+    if let Some(said) = crate::busy::authorize(&ctx.action) {
+        return said;
+    }
     match ctx.action {
         AuthAction::Attach { filename: "" } if vacuum => Authorization::Allow,
         AuthAction::Attach { .. } | AuthAction::Detach { .. } => Authorization::Deny,

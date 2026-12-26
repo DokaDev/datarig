@@ -104,6 +104,79 @@ fn child(path: &Path) {
     });
     rt.shutdown_background();
     let wait = Duration::from_millis(std::env::var(WAIT).unwrap().parse().unwrap());
-    wait_closed(wait, &ErrorLog::new(Some(path.with_file_name("errors.log"))));
+    wait_closed(wait, &ErrorLog::new(Some(path.with_file_name("errors.log"))), &[]);
+    std::process::exit(0);
+}
+
+/// Asked to end from outside (SIGTERM, the terminal gone) while a commit waits for another
+/// program that reads the file: nobody can be asked, so it is given up and not carried out once the
+/// reader is gone. The error log says of which profile, and how many changes were not saved.
+#[test]
+fn a_commit_that_waits_is_given_up_at_a_signal_and_logged() {
+    const FILE: &str = "DATARIG_TEST_SQLITE_COMMIT_CHILD";
+    if let Some(path) = std::env::var_os(FILE) {
+        return committing_child(Path::new(&path));
+    }
+    let dir = std::env::temp_dir().join(format!("datarig-sqlite-commit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("f.db");
+    let reader = rusqlite::Connection::open(&path).unwrap();
+    reader.execute_batch("CREATE TABLE t(a); INSERT INTO t VALUES (1); BEGIN;").unwrap();
+    let count = || reader.query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(count(), 1);
+    let started = Instant::now();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["a_commit_that_waits_is_given_up_at_a_signal_and_logged", "--exact", "--nocapture", "--test-threads=1"])
+        .env(FILE, &path)
+        .status()
+        .unwrap();
+    assert!(status.success(), "{status:?}");
+    assert!(started.elapsed() < Duration::from_secs(25), "it did not wait for the reader");
+    reader.execute_batch("COMMIT").unwrap();
+    assert_eq!(count(), 1);
+    let log = std::fs::read_to_string(dir.join("errors.log")).unwrap();
+    assert!(log.contains("quit.not_committed") && log.contains("quit: ") && log.contains("2 change(s)"), "{log:?}");
+    assert_eq!(log.lines().count(), 1, "{log:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn committing_child(path: &Path) {
+    use datarig_core::policy::Policy;
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let profile = ConnectionConfig {
+        name: "quit".into(),
+        driver: "sqlite".into(),
+        policy: Some("slow".into()),
+        path: Some(path.to_str().unwrap().to_string()),
+        ..ConnectionConfig::default()
+    };
+    let mut cfg = Config { connections: vec![profile], ..Config::default() };
+    cfg.policies.insert("slow", Policy { lock_wait: Some(Some(Duration::from_secs(60))), ..Policy::default() });
+    let commits = rt.block_on(async {
+        let mut app = App::new(&cfg, None, Lang::En);
+        app.set_secret_store(Arc::new(MemoryStore::new()) as Arc<dyn SecretStore>);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.start(tx, Startup::Normal);
+        let id = app.profiles[0].id;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+        while !app.conns.is_connected(id) {
+            app.on_app_event(tokio::time::timeout_at(deadline.into(), rx.recv()).await.unwrap().unwrap());
+        }
+        // The time of a wait, only read, leaves the wait one that stops.
+        let run = ["BEGIN", "PRAGMA busy_timeout", "INSERT INTO t VALUES (2)", "INSERT INTO t VALUES (3)"];
+        app.run(run.map(String::from).to_vec());
+        while app.tab().exec.running.is_some() || !app.tab().exec.user_tx() {
+            app.on_app_event(tokio::time::timeout_at(deadline.into(), rx.recv()).await.unwrap().unwrap());
+        }
+        app.run(vec!["COMMIT".into()]);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        app.quit_on_signal();
+        std::mem::take(&mut app.waiting_commits)
+    });
+    rt.shutdown_background();
+    let log = ErrorLog::new(Some(path.with_file_name("errors.log")));
+    wait_closed(datarig_tui::app::QUIT_GRACE, &log, &commits);
     std::process::exit(0);
 }

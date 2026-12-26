@@ -2041,12 +2041,15 @@ async fn a_pragma_a_transaction_would_ignore_is_refused_there() {
     key(&mut app, KeyCode::Enter);
     pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
     app.run(vec!["BEGIN".into(), "PRAGMA foreign_keys = OFF".into()]);
-    let refused = format!("{:?}", app.status) + &format!("{:?}", app.transient);
-    assert!(refused.contains("TxNoTxBlockRefused") && refused.contains("COMMIT"), "{refused}");
+    // The run itself would open the transaction: there is none to end first.
+    let refused = |app: &App| format!("{:?}", app.status) + &format!("{:?}", app.transient);
+    assert!(refused(&app).contains("TxNoTxBlockInRun"), "{}", refused(&app));
     app.run(vec!["BEGIN".into()]);
     pump(&mut app, &mut rx, 10, |a| idle(a) && a.tab().exec.user_tx()).await;
     app.run(vec!["PRAGMA foreign_keys = OFF".into()]);
     assert!(!app.tab_busy(app.tab().id), "nothing was sent");
+    let said = refused(&app);
+    assert!(said.contains("TxNoTxBlockRefused") && said.contains("COMMIT"), "{said}");
     app.run(vec!["COMMIT".into()]);
     pump(&mut app, &mut rx, 10, |a| idle(a) && !a.tab().exec.user_tx()).await;
     app.run(vec!["PRAGMA foreign_keys = OFF".into()]);
@@ -2322,4 +2325,49 @@ async fn a_tab_that_holds_the_file_is_named() {
     app.tabs.iter_mut().for_each(|t| t.exec.file_locked = false);
     let held = told(&mut app, &mut rx, &["INSERT INTO t VALUES (2)"]).await;
     assert!(held.contains("Another connection holds the file's lock"), "another program's: {held}");
+}
+
+/// A typed `COMMIT` that waits for a reader, and the tab is closed: waited for, the changes are in
+/// the file; stopped, they are not, also after the reader is gone.
+#[tokio::test]
+async fn closing_a_tab_whose_commit_waits_does_what_was_answered() {
+    use datarig_core::policy::Policy;
+    use datarig_tui::app::action::Action;
+    // Stopping it needs a session that rolls back on request.
+    for (answer, rows) in [('c', 2)] {
+        let dir = Scratch::new("commit-waits");
+        let path = dir.db("CREATE TABLE t(a); INSERT INTO t VALUES (1);");
+        let one = ConnectionConfig { policy: Some("slow".into()), ..profile(&path) };
+        let mut cfg = Config { connections: vec![one], ..Config::default() };
+        cfg.policies.insert("slow", Policy { lock_wait: Some(Some(Duration::from_secs(20))), ..Policy::default() });
+        let mut app = App::new(&cfg, None, Lang::En);
+        app.set_secret_store(Arc::new(MemoryStore::new()) as Arc<dyn SecretStore>);
+        let (tx, mut rx) = unbounded_channel();
+        app.start(tx, Startup::Normal);
+        let id = first(&app);
+        key(&mut app, KeyCode::Enter);
+        pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+        told(&mut app, &mut rx, &["BEGIN", "INSERT INTO t VALUES (2)"]).await;
+        let reader = rusqlite::Connection::open(&path).unwrap();
+        let count = || reader.query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0)).unwrap();
+        reader.execute_batch("BEGIN").unwrap();
+        assert_eq!(count(), 1);
+        app.run(vec!["COMMIT".into()]);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let started = Instant::now();
+        let tab = app.tab().id;
+        app.dispatch(Action::CloseTab);
+        let text = app.i18n.msg(&app.overlays.confirm().expect("it asks").text).to_string();
+        assert!(text.contains("The commit in tab 1 is still on its way"), "{text}");
+        key(&mut app, KeyCode::Char(answer));
+        if answer == 'c' {
+            reader.execute_batch("COMMIT").unwrap();
+        }
+        pump(&mut app, &mut rx, 15, |a| a.tabs.get(tab).is_none()).await;
+        assert!(started.elapsed() < Duration::from_secs(10), "{answer}: {:?}", started.elapsed());
+        if answer == 'r' {
+            reader.execute_batch("COMMIT").unwrap();
+        }
+        assert_eq!(count(), rows, "{answer}");
+    }
 }

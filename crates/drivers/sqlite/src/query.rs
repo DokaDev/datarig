@@ -27,6 +27,8 @@
 //!   that is left in a transaction anyway is rolled back and closed.
 //! * Manual commit: what opens a transaction, and what a failed run leaves of it, is `manual`'s.
 
+use crate::busy;
+use crate::closing;
 use crate::errors::{commit_error, db_error, interrupted};
 use crate::manual;
 use crate::session::{Next, Served};
@@ -95,7 +97,7 @@ fn run(
             return fail(s, id, DbError::ReadWriteRefused);
         }
         let start = Instant::now();
-        let mut stmt = match s.conn.prepare(sql) {
+        let mut stmt = match busy::prepare(s.conn, sql) {
             Ok(stmt) => stmt,
             Err(e) => return failed_statement(s, id, db_error(e)),
         };
@@ -123,7 +125,14 @@ fn run(
                 false => stmt.execute([]).map(drop),
             };
             if let Err(e) = ran {
-                return failed_statement(s, id, ended_with(s, e, commits));
+                // The outermost savepoint's: the library goes on saying that a transaction is open,
+                // though the commit may be in the file. It is ended, so that nothing rests on it.
+                if word == "RELEASE" && e.sqlite_error_code() == Some(rusqlite::ErrorCode::SystemIoFailure) {
+                    let _ = s.conn.execute_batch("ROLLBACK");
+                }
+                let typed = COMMITS.contains(&word.as_str());
+                let error = ended_with(s, e, commits);
+                return failed_commit(s, id, error, typed);
             }
             drop(stmt);
             s.committed |= commits && s.conn.is_autocommit();
@@ -237,7 +246,7 @@ pub(crate) fn resume(
         return fail(s, id, DbError::NotRepeatable(why));
     }
     let start = Instant::now();
-    let mut stmt = match s.conn.prepare(sql) {
+    let mut stmt = match busy::prepare(s.conn, sql) {
         Ok(stmt) => stmt,
         Err(e) => return failed_statement(s, id, db_error(e)),
     };
@@ -305,7 +314,11 @@ fn rows_answer(
     let (rows_read, classes) = split(page);
     s.send(DbEvent::Classes { id, classes });
     s.send(DbEvent::Page { id, columns: Some(columns), rows: rows_read, more, elapsed: start.elapsed() });
-    if held { hold(s, id, rows, width, ahead, shown, max_rows) } else { Next::Wait }
+    if !held {
+        return Next::Wait;
+    }
+    s.say_reading();
+    hold(s, id, rows, width, ahead, shown, max_rows)
 }
 
 /// A held result: its next pages as the app asks for them, until it is read to its end, closed,
@@ -448,10 +461,23 @@ fn ended_with(s: &Served<'_>, e: rusqlite::Error, commits: bool) -> DbError {
 
 /// A statement of run `id` failed: the run's answer, then what it did to the transaction.
 fn failed_statement(s: &mut Served<'_>, id: u64, error: DbError) -> Next {
+    failed_commit(s, id, error, false)
+}
+
+/// [`failed_statement`], one that was to commit the open transaction with `commits`.
+fn failed_commit(s: &mut Served<'_>, id: u64, error: DbError, commits: bool) -> Next {
     if let Some(next) = left_in_tx(s, id) {
         return next;
     }
-    let error = s.why(error);
+    // A typed commit that waited, with the app gone meanwhile.
+    if commits && s.dropped() && !s.conn.is_autocommit() {
+        closing::give_up(id);
+    }
+    let held_up = commits && matches!(error, DbError::LockTimeout(_));
+    let error = s.or_cancelled(s.why(error));
+    if held_up && !matches!(error, DbError::FileAstray { .. }) {
+        s.readers_wait();
+    }
     s.unknown = matches!(error, DbError::WriteUnknown(_));
     let refused = matches!(error, DbError::FileAstray { .. }).then(|| error.clone());
     let next = fail(s, id, error);

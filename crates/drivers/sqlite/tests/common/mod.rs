@@ -73,7 +73,7 @@ pub fn options(page: usize) -> ConnectOptions {
 pub async fn next(rx: &mut UnboundedReceiver<DbEvent>) -> DbEvent {
     loop {
         match next_any(rx).await {
-            DbEvent::Classes { .. } => continue,
+            DbEvent::Classes { .. } | DbEvent::FileRead(_) => continue,
             ev => return ev,
         }
     }

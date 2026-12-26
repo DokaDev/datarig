@@ -438,6 +438,11 @@ pub enum PingError {
 /// one running now, or one that has not started yet, which then never runs.
 pub trait Canceller: Send + Sync {
     fn cancel(&self, run: u64);
+
+    /// Stops the commit asked for as [`DbCommand::EndTx`] `id` where it waits for a lock: it is
+    /// then refused with the transaction open, unless it got through first. Only where the
+    /// driver commits in this process; elsewhere the server may have taken it already.
+    fn stop_commit(&self, _id: u64) {}
 }
 
 /// Which run of a session the user asked to cancel, shared by its canceller and its loop. A
@@ -697,6 +702,11 @@ impl Session {
             0 => {}
             run => self.canceller.cancel(run),
         }
+    }
+
+    /// Stop the commit `id` where it waits ([`Canceller::stop_commit`]).
+    pub fn stop_commit(&self, id: u64) {
+        self.canceller.stop_commit(id);
     }
 
     /// How many `LoadStructure` were sent on this session so far.

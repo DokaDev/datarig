@@ -106,7 +106,7 @@ impl App {
     /// open ([`datarig_core::held`]), in the tab named if one is connected to it.
     pub(super) fn held_text(&self, path: &Path) -> String {
         use datarig_core::held;
-        let database = held::check(path).err().map_or_else(|| path.to_path_buf(), |h| h.database);
+        let database = held::check_replace(path).err().map_or_else(|| path.to_path_buf(), |h| h.database);
         let connected = |t: &Tab| {
             let file = t.profile.and_then(|p| self.profile(p)).and_then(|p| p.path.as_deref());
             t.exec.session.is_some() && file.is_some_and(|f| held::same_file(Path::new(f), &database))

@@ -75,6 +75,7 @@ fn main() -> ExitCode {
         term::restore_terminal();
         default_hook(info);
     }));
+    let mut commits = Vec::new();
     let result = rt.block_on(async {
         let mut app = App::new(&cfg, cfg_err, lang);
         // The folder datarig was started from, read once: the file pickers of the profile form
@@ -105,7 +106,9 @@ fn main() -> ExitCode {
         app.set_keyboard_enhanced(enhanced);
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         app.start(tx, profile.map_or(Startup::Normal, Startup::Profile));
-        run(&mut terminal, app, rx, stats, enhanced).await
+        let ended = run(&mut terminal, &mut app, rx, stats, enhanced).await;
+        commits = std::mem::take(&mut app.waiting_commits);
+        ended
     });
     // Do not wait for in-flight DB tasks (e.g. a running slow query) on exit.
     rt.shutdown_background();
@@ -114,6 +117,7 @@ fn main() -> ExitCode {
     datarig_tui::drivers::wait_closed(
         datarig_tui::app::QUIT_GRACE,
         &ErrorLog::new(datarig_core::paths::Paths::from_env().errors_log()),
+        &commits,
     );
     match result {
         Ok(parting) => {
@@ -132,7 +136,7 @@ fn main() -> ExitCode {
 
 async fn run(
     terminal: &mut Terminal<CrosstermBackend<Stdout>>,
-    mut app: App,
+    app: &mut App,
     mut rx: tokio::sync::mpsc::UnboundedReceiver<datarig_tui::app::AppEvent>,
     mut stats: Option<bench::Stats>,
     enhanced: bool,
@@ -150,7 +154,7 @@ async fn run(
         if redraw {
             // A block in Normal and Visual, a bar in Insert and text inputs (unless
             // `editor.cursor_shape = off`).
-            cursor.apply(&mut io::stdout(), cursor_shape(&app))?;
+            cursor.apply(&mut io::stdout(), cursor_shape(app))?;
             // OSC 52 copies go to the terminal between frames.
             let out = app.take_terminal_output();
             if !out.is_empty() {
@@ -160,7 +164,7 @@ async fn run(
                 }
                 stdout.flush()?;
             }
-            terminal.draw(|f| screens::draw(f, &mut app))?;
+            terminal.draw(|f| screens::draw(f, app))?;
             if let Some(s) = stats.as_mut() {
                 s.drawn();
             }
@@ -173,7 +177,7 @@ async fn run(
         if let Some(s) = stats.as_mut() {
             s.woke();
         }
-        if wait(&mut app, &mut events, &mut rx, &mut signals, &mut pending).await? {
+        if wait(app, &mut events, &mut rx, &mut signals, &mut pending).await? {
             break;
         }
         redraw = !app.take_idle_event();
@@ -182,7 +186,7 @@ async fn run(
             // new one starts after. (Keys read together with the one that asked for this, a
             // fast paste or typing ahead, are delivered after it.)
             drop(events);
-            if let Err(e) = handover(&mut app, effect, enhanced, &mut signals).await {
+            if let Err(e) = handover(app, effect, enhanced, &mut signals).await {
                 // The terminal is gone (it hung up while the editor ran): write what can be
                 // written, the editor's text included, as on SIGHUP.
                 app.quit_on_signal();
@@ -201,7 +205,7 @@ async fn run(
     if let Some(s) = stats.as_mut() {
         s.write();
     }
-    Ok(app.parting)
+    Ok(std::mem::take(&mut app.parting))
 }
 
 /// Wait for the next input event, background event or timer deadline ([`App::next_tick`]) and

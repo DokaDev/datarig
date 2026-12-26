@@ -85,13 +85,15 @@ fn words(ev: &DbEvent) -> Option<String> {
         DbEvent::Started { .. } | DbEvent::Finished { .. } | DbEvent::StepRows { .. } | DbEvent::Released { .. } => {
             return None;
         }
-        DbEvent::FileLocked(_) => return None,
+        DbEvent::FileLocked(_) | DbEvent::FileRead(_) => return None,
+        DbEvent::ReadersWait => "readers wait".into(),
         DbEvent::Done { outcome: Outcome::Affected(n), .. } => format!("{n} rows"),
         DbEvent::Done { .. } => "done".into(),
         DbEvent::Page { rows, .. } => format!("page {}", rows.len()),
         DbEvent::ManualBegun { index, .. } => format!("begun {index}"),
         DbEvent::ManualRolledBack { index, .. } => format!("rolled back {index}"),
         DbEvent::RunRolledBack { .. } => "run undone".into(),
+        DbEvent::RunKept { .. } => "run kept".into(),
         DbEvent::Block(open) => format!("block {open}"),
         DbEvent::TxOpen(open) => format!("open {open}"),
         DbEvent::TxClosedBy { how: ServerEnd::RolledBack, .. } => "ended by the library".into(),
@@ -239,7 +241,7 @@ async fn a_refused_commit_leaves_it_open_and_a_second_one_commits() {
             let said = db.end(true).await;
             match mode {
                 "WAL" => assert_eq!(said[0], "committed"),
-                _ => assert_eq!(said, ["still open: locked"]),
+                _ => assert_eq!(said, ["readers wait", "still open: locked"]),
             }
         }
         if mode != "WAL" {
@@ -462,4 +464,77 @@ async fn a_commit_the_file_failed_is_not_said_rolled_back() {
         assert_eq!(began, BEGUN);
         assert_eq!(said, ["CommitUnknown", "block false", "open false"]);
     }
+}
+
+/// A failed run with savepoints of its own is undone whole when they begin and end in it. One that
+/// leaves a savepoint open, or goes back to one of an earlier run, cannot be: it is said to stay.
+#[tokio::test]
+async fn a_failed_run_with_savepoints_of_its_own_is_undone_or_said_to_stay() {
+    const TWICE: &str = "INSERT INTO t VALUES (7, 'a')";
+    const TEN: &str = "INSERT INTO t VALUES (10, 'x')";
+    let unique = "error UNIQUE constraint failed: t.v";
+    for (run, undone) in [
+        (&["SAVEPOINT z", TEN, "RELEASE z", TWICE][..], true),
+        (&["savepoint \"Z\"", TEN, "ROLLBACK TO z", "RELEASE SAVEPOINT z", TEN, TWICE], true),
+        (&["SAVEPOINT z", TEN, TWICE], false),
+        (&["SAVEPOINT z", TEN, "RELEASE y", TWICE], false),
+    ] {
+        let mut db = Db::new("own-savepoint", "DELETE").await;
+        assert_eq!(db.run(&[("INSERT INTO t VALUES (9, 'i')", OPEN)]).await, BEGUN);
+        let steps: Vec<_> = run.iter().map(|s| (*s, if s.starts_with("INSERT") { OPEN } else { AS_IS })).collect();
+        let said = db.run(&steps).await;
+        let last = if undone { "run undone" } else { "run kept" };
+        assert_eq!(said.last().unwrap(), last, "{run:?}: {said:?}");
+        assert!(said[0] == unique || said[0].contains("no such savepoint"), "{said:?}");
+        assert_eq!(db.end(true).await[0], "committed", "{run:?}");
+        let want = if undone { "a,b,c,i" } else { "a,b,c,i,x" };
+        assert_eq!(seen(&db.path, ALL), want, "{run:?}");
+    }
+    // An earlier run's `[x]` is not this run's `x`: releasing it would end ours too, and with it the
+    // way to undo the run alone.
+    for (earlier, named) in [("\"[x]\"", "\"[x]\""), ("\"a\"\"b\"", "[a\"b]"), ("`'x'`", "\"'x'\""), ("[[x]", "\"[x\"")]
+    {
+        let mut db = Db::new("own-savepoint-names", "DELETE").await;
+        assert_eq!(db.run(&[("INSERT INTO t VALUES (9, 'i')", OPEN)]).await, BEGUN);
+        assert_eq!(db.run(&[(&format!("SAVEPOINT {earlier}"), AS_IS)]).await, ["done"]);
+        let release = format!("RELEASE {named}");
+        let said = db.run(&[("SAVEPOINT x", AS_IS), (TEN, OPEN), (&release, AS_IS), (TWICE, OPEN)]).await;
+        assert_eq!(said.last().unwrap(), "run kept", "{earlier}: {said:?}");
+        assert_eq!(db.end(true).await[0], "committed", "{earlier}: the earlier changes are there");
+        assert_eq!(seen(&db.path, ALL), "a,b,c,i,x", "{earlier}");
+    }
+    // One left open on purpose is there for the next run, which may go back to it.
+    let mut db = Db::new("own-savepoint-kept", "DELETE").await;
+    db.run(&[("INSERT INTO t VALUES (9, 'i')", OPEN)]).await;
+    db.run(&[("SAVEPOINT z", AS_IS), (TEN, OPEN)]).await;
+    assert_eq!(db.run(&[("ROLLBACK TO z", AS_IS)]).await, ["done"]);
+    db.end(true).await;
+    assert_eq!(seen(&db.path, ALL), "a,b,c,i");
+}
+
+/// That a session reads the file is said while its transaction, or a result not read to its end,
+/// keeps another one's commit waiting: not after a read that is over, and not with the write lock.
+#[tokio::test]
+async fn a_session_that_reads_the_file_says_so() {
+    let dir = Scratch::new("reads");
+    let path = dir.db("r.db", "CREATE TABLE t(a); INSERT INTO t VALUES (1), (2), (3);");
+    let (session, mut rx) = query(&profile(&path), options(2)).await;
+    let mut said = async |id, sql: &[&str], paging| {
+        execute_in(&session, id, sql, None, paging);
+        // The next command ends a held result.
+        execute(&session, id + 1, &["PRAGMA user_version"]);
+        let mut reads = Vec::new();
+        loop {
+            match next_any(&mut rx).await {
+                DbEvent::FileRead(r) => reads.push(r),
+                DbEvent::Page { id: i, .. } if i == id + 1 => return reads,
+                _ => {}
+            }
+        }
+    };
+    assert_eq!(said(1, &["SELECT count(*) FROM t"], PagingMode::Hold).await, [false; 0], "over at once");
+    assert_eq!(said(3, &["SELECT * FROM t"], PagingMode::Hold).await, [true, false], "held, then ended");
+    assert_eq!(said(5, &["BEGIN", "SELECT count(*) FROM t"], PagingMode::Hold).await, [true], "in a transaction");
+    assert_eq!(said(7, &["INSERT INTO t VALUES (4)"], PagingMode::Hold).await, [false], "it writes now");
+    assert_eq!(said(9, &["ROLLBACK"], PagingMode::Hold).await, [false; 0]);
 }

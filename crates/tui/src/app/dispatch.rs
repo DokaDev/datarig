@@ -524,7 +524,7 @@ impl App {
             buttons: Default::default(),
         }));
         // An open transaction is all there is to lose: commit or roll back first.
-        if text == Label::QuitTx {
+        if !self.offer_commit_way() && text == Label::QuitTx {
             self.offer_tx_choices();
         }
     }
@@ -603,6 +603,8 @@ impl App {
                 | ConfirmAction::CloseTab(_)
         );
         match code {
+            // While a commit that can be stopped is on its way, going on would not say how it ends.
+            KeyCode::Char('y') if self.overlays.confirm().is_some_and(|q| q.tx.as_ref().is_some_and(|t| t.stop)) => {}
             KeyCode::Char('y') | KeyCode::Enter if !repeat => {
                 self.overlays.close(OverlayKind::Confirm);
                 self.confirmed(action, folder, path);
@@ -610,7 +612,12 @@ impl App {
             // Roll back, or commit, the open transactions the answer ends first.
             KeyCode::Char(c @ ('r' | 'c'))
                 if !repeat
-                    && self.overlays.confirm().is_some_and(|q| q.tx.as_ref().is_some_and(|t| c == 'r' || t.commit)) =>
+                    && self.overlays.confirm().is_some_and(|q| {
+                        q.tx.as_ref().is_some_and(|t| match c {
+                            'r' => t.ways.is_empty() || t.stop,
+                            _ => t.commit,
+                        })
+                    }) =>
             {
                 self.tx_choice(c == 'c')
             }
@@ -755,6 +762,7 @@ impl App {
     /// saved query that changed on disk is left alone), the sessions close (the server stops
     /// what runs and rolls back open transactions) and the app quits without asking.
     pub fn quit_on_signal(&mut self) {
+        self.waiting_commits = self.commits_on_files();
         self.finish_quit();
     }
 
@@ -770,6 +778,7 @@ impl App {
         // Exports end their files (a partial file that reads) before the process goes.
         self.end_exports_for_quit();
         self.parting = self.parting_words();
+        self.parting.extend(self.commits_left());
         self.close_sessions();
         let ids: Vec<ProfileId> = self.conns.iter().map(|(id, _)| id).collect();
         for id in ids {

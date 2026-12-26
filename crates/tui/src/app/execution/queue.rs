@@ -1,5 +1,6 @@
 //! Cancelling runs and the queue of statements waiting for a tab's session.
 
+use crate::app::overlay::CommitWay;
 use crate::app::runlog::StatementOutcome;
 use crate::app::*;
 use datarig_core::engine::Fact;
@@ -9,6 +10,15 @@ impl App {
     /// the open transaction's earlier changes with it ([`App::cancel_loses`]).
     pub fn cancel(&mut self) {
         let id = self.tab().id;
+        // A commit that waits for the file is no run: it is stopped by its number.
+        if let Some(CommitWay::Asked(commit)) = self.tabs.get(id).and_then(Self::commit_way)
+            && self.tabs.get(id).is_some_and(|t| self.on_file(t))
+        {
+            if let Some(s) = self.tabs.get(id).and_then(|t| t.exec.session.as_ref()) {
+                s.stop_commit(commit);
+            }
+            return self.tab_status(id, Notice::new(Label::QueryCancelling, Level::Info));
+        }
         // The writes of this run that ended already are in the transaction too.
         if let Some(t) = self.tabs.get_mut(id) {
             t.book_tx();
@@ -18,7 +28,7 @@ impl App {
                 self.make_way_for_question();
                 self.overlays.push(Overlay::Confirm(Confirm {
                     title: Label::TxCancelWriteTitle,
-                    text: Msg::TxCancelWriteText { count },
+                    text: count.map_or(Label::TxCancelWriteTextSome.into(), |count| Msg::TxCancelWriteText { count }),
                     details: Vec::new(),
                     keys: Label::TxCancelWriteKeys,
                     action: ConfirmAction::CancelWrite { tab: id, query, statement },
@@ -37,7 +47,8 @@ impl App {
     /// and how many changes a cancel of it loses besides its own: SQLite rolls back the whole
     /// transaction, savepoints too, when it stops a write. `None` when it loses none, or a cancel
     /// was asked for already.
-    fn cancel_loses(&self, id: TabId) -> Option<(u64, Option<usize>, u64)> {
+    /// The number is not known (`None`) once a `ROLLBACK TO` undid some.
+    fn cancel_loses(&self, id: TabId) -> Option<(u64, Option<usize>, Option<u64>)> {
         let t = self.tabs.get(id)?;
         if !t.profile.and_then(|p| self.profile(p))?.expected().opens_file() {
             return None;
@@ -48,8 +59,8 @@ impl App {
             let step = |sql: &str| t.exec.prepared.clone().tx_step(sql);
             t.exec.run.statements.get(i).is_some_and(|s| step(&s.sql) == datarig_core::sql::risk::TxStep::Opens)
         });
-        let changes = t.exec.tx.as_ref().map_or(0, |x| x.changes);
-        (writes && changes > 0).then_some((t.exec.query_id, statement, changes))
+        let (changes, undone) = t.exec.tx.as_ref().map_or((0, false), |x| (x.changes, x.undone));
+        (writes && changes > 0).then_some((t.exec.query_id, statement, (!undone).then_some(changes)))
     }
 
     /// Whether tab `id` still runs the write a question before a cancel was about.
@@ -157,6 +168,7 @@ impl App {
     /// connection; the server rolls an open transaction back). Its late events are ignored;
     /// the next run connects again and says the transaction is gone if one was open.
     pub(in crate::app) fn cancel_unanswered(&mut self, id: TabId) {
+        let commit = self.leaves_commit(&[id]);
         let generation = self.tabs.next_generation();
         let Some(t) = self.tabs.get_mut(id) else { return };
         let Some(r) = t.exec.running.take() else { return };
@@ -167,7 +179,8 @@ impl App {
         t.exec.unsure();
         t.exec.state = SessionState::Lost;
         let tx = t.exec.tx_at_risk();
-        t.exec.lost_tx = tx;
+        // The next run says that it was rolled back: not known of a commit.
+        t.exec.lost_tx = tx && !commit;
         t.tx_reset();
         t.exec.paging = Paging::None;
         t.exec.resuming = None;

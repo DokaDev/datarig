@@ -415,6 +415,9 @@ pub enum DbError {
     /// the transaction reads an older state and can no longer write. It did not wait for a lock,
     /// and waiting does not help: only ending the transaction does.
     FileChanged,
+    /// SQLite: the table `pragma_busy_timeout` was read. The session waits for a lock by itself, so
+    /// the table would say 0; `PRAGMA busy_timeout` says the time.
+    WaitTable,
     /// A MySQL login would encrypt the password with the server's RSA public key, and the
     /// password is too long for that key: `max` bytes at most (UTF-8; 213 with a 2048-bit key,
     /// RSA-OAEP's limit less the zero byte the client ends it with). Nothing about the password
@@ -687,6 +690,7 @@ impl DbError {
             | DbError::CommitUnknown
             | DbError::UnfinishedTransaction
             | DbError::FileChanged
+            | DbError::WaitTable
             | DbError::TxEndStopped { .. }
             | DbError::ReservedSavepoint
             | DbError::ApplyNotUndone
@@ -2224,6 +2228,13 @@ pub enum DbEvent {
     /// SQLite: whether the session's open transaction holds the file's write lock, as the library
     /// says after each command: no other connection can write to the file until it ends.
     FileLocked(bool),
+    /// SQLite: whether the session keeps a lock that lets it read the file (a transaction that only
+    /// read, a result not read to its end): a commit of another connection waits for it, but in WAL.
+    FileRead(bool),
+    /// SQLite: a commit waited for a connection that reads the file and did not get through. It
+    /// keeps a lock from it on, until the open transaction ends: no other connection can begin to
+    /// read the file. Sent before the `Failed` of that commit.
+    ReadersWait,
     /// How many levels the open transaction block has, when more than one may be (SQL Server's
     /// `@@TRANCOUNT`: a `BEGIN TRANSACTION` inside it adds one, and only the outermost `COMMIT`
     /// ends it): sent after the `Block(true)` that opened it when it opened with more than one,
@@ -2349,6 +2360,12 @@ pub enum DbEvent {
     ManualRolledBack {
         id: u64,
         index: usize,
+    },
+    /// The run `id` failed in the transaction opened for manual commit and was **not** undone, as
+    /// it has transaction control of its own: what it did before it failed is still in the
+    /// transaction.
+    RunKept {
+        id: u64,
     },
     /// Run `id` failed or was cancelled in a transaction the driver opened for manual commit
     /// before the run ([`TxRule::Manual`]): everything the run did was rolled back to the

@@ -18,6 +18,7 @@
 //! thread ends with the connection.
 
 use crate::apply;
+use crate::busy;
 use crate::engine::{capabilities, facts};
 use crate::errors::{db_error, not_writable};
 use crate::import;
@@ -35,7 +36,9 @@ use datarig_core::fault::Fault;
 use datarig_core::held::Hold;
 use datarig_core::tls::Encryption;
 use rusqlite::{Connection, InterruptHandle, MAIN_DB, TransactionState};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -91,12 +94,14 @@ impl Deadline {
 /// thread holds a weak one, so it sees when the app dropped the session.
 pub(crate) struct SqliteCanceller {
     mark: Arc<CancelMark>,
+    /// The `EndTx` whose commit is to stop waiting (0: none).
+    stopped: Arc<AtomicU64>,
     gate: Gate,
 }
 
 impl SqliteCanceller {
     pub(crate) fn new() -> Self {
-        Self { mark: Arc::default(), gate: Arc::default() }
+        Self { mark: Arc::default(), stopped: Arc::default(), gate: Arc::default() }
     }
 }
 
@@ -108,6 +113,10 @@ impl Canceller for SqliteCanceller {
         {
             h.interrupt();
         }
+    }
+
+    fn stop_commit(&self, id: u64) {
+        self.stopped.store(id, Ordering::SeqCst);
     }
 }
 
@@ -130,6 +139,8 @@ pub(crate) struct Served<'c> {
     pub(crate) block: bool,
     /// The open transaction holds the file's write lock, as last said.
     pub(crate) locked: bool,
+    /// It keeps a lock to read the file, as last said.
+    reading: bool,
     /// The transaction opened for manual commit, and what the run going on did about it.
     pub(crate) manual: ManualTx,
     /// The statement that just failed may have committed ([`DbError::WriteUnknown`]).
@@ -138,6 +149,9 @@ pub(crate) struct Served<'c> {
     pub(crate) committed: bool,
     /// When the running statement must stop, if it must.
     pub(crate) deadline: Deadline,
+    /// The `EndTx` the user stopped ([`Canceller::stop_commit`]), and the one served now.
+    stopped: Arc<AtomicU64>,
+    ending: Rc<Cell<u64>>,
 }
 
 /// What comes after a command was answered.
@@ -200,6 +214,37 @@ impl Served<'_> {
         (!self.dropped()).then_some(cmd)
     }
 
+    /// Serves `EndTx` `id` with `end`: whether the user stopped it is asked while it waits.
+    pub(crate) fn while_ending<T>(&self, id: u64, end: impl FnOnce() -> T) -> T {
+        self.ending.set(id);
+        let ended = end();
+        self.ending.set(0);
+        ended
+    }
+
+    /// Says that a commit which was held up keeps new readers out: the library holds on to the
+    /// lock it waited with while the transaction is open. In WAL a commit waits for no reader.
+    pub(crate) fn readers_wait(&self) {
+        let mode = self.conn.pragma_query_value(Some("main"), "journal_mode", |r| r.get::<_, String>(0));
+        if !self.conn.is_autocommit() && mode.is_ok_and(|m| !m.eq_ignore_ascii_case("wal")) {
+            self.send(DbEvent::ReadersWait);
+        }
+    }
+
+    /// Whether the user stopped `EndTx` `id`.
+    pub(crate) fn end_stopped(&self, id: u64) -> bool {
+        self.stopped.load(Ordering::SeqCst) == id
+    }
+
+    /// The failure `e`, a lock that was not waited for to the end as the run was cancelled said
+    /// as that.
+    pub(crate) fn or_cancelled(&self, e: DbError) -> DbError {
+        match e {
+            DbError::LockTimeout(_) if self.mark.asked() => DbError::Cancelled,
+            e => e,
+        }
+    }
+
     /// Reports the transaction block opening or closing after a statement of run `id`
     /// (`failed`: one that failed, so a block it closed was rolled back by the library). One the
     /// run opened for manual commit is said open only once its statement succeeded.
@@ -211,6 +256,19 @@ impl Served<'_> {
         if locked != self.locked {
             self.locked = locked;
             self.send(DbEvent::FileLocked(locked));
+        }
+        // Outside a block a statement that was not read to its end reads until it goes.
+        if self.block {
+            self.say_reading();
+        }
+    }
+
+    /// Reports that the session began or ended to keep a lock to read the file, when it did.
+    pub(crate) fn say_reading(&mut self) {
+        let reading = matches!(self.conn.transaction_state(Some(MAIN_DB)), Ok(TransactionState::Read));
+        if reading != self.reading {
+            self.reading = reading;
+            self.send(DbEvent::FileRead(reading));
         }
     }
 
@@ -333,7 +391,7 @@ fn serve(
         // The app dropped the session before it opened: nothing to serve.
         return;
     };
-    let (mark, gate) = (own.mark.clone(), own.gate.clone());
+    let (mark, gate, stopped) = (own.mark.clone(), own.gate.clone(), own.stopped.clone());
     drop(own);
     *lock(&gate) = Some(conn.get_interrupt_handle());
     let deadline = Deadline::default();
@@ -344,6 +402,21 @@ fn serve(
     }
     // The first read may have made the files of WAL.
     conn.hold().note();
+    // A lock is waited for until the run is cancelled, or the commit asked for is stopped (a
+    // cancel is for a run: one before it says nothing of the commit), or the app is gone.
+    let ending = Rc::new(Cell::new(0));
+    let (wait_mark, wait_alive, wait_stopped, wait_ending) =
+        (mark.clone(), canceller.clone(), stopped.clone(), ending.clone());
+    let give_up = move || {
+        let asked = match wait_ending.get() {
+            0 => wait_mark.asked(),
+            id => wait_stopped.load(Ordering::SeqCst) == id,
+        };
+        asked || wait_alive.strong_count() == 0
+    };
+    if let Err(e) = busy::install(&mut conn, busy, Box::new(give_up)) {
+        return failed(db_error(e));
+    }
     let _ = events.send(DbEvent::Server(facts()));
     let _ = events.send(DbEvent::Encryption(Encryption::Local));
     connected.store(true, Ordering::SeqCst);
@@ -363,10 +436,13 @@ fn serve(
         read_only: access == Access::ReadOnly,
         block: false,
         locked: false,
+        reading: false,
         manual: ManualTx::default(),
         unknown: false,
         committed: false,
         deadline,
+        stopped,
+        ending,
     };
     if role == SessionRole::Meta {
         // What the explorer and completion start with: the schema, the catalogue, the keys.
@@ -400,6 +476,7 @@ fn serve(
             }
         }
         next = answer(&mut s, role, cmd);
+        s.say_reading();
         s.hold.note();
     }
 }

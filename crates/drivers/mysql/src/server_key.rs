@@ -18,7 +18,7 @@ pub(crate) fn read(path: &str) -> Result<Vec<u8>, DbError> {
     // `~/` as everywhere in datarig: `HOME`, else `USERPROFILE`.
     let file = datarig_core::textfile::path::expand_home_here(path);
     let error = |fault| DbError::ServerKeyFile { path: path.to_string(), fault };
-    let pem = std::fs::read(&file).map_err(|e| error(Some(Fault::io(&e))))?;
+    let pem = datarig_core::held::read(&file).map_err(|e| error(Some(Fault::io(&e))))?;
     match mysql_async::server_public_key_ok(&pem) {
         true => Ok(pem),
         false => Err(error(None)),

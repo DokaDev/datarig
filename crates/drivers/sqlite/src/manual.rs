@@ -11,8 +11,10 @@
 //!
 //! **Each later run** goes under the savepoint [`SAVEPOINT`]: one that fails is undone, whatever
 //! part of it the library kept (`INSERT OR FAIL` keeps the rows before the one that failed), and
-//! the transaction stays with what it held ([`DbEvent::RunRolledBack`]). A run with transaction
-//! control of its own gets none. Some failures end the whole transaction in the library, the
+//! the transaction stays with what it held ([`DbEvent::RunRolledBack`]). So does a run
+//! whose own savepoints begin and end in it ([`closes_its_own`]). One with other transaction
+//! control gets none, as ending ours would end the user's: when it fails, what it did stays, and
+//! that is said ([`DbEvent::RunKept`]). Some failures end the whole transaction in the library, the
 //! savepoint too (`RAISE(ROLLBACK)`, a write that was interrupted): said with `TxClosedBy`.
 //!
 //! **The file.** Nothing is written or committed once the path of the file leads to another file
@@ -22,10 +24,12 @@
 //! Whether a transaction is open is always the library's word (`sqlite3_get_autocommit`), never
 //! told from an error.
 
+use crate::closing;
 use crate::errors::{commit_undecided, db_error};
 use crate::session::{Next, Served};
 use datarig_core::driver::{DbError, DbEvent, TxOutcome, TxStep};
 use datarig_core::fault::Fault;
+use datarig_core::sql::ident::sqlite::unquote;
 use datarig_core::sql::lexer::sqlite::lex;
 use datarig_core::sql::risk::{Class, sqlite::classify};
 
@@ -46,6 +50,8 @@ pub(crate) struct ManualTx {
     unsaid: bool,
     /// The run going on is under [`SAVEPOINT`].
     savepoint: bool,
+    /// The run going on is in the transaction and under no savepoint of ours.
+    loose: bool,
     /// The run going on failed.
     failed: bool,
 }
@@ -80,16 +86,53 @@ impl ManualTx {
 /// Run `statements` starts: in the open transaction of the session's under a savepoint, unless
 /// it has transaction control of its own; a savepoint of a name of the driver's is refused.
 pub(crate) fn run_starts(s: &mut Served<'_>, statements: &[String], manual: bool) -> Result<(), DbError> {
-    (s.manual.opened, s.manual.failed, s.manual.savepoint) = (None, false, false);
+    (s.manual.opened, s.manual.failed, s.manual.savepoint, s.manual.loose) = (None, false, false, false);
     let control: Vec<&String> = statements.iter().filter(|sql| classify(sql).class == Class::Tx).collect();
     if (manual || s.manual.open) && control.iter().any(|sql| reserved(sql)) {
         return Err(DbError::ReservedSavepoint);
     }
-    if s.manual.open && control.is_empty() {
-        s.conn.execute_batch(&format!("SAVEPOINT {SAVEPOINT}")).map_err(db_error)?;
-        s.manual.savepoint = true;
+    if s.manual.open {
+        if closes_its_own(&control) {
+            s.conn.execute_batch(&format!("SAVEPOINT {SAVEPOINT}")).map_err(db_error)?;
+            s.manual.savepoint = true;
+        } else {
+            s.manual.loose = true;
+        }
     }
     Ok(())
+}
+
+/// Whether the transaction control of a run is savepoints alone, each begun and released in the
+/// run: then the run may go under one of ours. One left open for the next run would go with ours,
+/// and a `ROLLBACK TO` one of an earlier run would undo ours.
+fn closes_its_own(control: &[&String]) -> bool {
+    let mut open: Vec<String> = Vec::new();
+    for sql in control {
+        let words: Vec<String> = lex(sql)
+            .iter()
+            .filter(|t| !t.is_trivia() && t.text(sql) != ";")
+            .map(|t| t.text(sql))
+            .map(|word| unquote(word).unwrap_or_else(|| word.to_string()).to_ascii_lowercase())
+            .collect();
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let at = |open: &[String], name: &str| open.iter().rposition(|n| n == name);
+        match words[..] {
+            ["savepoint", name] => open.push(name.to_string()),
+            ["release", name] | ["release", "savepoint", name] => match at(&open, name) {
+                Some(i) => open.truncate(i),
+                None => return false,
+            },
+            ["rollback", "to", name]
+            | ["rollback", "to", "savepoint", name]
+            | ["rollback", "transaction", "to", name]
+            | ["rollback", "transaction", "to", "savepoint", name] => match at(&open, name) {
+                Some(i) => open.truncate(i + 1),
+                None => return false,
+            },
+            _ => return false,
+        }
+    }
+    open.is_empty()
 }
 
 /// Whether transaction control `sql` names something that starts as the driver's savepoints do.
@@ -136,6 +179,7 @@ pub(crate) fn run_stands(s: &mut Served<'_>) -> Result<(), DbError> {
 /// closing the connection rolls it back.
 pub(crate) fn run_over(s: &mut Served<'_>, id: u64, next: Next) -> Next {
     let (opened, savepoint) = (s.manual.opened.take(), std::mem::take(&mut s.manual.savepoint));
+    let loose = std::mem::take(&mut s.manual.loose);
     if !std::mem::take(&mut s.manual.failed) || matches!(next, Next::End) {
         return next;
     }
@@ -154,6 +198,8 @@ pub(crate) fn run_over(s: &mut Served<'_>, id: u64, next: Next) -> Next {
             return lost(s);
         }
         s.send(DbEvent::RunRolledBack { id });
+    } else if loose && !s.conn.is_autocommit() {
+        s.send(DbEvent::RunKept { id });
     }
     next
 }
@@ -174,13 +220,18 @@ pub(crate) fn end_tx(s: &mut Served<'_>, id: u64, commit: bool) -> Next {
         failed(s, DbError::NoTransaction);
         return Next::Wait;
     }
+    // Stopped before its turn came: not tried, as it could get through.
+    if commit && s.end_stopped(id) {
+        failed(s, DbError::TxStillOpen(Box::new(DbError::Cancelled)));
+        return Next::Wait;
+    }
     // A rollback needs no file to go to.
     if commit && let Err(e) = s.in_place() {
         failed(s, DbError::TxStillOpen(Box::new(e.clone())));
         s.say_refused(Some(e));
         return Next::Wait;
     }
-    let ended = s.conn.execute_batch(if commit { "COMMIT" } else { "ROLLBACK" });
+    let ended = s.while_ending(id, || s.conn.execute_batch(if commit { "COMMIT" } else { "ROLLBACK" }));
     match (ended, s.conn.is_autocommit()) {
         (Ok(()), true) => {
             let outcome = if commit { TxOutcome::Committed } else { TxOutcome::RolledBack };
@@ -189,7 +240,20 @@ pub(crate) fn end_tx(s: &mut Served<'_>, id: u64, commit: bool) -> Next {
                 s.say_committed();
             }
         }
-        (Err(e), false) => failed(s, DbError::TxStillOpen(Box::new(db_error(e)))),
+        (Err(e), false) => {
+            if commit && s.dropped() {
+                closing::give_up(id);
+            }
+            let why = db_error(e);
+            if commit && matches!(why, DbError::LockTimeout(_)) {
+                s.readers_wait();
+            }
+            let why = match why {
+                DbError::LockTimeout(_) if commit && s.end_stopped(id) => DbError::Cancelled,
+                e => e,
+            };
+            failed(s, DbError::TxStillOpen(Box::new(why)));
+        }
         (Ok(()), false) => failed(s, DbError::TxStillOpen(Box::new(DbError::NoResult))),
         (Err(e), true) if commit && commit_undecided(&e) => failed(s, DbError::CommitUnknown),
         (Err(e), true) if commit => {

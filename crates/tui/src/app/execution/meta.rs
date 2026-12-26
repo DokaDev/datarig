@@ -478,6 +478,8 @@ impl App {
             | DbEvent::Failed { .. }
             | DbEvent::TxOpen(_)
             | DbEvent::FileLocked(_)
+            | DbEvent::FileRead(_)
+            | DbEvent::ReadersWait
             | DbEvent::TxAborted(_)
             | DbEvent::TxLevels(_)
             | DbEvent::Block(_)
@@ -497,6 +499,7 @@ impl App {
             | DbEvent::ManualBegun { .. }
             | DbEvent::ManualRolledBack { .. }
             | DbEvent::RunRolledBack { .. }
+            | DbEvent::RunKept { .. }
             | DbEvent::TxEnded { .. }
             | DbEvent::TxClosedBy { .. }
             | DbEvent::Autocommit(_)

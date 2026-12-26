@@ -37,6 +37,13 @@ fn a_held_file_is_refused_by_every_path_until_its_last_session_ended() {
     assert!(check(&shm).is_ok(), "none yet");
     fs::write(&shm, "").unwrap();
     assert!(check(&shm).is_err());
+    // What SQLite keeps beside it may be read, not replaced.
+    for name in ["f.db-wal", "f.db-journal"] {
+        fs::write(d.join(name), "saved rows").unwrap();
+        assert!(check(&d.join(name)).is_ok() && check_replace(&d.join(name)).is_err(), "{name}");
+        assert!(crate::fsutil::atomic_write(&d.join(name), b"text").is_err(), "{name}");
+        assert_eq!(fs::read(d.join(name)).unwrap(), b"saved rows");
+    }
     fs::write(d.join("other"), "").unwrap();
     assert!(check(&d.join("other")).is_ok());
     drop(two);

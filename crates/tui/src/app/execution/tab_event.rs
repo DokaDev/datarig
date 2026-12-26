@@ -243,6 +243,7 @@ impl App {
         // SQLite works in this process: no server does what a server's texts say.
         let file = profile.and_then(|p| self.profile(p)).is_some_and(|p| p.expected().opens_file());
         let holder = file.then(|| self.file_holder(profile, Some(id))).flatten();
+        let reader = file.then(|| self.file_reader(profile, id)).flatten();
         let text = match (&ev, holder) {
             (
                 DbEvent::Failed { error: DbError::LockTimeout(_), .. }
@@ -251,21 +252,7 @@ impl App {
             ) => self.i18n.msg(&Msg::DbFileHeldByTab { tab }).to_string(),
             _ => match &ev {
                 // How long it waited, when the session was opened with a limit the app knows.
-                DbEvent::Failed { error: DbError::LockTimeout(s), .. } => {
-                    match self.tabs.get(id).and_then(|t| t.exec.lock_wait) {
-                        Some(w) => {
-                            let wait = crate::app::sessions::wait_text(w);
-                            let error = s.clone();
-                            let m = match file {
-                                true => Msg::DbFileLockTimeout { wait, error },
-                                false => Msg::DbLockTimeout { wait, error },
-                            };
-                            self.i18n.msg(&m).to_string()
-                        }
-                        None if file => self.i18n.msg(&Msg::DbFileLockTimeoutAny { error: s.clone() }).to_string(),
-                        None => self.event_error_text(&ev),
-                    }
-                }
+                DbEvent::Failed { error: DbError::LockTimeout(s), .. } => self.lock_text(id, s),
                 // A start-up statement failed: which one, of what.
                 DbEvent::ConnectFailed { error: DbError::SessionSql { index, statement, error }, .. } => {
                     self.session_failed_text(profile, *index, statement, &self.db_error_text(error))
@@ -349,13 +336,15 @@ impl App {
         // A transaction opened for manual commit now keeps the rollback limit of this moment.
         let rollback = self.tabs.get(id).and_then(|t| self.tx_rollback_limit(t));
         let tx_keys =
-            matches!(ev, DbEvent::ManualBegun { .. } | DbEvent::Failed { error: DbError::TxStillOpen(_), .. })
-                .then(|| self.tx_keys());
+            (matches!(ev, DbEvent::ManualBegun { .. } | DbEvent::Failed { error: DbError::TxStillOpen(_), .. })
+                || self.tabs.get(id).is_some_and(|t| t.exec.readers_wait))
+            .then(|| self.tx_keys());
         // The transaction the session opened for the run was rolled back: ask about running the
         // procedure outside one now.
         let mut offer = false;
         // The rollback the app sent for an idle transaction: confirmed (said in the status bar
         // too), or refused (`Err`: the session closes instead).
+        let mut apply_lost: Option<Notice> = None;
         let mut idle_end: Option<Result<Notice, (Duration, crate::app::idle::RollbackFailed)>> = None;
         // The plan format a result of the tab may be in (one shows as a plan).
         let explain = self.tab_explain(id);
@@ -490,6 +479,15 @@ impl App {
             }
             // The failed run was undone to its savepoint: the transaction keeps what earlier runs
             // did, and nothing of this one.
+            // The failed run stays in the transaction as far as it went.
+            DbEvent::RunKept { id: q } => {
+                t.book_tx();
+                let count = t.exec.tx.as_ref().map_or(0, |x| x.changes_of(q));
+                if count > 0 && q == t.exec.run_id {
+                    t.exec.run.notes.push(Notice::new(Msg::TxRunKept { count }, Level::Warning));
+                }
+                None
+            }
             DbEvent::RunRolledBack { id: q } => {
                 if let Some(tx) = t.exec.tx.as_mut() {
                     tx.undo_run(q);
@@ -580,6 +578,7 @@ impl App {
             DbEvent::Failed { id: q, error, .. } if t.exec.ending.is_some_and(|e| e.id == q) => {
                 let commit = t.exec.ending.take().is_some_and(|e| e.commit);
                 t.exec.last_end = Some(false);
+                let readers_wait = std::mem::take(&mut t.exec.readers_wait);
                 let m = match error {
                     DbError::NoTransaction => Notice::new(Label::TxNone, Level::Warning),
                     // The connection ended while committing: the transaction may have been
@@ -593,6 +592,20 @@ impl App {
                         Notice::new(l, Level::Error)
                     }
                     DbError::NotSupported => Notice::new(Label::TxNotSupported, Level::Warning),
+                    // The user stopped it where it waited.
+                    DbError::TxStillOpen(why) if commit && matches!(*why, DbError::Cancelled) => {
+                        let (commit, rollback) = tx_keys.unwrap_or_default();
+                        let m = match readers_wait {
+                            true => Msg::TxFileCommitStopped { commit, rollback },
+                            false => Msg::TxCommitCancelled { commit, rollback },
+                        };
+                        Notice::new(m, Level::Warning)
+                    }
+                    // A commit waits for whoever reads the file.
+                    DbError::TxStillOpen(why) if commit && readers_wait && matches!(*why, DbError::LockTimeout(_)) => {
+                        let (commit, rollback) = tx_keys.unwrap_or_default();
+                        Notice::new(Self::not_committed(reader, commit, rollback), Level::Error)
+                    }
                     // The transaction is still open: nothing ended.
                     DbError::TxStillOpen(_) => {
                         let (again, rollback) = tx_keys.unwrap_or_default();
@@ -629,6 +642,13 @@ impl App {
                     t.book_tx();
                 }
                 let count = t.exec.tx.as_ref().map_or(0, |x| x.changes);
+                // An Apply that took it along said only that it applied nothing.
+                if matches!(how, ServerEnd::RolledBack)
+                    && count > 0
+                    && let Some(why) = t.exec.apply_failed.take()
+                {
+                    apply_lost = Some(Notice::new(Msg::EditFailedTxGone { count, why }, Level::Error));
+                }
                 let step = (t.exec.run.current().or_else(|| t.ending_statement()).unwrap_or(0) + 1).to_string();
                 let (m, end) = match how {
                     ServerEnd::RolledBack => {
@@ -753,6 +773,14 @@ impl App {
                 t.exec.file_locked = locked;
                 None
             }
+            DbEvent::FileRead(reads) => {
+                t.exec.file_read = reads;
+                None
+            }
+            DbEvent::ReadersWait => {
+                t.exec.readers_wait = true;
+                None
+            }
             DbEvent::TxAborted(aborted) => {
                 t.exec.tx_aborted = aborted;
                 None
@@ -797,6 +825,15 @@ impl App {
                 None
             }
             DbEvent::Block(false) => {
+                // A file's session says it before the answer of a statement that succeeded (after
+                // the answer of one that failed): of a run of one statement, that one ended it.
+                if file
+                    && t.exec.running.is_some()
+                    && t.exec.run.statements.len() == 1
+                    && t.exec.run.current() == Some(0)
+                {
+                    t.exec.run.started(0);
+                }
                 let end = match t.exec.closing.take() {
                     Some(end) => end,
                     None => {
@@ -1578,7 +1615,19 @@ impl App {
                 if !was_fetch || complete {
                     t.run_ended(true);
                 }
-                Some(m)
+                // A typed commit that a reader held up: said as the app's own.
+                Some(match std::mem::take(&mut t.exec.readers_wait) {
+                    true => {
+                        let (commit, rollback) = tx_keys.unwrap_or_default();
+                        let m = match cancelled {
+                            true => Notice::new(Msg::TxFileCommitStopped { commit, rollback }, Level::Warning),
+                            false => Notice::new(Self::not_committed(reader, commit, rollback), Level::Error),
+                        };
+                        t.exec.run.notes.push(m.clone());
+                        m
+                    }
+                    false => m,
+                })
             }
         };
         if let Some(m) = notice {
@@ -1594,6 +1643,12 @@ impl App {
             self.remember_values(id);
             self.table_view_sync(id);
             self.filter_dialog_columns_came(id);
+        }
+        if let Some(n) = apply_lost {
+            if self.tab().id == id {
+                self.flash(n.clone());
+            }
+            self.tab_status(id, n);
         }
         match idle_end {
             // Said where the user looks, from another tab too.

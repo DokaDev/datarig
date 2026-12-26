@@ -342,6 +342,9 @@ impl App {
         let had_tx = self.tabs.get(id).is_some_and(|t| t.exec.tx_at_risk());
         let time = format_timeout(Some(limit));
         let n = match had_tx {
+            true if self.tabs.get(id).is_some_and(|t| self.on_file(t)) => {
+                Notice::new(Msg::QueryIdleClosedFileTx { time }, Level::Warning)
+            }
             true if tx => Notice::new(Msg::QueryTxIdleClosed { time }, Level::Warning),
             true => Notice::new(Msg::QueryIdleClosedTx { time }, Level::Warning),
             false => Notice::new(Msg::QueryIdleClosed { time }, Level::Info),
@@ -392,6 +395,9 @@ impl App {
         self.conns.next_generation(id);
         let time = format_timeout(Some(limit));
         let m = match had_tx {
+            true if self.profile(id).is_some_and(|p| p.expected().opens_file()) => {
+                Notice::new(Msg::ConnIdleClosedFileTx { name, time }, Level::Warning)
+            }
             true => Notice::new(Msg::ConnIdleClosedTx { name, time }, Level::Warning),
             false => Notice::new(Msg::ConnIdleClosed { name, time }, Level::Info),
         };

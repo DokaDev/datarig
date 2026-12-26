@@ -80,7 +80,7 @@ pub fn unlisted_of(dir: &Path, name: &str) -> Option<Vec<&'static str>> {
     if NAMES.contains(&name) || !datarig_core::theme::valid_name(name) {
         return None;
     }
-    let text = std::fs::read_to_string(datarig_core::theme::path(dir, name)).ok()?;
+    let text = datarig_core::held::read_to_string(&datarig_core::theme::path(dir, name)).ok()?;
     let spec = datarig_core::theme::parse(&text, TOKENS).ok()?;
     let (mut colors, styles) = unlisted(&text, &spec);
     colors.extend(styles);
@@ -100,7 +100,7 @@ pub fn update_theme(dir: &Path, name: &str, background: Background) -> Result<Up
         return Err(AuthorError::BadName(name.to_string()));
     }
     let path = datarig_core::theme::path(dir, name);
-    let text = match std::fs::read_to_string(&path) {
+    let text = match datarig_core::held::read_to_string(&path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err(AuthorError::Source(ThemeError::Unknown {
@@ -155,7 +155,7 @@ pub fn update_theme(dir: &Path, name: &str, background: Background) -> Result<Up
     let write_err =
         |e: std::io::Error, path: &Path| AuthorError::Write { fault: Fault::io_at(&e, path), path: path.into() };
     std::fs::OpenOptions::new().append(true).open(&path).map_err(|e| write_err(e, &path))?;
-    if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+    if datarig_core::held::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
         return Err(AuthorError::Unchanged(path));
     }
     datarig_core::fsutil::atomic_write(&path, new.as_bytes()).map_err(|e| write_err(e, &path))?;

@@ -610,6 +610,20 @@ impl Env<'_> {
         self.each_tx.iter().map(|p| format!("{p}; ")).collect()
     }
 
+    /// [`Env::report`] after statement `index` of run `id` ended the block and opened the next one:
+    /// both are said, so that what the UI knows of the old one ends with it.
+    fn report_chained(&self, tx: &mut Tx, id: u64, index: usize) {
+        if std::mem::take(&mut tx.reported_block) {
+            tx.reported = false;
+            let _ = self.events.send(DbEvent::Block(false));
+            let _ = self.events.send(DbEvent::TxOpen(false));
+            if tx.manual {
+                let _ = self.events.send(DbEvent::ManualBegun { id, index });
+            }
+        }
+        self.report(tx, true);
+    }
+
     fn report(&self, tx: &mut Tx, open: bool) {
         // A block opened for manual commit is one once its statement succeeded.
         if tx.block
@@ -1524,6 +1538,7 @@ async fn no_rows_done<'a>(
 ) -> Result<Option<(Reply<'a>, Outcome)>, Halted<'a>> {
     let (tag, is_dml) = command_tag(sql);
     let outcome = if is_dml { Outcome::Affected(count) } else { Outcome::Command(tag) };
+    let id = reply.id;
     let reply = if step.last {
         reply.done(outcome, step.start.elapsed());
         None
@@ -1548,7 +1563,7 @@ async fn no_rows_done<'a>(
         TxAfter::Chain => {
             tx.chained(env.wraps());
             (tx.aborted, tx.unsure) = (false, false);
-            env.report(tx, true);
+            env.report_chained(tx, id, step.index);
             tx.user_ended();
         }
         TxAfter::Ask => halt!(probe(client, link, env, tx).await, reply.map(|(r, _)| r)),

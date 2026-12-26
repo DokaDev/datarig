@@ -20,6 +20,8 @@
 
 use super::action::Action;
 use super::idle::TX_ROLLBACK_SERVER_MARGIN;
+use super::overlay::CommitWay;
+use super::tabs::TxEnd;
 use super::*;
 use crate::keymap::Ctx;
 use datarig_core::driver::{TxRule, TxStep as Step};
@@ -82,6 +84,8 @@ pub struct OpenTx {
     /// How many levels it has, as the server said (SQL Server's `@@TRANCOUNT`; one for a
     /// server whose transactions do not nest).
     pub levels: u32,
+    /// A `ROLLBACK TO` undid a part of it: how many of its changes are left is not known.
+    pub undone: bool,
 }
 
 /// What run `run` booked into the open transaction.
@@ -109,6 +113,7 @@ impl OpenTx {
             warned: false,
             rollback: None,
             levels: 1,
+            undone: false,
         }
     }
 
@@ -169,6 +174,11 @@ impl OpenTx {
             self.log.pop_front();
         }
         self.log.push_back(e);
+    }
+
+    /// How many changes run `run` booked.
+    pub fn changes_of(&self, run: u64) -> u64 {
+        self.last_run.as_ref().filter(|b| b.run == run).map_or(0, |b| b.changes)
     }
 
     /// Run `run` was rolled back by the session: what it did is not in the transaction.
@@ -250,6 +260,14 @@ fn block_change(sql: &str, dialect: Dialect) -> Option<bool> {
     }
 }
 
+/// Whether transaction control `sql` goes back to a savepoint (`ROLLBACK … TO …`).
+fn goes_back(sql: &str, dialect: Dialect) -> bool {
+    let tokens = datarig_core::sql::lexer::lex_in(sql, dialect);
+    let words: Vec<String> =
+        tokens.into_iter().filter(|t| t.is_word()).take(3).map(|t| t.text(sql).to_ascii_uppercase()).collect();
+    words.first().is_some_and(|w| w == "ROLLBACK") && words.iter().skip(1).any(|w| w == "TO")
+}
+
 /// `d` as a clock shows it: `4:12`, `1:02:03`.
 pub fn fmt_clock(d: Duration) -> String {
     let s = d.as_secs();
@@ -281,6 +299,8 @@ impl Tab {
             let Some(rows) = rows else { continue };
             if e.prepared.clone().classify(&s.sql).class != Class::Tx {
                 tx.count(run);
+            } else if goes_back(&s.sql, e.prepared.language().dialect()) {
+                tx.undone = true;
             }
             if e.prepared.tx_step(&s.sql) == TxStep::Opens {
                 tx.push(TxEntry { run, sql: super::runlog::excerpt(&s.sql, 80), rows, elapsed: s.elapsed });
@@ -389,7 +409,12 @@ impl App {
                             false => ("COMMIT".to_string(), "ROLLBACK".to_string()),
                         };
                         let sql = super::runlog::excerpt(sql, 40);
-                        Notice::new(Msg::TxNoTxBlockRefused { sql, commit, rollback }, Level::Error)
+                        // The transaction is this run's: there is none to end first.
+                        let m = match t.exec.user_tx() {
+                            true => Msg::TxNoTxBlockRefused { sql, commit, rollback },
+                            false => Msg::TxNoTxBlockInRun { sql },
+                        };
+                        Notice::new(m, Level::Error)
                     }
                     TxRefusal::LockTables => Notice::new(Label::TxLockTablesRefused, Level::Error),
                 });
@@ -493,6 +518,7 @@ impl App {
         if let Some(t) = self.tabs.get_mut(id) {
             t.exec.ending = Some(Ending { id: qid, commit, idle: None });
             t.exec.last_end = None;
+            t.exec.apply_failed = None;
         }
         let label = if commit { Label::TxCommitting } else { Label::TxRollingBack };
         self.tab_status(id, Notice::new(label, Level::Info));
@@ -640,9 +666,27 @@ impl App {
     /// The number of the tab whose open transaction holds the write lock of the file that profile
     /// `profile` names, but for tab `but`.
     pub(super) fn file_holder(&self, profile: Option<ProfileId>, but: Option<TabId>) -> Option<String> {
+        self.file_user(profile, but, |t| t.exec.file_locked)
+    }
+
+    /// The number of the tab that reads the file which profile `profile` names, so that a commit in
+    /// tab `but` waits for it.
+    pub(super) fn file_reader(&self, profile: Option<ProfileId>, but: TabId) -> Option<String> {
+        self.file_user(profile, Some(but), |t| t.exec.file_read)
+    }
+
+    /// A commit on a file refused as something reads the file: `reader`, a tab, or another program.
+    pub(super) fn not_committed(reader: Option<String>, commit: String, rollback: String) -> Msg {
+        match reader {
+            Some(tab) => Msg::TxFileNotCommittedTab { tab, commit, rollback },
+            None => Msg::TxFileNotCommitted { commit, rollback },
+        }
+    }
+
+    fn file_user(&self, profile: Option<ProfileId>, but: Option<TabId>, uses: impl Fn(&Tab) -> bool) -> Option<String> {
         let path = self.profile(profile?)?.path.as_deref()?;
         let same = |t: &Tab| t.profile.and_then(|p| self.profile(p)).is_some_and(|p| p.path.as_deref() == Some(path));
-        let holds = |t: &Tab| t.exec.file_locked && Some(t.id) != but && same(t);
+        let holds = |t: &Tab| uses(t) && Some(t.id) != but && same(t);
         self.tabs.iter().position(holds).map(|i| (i + 1).to_string())
     }
 
@@ -777,6 +821,11 @@ pub(super) struct PendingEnd {
     /// How many tabs it ends in all, and how many were asked for so far.
     pub total: usize,
     pub asked: usize,
+    /// The commit of the current tab that was on its way already: waited for, or stopped so
+    /// that the transaction can be rolled back.
+    pub way: Option<CommitWay>,
+    /// How the transaction of that commit ended, once it did: its run may go on to others.
+    pub way_ended: Option<TxEnd>,
 }
 
 impl App {
@@ -809,6 +858,9 @@ impl App {
     /// transactions to end. Its lines say what each holds. The question is the one just asked
     /// (open, or waiting to open).
     pub(super) fn offer_tx_choices(&mut self) {
+        if self.offer_commit_way() {
+            return;
+        }
         let Some(action) = self.overlays.pushed_confirm().map(|c| c.action) else { return };
         if self.pending_end.is_some() {
             return;
@@ -850,7 +902,7 @@ impl App {
         let ends = at_risk.iter().filter_map(|id| self.tabs.get(*id).map(|t| (*id, t.exec.tx_epoch))).collect();
         if let Some(c) = self.overlays.pushed_confirm_mut() {
             let failed_ids = failed_tabs.iter().map(|(_, id)| *id).collect();
-            c.tx = Some(super::overlay::TxChoices { commit, failed: failed_ids, ends });
+            c.tx = Some(super::overlay::TxChoices { commit, failed: failed_ids, ends, ways: Vec::new(), stop: false });
             // Several tabs' transactions: said so.
             if action == ConfirmAction::Quit && n > 1 {
                 c.text = Msg::QuitTxTabs { count: n };
@@ -866,6 +918,13 @@ impl App {
     /// The keys line of a question that offers to commit or roll back first.
     pub fn tx_choice_keys(&self, action: ConfirmAction, commit: bool) -> Localized {
         let go = self.i18n.label(Self::go_label(action)).to_string();
+        let way = self.overlays.confirm().and_then(|c| c.tx.as_ref()).filter(|x| !x.ways.is_empty()).map(|x| x.stop);
+        if let Some(stop) = way {
+            return match stop {
+                true => self.i18n.label(Label::TxCommitWayKeysStop),
+                false => self.i18n.msg(&Msg::TxCommitWayKeys { go }),
+            };
+        }
         self.i18n.msg(&match commit {
             true => Msg::TxChoiceKeys { go },
             false => Msg::TxChoiceKeysRollback { go },
@@ -881,9 +940,27 @@ impl App {
         let Some(action) = self.overlays.confirm().map(|c| c.action) else { return };
         let ends = self.overlays.confirm().and_then(|c| c.tx.as_ref()).map(|x| x.ends.clone()).unwrap_or_default();
         let failed = self.overlays.confirm().and_then(|c| c.tx.as_ref()).map(|x| x.failed.clone()).unwrap_or_default();
+        let ways = self.overlays.confirm().and_then(|c| c.tx.as_ref()).map(|x| x.ways.clone()).unwrap_or_default();
         self.overlays.close(OverlayKind::Confirm);
         if self.pending_end.is_some() {
             return self.flash(Notice::new(Label::TxEndBusy, Level::Warning));
+        }
+        if !ways.is_empty() {
+            let tabs: VecDeque<_> = ways.iter().map(|(id, _)| (*id, commit)).collect();
+            let total = tabs.len();
+            let p = PendingEnd {
+                action,
+                commit,
+                mixed: false,
+                tabs,
+                current: None,
+                total,
+                asked: 0,
+                way: None,
+                way_ended: None,
+            };
+            self.pending_end = Some(p);
+            return self.end_next();
         }
         // A transaction the question offered to end is being rolled back for sitting idle: the
         // tab says how that ends; nothing else is done.
@@ -915,7 +992,17 @@ impl App {
             .collect();
         let total = tabs.len();
         let mixed = commit && tabs.iter().any(|(_, c)| !c);
-        self.pending_end = Some(PendingEnd { action, commit, mixed, tabs, current: None, total, asked: 0 });
+        self.pending_end = Some(PendingEnd {
+            action,
+            commit,
+            mixed,
+            tabs,
+            current: None,
+            total,
+            asked: 0,
+            way: None,
+            way_ended: None,
+        });
         self.end_next();
     }
 
@@ -937,6 +1024,21 @@ impl App {
         };
         p.current = Some(id);
         p.asked += 1;
+        // Asked for already: waited for, or stopped first.
+        p.way = self.tabs.get(id).and_then(Self::commit_way);
+        p.way_ended = None;
+        if let Some(way) = p.way {
+            match way {
+                _ if commit => {}
+                CommitWay::Asked(n) => {
+                    if let Some(s) = self.tabs.get(id).and_then(|t| t.exec.session.as_ref()) {
+                        s.stop_commit(n);
+                    }
+                }
+                CommitWay::Typed { .. } => self.cancel_in(id),
+            }
+            return;
+        }
         if !self.tabs.get(id).is_some_and(|t| t.exec.user_tx()) {
             // Ended meanwhile (by the user, by the server, rolled back for sitting idle): a
             // rollback has nothing to do there; a commit asked for did not happen, so nothing
@@ -973,6 +1075,9 @@ impl App {
             return;
         }
         let Some(t) = self.tabs.get(id) else { return self.end_stopped(id) };
+        if let Some(way) = self.pending_end.as_ref().and_then(|p| p.way) {
+            return self.way_answered(id, way);
+        }
         match t.exec.last_end {
             // Once the session says no transaction is open any more (`TxOpen(false)` after the
             // block's end): what goes on then sees nothing open, nothing rolled back.
@@ -982,6 +1087,197 @@ impl App {
             // Its session ended without an answer (closed, lost).
             None if t.exec.ending.is_none() && !t.exec.user_tx() => self.end_stopped(id),
             None => {}
+        }
+    }
+
+    /// Tab `id`, whose commit was on its `way` when the pending answer came to it, said something.
+    fn way_answered(&mut self, id: TabId, way: CommitWay) {
+        let Some(t) = self.tabs.get(id) else { return };
+        if let CommitWay::Typed { epoch, .. } = way
+            && let Some((_, how)) = t.exec.tx_ended.filter(|(ended, _)| *ended == epoch)
+            && let Some(p) = self.pending_end.as_mut()
+        {
+            p.way_ended = Some(how);
+        }
+        // A typed one's run may go on after it.
+        let runs = matches!(way, CommitWay::Typed { run, .. } if t.exec.running.is_some() && t.exec.query_id == run);
+        if runs || Self::commit_way(t) == Some(way) {
+            return;
+        }
+        let succeeded = |i: usize| t.exec.run.statements.get(i).is_some_and(|s| s.outcome.succeeded());
+        let through = match way {
+            // The end of its transaction is said right after.
+            CommitWay::Asked(_) if t.exec.last_end == Some(true) && t.exec.tx_at_risk() => return,
+            CommitWay::Asked(_) => t.exec.last_end == Some(true),
+            CommitWay::Typed { statement, .. } => match self.pending_end.as_ref().and_then(|p| p.way_ended) {
+                Some(how) => {
+                    // Said in two events; what a statement after it holds open is no part of that.
+                    if t.exec.tx_open && !t.exec.in_block && statement + 1 == t.exec.run.len() {
+                        return;
+                    }
+                    // Said before the answer, how was not known yet: the answer tells.
+                    how == TxEnd::Committed || how == TxEnd::Unknown && succeeded(statement)
+                }
+                // It succeeded, and a server says after the run's answer that the transaction ended.
+                None if succeeded(statement) && !self.on_file(t) => return,
+                // On a file that was said before: the `RELEASE` of an inner savepoint, which ends
+                // nothing. What is open is asked about.
+                None if succeeded(statement) && self.pending_end.as_ref().is_some_and(|p| p.commit) => {
+                    if let Some(p) = self.pending_end.take() {
+                        self.ask_again(p.action);
+                    }
+                    return;
+                }
+                // Refused or stopped: the transaction is as it was.
+                None => false,
+            },
+        };
+        let open = t.exec.user_tx();
+        let commit = self.pending_end.as_ref().is_some_and(|p| p.commit);
+        if let Some(p) = self.pending_end.as_mut() {
+            p.way = None;
+        }
+        match (commit, through) {
+            (true, true) => self.end_next(),
+            // It was to be rolled back, and is saved: said, and not closed over.
+            (false, true) => {
+                self.pending_end = None;
+                let tab = self.tabs.iter().position(|t| t.id == id).map_or_else(String::new, |i| (i + 1).to_string());
+                self.status = Some(Notice::new(Msg::TxCommitGotThrough { tab }, Level::Warning));
+            }
+            (false, false) if open && self.end_tx_in(id, false) => {}
+            _ => self.end_stopped(id),
+        }
+    }
+
+    /// The commit tab `t`'s session was asked for and has not answered.
+    pub(super) fn commit_way(t: &Tab) -> Option<CommitWay> {
+        if let Some(e) = t.exec.ending {
+            return e.commit.then_some(CommitWay::Asked(e.id));
+        }
+        t.exec.running.filter(|r| !(r.fetch || r.count || r.export || r.apply || r.peek))?;
+        // Of a transaction with several levels only the outermost `COMMIT` ends it.
+        if t.exec.tx.as_ref().is_some_and(|tx| tx.levels > 1) {
+            return None;
+        }
+        let statement = t.exec.run.current()?;
+        let sql = &t.exec.run.statements.get(statement)?.sql;
+        let word = datarig_core::sql::lexer::lex_in(sql, t.exec.prepared.language().dialect())
+            .into_iter()
+            .find(|w| w.is_word())
+            .map(|w| w.text(sql).to_ascii_uppercase())?;
+        let way = CommitWay::Typed { run: t.exec.query_id, statement, epoch: t.exec.tx_epoch };
+        // On a file the outermost savepoint's `RELEASE` commits; an inner one never waits.
+        let spec = t.exec.prepared.language().dialect().engine().spec();
+        let file = matches!(spec.transport, datarig_core::engine::Transport::File);
+        let commits = ["COMMIT", "END"].contains(&word.as_str()) || (word == "RELEASE" && file);
+        (t.exec.user_tx() && commits).then_some(way)
+    }
+
+    /// The sessions of `tabs` close now: whether one of them had a commit on its way, of which nobody
+    /// will learn whether it was kept. Nothing may say then that it was rolled back.
+    pub(super) fn leaves_commit(&mut self, tabs: &[TabId]) -> bool {
+        let mut left = false;
+        for id in tabs {
+            if let Some(t) = self.tabs.get_mut(*id)
+                && Self::commit_way(t).is_some()
+            {
+                t.exec.closing = Some(TxEnd::Unknown);
+                left = true;
+            }
+        }
+        left
+    }
+
+    /// Tab `t`'s session is on a database file: it commits in this process.
+    pub(super) fn on_file(&self, t: &Tab) -> bool {
+        t.profile.and_then(|p| self.profile(p)).is_some_and(|p| p.expected().opens_file())
+    }
+
+    /// A statement of tab `id` waited too long for a lock, as the server or the library said it
+    /// (`error`): the tab that holds the file when it is one of ours, and how long it waited where
+    /// the app knows the limit.
+    pub(super) fn lock_text(&self, id: TabId, error: &str) -> String {
+        let error = error.to_string();
+        let Some(t) = self.tabs.get(id) else { return error };
+        let file = self.on_file(t);
+        let m = match (self.file_holder(t.profile, Some(id)).filter(|_| file), t.exec.lock_wait) {
+            (Some(tab), _) => Msg::DbFileHeldByTab { tab },
+            (None, Some(w)) => {
+                let wait = super::sessions::wait_text(w);
+                if file { Msg::DbFileLockTimeout { wait, error } } else { Msg::DbLockTimeout { wait, error } }
+            }
+            (None, None) if file => Msg::DbFileLockTimeoutAny { error },
+            (None, None) => Msg::DbLockTimeoutAny { error },
+        };
+        self.i18n.msg(&m).to_string()
+    }
+
+    /// What is printed at quitting of commits on servers that are on their way: how they end nobody
+    /// will say. (One on a file is given up, and logged.)
+    pub(super) fn commits_left(&self) -> Vec<String> {
+        let left = self.tabs.iter().filter(|t| !self.on_file(t) && Self::commit_way(t).is_some());
+        left.filter_map(|t| t.profile.and_then(|p| self.profile(p)))
+            .map(|p| self.i18n.msg(&Msg::TxCommitLeftQuit { name: p.name.clone() }).to_string())
+            .collect()
+    }
+
+    /// The commits on database files that are on their way now.
+    pub(super) fn commits_on_files(&self) -> Vec<crate::drivers::WaitingCommit> {
+        let mine = self.tabs.iter().filter(|t| self.on_file(t));
+        mine.filter_map(|t| {
+            let (CommitWay::Asked(id) | CommitWay::Typed { run: id, .. }) = Self::commit_way(t)?;
+            let profile = t.profile.and_then(|p| self.profile(p))?.name.clone();
+            Some(crate::drivers::WaitingCommit { id, profile, changes: t.exec.tx.as_ref().map_or(0, |x| x.changes) })
+        })
+        .collect()
+    }
+
+    /// The question just asked is about tabs of which some have a commit on its way: what it says
+    /// of a rollback would not hold, so it offers to wait instead, and to stop the commit where
+    /// that can be done for sure. Whether it is such a question.
+    pub(super) fn offer_commit_way(&mut self) -> bool {
+        let Some(action) = self.overlays.pushed_confirm().map(|c| c.action) else { return false };
+        if self.pending_end.is_some() {
+            return false;
+        }
+        let tabs = self.ended_by(action);
+        let mine: Vec<(usize, &Tab, CommitWay)> = (self.tabs.iter().enumerate())
+            .filter(|(_, t)| tabs.contains(&t.id))
+            .filter_map(|(i, t)| Some((i, t, Self::commit_way(t)?)))
+            .collect();
+        if mine.is_empty() {
+            return false;
+        }
+        // Stopped, it is rolled back on request, which the session must take.
+        let stop = mine.iter().all(|(_, t, _)| self.on_file(t) && self.ends_tx_on_request(t));
+        let names = mine.iter().map(|(i, ..)| (i + 1).to_string()).collect::<Vec<_>>().join(", ");
+        // One tab waits for another: named, unless that one is closed along with it.
+        let reader = match mine[..] {
+            [(_, t, _)] => self.file_reader(t.profile, t.id),
+            _ => None,
+        };
+        let ways = mine.iter().map(|(_, t, w)| (t.id, *w)).collect();
+        if let Some(c) = self.overlays.pushed_confirm_mut() {
+            c.text = match (stop, reader) {
+                (true, Some(tab)) => Msg::TxCommitWayFileTab { tabs: names, tab },
+                (true, None) => Msg::TxCommitWayFile { tabs: names },
+                (false, _) => Msg::TxCommitWayServer { tabs: names },
+            };
+            c.tx = Some(super::overlay::TxChoices { commit: true, failed: Vec::new(), ends: Vec::new(), ways, stop });
+        }
+        true
+    }
+
+    /// The question about a commit on its way goes once one of them ended: the tab says how, and
+    /// nothing else was done.
+    pub(super) fn follow_commit_way(&mut self) {
+        let ways = self.overlays.confirm().and_then(|c| c.tx.as_ref()).map(|x| x.ways.clone()).unwrap_or_default();
+        let ended = |(id, w): &(TabId, CommitWay)| self.tabs.get(*id).and_then(Self::commit_way) != Some(*w);
+        if ways.iter().any(ended) {
+            self.overlays.close(OverlayKind::Confirm);
+            self.guard_answers(Label::TxCommitWayEnded);
+            self.flash(Notice::new(Label::TxCommitWayEnded, Level::Info));
         }
     }
 
