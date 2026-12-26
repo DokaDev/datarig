@@ -242,6 +242,8 @@ async fn a_command_is_answered_as_not_done_yet_and_the_session_stays() {
         open(&profile(&env.url, "require"), opts(SessionRole::Query, &program("commands"))).await.expect("a session");
     // A query session says first that its values show as a session opens.
     assert!(matches!(next(&mut rx).await, DbEvent::ValuesAsOpened(true)));
+    // How to see later whether the session is still there; none for a login that sees only its own.
+    assert!(matches!(next(&mut rx).await, DbEvent::SessionQuery { request: None, .. }));
     session.send(DbCommand::LoadSchemas);
     assert!(matches!(next(&mut rx).await, DbEvent::Schemas(Err(DbError::NotSupported))));
     session.send(DbCommand::LoadCatalog);

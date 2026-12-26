@@ -2919,3 +2919,14 @@ async fn a_read_naming_a_charset_word_sends_nothing_after_it() {
         "{evs:?}"
     );
 }
+
+/// Without a confirmed marker the query names the connection by its number only when the server
+/// lists it under the one it was greeted with.
+#[test]
+fn a_connection_is_looked_for_by_its_number_only_when_it_is_its_own() {
+    let sql = listed_there(77, 77, Some(77), 1_700_000_000, "UP").expect("its own");
+    assert!(sql.contains("WHERE ID = 77 AND") && sql.ends_with("<= 1700000000"), "{sql}");
+    assert_eq!(listed_there(77, 77, Some(78), 1, "UP"), None, "another connection ran it");
+    assert_eq!(listed_there(77, 77, None, 1, "UP"), None, "not listed");
+    assert_eq!(listed_there(5, 77, Some(77), 1, "UP"), None, "a proxy greeted it");
+}

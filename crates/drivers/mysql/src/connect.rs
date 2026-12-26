@@ -215,8 +215,20 @@ async fn run_session(
             return;
         }
     };
-    let Opened { conn, wire, encryption, greeting, facts, tracked, id, read_only_unconfirmed, token, own, shown } =
-        opened;
+    let Opened {
+        conn,
+        wire,
+        encryption,
+        greeting,
+        facts,
+        tracked,
+        id,
+        read_only_unconfirmed,
+        token,
+        own,
+        shown,
+        there,
+    } = opened;
     // The cancel logs in as the session does, without a database (one could be dropped since).
     let kill_opts = target.opts(None, &opts.application_name, &route);
     let killer = Killer::new(route, kill_opts, id, token.clone());
@@ -256,6 +268,9 @@ async fn run_session(
     // refuses a database that does not exist or the user may not use).
     if let Some(db) = database.filter(|_| !opts.context.is_default()) {
         let _ = events.send(DbEvent::Context { database: db.clone(), schemas: vec![db] });
+    }
+    if role == SessionRole::Query {
+        let _ = events.send(DbEvent::SessionQuery { request: None, sql: there });
     }
     let link = Link::new(rx, wire);
     match role {

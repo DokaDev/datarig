@@ -6,6 +6,7 @@
 //! or not. Inside one the server rolls it back with the transaction, unless the statement
 //! commits by itself.
 
+use crate::app::tabs::SessionThere;
 use crate::app::*;
 use datarig_core::driver::{DbError, TxRule, TxStep};
 use datarig_core::sql::risk::{Class, Explain, Risk};
@@ -67,6 +68,23 @@ impl App {
             TxRule::Auto => false,
         };
         Some(if opened { LostRun::RolledBack } else { LostRun::NotKnown(i) })
+    }
+
+    /// A run of tab `id` ended: its session, unless it said so as it connected, is asked, once, for
+    /// the query that says whether it is still on its server. After a run, so nothing waits for the answer; not while a result or a
+    /// transaction is open, nor on a session that writes nothing.
+    pub(super) fn ask_session_query(&mut self, id: TabId) {
+        let Some(t) = self.tabs.get(id) else { return };
+        let e = &t.exec;
+        let busy = e.running.is_some() || e.in_block || matches!(e.paging, Paging::Open { .. });
+        if e.there != SessionThere::NotAsked || e.session.is_none() || busy || e.read_only {
+            return;
+        }
+        let request = self.tabs.next_generation();
+        self.send_tab(id, DbCommand::SessionQuery { request });
+        if let Some(t) = self.tabs.get_mut(id) {
+            t.exec.there = SessionThere::Asked(request);
+        }
     }
 
     /// Whether a statement of `risk` may change what the database holds, as far as the app knows:

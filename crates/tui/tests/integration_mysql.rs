@@ -1901,10 +1901,24 @@ async fn a_write_whose_connection_is_cut_is_committed_and_not_known() {
             n == Some(1)
         };
         let sql = format!("INSERT INTO {t} SELECT {x} FROM (SELECT SLEEP(1.5)) s");
-        lost_live::under_a_write(&mut app, &mut rx, &line, &sql, answer, written).await;
+        let there = lost_live::under_a_write(&mut app, &mut rx, &line, &sql, (answer, false), written).await;
+        let there = there.expect("a query for the lost session");
+        let open = async || {
+            let mut c = side(&url).await;
+            let n: Option<u64> = c.query_first(there.as_str()).await.unwrap();
+            let _ = c.disconnect().await;
+            n
+        };
+        if !answer {
+            assert_eq!(open().await, Some(1), "it still runs: {there}");
+        }
         let start = Instant::now();
         while !written().await {
             assert!(start.elapsed() < Duration::from_secs(15), "the server gave it up");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        while open().await != Some(0) {
+            assert!(start.elapsed() < Duration::from_secs(15), "it is still there: {there}");
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }

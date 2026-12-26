@@ -1599,10 +1599,19 @@ async fn a_write_whose_connection_is_cut_is_committed_and_not_known() {
             rows == ["1"]
         };
         let sql = format!("INSERT INTO {table} SELECT {x} FROM pg_sleep(1.5) RETURNING x");
-        lost_live::under_a_write(&mut app, &mut rx, &line, &sql, answer, written).await;
+        let there = lost_live::under_a_write(&mut app, &mut rx, &line, &sql, (answer, true), written).await;
+        let there = there.expect("a query for the lost session");
+        let mut other = Observer::open(&url).await;
+        if !answer {
+            assert_eq!(other.column(&there).await, ["1"], "it still runs: {there}");
+        }
         let start = Instant::now();
         while !written().await {
             assert!(start.elapsed() < Duration::from_secs(15), "the server gave it up");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        while other.column(&there).await != ["0"] {
+            assert!(start.elapsed() < Duration::from_secs(15), "it is still there: {there}");
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }

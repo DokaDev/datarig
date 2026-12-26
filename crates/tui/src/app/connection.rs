@@ -253,6 +253,7 @@ impl App {
         t.exec.session_pooled = false;
         // A new session is another server session: asked again which.
         t.exec.own = super::tabs::OwnAsk::NotAsked;
+        t.exec.there = super::tabs::SessionThere::NotAsked;
         // The new session says its own language and server once it connects.
         t.exec.language = None;
         t.exec.facts = None;

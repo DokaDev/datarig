@@ -310,6 +310,7 @@ pub(crate) async fn meta_loop(client: Client, mut link: Link, events: UnboundedS
                 | DbCommand::MonitorAction { .. }
                 | DbCommand::MonitorFollowUp { .. }
                 | DbCommand::ServerSession { .. }
+                | DbCommand::SessionQuery { .. }
                 | DbCommand::Judged { .. }) => cmd.not_supported(),
             }
         };

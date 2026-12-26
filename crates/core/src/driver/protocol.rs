@@ -1167,6 +1167,16 @@ pub enum DbCommand {
     ServerSession {
         request: u64,
     },
+    /// The query that says whether this connection's own session is still on its server, for the
+    /// time after the connection was lost: while it is there, what became of its statement is not
+    /// decided. Asked of a query session between two runs, with nothing held open, when it did not say
+    /// so as it connected ([`DbEvent::SessionQuery`] without a request): PostgreSQL's, whose connect
+    /// asks nothing, makes one short read, never inside an open transaction block. Answered with
+    /// [`DbEvent::SessionQuery`] of the same `request`. (A read here would change what the user's next statement sees of the one
+    /// before, `ROW_COUNT()` or `@@ROWCOUNT`, on the other servers.)
+    SessionQuery {
+        request: u64,
+    },
     /// A command of user text (`command`), with the engines whose rules the app judged it on and
     /// the dialect it read it in (`None`: not said). A MySQL-family session whose server's
     /// reports name more engines sends nothing of it and answers [`DbError::ReportsChanged`];
@@ -1534,6 +1544,7 @@ impl DbCommand {
             DbCommand::ServerSession { request } => {
                 DbEvent::ServerSession { request: *request, own: OwnSession::NotKnown, shown: None }
             }
+            DbCommand::SessionQuery { request } => DbEvent::SessionQuery { request: Some(*request), sql: None },
             DbCommand::Judged { command, .. } => command.not_supported(),
         }
     }
@@ -2398,6 +2409,16 @@ pub enum DbEvent {
     MonitorFollowUp {
         request: u64,
         result: Result<crate::monitor::FollowUp, DbError>,
+    },
+    /// The answer to [`DbCommand::SessionQuery`] `request`, or (`None`) what a query session learnt as
+    /// it connected, sent right after `Connected`: a query of one number, 1 while the
+    /// session is there and 0 once it has ended, for the same user on another connection. It
+    /// names the session so that a later one under a number used again is not taken for it.
+    /// `None`: the session cannot be named so, or the user could not see it (behind a pooler,
+    /// without the server's permission), or a transaction is open.
+    SessionQuery {
+        request: Option<u64>,
+        sql: Option<String>,
     },
     /// The answer to [`DbCommand::ServerSession`] `request`.
     ServerSession {

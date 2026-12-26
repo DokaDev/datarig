@@ -477,6 +477,9 @@ pub struct TabSession {
     /// Which server session `session` is, as far as it said (a Monitor tab of the profile marks
     /// that session's row as this tab's): asked once per session, never kept past it.
     pub own: OwnAsk,
+    /// The query that says whether the session is still on its server, shown once its connection
+    /// was lost under a statement that may be committed.
+    pub there: SessionThere,
 }
 
 /// What a query session said of the server session it is ([`TabSession::own`]).
@@ -491,6 +494,18 @@ pub enum OwnAsk {
     /// the tab's row by it, nothing else reads it), and when it came (an answer that tells
     /// nothing and shows no id is asked again later).
     Known(datarig_core::driver::OwnSession, Option<i64>, std::time::Instant),
+}
+
+/// The query that says whether the tab's session is still on its server ([`TabSession::there`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum SessionThere {
+    /// Not asked on this session.
+    #[default]
+    NotAsked,
+    /// Asked (`DbCommand::SessionQuery`), with this request; not answered yet.
+    Asked(u64),
+    /// Its answer (`None`: no query says it).
+    Known(Option<String>),
 }
 
 /// See [`TabSession::reading`].
@@ -584,6 +599,7 @@ impl TabSession {
             sent_tx: datarig_core::driver::TxRule::Auto,
             outside_offer: None,
             own: OwnAsk::NotAsked,
+            there: SessionThere::NotAsked,
         }
     }
 

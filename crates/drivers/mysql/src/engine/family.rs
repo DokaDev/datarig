@@ -56,6 +56,10 @@ pub(crate) trait Family: Sync {
     /// has none.
     fn super_read_only(&self) -> Option<&'static str>;
 
+    /// How long the server has run, in seconds, as an expression any account may read; `None` where
+    /// a session without a confirmed marker is not looked for by its number.
+    fn uptime(&self) -> Option<&'static str>;
+
     /// The bounds of a catalogue read of the session's own, as written around its `SELECT`: what
     /// goes before it and what goes right after it (with the space that follows). The read gives
     /// up after 2 s behind a lock another session holds or waits for, and stops after 10 s.

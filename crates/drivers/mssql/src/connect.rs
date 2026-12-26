@@ -165,8 +165,9 @@ pub(crate) async fn run(conn: &mut Conn, sql: &str) -> Result<(), DbError> {
 }
 
 /// What the server is: its version, edition and provider ([`engine::facts_of`]), refused when
-/// it is older than the oldest version the driver works with.
-pub(crate) async fn facts(conn: &mut Conn) -> Result<(ServerFacts, String), DbError> {
+/// it is older than the oldest version the driver works with; its version line; and the query that
+/// says whether this session is still on it ([`engine::session_there`]).
+pub(crate) async fn facts(conn: &mut Conn) -> Result<(ServerFacts, String, Option<String>), DbError> {
     let row = conn
         .simple_query(engine::FACTS_SQL)
         .await
@@ -180,10 +181,27 @@ pub(crate) async fn facts(conn: &mut Conn) -> Result<(ServerFacts, String), DbEr
     let edition_number = row.try_get::<i32, _>(1).ok().flatten();
     let edition = text(2);
     let line = text(3).unwrap_or_default();
-    let names = names_ignore_case(conn).await;
+    let (names, there) = match names_and_session(conn).await {
+        Some(read) => read,
+        // The session's own row was refused, which fails nothing.
+        None => (names_ignore_case(conn).await, None),
+    };
     let facts = engine::facts_of(product.as_deref(), edition_number, edition, names);
     engine::supported(&facts)?;
-    Ok((facts, engine::first_line(&line)))
+    Ok((facts, engine::first_line(&line), there))
+}
+
+/// The server's answers to [`engine::NAMES_SQL`] and [`engine::SESSION_SQL`], read in one batch;
+/// `None` when it refuses one.
+async fn names_and_session(conn: &mut Conn) -> Option<(Option<bool>, Option<String>)> {
+    let sql = format!("{}; {}", engine::NAMES_SQL, engine::SESSION_SQL);
+    let sets = conn.simple_query(sql).await.ok()?.into_results().await.ok()?;
+    let names = sets.first()?.first()?.try_get::<i32, _>(0).ok().flatten().map(|same| same == 1);
+    let there = sets.get(1).and_then(|rows| rows.first()).and_then(|r| {
+        let number = |i: usize| r.try_get::<i32, _>(i).ok().flatten();
+        engine::session_there(number(0), r.try_get::<&str, _>(1).ok().flatten(), number(2))
+    });
+    Some((names, there))
 }
 
 /// The server's answer to [`engine::NAMES_SQL`]; `None` when it gives none, which fails nothing:

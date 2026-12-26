@@ -381,6 +381,7 @@ async fn the_own_session_is_not_known_but_its_id_is_shown() {
     let Some(url) = nops_url(test).await else { return };
     let _alone = ALONE.lock().await;
     let mut c = Conn::open(&url, test).await;
+    let opened = c.until(15, |e| matches!(e, DbEvent::SessionQuery { request: None, .. })).await;
     c.session.send(DbCommand::ServerSession { request: 3 });
     let evs = c.until(15, |e| matches!(e, DbEvent::ServerSession { request: 3, .. })).await;
     let Some(DbEvent::ServerSession { own, shown, .. }) = evs.last() else { panic!("{evs:?}") };
@@ -391,6 +392,27 @@ async fn the_own_session_is_not_known_but_its_id_is_shown() {
     let Some(DbEvent::Page { rows, .. }) = evs.last() else { panic!("{evs:?}") };
     let on: Option<i64> = rows[0][0].as_deref().and_then(|v| v.parse().ok());
     assert_eq!(*shown, on, "the id its statements run on");
+    // The query that says whether it is still there, said as it connected, finds it by that id.
+    let said = |e: &DbEvent| if let DbEvent::SessionQuery { sql, .. } = e { sql.clone() } else { None };
+    let sql = opened.iter().find_map(said).unwrap_or_else(|| panic!("{opened:?}"));
+    assert!(on.is_some_and(|id| sql.contains(&format!("WHERE ID = {id} "))), "{sql}");
+    let mut other = Conn::open(&url, test).await;
+    let mut there = async |id: u64| {
+        other.send(id, &[sql.as_str()]);
+        let evs = other.answer(id).await;
+        let Some(DbEvent::Page { rows, .. }) = evs.last() else { panic!("{evs:?}") };
+        rows[0][0].clone()
+    };
+    assert_eq!(there(1).await.as_deref(), Some("1"), "{sql}");
+    drop(c);
+    let start = std::time::Instant::now();
+    for id in 2.. {
+        if there(id).await.as_deref() == Some("0") {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "it is still there: {sql}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 /// Every session's facts say the server has `performance_schema` off, so whether a statement

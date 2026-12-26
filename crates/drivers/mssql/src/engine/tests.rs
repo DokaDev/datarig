@@ -78,3 +78,14 @@ fn the_version_line_is_its_first_line() {
     assert_eq!(first_line(line), "Microsoft SQL Server 2022 (RTM-CU14) (KB5038325) - 16.0.4135.4 (X64)");
     assert_eq!(first_line(""), "");
 }
+
+#[test]
+fn the_query_for_a_session_needs_its_login_time_and_the_right_to_see_others() {
+    let sql =
+        "SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE session_id = 57 AND login_time = '2026-01-02T03:04:05.677'";
+    let login = Some("2026-01-02T03:04:05.677");
+    assert_eq!(session_there(Some(57), login, Some(1)).as_deref(), Some(sql));
+    assert_eq!(session_there(Some(57), login, Some(0)), None, "it would find no session but its own");
+    assert_eq!(session_there(Some(57), login, None), None);
+    assert_eq!(session_there(Some(57), None, Some(1)), None);
+}

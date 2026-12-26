@@ -1034,7 +1034,8 @@ impl Harness {
     }
 
     /// Commands sent to any session since the last call, session by session in the order they
-    /// were opened.
+    /// were opened; without the one a session is asked by itself after its first run
+    /// ([`Harness::sent_to`] has it).
     pub fn sent(&mut self) -> Vec<DbCommand> {
         let mut sessions = self.driver.sessions.lock().unwrap();
         let mut v = Vec::new();
@@ -1042,6 +1043,7 @@ impl Harness {
             s.closed();
             v.append(&mut s.seen);
         }
+        v.retain(|c| !matches!(c, DbCommand::SessionQuery { .. }));
         v
     }
 

@@ -464,6 +464,41 @@ async fn own_session(client: &Client, link: &mut Link, env: &Env<'_>, tx: &Tx, r
     Ok(())
 }
 
+/// The statement a session reads with whether it is the server process of its connection
+/// (`pid`, as [`crate::connect::apply_limits`] checks it: no pooler between) and when it started.
+pub(crate) fn own_start_sql(pid: i32) -> String {
+    format!(
+        "SELECT pg_catalog.pg_backend_pid() OPERATOR(pg_catalog.=) {pid}, \
+           pg_catalog.to_char(pg_catalog.timezone('UTC', a.backend_start), 'YYYY-MM-DD HH24:MI:SS.US') \
+         FROM pg_catalog.pg_stat_get_activity(pg_catalog.pg_backend_pid()) a"
+    )
+}
+
+/// Answer [`DbCommand::SessionQuery`] `request` between runs: the process by its number and its
+/// start, as the server gives a number again. Not behind a pooler, whose process is not the
+/// connection's own.
+async fn session_query(client: &Client, link: &mut Link, env: &Env<'_>, tx: &Tx, request: u64) -> Result<(), Closed> {
+    let pid = env.own.pid;
+    let mut sql = None;
+    if !tx.block && !tx.unsure && env.own.direct.get() != Some(&false) {
+        let read = link.guard(None, client.simple_query(&own_start_sql(pid))).await?.unwrap_or_default();
+        let row = read.iter().find_map(|m| match m {
+            tokio_postgres::SimpleQueryMessage::Row(r) => Some((r.get(0) == Some("t"), r.get(1).map(str::to_string))),
+            _ => None,
+        });
+        if let Some((direct, started)) = row {
+            let _ = env.own.direct.set(direct);
+            sql = started.filter(|_| direct).map(|at| {
+                format!(
+                    "SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE pid = {pid} AND backend_start = '{at}+00'"
+                )
+            });
+        }
+    }
+    let _ = env.events.send(DbEvent::SessionQuery { request: Some(request), sql });
+    Ok(())
+}
+
 /// What a statement run needs besides the connection.
 #[derive(Clone, Copy)]
 struct Env<'a> {
@@ -1032,6 +1067,12 @@ async fn command(
         }
         Next::Command(DbCommand::ServerSession { request }) => {
             match own_session(&*client, link, env, tx, request).await {
+                Ok(()) => return None,
+                Err(closed) => Stop::from(closed),
+            }
+        }
+        Next::Command(DbCommand::SessionQuery { request }) => {
+            match session_query(&*client, link, env, tx, request).await {
                 Ok(()) => return None,
                 Err(closed) => Stop::from(closed),
             }
@@ -2729,6 +2770,10 @@ async fn portal<'a>(
             // result goes on paging.
             Next::Command(DbCommand::ServerSession { request }) => {
                 let _ = env.events.send(DbEvent::ServerSession { request, own: env.own.answer(), shown: None });
+            }
+            // Asked again once nothing is held.
+            Next::Command(DbCommand::SessionQuery { request }) => {
+                let _ = env.events.send(DbEvent::SessionQuery { request: Some(request), sql: None });
             }
             Next::Command(DbCommand::FetchMore { .. } | DbCommand::ClosePortal { .. }) => {}
             Next::Command(other) => {

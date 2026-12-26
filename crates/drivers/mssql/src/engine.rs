@@ -64,6 +64,22 @@ pub(crate) const FACTS_SQL: &str = "SELECT CAST(SERVERPROPERTY('ProductVersion')
 pub(crate) const NAMES_SQL: &str = "SELECT CASE WHEN N'abcdefghijklmnopqrstuvwxyz' COLLATE CATALOG_DEFAULT \
      = N'ABCDEFGHIJKLMNOPQRSTUVWXYZ' THEN 1 ELSE 0 END";
 
+/// Which session the connection is: its number, when it logged in, and whether its login may see
+/// the other sessions of the server (without that permission it sees its own only, and one that
+/// is not listed says nothing). Read in one batch with [`NAMES_SQL`].
+pub(crate) const SESSION_SQL: &str = "SELECT CAST(@@SPID AS int), CONVERT(varchar(23), s.login_time, 126), \
+     HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER STATE') FROM sys.dm_exec_sessions s WHERE s.session_id = @@SPID";
+
+/// The query that says whether session `id`, logged in at `login`, is still on its server: the
+/// server gives a number again, not with the same login. `None` when the login does not see it
+/// (`sees`: [`SESSION_SQL`]).
+pub(crate) fn session_there(id: Option<i32>, login: Option<&str>, sees: Option<i32>) -> Option<String> {
+    let (id, login) = (id?, login?);
+    (sees == Some(1)).then(|| {
+        format!("SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE session_id = {id} AND login_time = '{login}'")
+    })
+}
+
 /// The oldest version the driver works with: SQL Server 2017.
 pub(crate) const OLDEST: Version = Version::new(14, 0, 0);
 

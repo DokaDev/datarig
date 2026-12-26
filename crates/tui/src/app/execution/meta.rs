@@ -456,7 +456,8 @@ impl App {
             | DbEvent::MonitorReplication { .. }
             | DbEvent::MonitorActionDone { .. }
             | DbEvent::MonitorFollowUp { .. }
-            | DbEvent::ServerSession { .. } => {}
+            | DbEvent::ServerSession { .. }
+            | DbEvent::SessionQuery { .. } => {}
             // Statement events never come from the metadata session.
             DbEvent::Info { .. }
             | DbEvent::Released { .. }
