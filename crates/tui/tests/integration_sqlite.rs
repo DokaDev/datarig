@@ -2301,3 +2301,25 @@ async fn the_cancel_question_is_about_one_statement_of_the_run() {
     key(&mut app, KeyCode::Char('y'));
     pump(&mut app, &mut rx, 30, idle).await;
 }
+
+/// The status bar says that the open transaction locks the file, and a write in another tab that
+/// waited for that lock names the tab that holds it.
+#[tokio::test]
+async fn a_tab_that_holds_the_file_is_named() {
+    let dir = Scratch::new("holder");
+    let (mut app, mut rx) = app_with(profile(&dir.db("CREATE TABLE t(a);")));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    told(&mut app, &mut rx, &["BEGIN", "SELECT 1"]).await;
+    assert!(!app.tx_status().unwrap().contains("file locked"), "it only reads: {:?}", app.tx_status());
+    told(&mut app, &mut rx, &["INSERT INTO t VALUES (1)"]).await;
+    assert!(app.tx_status().unwrap().contains("file locked"), "{:?}", app.tx_status());
+    app.dispatch(datarig_tui::app::action::Action::NewTab);
+    app.tab_mut().profile = Some(id);
+    let held = told(&mut app, &mut rx, &["INSERT INTO t VALUES (2)"]).await;
+    assert!(held.contains("Tab 1's open transaction holds the file's lock"), "{held}");
+    app.tabs.iter_mut().for_each(|t| t.exec.file_locked = false);
+    let held = told(&mut app, &mut rx, &["INSERT INTO t VALUES (2)"]).await;
+    assert!(held.contains("Another connection holds the file's lock"), "another program's: {held}");
+}

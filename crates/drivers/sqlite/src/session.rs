@@ -34,7 +34,7 @@ use datarig_core::engine::{OpenVerdict, ReadOnlyProof};
 use datarig_core::fault::Fault;
 use datarig_core::held::Hold;
 use datarig_core::tls::Encryption;
-use rusqlite::{Connection, InterruptHandle};
+use rusqlite::{Connection, InterruptHandle, MAIN_DB, TransactionState};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -128,6 +128,8 @@ pub(crate) struct Served<'c> {
     pub(crate) read_only: bool,
     /// A transaction block is open (the connection is out of autocommit), as last said.
     pub(crate) block: bool,
+    /// The open transaction holds the file's write lock, as last said.
+    pub(crate) locked: bool,
     /// The transaction opened for manual commit, and what the run going on did about it.
     pub(crate) manual: ManualTx,
     /// The statement that just failed may have committed ([`DbError::WriteUnknown`]).
@@ -202,6 +204,17 @@ impl Served<'_> {
     /// (`failed`: one that failed, so a block it closed was rolled back by the library). One the
     /// run opened for manual commit is said open only once its statement succeeded.
     pub(crate) fn tx_after(&mut self, id: u64, failed: bool) {
+        self.block_after(id, failed);
+        // Not for a transaction that is not said open yet (it goes with its failed run).
+        // Of the file alone: the session's temporary tables are its own, and lock nobody out.
+        let locked = self.block && matches!(self.conn.transaction_state(Some(MAIN_DB)), Ok(TransactionState::Write));
+        if locked != self.locked {
+            self.locked = locked;
+            self.send(DbEvent::FileLocked(locked));
+        }
+    }
+
+    fn block_after(&mut self, id: u64, failed: bool) {
         let block = !self.conn.is_autocommit();
         let unknown = std::mem::take(&mut self.unknown);
         if !block {
@@ -349,6 +362,7 @@ fn serve(
         page: opts.page_size.max(1),
         read_only: access == Access::ReadOnly,
         block: false,
+        locked: false,
         manual: ManualTx::default(),
         unknown: false,
         committed: false,

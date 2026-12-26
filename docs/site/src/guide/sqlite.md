@@ -111,6 +111,11 @@ the transaction holds earlier changes, `Ctrl+C` asks first: the write goes on un
 and the question goes away if the write ends before that. A write after another program changed the
 file can fail with "the file changed after this transaction's first read": roll back and begin again.
 
+From its first write a transaction holds the file's write lock until it ends: no other program can
+write to the file. The status bar says `file locked` then. Your other tabs wait for it too: a write
+there fails after the lock wait and names the tab that holds the file, and an import into the file
+does not start until you commit or roll back in that tab.
+
 **One file, one schema.** The explorer shows the file's `main` schema. SQLite's own tables
 (`sqlite_schema`, `sqlite_sequence`, `sqlite_stat1`, …) are left out of the tree; a statement can
 still read them. `ATTACH`, `DETACH`, `VACUUM INTO` and loading extensions are always refused: a

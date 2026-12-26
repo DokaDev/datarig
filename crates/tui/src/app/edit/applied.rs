@@ -310,7 +310,8 @@ impl App {
         let row = step.map(|s| self.applied_row(tab, result, a, s.origin));
         match (&f.why, row) {
             (ApplyError::Db(DbError::Cancelled), _) => Label::EditFailedCancelled.into(),
-            (ApplyError::Db(DbError::CommitUnknown | DbError::WriteUnknown(_)), _) => Label::EditFailedUnknown.into(),
+            (ApplyError::Db(DbError::CommitUnknown), _) => Label::EditFailedUnknown.into(),
+            (ApplyError::Db(DbError::WriteUnknown(error)), _) => Msg::EditFailedFileUnknown { error: error.clone() },
             (ApplyError::Db(DbError::ApplyKept), Some(row)) => Msg::EditFailedKept { row },
             (ApplyError::Db(DbError::ApplyKept), None) => Label::EditFailedKeptPlain.into(),
             (ApplyError::Count { got: 0 }, Some(row)) => Msg::EditFailedChanged { row },

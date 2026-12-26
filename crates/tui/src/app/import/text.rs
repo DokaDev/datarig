@@ -351,7 +351,9 @@ impl App {
                 l.say(Msg::ImportUnsureOne { row, column, value }, Look::Warning);
             }
         }
-        if self.tabs.iter().any(|t| t.profile == Some(i.profile) && t.exec.user_tx()) {
+        if let Some(tab) = self.file_holder(Some(i.profile), None) {
+            l.say(Msg::ImportFileHeld { tab }, Look::Error);
+        } else if self.tabs.iter().any(|t| t.profile == Some(i.profile) && t.exec.user_tx()) {
             l.say(Label::ImportOpenTx, Look::Warning);
         }
         if !self.import_numbers().is_empty() {

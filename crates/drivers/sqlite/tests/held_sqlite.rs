@@ -167,5 +167,5 @@ async fn a_commit_that_fails_in_the_file_is_not_said_undone() {
     assert_eq!(n, 2, "it was kept: \"rolled back\" would have been false");
     // The session goes on, and is asked again by the next statement.
     execute(&session, 3, &["SELECT 1"]);
-    assert!(matches!(next(&mut rx).await, DbEvent::Page { .. }));
+    assert!(matches!(answer(&mut rx, 3).await.last(), Some(DbEvent::Page { .. })));
 }
