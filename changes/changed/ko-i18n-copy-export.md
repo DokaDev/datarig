@@ -1,1 +1,0 @@
-- Revised Korean UI phrasing for copying and exporting.
