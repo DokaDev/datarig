@@ -150,12 +150,13 @@ pub async fn refused_behind(im: &Imports<'_>, name: &str, hold: &[String], held:
     let from = std::env::temp_dir().join(format!("datarig-it-{}-{name}.csv", im.server.schema));
     std::fs::write(&from, "n,v\n1,a\n").unwrap();
     let mut d = Driven::open(im).await;
-    d.app.open_import(d.app.profiles[0].id, None, im.table(name));
-    from.to_str().unwrap().chars().for_each(|c| d.key(KeyCode::Char(c)));
+    // Held before the dialog opens, which reads the table at once.
     let mut other = im.session().await;
     for sql in hold {
         other.must(sql).await;
     }
+    d.app.open_import(d.app.profiles[0].id, None, im.table(name));
+    from.to_str().unwrap().chars().for_each(|c| d.key(KeyCode::Char(c)));
     let let_go = async move {
         tokio::time::sleep(held).await;
         other.must("ROLLBACK").await;
