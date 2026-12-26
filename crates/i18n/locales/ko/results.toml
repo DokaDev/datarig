@@ -217,7 +217,7 @@
 "results.tx.rolled_back" = "롤백된 트랜잭션 결과"
 "results.tab.messages_short" = "메시지"
 "table_tab.no_save" = "테이블 탭에는 저장할 텍스트가 없습니다: 쿼리는 해당 테이블의 SELECT *입니다 (직접 작성하려면 콘솔을 여세요)"
-"table_tab.no_rebind" = "테이블 탭은 연 연결에 머뭅니다(다른 연결에서 그 테이블을 여세요)"
+"table_tab.no_rebind" = "테이블 탭은 처음 연 연결에 고정됩니다(다른 연결에서 그 테이블을 여세요)"
 "results.count.rebound" = "행 수 세기를 중단했습니다: 탭이 다른 연결로 바뀌었습니다"
 "results.fetch.rebound" = "다음 페이지 불러오기 중단: 탭이 다른 연결로 바뀜"
 "results.count.session_closed" = "행 수 세기를 중단했습니다: 탭의 연결이 닫혔습니다"
