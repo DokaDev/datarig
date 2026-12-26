@@ -78,6 +78,7 @@ fn a_missing_file_knows_nothing_and_the_state_round_trips() {
         seen: Some(v("0.39.0")),
         skipped: Some(v("0.39.1")),
         reminded: Some((v("0.39.1"), t("2026-11-06T09:13:00Z"))),
+        tell_sqlite_waits: true,
     };
     save(&path, &state).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
@@ -335,4 +336,22 @@ fn whats_new_shows_once_after_an_update() {
     assert_eq!(whats_new(&seen("0.38.3"), &running, true, true, false), WhatsNew::default());
     assert_eq!(whats_new(&Cache::Unreadable("x".into()), &running, true, true, true), WhatsNew::default());
     assert_eq!(whats_new(&Cache::NoStateDir, &running, true, true, true), WhatsNew::default());
+}
+
+/// Only somebody for whom writes to SQLite files used to commit by themselves is told that they
+/// wait now: not after a first start with 0.65.0 or later, and not again once it was said.
+#[test]
+fn what_changed_for_sqlite_is_told_only_where_an_older_version_ran() {
+    let ran = |seen: Option<&str>, existing: bool| {
+        let mut s = State { seen: seen.map(v), ..State::default() };
+        s.ran(v("0.66.0"), existing);
+        assert_eq!(s.seen, Some(v("0.66.0")));
+        s.tell_sqlite_waits
+    };
+    assert!(ran(Some("0.64.1"), true) && ran(None, true));
+    assert!(!ran(Some("0.65.0"), true) && !ran(None, false));
+    // Not told yet: a later update keeps it.
+    let mut s = State { seen: Some(v("0.65.0")), tell_sqlite_waits: true, ..State::default() };
+    s.ran(v("0.66.0"), true);
+    assert!(s.tell_sqlite_waits);
 }

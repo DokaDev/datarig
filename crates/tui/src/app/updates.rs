@@ -201,6 +201,38 @@ impl App {
         }
     }
 
+    /// Whether the user is still to be told that writes to SQLite files wait for a commit: once,
+    /// where a version before 0.65.0 ran, as `update.toml` says (once per run where that cannot
+    /// be written).
+    fn sqlite_waits_to_tell(&mut self) -> bool {
+        if std::mem::replace(&mut self.sqlite_waits_told, true) {
+            return false;
+        }
+        if !Cache::load(&self.paths).state().is_some_and(|s| s.tell_sqlite_waits) {
+            return false;
+        }
+        self.change_update_state(|s| s.tell_sqlite_waits = false);
+        true
+    }
+
+    /// Says in tab `id`'s Messages, once, that writes to SQLite files wait for a commit: when what
+    /// ran in it is over and a transaction opened for manual commit is there to end.
+    pub(super) fn tell_sqlite_waits(&mut self, id: super::TabId) {
+        let waits = self.tabs.get(id).is_some_and(|t| {
+            let e = &t.exec;
+            let manual = e.tx.as_ref().is_some_and(|x| x.manual);
+            // A run that failed takes the transaction it opened with it, which is said after.
+            let stands = e.run.statements.iter().all(|s| s.outcome.succeeded());
+            e.running.is_none() && e.ending.is_none() && e.user_tx() && manual && stands && self.on_file(t)
+        });
+        if waits
+            && self.sqlite_waits_to_tell()
+            && let Some(t) = self.tabs.get_mut(id)
+        {
+            t.exec.run.notes.push(Notice::new(Label::TxFileWaits, Level::Warning));
+        }
+    }
+
     fn open_update_notice(&mut self, version: Version, cache: &Cache) {
         let summary = cache.state().filter(|s| s.latest == Some(version)).and_then(|s| s.summary.clone());
         let notice = UpdateNotice {

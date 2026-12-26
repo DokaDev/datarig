@@ -637,6 +637,8 @@ pub struct App {
     keychain_host: Option<datarig_core::secret::offer::Host>,
     /// The timed direct-mode keychain calls not looked at yet.
     keychain_seen: datarig_core::secret::offer::Seen,
+    /// Told, in this run or before, that writes to SQLite files wait for a commit.
+    sqlite_waits_told: bool,
     /// The offer waits for the connect to finish and the dialogs to close.
     keychain_offer_due: bool,
     /// Writing the keychain offer's state file failed once: not tried again this session.
@@ -924,6 +926,7 @@ impl App {
             keychain_unremoved: Vec::new(),
             keychain_host: None,
             keychain_seen: Default::default(),
+            sqlite_waits_told: false,
             keychain_offer_due: false,
             keychain_state_unwritable: false,
             prompted: None,
