@@ -164,7 +164,9 @@ fn committing_child(path: &Path) {
         while !app.conns.is_connected(id) {
             app.on_app_event(tokio::time::timeout_at(deadline.into(), rx.recv()).await.unwrap().unwrap());
         }
-        app.run(vec!["BEGIN".into(), "INSERT INTO t VALUES (2)".into(), "INSERT INTO t VALUES (3)".into()]);
+        // The time of a wait, only read, leaves the wait one that stops.
+        let run = ["BEGIN", "PRAGMA busy_timeout", "INSERT INTO t VALUES (2)", "INSERT INTO t VALUES (3)"];
+        app.run(run.map(String::from).to_vec());
         while app.tab().exec.running.is_some() || !app.tab().exec.user_tx() {
             app.on_app_event(tokio::time::timeout_at(deadline.into(), rx.recv()).await.unwrap().unwrap());
         }

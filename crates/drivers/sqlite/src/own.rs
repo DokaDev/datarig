@@ -82,7 +82,7 @@ pub(crate) fn group_count(
 /// changed.
 pub(crate) fn peek(s: &mut Served<'_>, sql: &str, max_rows: usize) -> Result<PeekedRows, DbError> {
     repeatable(sql).map_err(DbError::NotRepeatable)?;
-    let mut stmt = s.conn.prepare(sql).map_err(db_error)?;
+    let mut stmt = busy::prepare(s.conn, sql).map_err(db_error)?;
     if !stmt.readonly() || stmt.column_count() == 0 {
         return Err(DbError::NotSupported);
     }
@@ -127,7 +127,7 @@ fn own_rows<T>(
     limit: Option<Duration>,
     each: impl Fn(&rusqlite::Row<'_>) -> Result<T, DbError>,
 ) -> Result<Vec<Result<T, DbError>>, DbError> {
-    let mut stmt = s.conn.prepare(sql).map_err(db_error)?;
+    let mut stmt = busy::prepare(s.conn, sql).map_err(db_error)?;
     if !stmt.readonly() || stmt.column_count() == 0 {
         return Err(DbError::NotSupported);
     }
@@ -197,7 +197,7 @@ fn read_all(s: &mut Served<'_>, sql: &str, guard: ExportGuard, sink: ExportSink,
     {
         return (Err(DbError::NotRepeatable(why)), false);
     }
-    let mut stmt = match s.conn.prepare(sql) {
+    let mut stmt = match busy::prepare(s.conn, sql) {
         Ok(stmt) => stmt,
         Err(e) => return failed(db_error(e)),
     };

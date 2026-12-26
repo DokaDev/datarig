@@ -97,14 +97,7 @@ fn run(
             return fail(s, id, DbError::ReadWriteRefused);
         }
         let start = Instant::now();
-        // It reads or sets the library's own wait.
-        if word == "PRAGMA"
-            && sql.to_ascii_lowercase().contains("busy_timeout")
-            && let Err(e) = busy::library(s.conn)
-        {
-            return failed_statement(s, id, db_error(e));
-        }
-        let mut stmt = match s.conn.prepare(sql) {
+        let mut stmt = match busy::prepare(s.conn, sql) {
             Ok(stmt) => stmt,
             Err(e) => return failed_statement(s, id, db_error(e)),
         };
@@ -253,7 +246,7 @@ pub(crate) fn resume(
         return fail(s, id, DbError::NotRepeatable(why));
     }
     let start = Instant::now();
-    let mut stmt = match s.conn.prepare(sql) {
+    let mut stmt = match busy::prepare(s.conn, sql) {
         Ok(stmt) => stmt,
         Err(e) => return failed_statement(s, id, db_error(e)),
     };

@@ -258,3 +258,74 @@ async fn the_wait_is_read_and_set_by_its_pragma() {
     assert!(matches!(outcome(&mut rx, 3).await, Err(DbError::LockTimeout(_))));
     assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
 }
+
+/// The time of the user's `PRAGMA busy_timeout` counts, and the wait can still be stopped: however
+/// it is written, set or only read, alone or in a run, a commit after it stops when asked, a cancel
+/// reaches it, and it is not carried out once the session is gone.
+#[tokio::test]
+async fn a_wait_stops_also_after_its_pragma() {
+    use datarig_core::driver::DbCommand;
+    let runs: [(&[&str], &str); 8] = [
+        (&["PRAGMA busy_timeout"], "20000"),
+        (&["PRAGMA busy_timeout = 15000"], "15000"),
+        (&["PRAGMA main.busy_timeout(15001)"], "15001"),
+        (&["SELECT 1", "pragma /* a */ \"BUSY_TIMEOUT\" = '15002'", "SELECT 2"], "15002"),
+        (&["EXPLAIN PRAGMA busy_timeout = 15003"], "15003"),
+        (&["EXPLAIN QUERY PLAN PRAGMA busy_timeout = 15004"], "15004"),
+        (&["PRAGMA nope.busy_timeout = 5"], "20000"),
+        (&["SELECT * FROM pragma_busy_timeout"], "20000"),
+    ];
+    for (n, (run, time)) in runs.into_iter().enumerate() {
+        for way in ["stop", "cancel", "drop"] {
+            let dir = Scratch::new(&format!("pragma-{n}-{way}"));
+            let (session, mut rx, reader) = commit_that_waits(&dir).await;
+            execute(&session, 2, run);
+            let ran = answer(&mut rx, 2).await.pop();
+            assert_eq!(matches!(ran, Some(DbEvent::Failed { .. })), n >= 6, "{run:?}: {ran:?}");
+            execute(&session, 3, &["PRAGMA busy_timeout"]);
+            let Some(DbEvent::Page { rows: said, columns, .. }) = answer(&mut rx, 3).await.pop() else {
+                panic!("{run:?}")
+            };
+            assert_eq!(said, [[Some(time.to_string())]], "{run:?}");
+            assert_eq!(columns.unwrap()[0].name, "timeout");
+            let started = Instant::now();
+            match way {
+                "cancel" => execute(&session, 4, &["COMMIT"]),
+                _ => session.send(DbCommand::EndTx { id: 4, commit: true }),
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            match way {
+                "stop" => {
+                    session.stop_commit(4);
+                    assert_eq!(failed(&mut rx).await, DbError::TxStillOpen(Box::new(DbError::Cancelled)));
+                }
+                "cancel" => {
+                    session.cancel();
+                    assert_eq!(failed(&mut rx).await, DbError::Cancelled);
+                }
+                _ => {}
+            }
+            session.close();
+            while rx.recv().await.is_some() {}
+            assert!(started.elapsed() < Duration::from_secs(5), "{run:?} {way}: {:?}", started.elapsed());
+            reader.execute_batch("COMMIT").unwrap();
+            assert_eq!(rows(&reader), 1, "{run:?} {way}");
+        }
+    }
+}
+
+/// `PRAGMA busy_timeout = 0`: no wait at all, and it says so.
+#[tokio::test]
+async fn a_time_of_0_waits_for_nothing() {
+    use datarig_core::driver::DbCommand;
+    let dir = Scratch::new("pragma-0");
+    let (session, mut rx, _reader) = commit_that_waits(&dir).await;
+    execute(&session, 2, &["PRAGMA busy_timeout = 0"]);
+    let Some(DbEvent::Page { rows, .. }) = answer(&mut rx, 2).await.pop() else { panic!("its row") };
+    assert_eq!(rows, [[Some("0".to_string())]]);
+    let started = Instant::now();
+    session.send(DbCommand::EndTx { id: 3, commit: true });
+    let error = failed(&mut rx).await;
+    assert!(matches!(&error, DbError::TxStillOpen(why) if matches!(**why, DbError::LockTimeout(_))), "{error:?}");
+    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+}
