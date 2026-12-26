@@ -371,6 +371,7 @@ impl App {
     /// Close profile `id`'s metadata session and the query sessions of its tabs (the driver
     /// closes their connections; the server rolls back open transactions).
     pub(super) fn close_profile_sessions(&mut self, id: ProfileId) {
+        self.look_what_stays(id);
         self.close_tab_sessions(|t| t.profile == Some(id));
         self.tables_session_closed(id);
         self.import_session_closed(id);

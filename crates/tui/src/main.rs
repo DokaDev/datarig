@@ -120,7 +120,8 @@ fn main() -> ExitCode {
         &commits,
     );
     match result {
-        Ok(parting) => {
+        Ok((mut parting, lang)) => {
+            parting.extend(datarig_tui::app::file_gone::parting_words(&datarig_i18n::I18n::new(lang)));
             // The terminal may be gone (it hung up).
             for line in parting {
                 let _ = writeln!(io::stderr(), "{line}");
@@ -140,7 +141,7 @@ async fn run(
     mut rx: tokio::sync::mpsc::UnboundedReceiver<datarig_tui::app::AppEvent>,
     mut stats: Option<bench::Stats>,
     enhanced: bool,
-) -> io::Result<Vec<String>> {
+) -> io::Result<(Vec<String>, datarig_i18n::Lang)> {
     let mut events = EventStream::new();
     let mut signals = Signals::new()?;
     let mut cursor = Cursor::default();
@@ -205,7 +206,7 @@ async fn run(
     if let Some(s) = stats.as_mut() {
         s.write();
     }
-    Ok(std::mem::take(&mut app.parting))
+    Ok((std::mem::take(&mut app.parting), app.i18n.lang))
 }
 
 /// Wait for the next input event, background event or timer deadline ([`App::next_tick`]) and

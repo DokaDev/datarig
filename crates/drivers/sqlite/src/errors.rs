@@ -73,11 +73,12 @@ pub(crate) fn commit_error(e: rusqlite::Error) -> DbError {
     }
 }
 
-/// Whether `e` is the library refusing to write: a file that may not be written, and one that is
-/// not at its path any more (which the library looks for only as it starts a rollback journal).
-/// It has the same words for both.
+/// Whether `e` is the library refusing to write: a file that may not be written, one that is not
+/// at its path any more (which the library looks for only as it starts a rollback journal), and
+/// what the authorizer refused, for that among others. The words do not tell which.
 pub(crate) fn not_writable(e: &DbError) -> bool {
-    matches!(e, DbError::Server(m) if m.text == "attempt to write a readonly database")
+    const WORDS: [&str; 3] = ["attempt to write a readonly database", "not authorized", "authorization denied"];
+    matches!(e, DbError::Server(m) if WORDS.contains(&m.text.as_str()))
 }
 
 /// Whether `e` is the library stopping a statement it was asked to interrupt.

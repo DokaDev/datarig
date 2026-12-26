@@ -35,6 +35,7 @@ use datarig_core::engine::{OpenVerdict, ReadOnlyProof};
 use datarig_core::fault::Fault;
 use datarig_core::held::Hold;
 use datarig_core::tls::Encryption;
+use rusqlite::config::DbConfig;
 use rusqlite::{Connection, InterruptHandle, MAIN_DB, TransactionState};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -55,6 +56,10 @@ const STEPS_BETWEEN_LOOKS: i32 = 1000;
 /// at most 35 ms beside the connect's reads in a debug build): a write must not fail for those.
 /// A lock held longer than this is another program's, and fails the statement as before.
 pub const OWN_READS_WAIT: Duration = Duration::from_millis(250);
+
+/// How long the last session that may write waits for others as it closes, to move the rows of the
+/// `-wal` file into the database.
+const SETTLE_WAIT: Duration = Duration::from_millis(250);
 
 /// How long the metadata session's first read holds the file before it reads the schema: zero
 /// but in tests, which hold it to show that a write waits for the app's own reads.
@@ -456,6 +461,42 @@ fn serve(
         s.send(DbEvent::Catalog(meta::catalog(s.conn)));
         s.send(DbEvent::Keys(meta::keys(s.conn)));
     }
+    if !s.read_only {
+        s.hold.may_write();
+    }
+    commands(&mut s, role, &gate);
+    let read_only = s.read_only;
+    drop(s);
+    if !read_only {
+        settle(&mut conn);
+    }
+}
+
+/// What a session that may write leaves behind, however it ended (but for a panic): nothing open,
+/// and as the last such one on the file no rows in its `-wal` file. The library moves them into the
+/// database only as the last connection of all closes, and not when that one may only read, as the
+/// explorer's does.
+fn settle(conn: &mut open::Opened) {
+    // It would stop the statements below for a session that the app dropped.
+    let _ = conn.progress_handler(0, None::<fn() -> bool>);
+    if !conn.is_autocommit() {
+        let _ = conn.execute_batch("ROLLBACK");
+    }
+    if conn.hold().astray().is_some() {
+        // The library sees by itself when another file is at the path. A file that is back there and
+        // was changed meanwhile it takes for its own: the old rows would go over that change.
+        let _ = conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true);
+        return;
+    }
+    if conn.is_autocommit() && conn.hold().last_to_write() {
+        // Refused while another program reads or writes: the rows stay then, and that is said.
+        let _ = conn.busy_timeout(SETTLE_WAIT);
+        let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    }
+}
+
+/// Answers the commands until the session ends.
+fn commands(s: &mut Served<'_>, role: SessionRole, gate: &Gate) {
     let mut next = Next::Wait;
     loop {
         let cmd = match std::mem::replace(&mut next, Next::Wait) {
@@ -470,12 +511,12 @@ fn serve(
             return;
         }
         {
-            let _started = lock(&gate);
+            let _started = lock(gate);
             if cmd.cancelled_before_start(&s.mark, &s.events) {
                 continue;
             }
         }
-        next = answer(&mut s, role, cmd);
+        next = answer(s, role, cmd);
         s.say_reading();
         s.hold.note();
     }

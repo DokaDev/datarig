@@ -579,8 +579,8 @@ fn a_commit_cannot_be_stopped_and_one_without_an_answer_is_all_or_none() {
 /// opened. Each says what is known, and none speaks of a server or of rows to correct.
 #[test]
 fn an_import_stopped_for_its_file_says_what_is_known() {
-    use datarig_core::held::Astray;
-    let astray = Astray { path: "/d/app.db".into(), replaced: true, beside: vec!["app.db-wal".into()] };
+    use datarig_core::held::{Astray, At};
+    let astray = Astray { path: "/d/app.db".into(), at: At::Another, beside: vec!["app.db-wal".into()] };
     let refused = DbError::FileAstray { astray: astray.clone(), committed: false };
     let committed = DbError::FileAstray { astray: astray.clone(), committed: true };
     for (tag, why, says, kept) in [

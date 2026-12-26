@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use std::{fs, io};
 
-use datarig_core::held::Hold;
+use datarig_core::held::{Hold, Watch};
 use datarig_core::profile::file;
 use rusqlite::config::DbConfig;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
@@ -145,8 +145,8 @@ pub(crate) fn open_with(file: &DbFile, access: Access, busy: Duration) -> rusqli
         conn.pragma_update(None, "query_only", true)?;
     }
     let barrier = Barrier::default();
-    let vacuum = barrier.0.clone();
-    conn.authorizer(Some(move |ctx: AuthContext<'_>| authorize(&ctx, vacuum.load(Ordering::SeqCst))))?;
+    let (vacuum, file) = (barrier.0.clone(), conn.hold.watch());
+    conn.authorizer(Some(move |ctx: AuthContext<'_>| authorize(&ctx, vacuum.load(Ordering::SeqCst), &file)))?;
     conn.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
     Ok((conn, barrier))
 }
@@ -203,12 +203,17 @@ const SET_AT_OPEN: [&str; 2] = ["query_only", "trusted_schema"];
 /// them).
 const NAMES_A_PLACE: [&str; 3] = ["data_store_directory", "lock_proxy_file", "temp_store_directory"];
 
-/// `vacuum`: a plain `VACUUM` runs now ([`Barrier::vacuum`]).
-fn authorize(ctx: &AuthContext<'_>, vacuum: bool) -> Authorization {
+/// `vacuum`: a plain `VACUUM` runs now ([`Barrier::vacuum`]). `file`: the connection's.
+fn authorize(ctx: &AuthContext<'_>, vacuum: bool, file: &Watch) -> Authorization {
     if let Some(said) = crate::busy::authorize(&ctx.action) {
         return said;
     }
     match ctx.action {
+        // It writes statistics, and a query runs it too (`SELECT * FROM pragma_optimize`), which the
+        // library calls read-only: this is asked as the query runs it, however it is written.
+        AuthAction::Pragma { pragma_name, .. } if pragma_name.eq_ignore_ascii_case("optimize") && !file.in_place() => {
+            Authorization::Deny
+        }
         AuthAction::Attach { filename: "" } if vacuum => Authorization::Allow,
         AuthAction::Attach { .. } | AuthAction::Detach { .. } => Authorization::Deny,
         // One whose name is an expression comes without it.
