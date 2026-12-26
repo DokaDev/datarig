@@ -13,7 +13,7 @@ use datarig_core::driver::{
     TxOutcome,
 };
 use datarig_core::edit::{Expect, Origin, Step};
-use datarig_core::held::Astray;
+use datarig_core::held::{Astray, At};
 use datarig_driver_sqlite::SqliteDriver;
 use rusqlite::Connection;
 use std::fs;
@@ -31,6 +31,10 @@ enum Fate {
 }
 
 const FATES: [Fate; 3] = [Fate::Moved, Fate::Deleted, Fate::Replaced];
+
+fn at(fate: Fate) -> At {
+    if fate == Fate::Replaced { At::Another } else { At::Nothing }
+}
 
 fn meet(fate: Fate, path: &Path) {
     let dir = path.parent().unwrap();
@@ -112,6 +116,10 @@ async fn nothing_is_written_once_the_file_is_not_at_its_path() {
             "PRAGMA user_version = 7",
             // Read-only by the library's word, and both write.
             "PRAGMA optimize",
+            "SELECT * FROM pragma_optimize",
+            "SELECT * FROM pragma_optimize(65535)",
+            "WITH x AS (SELECT * FROM pragma_optimize) SELECT * FROM x",
+            "VALUES ((SELECT count(*) FROM pragma_optimize))",
             "PRAGMA wal_checkpoint(TRUNCATE)",
             "VACUUM",
         ]
@@ -120,7 +128,7 @@ async fn nothing_is_written_once_the_file_is_not_at_its_path() {
         {
             let events = run(&session, &mut rx, 2 + i as u64, &[sql]).await;
             let why = refused(&events).unwrap_or_else(|| panic!("{mode} {fate:?} {sql}: {events:?}"));
-            assert_eq!((why.path.as_str(), why.replaced), (path.to_str().unwrap(), fate == Fate::Replaced));
+            assert_eq!((why.path.as_str(), why.at), (path.to_str().unwrap(), at(fate)));
         }
         assert_eq!(listed(&path), before, "{mode} {fate:?}: nothing was touched");
         execute(&session, 50, &["SELECT a FROM t"]);
@@ -224,7 +232,7 @@ async fn a_write_the_library_refuses_for_it_says_so() {
         meet(fate, &path);
         other.execute_batch("ROLLBACK").unwrap();
         let events = settled(&session, &mut rx, 1).await;
-        assert_eq!(refused(&events).map(|a| a.replaced), Some(fate == Fate::Replaced), "{fate:?}: {events:?}");
+        assert_eq!(refused(&events).map(|a| a.at), Some(at(fate)), "{fate:?}: {events:?}");
     }
 }
 
@@ -250,9 +258,9 @@ async fn a_commit_into_a_file_that_went_meanwhile_is_said() {
         other.execute_batch("ROLLBACK").unwrap();
         let events = settled(&session, &mut rx, 1).await;
         let done = events.iter().position(|ev| matches!(ev, DbEvent::Done { outcome: Outcome::Affected(1), .. }));
-        let said = events.iter().position(
-            |ev| matches!(ev, DbEvent::FileAstray { astray, committed: true } if astray.replaced == (fate == Fate::Replaced)),
-        );
+        let said = events
+            .iter()
+            .position(|ev| matches!(ev, DbEvent::FileAstray { astray, committed: true } if astray.at == at(fate)));
         assert!(done.is_some() && done < said, "{fate:?}: {events:?}");
         // What SQLite left is named, and is still there.
         let Some(DbEvent::FileAstray { astray, .. }) = said.map(|i| &events[i]) else { unreachable!() };
@@ -442,6 +450,6 @@ async fn a_link_that_leads_elsewhere_is_another_file() {
     std::os::unix::fs::symlink(&two, &link).unwrap();
     let events = run(&session, &mut rx, 1, &["INSERT INTO t VALUES (2)"]).await;
     let why = refused(&events).unwrap();
-    assert!(why.replaced && why.beside.is_empty(), "{why:?}");
+    assert!(why.at == At::Another && why.beside.is_empty(), "{why:?}");
     assert_eq!((rows(&one), rows(&two)), ("1".to_string(), "1".to_string()));
 }

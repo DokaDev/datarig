@@ -216,7 +216,6 @@ async fn a_replaced_file_is_said_with_what_stays_beside_it() {
         pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
         app.run(vec!["INSERT INTO t VALUES (1)".into()]);
         pump(&mut app, &mut rx, 10, |a| a.tab().exec.session.is_some() && idle(a)).await;
-        assert!(app.parting_words().is_empty(), "the file is in its place");
         let new = dir.0.join("new.db");
         rusqlite::Connection::open(&new).unwrap().execute_batch("CREATE TABLE t(a)").unwrap();
         std::fs::rename(&new, &path).unwrap();
@@ -231,7 +230,13 @@ async fn a_replaced_file_is_said_with_what_stays_beside_it() {
         let named = format!("Open the new file with no program yet: {name}-wal, {name}-shm beside");
         if quits {
             app.quit_on_signal();
-            assert!(matches!(&app.parting[..], [one] if one.contains(&named)), "{:?}", app.parting);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while datarig_core::held::is_open(&path) {
+                assert!(Instant::now() < deadline, "the sessions close");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            let words = datarig_tui::app::file_gone::parting_words(&app.i18n);
+            assert!(words.iter().filter(|w| w.contains(&named)).count() == 1, "{words:?}");
         } else {
             command(&mut app, "disconnect");
             assert!(said(&app).contains(&named), "{}", said(&app));
@@ -244,6 +249,50 @@ async fn a_replaced_file_is_said_with_what_stays_beside_it() {
             pump(&mut app, &mut rx, 10, refused).await;
             assert!(!app.conns.is_connected(id));
         }
+    }
+}
+
+/// Rows that have to stay in the `-wal` file, as another program reads it, are said once the
+/// sessions closed: after a disconnect, and as datarig quits. Without that nothing is said, and
+/// the rows are in the file (#1220).
+#[tokio::test]
+async fn rows_left_in_the_wal_file_are_said() {
+    for (reads, quits) in [(true, false), (true, true), (false, false), (false, true)] {
+        let dir = Scratch::new("wal-stays");
+        let path = dir.db("PRAGMA journal_mode = WAL; CREATE TABLE t(a);");
+        let (mut app, mut rx) = app_with(profile(&path));
+        let id = first(&app);
+        key(&mut app, KeyCode::Enter);
+        pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+        let other = rusqlite::Connection::open(&path).unwrap();
+        if reads {
+            other.execute_batch("BEGIN; SELECT count(*) FROM t;").unwrap();
+        }
+        app.run(vec!["INSERT INTO t VALUES (1)".into()]);
+        pump(&mut app, &mut rx, 10, |a| a.tab().exec.session.is_some() && idle(a)).await;
+        if quits {
+            app.quit_on_signal();
+        } else {
+            command(&mut app, "disconnect");
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while datarig_core::held::is_open(&path) {
+            assert!(Instant::now() < deadline, "the sessions close");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let words = "Rows are still in";
+        if quits {
+            let parting = datarig_tui::app::file_gone::parting_words(&app.i18n);
+            assert_eq!(parting.iter().any(|w| w.contains(words) && w.contains(path.to_str().unwrap())), reads);
+        } else {
+            assert!(app.next_tick(Instant::now()).is_some(), "it looks again by itself");
+            app.on_tick(Instant::now());
+            assert_eq!(said(&app).contains(words), reads, "{}", said(&app));
+            let noted = app.tab().exec.run.notes.iter().any(|n| matches!(n.msg, datarig_i18n::Msg::DbWalStays { .. }));
+            assert_eq!(noted, reads);
+        }
+        let wal = PathBuf::from(format!("{}-wal", path.display()));
+        assert_eq!(std::fs::metadata(wal).map_or(0, |m| m.len()) > 0, reads);
     }
 }
 
