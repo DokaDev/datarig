@@ -116,6 +116,23 @@ fn the_compile_options() {
     assert_eq!(options, expected);
 }
 
+/// Every pragma of the library, by its own list, has a row in the app's: one without a row would be
+/// asked about as unknown, whatever it does (`lock_proxy_file`, which only macOS has, was).
+#[test]
+fn every_pragma_of_the_library_is_known_to_the_app() {
+    let (dir, conn) = plain("pragmas", OpenFlags::SQLITE_OPEN_READ_WRITE);
+    let mut stmt = conn.prepare("SELECT name FROM pragma_pragma_list ORDER BY name").unwrap();
+    let library: Vec<String> = stmt.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    assert!(library.len() > 50, "{library:?}");
+    let listed: Vec<&str> =
+        datarig_core::sql::risk::sqlite::PRAGMAS.lines().map(|l| l.split(' ').next().unwrap()).collect();
+    let missing: Vec<&String> = library.iter().filter(|p| !listed.contains(&p.as_str())).collect();
+    assert!(missing.is_empty(), "{missing:?}");
+    drop(stmt);
+    drop(conn);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_new_connection_has_foreign_keys_and_trusted_schema_on() {
     let (dir, conn) = plain("defaults", OpenFlags::SQLITE_OPEN_READ_WRITE);

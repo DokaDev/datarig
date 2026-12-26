@@ -143,6 +143,11 @@ pub trait RiskRules: Sync {
     /// it run ([`crate::sql::risk::Risk::refused_call_hint`]: a call `EXPLAIN ANALYZE` measures):
     /// where no built-in it checks has the name on any server.
     fn stored_call_hint(&self, j: Judged, function: &str) -> bool;
+
+    /// Whether `sql` holds a statement that reaches another file or folder than the profile's
+    /// own, which the engine's driver refuses on every session: the app says so and does not
+    /// send it. A profile of a server has no file of its own.
+    fn other_file(&self, sql: &str) -> bool;
 }
 
 /// The calls a table's filter may make without asking (`allowed`) and those it may not make

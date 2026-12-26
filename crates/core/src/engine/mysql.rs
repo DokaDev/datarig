@@ -95,6 +95,11 @@ impl RiskRules for MysqlRisk {
     fn stored_call_hint(&self, j: Judged, function: &str) -> bool {
         family_stored_call_hint(j, function, &[])
     }
+
+    /// Never: a server's profile has no file of its own.
+    fn other_file(&self, _: &str) -> bool {
+        false
+    }
 }
 
 /// Which edits of a result's rows MySQL's servers take: MySQL's from 8.0.17 on, where

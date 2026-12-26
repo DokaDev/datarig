@@ -142,6 +142,11 @@ impl RiskRules for SqliteRisk {
     fn stored_call_hint(&self, _: Judged, _: &str) -> bool {
         false
     }
+
+    /// `ATTACH`, `DETACH`, `VACUUM INTO` and the pragmas that name a folder or a file.
+    fn other_file(&self, sql: &str) -> bool {
+        crate::sql::risk::sqlite::other_file(sql)
+    }
 }
 
 /// How long a session may take to answer the rollback of an idle transaction: the library

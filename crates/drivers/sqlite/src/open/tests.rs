@@ -188,6 +188,53 @@ fn vacuum_into_is_refused() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// The app refuses the same pragmas before it sends them.
+#[test]
+fn the_pragmas_that_name_a_place_are_those_the_app_refuses() {
+    use datarig_core::sql::risk::sqlite::{PRAGMAS, other_file};
+    let names = PRAGMAS.lines().map(|l| l.split(' ').next().unwrap());
+    let refused: Vec<&str> = names.filter(|n| other_file(&format!("PRAGMA {n} = 'x'"))).collect();
+    assert_eq!(refused, NAMES_A_PLACE);
+}
+
+/// `temp_store_directory` and `data_store_directory` are the library's own, so every session's;
+/// `lock_proxy_file` makes the file it names and one beside the database. They act as the
+/// statement is prepared, so an `EXPLAIN` of one does too (#1194).
+#[test]
+fn a_pragma_that_names_another_folder_or_file_is_refused_in_both_modes() {
+    let dir = temp_dir("folders");
+    let path = db_file(&dir, "main.sqlite");
+    let aside = dir.join("aside");
+    fs::create_dir_all(&aside).unwrap();
+    let folder = aside.to_str().unwrap().replace('\'', "''");
+    for access in [Access::ReadOnly, Access::ReadWrite] {
+        let conn = open(&file_of(&path).unwrap(), access, Duration::ZERO).unwrap();
+        for name in ["temp_store_directory", "data_store_directory", "lock_proxy_file"] {
+            for sql in [
+                format!("PRAGMA {name} = '{folder}/x'"),
+                format!("PRAGMA {name} = '{folder}'"),
+                format!("PRAGMA main.{}('{folder}')", name.to_uppercase()),
+                format!("EXPLAIN PRAGMA \"{name}\" = '{folder}'"),
+                // Back to the library's own choice: a setting of every session as well.
+                format!("PRAGMA {name} = ''"),
+            ] {
+                let err = conn.execute_batch(&sql).expect_err(&sql).to_string();
+                assert!(err.contains("not authorized"), "{access:?} {sql}: {err}");
+            }
+            // Read, it says that nothing is set.
+            let mut stmt = conn.prepare(&format!("PRAGMA {name}")).unwrap();
+            let set: Vec<Option<String>> = stmt.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+            assert!(set.iter().flatten().all(|v| !v.contains("aside")), "{access:?} {name}: {set:?}");
+        }
+    }
+    // Nothing was made in the folder, nor beside the file.
+    assert_eq!(fs::read_dir(&aside).unwrap().count(), 0);
+    let mut beside: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+    beside.sort();
+    assert_eq!(beside, ["aside", "main.sqlite"]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn load_extension_is_refused_in_both_modes() {
     let dir = temp_dir("ext");

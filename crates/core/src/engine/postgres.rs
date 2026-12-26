@@ -314,6 +314,11 @@ impl RiskRules for PgRisk {
     fn stored_call_hint(&self, _: Judged, _: &str) -> bool {
         false
     }
+
+    /// Never: a server's profile has no file of its own.
+    fn other_file(&self, _: &str) -> bool {
+        false
+    }
 }
 
 /// How long the session may take to answer the `ROLLBACK` the app sends for an idle

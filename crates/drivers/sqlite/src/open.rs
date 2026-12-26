@@ -10,7 +10,8 @@
 //! * The busy timeout the caller gives (zero: a locked file fails at once).
 //! * Read-only: `query_only` on, on a file opened read-only.
 //! * The authorizer: `ATTACH`, `DETACH`, the `load_extension` function, and setting `query_only`
-//!   or `trusted_schema`, are refused (`not authorized`), whatever the mode.
+//!   or `trusted_schema`, are refused (`not authorized`), whatever the mode. So is setting a
+//!   pragma that names a folder or a file ([`NAMES_A_PLACE`]).
 //! * No database may be attached (`SQLITE_LIMIT_ATTACHED` 0), behind the authorizer.
 //!
 //! One statement needs an attached database: `VACUUM` builds the new file in an unnamed
@@ -163,6 +164,13 @@ pub(crate) fn holds_unfinished(file: &DbFile) -> bool {
 /// The pragmas only [`open`] sets: a statement may read them, never set them.
 const SET_AT_OPEN: [&str; 2] = ["query_only", "trusted_schema"];
 
+/// The pragmas that name a folder or a file the library then writes to: a statement may read them,
+/// never set them. The two folders are the library's, so every session's of the process, and the
+/// lock file (macOS only) takes the place of the locks other programs look at. The library takes
+/// all three on a read-only connection too, and as the statement is prepared (an `EXPLAIN` sets
+/// them).
+const NAMES_A_PLACE: [&str; 3] = ["data_store_directory", "lock_proxy_file", "temp_store_directory"];
+
 /// `vacuum`: a plain `VACUUM` runs now ([`Barrier::vacuum`]).
 fn authorize(ctx: &AuthContext<'_>, vacuum: bool) -> Authorization {
     match ctx.action {
@@ -174,7 +182,7 @@ fn authorize(ctx: &AuthContext<'_>, vacuum: bool) -> Authorization {
             Authorization::Deny
         }
         AuthAction::Pragma { pragma_name, pragma_value: Some(_) }
-            if SET_AT_OPEN.iter().any(|p| p.eq_ignore_ascii_case(pragma_name)) =>
+            if SET_AT_OPEN.iter().chain(&NAMES_A_PLACE).any(|p| p.eq_ignore_ascii_case(pragma_name)) =>
         {
             Authorization::Deny
         }
