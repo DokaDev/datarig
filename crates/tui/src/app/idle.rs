@@ -274,10 +274,13 @@ impl App {
     /// period).
     fn warn_idle_tab(&mut self, id: TabId, left: Duration, tx: bool) {
         let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
+        let file = self.tabs.get(id).and_then(|t| t.profile).and_then(|p| self.profile(p));
+        let file = file.is_some_and(|p| p.expected().opens_file());
         let (commit, rollback) = self.tx_keys();
         let (tab, time) = ((i + 1).to_string(), super::tx::fmt_clock(left));
         let m = match tx {
             true => Msg::TxIdleRollbackWarning { tab, time, commit, rollback },
+            false if file => Msg::TxFileIdleCloseWarning { tab, time, commit, rollback },
             false => Msg::TxIdleCloseWarning { tab, time, commit, rollback },
         };
         let n = Notice::new(m, Level::Warning);

@@ -411,6 +411,10 @@ pub enum DbError {
     /// SQLite: the file was not opened, as files of the one that was at its path before lie beside
     /// it ([`crate::held::left_beside`]): the library would write the old rows over it.
     OldFilesBeside(crate::held::Astray),
+    /// SQLite: another connection changed the file after the open transaction's first read, so
+    /// the transaction reads an older state and can no longer write. It did not wait for a lock,
+    /// and waiting does not help: only ending the transaction does.
+    FileChanged,
     /// A MySQL login would encrypt the password with the server's RSA public key, and the
     /// password is too long for that key: `max` bytes at most (UTF-8; 213 with a 2048-bit key,
     /// RSA-OAEP's limit less the zero byte the client ends it with). Nothing about the password
@@ -682,6 +686,7 @@ impl DbError {
             | DbError::TxNotOpened
             | DbError::CommitUnknown
             | DbError::UnfinishedTransaction
+            | DbError::FileChanged
             | DbError::TxEndStopped { .. }
             | DbError::ReservedSavepoint
             | DbError::ApplyNotUndone

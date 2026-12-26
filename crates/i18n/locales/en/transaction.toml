@@ -14,6 +14,7 @@
 "tx.rolled_back" = { one = "Rolled back {count} change · {time}", other = "Rolled back {count} changes · {time}" }
 "tx.rolled_back_instead" = "Not committed: the transaction had failed, so the server rolled it back; nothing of it was kept"
 "tx.commit_failed" = "Commit failed: {error}. The server rolled the transaction back"
+"tx.file_commit_failed" = "Commit failed: {error}. SQLite rolled the transaction back"
 "tx.not_committed" = "Not committed: {error}. The transaction is still open: commit again ({commit}) or roll back ({rollback})"
 "tx.not_rolled_back" = "Not rolled back: {error}. The transaction is still open: roll back again ({rollback})"
 "tx.commit_stopped" = "Not committed: {error}"
@@ -21,7 +22,9 @@
 "tx.only_rollback" = "The transaction failed: only rollback is possible ({key})"
 "tx.idle_timeout" = "The server ended the session because the transaction was idle too long, and rolled it back: {error}"
 "tx.lost" = "The server rolls the transaction that was open back once it sees the connection end"
+"tx.file_lost" = "The transaction that was open is not committed: SQLite rolls it back as the session closes the file"
 "tx.server_rolled_back" = { one = "The server rolled back the whole transaction (a deadlock or a lock wait timeout): {count} change is gone", other = "The server rolled back the whole transaction (a deadlock or a lock wait timeout): {count} changes are gone" }
+"tx.file_rolled_back" = { one = "SQLite rolled back the whole transaction: {count} change is gone", other = "SQLite rolled back the whole transaction: {count} changes are gone" }
 "tx.committed_implicitly" = { one = "Statement {step} committed the open transaction implicitly: {count} change was kept", other = "Statement {step} committed the open transaction implicitly: {count} changes were kept" }
 "tx.closed_unknown" = "The transaction ended while server code failed: its changes may or may not have been kept, so check the data"
 "tx.file_closed_unknown" = "The transaction is over, and whether its changes were kept is not known: check the data"
@@ -48,6 +51,7 @@
 "tx.idle_rolled_back" = { one = "Rolled back after {time} idle: {count} change undone; the session stays open", other = "Rolled back after {time} idle: {count} changes undone; the session stays open" }
 "tx.end_idle_rolling_back" = "Nothing done: tab {tab}'s transaction is being rolled back for sitting idle (that tab says how it ends); nothing was committed or rolled back on request"
 "tx.idle_close_warning" = "Tab {tab}: the session closes in {time} for being unused, and the server rolls back its open transaction then: commit ({commit}) or roll back ({rollback})"
+"tx.file_idle_close_warning" = "Tab {tab}: the session closes in {time} for being unused, and its open transaction is rolled back then: commit ({commit}) or roll back ({rollback})"
 "tx.button.rollback_now" = "Roll back"
 "tx.button.commit_now" = "Commit"
 "tx.summary_title" = "Open transaction ({how})"
