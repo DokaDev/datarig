@@ -247,13 +247,12 @@ impl Drop for Hold {
             return;
         }
         // What was kept is closed here, before another session can take the file.
+        #[cfg(unix)]
+        all[i].kept.clear();
         let left = all[i].elsewhere(&all[i].path).is_some() && !all[i].beside(true).is_empty();
         if !left {
             all.swap_remove(i);
-            return;
         }
-        #[cfg(unix)]
-        all[i].kept.clear();
     }
 }
 

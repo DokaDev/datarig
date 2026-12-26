@@ -33,7 +33,8 @@ use crate::session::{Next, Served};
 use crate::values;
 use datarig_core::driver::{Cell, ColumnMeta, DbError, DbEvent, Outcome, PagingMode, StorageClasses, TxStep};
 use datarig_core::sql::lexer::{Tok, sqlite::lex};
-use datarig_core::sql::risk::sqlite::{plain_vacuum, repeatable};
+use datarig_core::sql::risk::Class;
+use datarig_core::sql::risk::sqlite::{classify, plain_vacuum, repeatable};
 use rusqlite::Rows;
 use std::time::{Duration, Instant};
 
@@ -100,8 +101,11 @@ fn run(
         };
         let writes = QUERIES.contains(&word.as_str()) && !stmt.readonly();
         // What may write (a transaction that takes the write lock too), and a commit.
-        let needs_file =
-            (!s.read_only && !stmt.readonly()) || (COMMITS.contains(&word.as_str()) && !s.conn.is_autocommit());
+        // Some pragmas write though the library calls them read-only: `optimize` may analyse the
+        // tables, and a checkpoint moves rows from the `-wal` file.
+        let maintains = word == "PRAGMA" && classify(sql).class == Class::Maintenance;
+        let needs_file = (!s.read_only && (maintains || !stmt.readonly()))
+            || (COMMITS.contains(&word.as_str()) && !s.conn.is_autocommit());
         if needs_file && let Err(e) = s.in_place() {
             drop(stmt);
             return failed_statement(s, id, e);
@@ -110,7 +114,7 @@ fn run(
             return failed_statement(s, id, e);
         }
         // A write outside a transaction commits itself.
-        let commits = COMMITS.contains(&word.as_str()) || (s.conn.is_autocommit() && !stmt.readonly());
+        let commits = COMMITS.contains(&word.as_str()) || (s.conn.is_autocommit() && (maintains || !stmt.readonly()));
         if stmt.column_count() == 0 {
             let readonly = stmt.readonly();
             // A read-only session's is refused by the barrier, as before.
@@ -208,6 +212,7 @@ fn run(
         }
         let next = rows_answer(s, id, &mut rows, columns, start, paging, max_rows);
         drop(rows);
+        s.committed |= commits && s.conn.is_autocommit();
         return match next {
             Next::End => Next::End,
             next => left_in_tx(s, id).unwrap_or(next),

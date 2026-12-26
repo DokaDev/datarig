@@ -110,6 +110,9 @@ async fn nothing_is_written_once_the_file_is_not_at_its_path() {
             "CREATE TABLE u(b)",
             "BEGIN IMMEDIATE",
             "PRAGMA user_version = 7",
+            // Read-only by the library's word, and both write.
+            "PRAGMA optimize",
+            "PRAGMA wal_checkpoint(TRUNCATE)",
             "VACUUM",
         ]
         .iter()
