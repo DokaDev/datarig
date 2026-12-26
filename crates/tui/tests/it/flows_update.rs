@@ -6,7 +6,7 @@ use common::*;
 use datarig_core::config::{Config, UpdateCheck};
 use datarig_core::paths::Paths;
 use datarig_core::secret::{MemoryStore, SecretStore};
-use datarig_core::update::install::Install;
+use datarig_core::update::install::{CondaTool, Install, Tap};
 use datarig_core::update::{self, Answer, Outcome, Release, Version};
 use datarig_i18n::{Label, Lang, Msg};
 use datarig_tui::app::overlay::OverlayKind;
@@ -347,7 +347,9 @@ fn update_says_what_is_known_and_never_up_to_date_after_a_failure() {
 
 #[test]
 fn the_notice_names_the_command_of_each_install() {
-    for (install, tag) in [(Install::Homebrew, "brew"), (Install::Source, "source"), (Install::Other, "archive")] {
+    for (install, tag) in
+        [(Install::Homebrew(Tap::Own), "brew"), (Install::Source, "source"), (Install::Other, "archive")]
+    {
         for (w, hh) in [(80, 24), (120, 40)] {
             for summary in [true, false] {
                 if !summary && (w, hh) != (80, 24) {
@@ -356,7 +358,7 @@ fn the_notice_names_the_command_of_each_install() {
                 let s = State::new("look");
                 let mut h = with_notice(&s, "99.0.0");
                 let n = h.app.overlays.update_notice_mut().unwrap();
-                (n.install, n.running) = (install, v("0.39.0"));
+                (n.install, n.running) = (install.clone(), v("0.39.0"));
                 if !summary {
                     n.summary = None;
                 }
@@ -381,6 +383,28 @@ fn the_notice_names_the_command_of_each_install() {
     assert!(text.contains(ko(Label::UpdateNoticeTitle)), "{text}");
     let out = ko_msg(&Msg::UpdateNoticeOut { version: "99.0.0".into(), running: Version::running().to_string() });
     assert!(text.contains(&out), "{text}");
+}
+
+/// The installs of a package manager in both languages at the smallest screen: all of the notice
+/// shows, its buttons too.
+#[test]
+fn the_notice_of_a_package_fits_the_smallest_screen() {
+    let pixi = Install::Conda(CondaTool::PixiGlobal("datarig".into()));
+    let tap = Install::Homebrew(Tap::Other("some-one/tools".into()));
+    for (install, tag) in [(Install::Conda(CondaTool::Any), "conda"), (pixi, "pixi_global"), (tap, "other_tap")] {
+        for lang in [Lang::En, Lang::Ko] {
+            let s = State::new("look-package");
+            let mut h = with_notice(&s, "99.0.0");
+            h.app.i18n = datarig_i18n::I18n::new(lang);
+            let n = h.app.overlays.update_notice_mut().unwrap();
+            (n.install, n.running) = (install.clone(), v("0.39.0"));
+            assert_screen!(format!("update_notice_{tag}_80x24"), lang, h.draw(80, 24));
+            let text = h.screen(80, 24);
+            for l in [Label::UpdateNoticePackageLater, Label::UpdateNoticeTurnOff] {
+                assert!(text.contains(&*h.app.i18n.label(l)), "{text}");
+            }
+        }
+    }
 }
 
 /// What starts the real binary to record or measure it turns the check off, so no recording or

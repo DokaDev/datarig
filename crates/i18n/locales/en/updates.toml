@@ -35,6 +35,8 @@
 "update_notice.to_update" = "To update:"
 "update_notice.whats_new" = "What's new:"
 "update_notice.download" = "Download it from {url}"
+"update_notice.conda_package" = "Update the package datarig with the tool that manages this environment (conda, mamba or pixi)."
+"update_notice.package_later" = "The package may come out later than the release."
 "update_notice.opt_out" = "datarig checks GitHub for a new release once a day. To turn this off: o, or :set updates.check=off (Settings, Updates)."
 "update_notice.skip" = "Skip this version"
 "update_notice.turn_off" = "Turn off checks"
