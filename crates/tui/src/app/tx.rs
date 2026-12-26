@@ -793,6 +793,8 @@ pub(super) struct PendingEnd {
     /// The commit of the current tab that was on its way already: waited for, or stopped so
     /// that the transaction can be rolled back.
     pub way: Option<CommitWay>,
+    /// How the transaction of that commit ended, once it did: its run may go on to others.
+    pub way_ended: Option<TxEnd>,
 }
 
 impl App {
@@ -915,7 +917,17 @@ impl App {
         if !ways.is_empty() {
             let tabs: VecDeque<_> = ways.iter().map(|(id, _)| (*id, commit)).collect();
             let total = tabs.len();
-            let p = PendingEnd { action, commit, mixed: false, tabs, current: None, total, asked: 0, way: None };
+            let p = PendingEnd {
+                action,
+                commit,
+                mixed: false,
+                tabs,
+                current: None,
+                total,
+                asked: 0,
+                way: None,
+                way_ended: None,
+            };
             self.pending_end = Some(p);
             return self.end_next();
         }
@@ -949,7 +961,17 @@ impl App {
             .collect();
         let total = tabs.len();
         let mixed = commit && tabs.iter().any(|(_, c)| !c);
-        self.pending_end = Some(PendingEnd { action, commit, mixed, tabs, current: None, total, asked: 0, way: None });
+        self.pending_end = Some(PendingEnd {
+            action,
+            commit,
+            mixed,
+            tabs,
+            current: None,
+            total,
+            asked: 0,
+            way: None,
+            way_ended: None,
+        });
         self.end_next();
     }
 
@@ -973,6 +995,7 @@ impl App {
         p.asked += 1;
         // Asked for already: waited for, or stopped first.
         p.way = self.tabs.get(id).and_then(Self::commit_way);
+        p.way_ended = None;
         if let Some(way) = p.way {
             match way {
                 _ if commit => {}
@@ -1039,6 +1062,12 @@ impl App {
     /// Tab `id`, whose commit was on its `way` when the pending answer came to it, said something.
     fn way_answered(&mut self, id: TabId, way: CommitWay) {
         let Some(t) = self.tabs.get(id) else { return };
+        if let CommitWay::Typed { epoch, .. } = way
+            && let Some((_, how)) = t.exec.tx_ended.filter(|(ended, _)| *ended == epoch)
+            && let Some(p) = self.pending_end.as_mut()
+        {
+            p.way_ended = Some(how);
+        }
         // A typed one's run may go on after it.
         let runs = matches!(way, CommitWay::Typed { run, .. } if t.exec.running.is_some() && t.exec.query_id == run);
         if runs || Self::commit_way(t) == Some(way) {
@@ -1049,8 +1078,8 @@ impl App {
             // The end of its transaction is said right after.
             CommitWay::Asked(_) if t.exec.last_end == Some(true) && t.exec.tx_at_risk() => return,
             CommitWay::Asked(_) => t.exec.last_end == Some(true),
-            CommitWay::Typed { statement, epoch, .. } => match t.exec.tx_ended {
-                Some((ended, how)) if ended == epoch => {
+            CommitWay::Typed { statement, .. } => match self.pending_end.as_ref().and_then(|p| p.way_ended) {
+                Some(how) => {
                     // Said in two events; what a statement after it holds open is no part of that.
                     if t.exec.tx_open && !t.exec.in_block && statement + 1 == t.exec.run.len() {
                         return;
@@ -1059,9 +1088,9 @@ impl App {
                     how == TxEnd::Committed || how == TxEnd::Unknown && succeeded(statement)
                 }
                 // It succeeded, and a server says after the run's answer that the transaction ended.
-                _ if succeeded(statement) => return,
+                None if succeeded(statement) => return,
                 // Refused or stopped: the transaction is as it was.
-                _ => false,
+                None => false,
             },
         };
         let open = t.exec.user_tx();

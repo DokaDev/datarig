@@ -490,6 +490,18 @@ async fn a_failed_run_with_savepoints_of_its_own_is_undone_or_said_to_stay() {
         let want = if undone { "a,b,c,i" } else { "a,b,c,i,x" };
         assert_eq!(seen(&db.path, ALL), want, "{run:?}");
     }
+    // An earlier run's `[x]` is not this run's `x`: releasing it would end ours too, and with it the
+    // way to undo the run alone.
+    for (earlier, named) in [("\"[x]\"", "\"[x]\""), ("\"a\"\"b\"", "[a\"b]"), ("`'x'`", "\"'x'\"")] {
+        let mut db = Db::new("own-savepoint-names", "DELETE").await;
+        assert_eq!(db.run(&[("INSERT INTO t VALUES (9, 'i')", OPEN)]).await, BEGUN);
+        assert_eq!(db.run(&[(&format!("SAVEPOINT {earlier}"), AS_IS)]).await, ["done"]);
+        let release = format!("RELEASE {named}");
+        let said = db.run(&[("SAVEPOINT x", AS_IS), (TEN, OPEN), (&release, AS_IS), (TWICE, OPEN)]).await;
+        assert_eq!(said.last().unwrap(), "run kept", "{earlier}: {said:?}");
+        assert_eq!(db.end(true).await[0], "committed", "{earlier}: the earlier changes are there");
+        assert_eq!(seen(&db.path, ALL), "a,b,c,i,x", "{earlier}");
+    }
     // One left open on purpose is there for the next run, which may go back to it.
     let mut db = Db::new("own-savepoint-kept", "DELETE").await;
     db.run(&[("INSERT INTO t VALUES (9, 'i')", OPEN)]).await;

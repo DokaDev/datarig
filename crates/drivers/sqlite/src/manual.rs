@@ -29,6 +29,7 @@ use crate::errors::{commit_undecided, db_error};
 use crate::session::{Next, Served};
 use datarig_core::driver::{DbError, DbEvent, TxOutcome, TxStep};
 use datarig_core::fault::Fault;
+use datarig_core::sql::dialect::Dialect;
 use datarig_core::sql::lexer::sqlite::lex;
 use datarig_core::sql::risk::{Class, sqlite::classify};
 
@@ -110,7 +111,7 @@ fn closes_its_own(control: &[&String]) -> bool {
         let words: Vec<String> = lex(sql)
             .iter()
             .filter(|t| !t.is_trivia() && t.text(sql) != ";")
-            .map(|t| t.text(sql).trim_matches(['"', '`', '[', ']', '\'']).to_ascii_lowercase())
+            .map(|t| Dialect::Sqlite.unquote_lenient(t.text(sql)).to_ascii_lowercase())
             .collect();
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         let at = |open: &[String], name: &str| open.iter().rposition(|n| n == name);

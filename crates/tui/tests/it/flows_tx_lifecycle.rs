@@ -918,6 +918,37 @@ fn a_transaction_begun_after_the_commit_is_asked_about() {
     assert!(h.app.overlays.confirm().is_some(), "asked again, about the new one");
 }
 
+/// A run that commits, begins and commits again: what waited for the first commit goes on once the
+/// run is over. The second one ends another transaction, however that goes.
+#[test]
+fn a_commit_after_the_awaited_one_does_not_hide_it() {
+    for second in [true, false] {
+        let (mut h, id) = typing_commit(true, "COMMIT; BEGIN; COMMIT");
+        h.tab_db(0, DbEvent::Started { id, index: 0 });
+        h.app.dispatch(Action::Quit);
+        h.keys("c");
+        h.tab_db(0, DbEvent::Block(false));
+        h.tab_db(0, DbEvent::TxOpen(false));
+        h.tab_db(0, DbEvent::Finished { id, index: 0, outcome: Outcome::Command("COMMIT".into()), elapsed: MS });
+        h.tab_db(0, DbEvent::Started { id, index: 1 });
+        h.tab_db(0, DbEvent::Block(true));
+        h.tab_db(0, DbEvent::TxOpen(true));
+        h.tab_db(0, DbEvent::Finished { id, index: 1, outcome: Outcome::Command("BEGIN".into()), elapsed: MS });
+        h.tab_db(0, DbEvent::Started { id, index: 2 });
+        assert!(!h.app.quit && h.app.end_pending_status().is_some(), "the run goes on");
+        if second {
+            h.tab_db(0, DbEvent::Block(false));
+            h.tab_db(0, DbEvent::TxOpen(false));
+            h.tab_db(0, DbEvent::Done { id, outcome: Outcome::Command("COMMIT".into()), elapsed: MS });
+            assert!(h.app.quit);
+        } else {
+            h.tab_db(0, stopped(id));
+            assert!(!h.app.quit && h.app.end_pending_status().is_none());
+            assert!(h.app.overlays.confirm().is_some(), "asked about the second one, which is open");
+        }
+    }
+}
+
 /// SQL Server: a `COMMIT` of an inner level ends nothing, so nothing waits for the end.
 #[test]
 fn an_inner_commit_is_no_commit_on_its_way() {
