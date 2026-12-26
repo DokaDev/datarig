@@ -1,1 +1,0 @@
-- Revised Korean UI phrasing for the editor, explorer, relations, plans, and monitor, and aligned Excel and password storage wording across catalogues.

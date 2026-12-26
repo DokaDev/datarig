@@ -1,1 +1,0 @@
-- Unified Korean replication wording and clarified pinned-connection notices for DDL and table tabs.

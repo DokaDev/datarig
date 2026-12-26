@@ -3,6 +3,155 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.65.0 (2026-12-26)
+
+Manual commit works on SQLite files now. If your environment has `commit = "manual"`, what you write to a SQLite file waits for your commit from this version on.
+
+**Writes to SQLite files may wait for you now.** Until 0.64 each write to a SQLite file committed by itself, whatever the environment said. Now `commit = "manual"` holds there too, as on the other databases. If an environment of yours has it already, it holds for SQLite files from now on. The `staging` and `prod` presets have it.
+
+- The first statement that may write opens a transaction. It stays open until you commit (`Space x c`) or roll back (`Space x r`).
+- **While it is open, no other program can write to the file**, and neither can your other tabs. The status bar says `file locked`.
+- **A commit can be refused while another program reads the file** (not in WAL mode). The transaction stays open then, and until you commit again or roll back no other program can start to read the file either. datarig says so, and names the tab when one of yours is reading.
+
+**To keep the old way**, give those profiles an environment with `commit = "auto"`. Without an environment, or without `commit` in it, each write commits by itself as before. See [Manual commit](https://dokadev.github.io/datarig/guide/manual-commit.html).
+
+**When a transaction on a SQLite file is open:**
+
+- `Ctrl+C` on a write asks first if earlier changes would be lost: SQLite can stop a write only by rolling back the whole transaction.
+- `Ctrl+C` on a statement or a commit that waits for the file stops the wait at once. Before, it went on to the end of the lock wait.
+- A write in another tab that waited for the file names the tab that holds it.
+- Quitting waits, for 3 seconds at most, until SQLite has undone the open transaction and closed the file.
+
+**Fixed, on every database: closing over a commit that is still on its way.** When you closed the tab, disconnected or quit at that moment, datarig said that the transaction is rolled back, though the commit could still go through. Now it asks. You can wait for the commit, and on a SQLite file also stop it and roll back. If you leave a commit on its way to a server, datarig says that it is not known whether it was kept, so check the data.
+
+**Fixed: your commit could erase another program's rows in a SQLite file.** This could happen on macOS and Linux with versions 0.48.0 to 0.64.1, when all of this happened in this order:
+
+- You had a transaction open on a SQLite file, for example after a `BEGIN` and an `UPDATE`.
+- You opened the same database file as text with `:e`, or chose it as the file of an import. datarig could not read it as text, but the transaction's lock was gone from then on.
+- Another program wrote to the file. It should have been told that the file is locked, but its write went through.
+- You committed. The rows of the other program were gone, and `PRAGMA integrity_check` found nothing wrong.
+
+datarig then said "disk I/O error" and that your change was rolled back, though it was in the file. If you remember that, compare the file with a backup, or with what the other program should have saved. Without these steps your files are not affected.
+
+Now datarig does not open a database file as text or for an import while a connection has it open, and does not replace it by a save or an export. It names the tab that has it. When the file fails with an I/O error at a commit, datarig says that it is not known whether the changes were kept.
+
+**Before you move, copy, replace or restore a SQLite file, disconnect its profile.** Then look that no `-wal` file with a size above zero is beside it (`shop.db-wal` for `shop.db`). Only then move or copy it.
+
+If there is one, another program is usually still using the file, or was killed. Close it, then run `sqlite3 shop.db "PRAGMA wal_checkpoint(TRUNCATE);"`, which moves the rows into the database.
+
+**Why.** In WAL mode SQLite keeps the last committed rows in the `-wal` file for a while. Up to 0.64.1 they could stay there after you disconnected or quit. Nothing was lost while the two files stayed together, but a copy of `shop.db` alone lacked them, and a file that took its place was overwritten with the old rows, by datarig too. Now datarig moves these rows into the database as it disconnects and quits. When another program is using the file they have to stay: datarig then names the file, and does not open another one in its place.
+
+**A SQLite file that is moved, deleted or replaced while it is open.** An editor that saves by a rename and some sync tools do that. A write was then reported as done, while the file at that path never got it. Now datarig refuses writes and commits with the reason. An open transaction stays open: you can read and export its rows, and commit it when the file is back unchanged.
+
+If you moved a file while it was open, disconnect **before** you put it back, and put it back only if no program has written to it since: to disconnect or reconnect afterwards is too late. [The guide](https://dokadev.github.io/datarig/guide/sqlite.html#file-gone) has the steps. A copy into the same file (`cp backup.db shop.db`) is not noticed, so disconnect before that too.
+
+**A locked table on PostgreSQL no longer stops you at once.** The server's own autovacuum can lock a table for a moment, often right after a failed import:
+
+- An import waits up to 2 seconds for the table before it says that it is locked.
+- Starting an edit, and an export, look once more after half a second. Before, the edit was refused, and the export read the table with one statement instead of in chunks.
+
+**After a lost connection, you can ask whether the session is still there.** Since 0.64.1 datarig says when it is not known if a write was committed. Messages now also shows a query for that session, to run on the same connection. As long as it answers `1`, the session is still on the server, and the change may still come. Once it answers `0`, the session has ended, and the table shows how. There is no such query where it could not be trusted:
+
+- behind a connection pooler
+- for a SQL Server login that may not see other sessions
+- on MySQL with `performance_schema` turned off
+- on PostgreSQL, when the connection was lost during the first run of a session
+
+See [When the connection is lost](https://dokadev.github.io/datarig/guide/editor.html#when-the-connection-is-lost).
+
+**The update notice knows more ways to install datarig.** It recognises a conda package (conda, mamba or pixi) and says how to update it. For Homebrew it names the tap that datarig came from. There is no official conda package yet.
+
+**Korean texts.** The Korean user interface reads more naturally now. Thank you, @Ogunaru, for ten pull requests on them. Three are in this version (copying and exporting; the editor, explorer, relations, plans and monitor; replication and the notice of pinned tabs), the others came with earlier versions. With these, all parts are in.
+
+Also in this version:
+
+- **SQLite, settings that a transaction ignores.** Inside a transaction `PRAGMA foreign_keys = …` and `PRAGMA journal_mode = …` change nothing, and SQLite does not say so. datarig refuses them there now and says to commit or roll back first.
+- **SQLite, pragmas that name a folder or a file.** `temp_store_directory`, `data_store_directory` and, on macOS, `lock_proxy_file` can no longer be set: a profile reaches its own file only. To have SQLite's temporary files elsewhere on macOS or Linux, start datarig with `SQLITE_TMPDIR` set to the folder.
+- **SQLite, other files.** `ATTACH`, `DETACH` and `VACUUM INTO` are refused before they are sent. datarig asked first, and SQLite then said `not authorized`.
+- **PostgreSQL, a commit that begins a new transaction** (`COMMIT AND CHAIN`). The status bar counts only the changes of the new transaction now. Before, it went on counting those that were committed already.
+- **An Apply that ended the whole transaction** (a deadlock, a trigger's `RAISE(ROLLBACK)`) says in the status bar how many earlier changes went with it.
+
+### Added
+
+- After a connection is lost under a statement that may have been committed, Messages shows a query that
+  says whether the lost session is still on its server. While it is, the change may still come; once
+  it has ended, the table shows how the statement ended.
+- SQLite: the status bar says `file locked` while your open transaction holds the file's write lock. A
+  write in another tab that waited for it names the tab that holds the file, and an import into the
+  file is refused at once instead of failing after a wait.
+
+### Changed
+
+- Revised Korean UI phrasing for copying and exporting.
+- Revised Korean UI phrasing for the editor, explorer, relations, plans, and monitor, and aligned Excel and password storage wording across catalogues.
+- Unified Korean replication wording and clarified pinned-connection notices for DDL and table tabs.
+- SQLite: `commit = "manual"` in an environment now holds for SQLite files too, as on the other
+  databases. **Writes to them wait for your commit** (`Space x c`); until 0.64 each one committed by
+  itself whatever the environment said. While such a transaction is open no other program can write to
+  the file. The first one says so once. To keep the old way, use an environment with
+  `commit = "auto"` for those profiles.
+- The update notice recognises a datarig that was installed as a conda package (conda, mamba or pixi) and says
+  how to update it, instead of naming an archive to download. For a Homebrew install it names the tap that
+  datarig came from, not always `dokadev/tap`.
+
+### Fixed
+
+- Closing a tab, disconnecting or quitting while a commit was on its way said that the transaction would
+  be rolled back, and the commit could still be carried out. datarig now offers to wait for it or, on a
+  SQLite file, to stop it and roll back.
+- SQLite: `Ctrl+C` stops a statement or a commit that waits for a lock at once, and not at the end of
+  the lock wait.
+- An Apply that ended the whole transaction (a trigger's `RAISE(ROLLBACK)`, a deadlock) says in the
+  status line how many earlier changes went with it, not in Messages alone.
+- SQLite: an Apply that waited for a file another tab holds names that tab.
+- SQLite: a commit that failed or was stopped because the file is being read says that no program can
+  read the file until you commit again or roll back, and names the tab when one of yours reads it.
+- A session that closes while its commit is on its way to the server no longer says that the server
+  rolls back: whether the commit was kept is not known.
+- PostgreSQL: after `COMMIT AND CHAIN` the status bar counts the changes of the new transaction only.
+- PostgreSQL: an import waits up to 2 seconds for a table that is locked, before it says so. It gave up at
+  once, also when only the server's own autovacuum held the table for a moment, as it does soon after an
+  import that failed or was cancelled.
+- SQLite: when the file is moved, deleted or replaced while it is open, datarig says so and writes nothing
+  more. A write or a commit was reported as done, while the file at that path never got it. An open transaction
+  stays open: its rows can be read and exported, and it can be committed when the file is back
+  unchanged.
+- SQLite: when files of SQLite's (`-wal`, `-shm`, `-journal`) stay beside the path of a file that was replaced
+  or moved, datarig names them, also as you disconnect and quit, and opens no new connection to that path while
+  they are there. A new tab, an import or a reconnect wrote the old rows over the new file. datarig never touches
+  these files: [the guide](https://dokadev.github.io/datarig/guide/sqlite.html#file-gone) says what to do with them.
+- SQLite: `PRAGMA temp_store_directory = …` and `PRAGMA data_store_directory = …` are refused, as `ATTACH` is.
+  They ran after a yes, and named a folder for every SQLite session of the running datarig. So is
+  `PRAGMA lock_proxy_file = …` on macOS, which made files of its own and took the place of the file's locks.
+- SQLite: a statement about another file or folder (`ATTACH`, `DETACH`, `VACUUM INTO` and these pragmas) is
+  refused before it is sent. datarig asked first, and SQLite then said `not authorized`.
+- SQLite: inside a transaction, `PRAGMA foreign_keys = …` and `PRAGMA journal_mode = …` change nothing,
+  and SQLite does not say so. datarig refuses them there now and says to commit or roll back first,
+  as it does for `VACUUM`, `PRAGMA synchronous = …` and `PRAGMA wal_checkpoint`, which fail there.
+- SQLite: opening a database file as text (`:e`) or choosing it for an import while a transaction was
+  open in it dropped the transaction's lock on Linux and macOS. **Another program could then save
+  rows that your commit erased.** datarig refuses such a file now while a connection has it open, and
+  does not replace it by a save or an export either.
+- SQLite: when the file fails with an I/O error at a commit, a write, an Apply or an import, datarig
+  says that it is not known whether the changes were kept. It said that they were gone, though they
+  could be in the file.
+- SQLite: a certificate, a key or a theme that is an open database file no longer drops its lock, and a
+  save or an export does not replace the `-wal` or `-journal` file of an open database, which can hold
+  rows that were saved already.
+- SQLite: quitting datarig, or ending it with a signal, waits up to 3 seconds until SQLite has undone
+  a transaction that is still open. Before, a large one could be left unfinished in the file, which a
+  read-only profile then could not open.
+- SQLite: `Ctrl+C` on a write asks first when it would take earlier changes of your open transaction
+  with it, as SQLite can only stop a write by rolling back the whole transaction. The messages about a
+  transaction that ended, a locked file and a file that changed meanwhile no longer speak of a server.
+- SQLite: disconnecting or quitting moves the last committed rows from the `-wal` file into the database. They
+  could stay in the `-wal` file: nothing was lost while the two files stayed together, but a copy of the database
+  alone lacked them, and a file that took its place was overwritten with the old rows. When another program is
+  using the file they have to stay: datarig then says so, and does not open another file in that place.
+- PostgreSQL: starting an edit and an export read a table's structure once more after half a second when the
+  table is locked. They gave up at once, also when only the server's own autovacuum held the table for a moment:
+  the edit was refused, and the export read the table with one statement instead of in chunks by its key.
+
 ## 0.64.1 (2026-12-26)
 
 When the connection is lost while a statement that writes is running, the server may commit it all the same. datarig did not say so until now. It also could not run `VACUUM` on a SQLite file.
