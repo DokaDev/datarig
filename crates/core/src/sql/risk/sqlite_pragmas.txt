@@ -11,7 +11,7 @@ checkpoint_fullfsync read safe
 collation_list read no
 compile_options read no
 count_changes read session
-data_store_directory read destructive
+data_store_directory read file
 data_version read no
 database_list read no
 default_cache_size read write
@@ -36,6 +36,7 @@ journal_mode read destructive
 journal_size_limit read session
 legacy_alter_table read session
 legacy_file_format read session
+lock_proxy_file read file
 locking_mode read locks
 max_page_count read session
 mmap_size read safe
@@ -60,7 +61,7 @@ table_info read read
 table_list read read
 table_xinfo read read
 temp_store read safe
-temp_store_directory read destructive
+temp_store_directory read file
 threads read session
 trusted_schema read destructive
 user_version read write

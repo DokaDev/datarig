@@ -95,6 +95,11 @@ impl RiskRules for MariadbRisk {
     fn stored_call_hint(&self, j: Judged, function: &str) -> bool {
         family_stored_call_hint(j, function, MARIADB_NEWER_THAN_OLDEST)
     }
+
+    /// Never: a server's profile has no file of its own.
+    fn other_file(&self, _: &str) -> bool {
+        false
+    }
 }
 
 /// Which edits MariaDB's servers take.

@@ -62,7 +62,10 @@ open, datarig does not send them and says to commit or roll back first.
 **One file, one schema.** The explorer shows the file's `main` schema. SQLite's own tables
 (`sqlite_schema`, `sqlite_sequence`, `sqlite_stat1`, …) are left out of the tree; a statement can
 still read them. `ATTACH`, `DETACH`, `VACUUM INTO` and loading extensions are always refused: a
-profile reaches its own file and nothing else. A plain `VACUUM` rebuilds the file in place; SQLite
+profile reaches its own file and nothing else. So is a value for the pragmas that name a folder or a
+file: `temp_store_directory`, `data_store_directory` and `lock_proxy_file` (macOS). They can be read.
+To have SQLite keep its temporary files elsewhere, start datarig with `SQLITE_TMPDIR` set to the
+folder (macOS and Linux). A plain `VACUUM` rebuilds the file in place; SQLite
 needs free space for a second copy of it meanwhile. `foreign_keys` is on for every session, whatever
 the library's default.
 
@@ -101,6 +104,7 @@ of values, an export in chunks by a `BLOB` key and an edit that must find its ro
 
 ## Not supported
 
-- Other files of a profile (`ATTACH`): refused, see above.
+- Other files and folders of a profile (`ATTACH`, `PRAGMA temp_store_directory = …`): refused, see
+  above.
 - Encrypted files (SQLCipher) and tables of a module not built in: they cannot be read.
 - Files on a network share: SQLite's locks are not reliable there, and datarig does not warn.

@@ -97,6 +97,12 @@ impl Classifier {
         self.language().dialect().engine().spec().risk.refuses_m_bang(self.judged())
     }
 
+    /// Whether `sql` holds a statement that reaches another file or folder than the profile's own,
+    /// as the engine's rules say ([`crate::engine::RiskRules::other_file`]).
+    pub fn other_file(&self, sql: &str) -> bool {
+        self.language().dialect().engine().spec().risk.other_file(sql)
+    }
+
     /// The engine a read-only profile names when it refuses a call of `function` (as written)
     /// as not a built-in, saying the engine's read-only profiles refuse it as a stored or loadable
     /// function, as the engine's rules say ([`crate::engine::RiskRules::stored_call_hint`]);

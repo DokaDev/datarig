@@ -138,6 +138,36 @@ async fn a_missing_file_fails_to_connect_and_is_never_created() {
     assert!(!path.exists());
 }
 
+/// A statement about another file or folder is refused before it is asked about or sent, on a
+/// profile that may write; what the pragma is set to can still be read.
+#[tokio::test]
+async fn a_statement_about_another_file_is_never_sent() {
+    let dir = Scratch::new("otherfile");
+    let (mut app, mut rx) = app_with(profile(&dir.db("CREATE TABLE t(a);")));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    for sql in [
+        "PRAGMA temp_store_directory = '/tmp'",
+        "PRAGMA data_store_directory('/tmp')",
+        "PRAGMA lock_proxy_file = ':auto:'",
+        "EXPLAIN PRAGMA temp_store_directory = '/tmp'",
+        "ATTACH ':memory:' AS m",
+        "DETACH m",
+        "VACUUM INTO 'x.db'",
+    ] {
+        app.status = None;
+        app.run(vec!["SELECT 1".into(), sql.into()]);
+        let said = format!("{:?}", app.status) + &format!("{:?}", app.transient);
+        assert!(said.contains("SafetyOtherFile") && said.contains(&format!("{sql:?}")), "{sql}: {said}");
+        assert!(!app.modal_open(), "{sql}: nothing is asked");
+        assert!(!app.tab_busy(app.tab().id), "{sql}: nothing was sent");
+    }
+    app.run(vec!["PRAGMA temp_store_directory".into()]);
+    pump(&mut app, &mut rx, 10, idle).await;
+    assert!(!format!("{:?}", app.status).contains("Error"), "{:?}", app.status);
+}
+
 fn key(app: &mut App, code: KeyCode) {
     app.handle_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
 }

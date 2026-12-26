@@ -316,12 +316,18 @@ impl App {
 
     /// Why `statements` cannot run at all in tab `tab`, whatever the environment: `COPY … FROM
     /// STDIN` and `COPY … TO STDOUT` need the COPY protocol, which the app does not carry yet
-    /// (sent, the first broke the tab's connection).
+    /// (sent, the first broke the tab's connection). Nor does a statement about another file or
+    /// folder than the profile's own, which the driver refuses on every session
+    /// ([`datarig_core::engine::RiskRules::other_file`]): it is not asked about first.
     pub(super) fn unsupported(&self, tab: TabId, statements: &[String]) -> Option<Notice> {
         if let Some(refused) = go_refusal(statements, self.tab_dialect(tab)) {
             return Some(refused);
         }
         let classifier = self.classifier(tab).fresh();
+        if let Some(sql) = statements.iter().find(|sql| classifier.other_file(sql)) {
+            let sql = super::runlog::excerpt(sql, 60);
+            return Some(Notice::new(Msg::SafetyOtherFile { sql }, Level::Error));
+        }
         let sql = statements.iter().find(|sql| classifier.clone().classify(sql).stdio)?;
         let sql = super::runlog::excerpt(sql, 60);
         Some(Notice::new(Msg::SafetyCopyStdio { sql }, Level::Error))

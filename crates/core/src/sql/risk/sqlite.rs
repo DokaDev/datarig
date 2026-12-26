@@ -19,11 +19,14 @@
 //! changes the file (`user_version`) is a write, what changes only the connection a session
 //! statement (a few a read-only session may change, such as `foreign_keys`), and what can turn
 //! the engine's own guards off or break the file (`writable_schema`, `schema_version`,
-//! `query_only`, `trusted_schema`, `journal_mode`) asks always ([`Danger::Setting`]). An
+//! `query_only`, `trusted_schema`, `journal_mode`) asks always ([`Danger::Setting`]). What names
+//! a folder or a file the library then writes to (`temp_store_directory`,
+//! `data_store_directory`, `lock_proxy_file`) is [`Danger::FileAccess`], as `ATTACH` is. An
 //! unknown pragma does nothing in the library, silently: it is refused as unknown.
 //!
 //! **Files and transactions.** `ATTACH`, `DETACH` and `VACUUM INTO` read or write another file
-//! ([`Danger::FileAccess`]). `BEGIN` and `SAVEPOINT` (which opens a transaction when none is
+//! ([`Danger::FileAccess`]): the driver refuses them whatever the session, so the app does not
+//! send them ([`other_file`]). `BEGIN` and `SAVEPOINT` (which opens a transaction when none is
 //! open) hold a lock of the file until the transaction ends, so a read-only policy refuses
 //! them ([`Risk::read_write`], the only statements that set it), saying so
 //! ([`ReadOnlyBlock::FileLock`](super::ReadOnlyBlock::FileLock)); `COMMIT`, `END`, `ROLLBACK` and `RELEASE` are transaction
@@ -49,8 +52,8 @@ pub const BUILTINS: &str = include_str!("sqlite_builtins.txt");
 /// per line in byte order. Each act is one of `read`, `safe` (changes the connection only,
 /// harmless on a read-only session), `session` (changes the connection), `write` (changes the
 /// file), `maintenance` (checkpoints, vacuums or analyses the file), `destructive` (can turn
-/// the engine's guards off or break the file), `locks` (holds the file's lock) and `no` (not
-/// a form of it).
+/// the engine's guards off or break the file), `file` (names a folder or a file the library
+/// writes to), `locks` (holds the file's lock) and `no` (not a form of it).
 pub const PRAGMAS: &str = include_str!("sqlite_pragmas.txt");
 
 /// The pragmas a session may start with ([`session_set`]): settings of the connection only.
@@ -89,6 +92,7 @@ enum Act {
     Write,
     Maintenance,
     Destructive,
+    File,
     Locks,
     No,
 }
@@ -102,6 +106,7 @@ impl Act {
             "write" => Self::Write,
             "maintenance" => Self::Maintenance,
             "destructive" => Self::Destructive,
+            "file" => Self::File,
             "locks" => Self::Locks,
             "no" => Self::No,
             _ => return None,
@@ -116,6 +121,7 @@ impl Act {
             Self::Write => Risk::of(Class::Write),
             Self::Maintenance => Risk::of(Class::Maintenance),
             Self::Destructive => Risk::danger(Class::Session, Danger::Setting),
+            Self::File => Risk::danger(Class::Session, Danger::FileAccess),
             Self::Locks => Risk::danger(Class::Session, Danger::Locks),
             Self::No => unrecognized(),
         }
@@ -527,6 +533,19 @@ fn pragma_parts<'a, 'b>(ws: &'b [W<'a>]) -> Option<(String, Option<&'b [W<'a>]>)
         _ => return None,
     };
     Some((name, value))
+}
+
+/// Whether a statement of `sql` is about another file or folder than the session's own database:
+/// `ATTACH`, `DETACH`, `VACUUM INTO`, or a `PRAGMA` that names one with a value
+/// (`temp_store_directory`), also in an `EXPLAIN`, which prepares it and so sets the pragma. The
+/// driver refuses each of them on every session.
+pub fn other_file(sql: &str) -> bool {
+    let one = |ws: &[W]| match ws.first() {
+        Some(w) if w.is("ATTACH") || w.is("DETACH") => true,
+        Some(w) if w.is("VACUUM") || w.is("PRAGMA") => statement(ws).danger == Some(Danger::FileAccess),
+        _ => false,
+    };
+    statements(sql).is_ok_and(|s| s.iter().any(|ws| one(explained(ws).unwrap_or(ws))))
 }
 
 /// Whether `sql` is one `VACUUM` of the file in place: `VACUUM` alone or with the name of a

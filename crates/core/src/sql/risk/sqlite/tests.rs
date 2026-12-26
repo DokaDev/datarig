@@ -142,6 +142,37 @@ fn maintenance_and_files() {
 }
 
 #[test]
+fn statements_about_another_file_are_known_by_their_form() {
+    for sql in [
+        "ATTACH 'x' AS y",
+        "attach database 'x' || '' as y",
+        "DETACH o",
+        "VACUUM INTO 'x.db'",
+        "VACUUM main INTO 'x.db'",
+        "PRAGMA temp_store_directory = '/tmp'",
+        "PRAGMA main.data_store_directory('/tmp')",
+        "PRAGMA lock_proxy_file = ':auto:'",
+        "EXPLAIN PRAGMA temp_store_directory = '/tmp'",
+        "EXPLAIN QUERY PLAN ATTACH 'x' AS y",
+        "SELECT 1; ATTACH 'x' AS y",
+    ] {
+        assert!(other_file(sql), "{sql}");
+    }
+    for sql in [
+        "VACUUM",
+        "VACUUM main",
+        "PRAGMA temp_store_directory",
+        "PRAGMA temp_store = 2",
+        "PRAGMA journal_mode = WAL",
+        "SELECT 'ATTACH', \"attach\" FROM t",
+        "SELECT load_extension('x')",
+        "",
+    ] {
+        assert!(!other_file(sql), "{sql}");
+    }
+}
+
+#[test]
 fn transactions_are_tracked_and_opening_one_is_refused_on_read_only() {
     for sql in ["BEGIN", "BEGIN DEFERRED TRANSACTION", "BEGIN IMMEDIATE", "BEGIN EXCLUSIVE", "SAVEPOINT s"] {
         let r = classify(sql);
@@ -213,6 +244,18 @@ fn pragmas_read_set_or_write() {
         assert_eq!(r.read_only(), Err(ReadOnlyBlock::Setting), "{sql}");
         assert_eq!(r.confirm(false), Some(Why::Danger(Danger::Setting)), "{sql}");
     }
+    for sql in [
+        "PRAGMA temp_store_directory = '/tmp/x'",
+        "PRAGMA main.temp_store_directory('/tmp/x')",
+        "PRAGMA data_store_directory = ''",
+        "PRAGMA \"Lock_Proxy_File\" = ':auto:'",
+        "EXPLAIN PRAGMA temp_store_directory = '/tmp/x'",
+    ] {
+        let r = classify(sql);
+        assert_eq!(r.danger, Some(Danger::FileAccess), "{sql}");
+        assert_eq!(r.read_only(), Err(ReadOnlyBlock::FileAccess), "{sql}");
+    }
+    assert_eq!(classify("PRAGMA temp_store_directory").class, Class::Read);
     assert_eq!(classify("PRAGMA locking_mode = EXCLUSIVE").danger, Some(Danger::Locks));
     for sql in [
         "PRAGMA no_such_pragma",
