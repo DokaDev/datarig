@@ -1168,8 +1168,9 @@ impl App {
             .map(|w| w.text(sql).to_ascii_uppercase())?;
         let way = CommitWay::Typed { run: t.exec.query_id, statement, epoch: t.exec.tx_epoch };
         // On a file the outermost savepoint's `RELEASE` commits; an inner one never waits.
-        let dialect = t.exec.prepared.language().dialect();
-        let commits = ["COMMIT", "END"].contains(&word.as_str()) || (word == "RELEASE" && dialect == Dialect::Sqlite);
+        let spec = t.exec.prepared.language().dialect().engine().spec();
+        let file = matches!(spec.transport, datarig_core::engine::Transport::File);
+        let commits = ["COMMIT", "END"].contains(&word.as_str()) || (word == "RELEASE" && file);
         (t.exec.user_tx() && commits).then_some(way)
     }
 

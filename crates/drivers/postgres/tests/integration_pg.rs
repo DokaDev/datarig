@@ -6959,7 +6959,8 @@ async fn the_idle_limit_ends_an_idle_manual_transaction() {
     let events = q.manual_with(1, &[&insert(1), "COMMIT AND CHAIN", &insert(2), show], rule).await;
     let DbEvent::Page { rows, .. } = answer(&events) else { panic!("{events:?}") };
     assert_eq!(rows[0][0].as_deref(), Some("3s"), "set again in the chained transaction");
-    assert_eq!(facts(&events), OPENED);
+    let chained = ["block false", "open false", "begun 1", "block true", "open true"];
+    assert_eq!(facts(&events), [&OPENED[..], &chained].concat());
     assert_eq!(obs.value(1, &format!("SELECT count(*) FROM {s}.t")).await, "1", "the chain committed");
     let lost = q.wait(|e| matches!(e, DbEvent::Lost { .. }), 30).await;
     let DbEvent::Lost { error: DbError::IdleInTransactionTimeout(msg) } = lost else { panic!("{lost:?}") };
@@ -7406,7 +7407,9 @@ async fn commit_and_chain_in_a_manual_run_keeps_what_it_committed() {
     let insert = |x| format!("INSERT INTO {s}.t VALUES ({x})");
     let events = q.manual(1, &[&insert(1), "COMMIT AND CHAIN", &insert(1)], &[true, false, true]).await;
     assert!(matches!(answer(&events), DbEvent::Failed { id: 1, .. }), "{events:?}");
-    assert_eq!(facts(&events), [&OPENED[..], &["aborted true"]].concat(), "{events:?}");
+    // The old transaction ended, and the chained one is the session's as well.
+    let chained = ["block false", "open false", "begun 1", "block true", "open true", "aborted true"];
+    assert_eq!(facts(&events), [&OPENED[..], &chained].concat(), "{events:?}");
     assert_eq!(obs.value(1, &format!("SELECT count(*) FROM {s}.t")).await, "1", "committed by the chain");
     let events = q.end_tx(2, true).await;
     assert!(matches!(answer(&events), DbEvent::TxEnded { outcome: TxOutcome::RolledBackInstead, .. }), "{events:?}");

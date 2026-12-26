@@ -29,7 +29,7 @@ use crate::errors::{commit_undecided, db_error};
 use crate::session::{Next, Served};
 use datarig_core::driver::{DbError, DbEvent, TxOutcome, TxStep};
 use datarig_core::fault::Fault;
-use datarig_core::sql::dialect::Dialect;
+use datarig_core::sql::ident::sqlite::unquote;
 use datarig_core::sql::lexer::sqlite::lex;
 use datarig_core::sql::risk::{Class, sqlite::classify};
 
@@ -112,7 +112,7 @@ fn closes_its_own(control: &[&String]) -> bool {
             .iter()
             .filter(|t| !t.is_trivia() && t.text(sql) != ";")
             .map(|t| t.text(sql))
-            .map(|word| Dialect::Sqlite.unquote(word).unwrap_or_else(|| word.to_string()).to_ascii_lowercase())
+            .map(|word| unquote(word).unwrap_or_else(|| word.to_string()).to_ascii_lowercase())
             .collect();
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         let at = |open: &[String], name: &str| open.iter().rposition(|n| n == name);
