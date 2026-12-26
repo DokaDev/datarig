@@ -778,6 +778,7 @@ impl App {
         // Exports end their files (a partial file that reads) before the process goes.
         self.end_exports_for_quit();
         self.parting = self.parting_words();
+        self.parting.extend(self.commits_left());
         self.close_sessions();
         let ids: Vec<ProfileId> = self.conns.iter().map(|(id, _)| id).collect();
         for id in ids {

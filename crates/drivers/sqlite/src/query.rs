@@ -314,7 +314,11 @@ fn rows_answer(
     let (rows_read, classes) = split(page);
     s.send(DbEvent::Classes { id, classes });
     s.send(DbEvent::Page { id, columns: Some(columns), rows: rows_read, more, elapsed: start.elapsed() });
-    if held { hold(s, id, rows, width, ahead, shown, max_rows) } else { Next::Wait }
+    if !held {
+        return Next::Wait;
+    }
+    s.say_reading();
+    hold(s, id, rows, width, ahead, shown, max_rows)
 }
 
 /// A held result: its next pages as the app asks for them, until it is read to its end, closed,

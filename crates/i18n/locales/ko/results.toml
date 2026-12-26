@@ -67,6 +67,7 @@
 "tab.close.keys" = "y 닫기 · n/Enter 유지"
 "tab.closed_tx" = "탭을 닫았습니다. 서버는 연결 종료를 감지하면 열려 있던 트랜잭션을 롤백합니다"
 "tab.closed_file_tx" = "탭을 닫았습니다. 열려 있던 트랜잭션은 롤백됩니다"
+"tab.closed_commit" = "커밋이 끝나기 전에 탭을 닫았습니다. 커밋됐는지 알 수 없으니 데이터를 확인하세요"
 "tab.closed_query" = "탭을 닫았습니다. datarig가 실행 중인 쿼리 취소 요청을 보냈습니다"
 "tab.closed_queued" = "탭을 닫았습니다. 연결을 기다리던 SQL 문은 버렸습니다"
 "tab.reopen_none" = "다시 열 탭이 없습니다"

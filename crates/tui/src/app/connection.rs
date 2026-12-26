@@ -619,6 +619,7 @@ impl App {
         let name = self.profile(id).map(|p| p.name.clone()).unwrap_or_default();
         let tabs: Vec<TabId> = self.tabs.iter().filter(|t| t.profile == Some(id)).map(|t| t.id).collect();
         let tx = self.tabs.iter().any(|t| t.profile == Some(id) && t.exec.tx_at_risk());
+        let commit = self.leaves_commit(&tabs);
         let file = self.profile(id).is_some_and(|p| p.expected().opens_file());
         let running =
             self.tabs.iter().any(|t| t.profile == Some(id) && t.exec.running.is_some()) || self.tables_exporting_on(id);
@@ -663,7 +664,11 @@ impl App {
         }
         self.cursor_off_profile(id);
         let m = if tx {
-            let m = if file { Msg::ConnDisconnectedFileTx { name } } else { Msg::ConnDisconnectedTx { name } };
+            let m = match (commit, file) {
+                (true, _) => Msg::ConnDisconnectedCommit { name },
+                (false, true) => Msg::ConnDisconnectedFileTx { name },
+                (false, false) => Msg::ConnDisconnectedTx { name },
+            };
             Notice::new(m, Level::Warning)
         } else if running {
             Notice::new(Msg::ConnDisconnectedQuery { name }, Level::Warning)
@@ -753,6 +758,7 @@ impl App {
         let mine = || self.tabs.iter().filter(|t| t.profile == Some(id));
         let running = mine().any(|t| t.exec.running.is_some());
         let tx = mine().any(|t| t.exec.tx_at_risk());
+        let commit = self.leaves_commit(&tabs);
         let queued = self.conns.get_mut(id).map(|c| std::mem::take(&mut c.pending)).unwrap_or_default();
         for t in &tabs {
             self.cancel_in(*t);
@@ -808,6 +814,7 @@ impl App {
         let (name, count) = (p.name, tabs.len() as u64);
         let msg = match (running, tx, !queued.is_empty()) {
             _ if count == 0 => Notice::new(Msg::ProfilesDeleted { name }, Level::Success),
+            _ if commit => Notice::new(Msg::ProfilesDeletedCommit { name, count }, Level::Warning),
             (true, true, _) => Notice::new(Msg::ProfilesDeletedQueryTx { name, count }, Level::Warning),
             (true, false, _) => Notice::new(Msg::ProfilesDeletedQuery { name, count }, Level::Warning),
             (false, true, _) => Notice::new(Msg::ProfilesDeletedTx { name, count }, Level::Warning),

@@ -6,5 +6,8 @@
 - An Apply that ended the whole transaction (a trigger's `RAISE(ROLLBACK)`, a deadlock) says in the
   status line how many earlier changes went with it, not in Messages alone.
 - SQLite: an Apply that waited for a file another tab holds names that tab.
-- SQLite: a commit that failed or was stopped because another program reads the file says that no
-  program can read the file until you commit again or roll back.
+- SQLite: a commit that failed or was stopped because the file is being read says that no program can
+  read the file until you commit again or roll back, and names the tab when one of yours reads it.
+- A session that closes while its commit is on its way to the server no longer says that the server
+  rolls back: whether the commit was kept is not known.
+- PostgreSQL: after `COMMIT AND CHAIN` the status bar counts the changes of the new transaction only.

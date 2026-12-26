@@ -58,6 +58,7 @@ impl App {
     /// connection is dropped; its text and results stay. Work bound to the old binding
     /// is refused.
     pub(super) fn bind_tab_in(&mut self, tab: TabId, id: ProfileId, context: datarig_core::driver::SessionContext) {
+        let commit = self.leaves_commit(&[tab]);
         if self.tabs.get(tab).is_some_and(|t| t.exec.running.is_some()) {
             self.cancel_in(tab);
         }
@@ -104,7 +105,7 @@ impl App {
         t.exec.paging = Paging::None;
         t.exec.context = None;
         t.exec.path_per_transaction = false;
-        if let Some(label) = stopped {
+        if let Some(label) = if commit { Some(Label::TxCommitLeft) } else { stopped } {
             let note = Notice::new(label, Level::Warning);
             t.exec.run.notes.push(note.clone());
             t.status = Some(note);
@@ -290,7 +291,7 @@ impl App {
         }
         let Some(t) = self.tabs.get(id) else { return };
         let (running, tx) = (t.exec.running.is_some(), t.exec.tx_at_risk());
-        let file = self.on_file(t);
+        let (file, commit) = (self.on_file(t), Self::commit_way(t).is_some());
         let console =
             (t.script().is_none() && t.is_query() && !t.is_file()).then(|| (t.doc.console_id.clone(), t.editor.text()));
         // A file tab's copy of its text not saved goes with it (its file stays as it is).
@@ -332,7 +333,11 @@ impl App {
             self.focus = Focus::Tree;
         }
         if tx {
-            let l = if file { Label::TabClosedFileTx } else { Label::TabClosedTx };
+            let l = match (commit, file) {
+                (true, _) => Label::TabClosedCommit,
+                (false, true) => Label::TabClosedFileTx,
+                (false, false) => Label::TabClosedTx,
+            };
             self.flash(Notice::new(l, Level::Warning));
         } else if running {
             self.flash(Notice::new(Label::TabClosedQuery, Level::Warning));

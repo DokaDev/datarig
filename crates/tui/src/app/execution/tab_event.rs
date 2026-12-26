@@ -243,6 +243,7 @@ impl App {
         // SQLite works in this process: no server does what a server's texts say.
         let file = profile.and_then(|p| self.profile(p)).is_some_and(|p| p.expected().opens_file());
         let holder = file.then(|| self.file_holder(profile, Some(id))).flatten();
+        let reader = file.then(|| self.file_reader(profile, id)).flatten();
         let text = match (&ev, holder) {
             (
                 DbEvent::Failed { error: DbError::LockTimeout(_), .. }
@@ -603,7 +604,7 @@ impl App {
                     // A commit waits for whoever reads the file.
                     DbError::TxStillOpen(why) if commit && readers_wait && matches!(*why, DbError::LockTimeout(_)) => {
                         let (commit, rollback) = tx_keys.unwrap_or_default();
-                        Notice::new(Msg::TxFileNotCommitted { commit, rollback }, Level::Error)
+                        Notice::new(Self::not_committed(reader, commit, rollback), Level::Error)
                     }
                     // The transaction is still open: nothing ended.
                     DbError::TxStillOpen(_) => {
@@ -770,6 +771,10 @@ impl App {
             }
             DbEvent::FileLocked(locked) => {
                 t.exec.file_locked = locked;
+                None
+            }
+            DbEvent::FileRead(reads) => {
+                t.exec.file_read = reads;
                 None
             }
             DbEvent::ReadersWait => {
@@ -1616,7 +1621,7 @@ impl App {
                         let (commit, rollback) = tx_keys.unwrap_or_default();
                         let m = match cancelled {
                             true => Notice::new(Msg::TxFileCommitStopped { commit, rollback }, Level::Warning),
-                            false => Notice::new(Msg::TxFileNotCommitted { commit, rollback }, Level::Error),
+                            false => Notice::new(Self::not_committed(reader, commit, rollback), Level::Error),
                         };
                         t.exec.run.notes.push(m.clone());
                         m

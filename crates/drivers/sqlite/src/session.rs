@@ -139,6 +139,8 @@ pub(crate) struct Served<'c> {
     pub(crate) block: bool,
     /// The open transaction holds the file's write lock, as last said.
     pub(crate) locked: bool,
+    /// It keeps a lock to read the file, as last said.
+    reading: bool,
     /// The transaction opened for manual commit, and what the run going on did about it.
     pub(crate) manual: ManualTx,
     /// The statement that just failed may have committed ([`DbError::WriteUnknown`]).
@@ -254,6 +256,19 @@ impl Served<'_> {
         if locked != self.locked {
             self.locked = locked;
             self.send(DbEvent::FileLocked(locked));
+        }
+        // Outside a block a statement that was not read to its end reads until it goes.
+        if self.block {
+            self.say_reading();
+        }
+    }
+
+    /// Reports that the session began or ended to keep a lock to read the file, when it did.
+    pub(crate) fn say_reading(&mut self) {
+        let reading = matches!(self.conn.transaction_state(Some(MAIN_DB)), Ok(TransactionState::Read));
+        if reading != self.reading {
+            self.reading = reading;
+            self.send(DbEvent::FileRead(reading));
         }
     }
 
@@ -421,6 +436,7 @@ fn serve(
         read_only: access == Access::ReadOnly,
         block: false,
         locked: false,
+        reading: false,
         manual: ManualTx::default(),
         unknown: false,
         committed: false,
@@ -460,6 +476,7 @@ fn serve(
             }
         }
         next = answer(&mut s, role, cmd);
+        s.say_reading();
         s.hold.note();
     }
 }

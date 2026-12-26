@@ -478,6 +478,7 @@ impl App {
             | DbEvent::Failed { .. }
             | DbEvent::TxOpen(_)
             | DbEvent::FileLocked(_)
+            | DbEvent::FileRead(_)
             | DbEvent::ReadersWait
             | DbEvent::TxAborted(_)
             | DbEvent::TxLevels(_)

@@ -85,7 +85,7 @@ fn words(ev: &DbEvent) -> Option<String> {
         DbEvent::Started { .. } | DbEvent::Finished { .. } | DbEvent::StepRows { .. } | DbEvent::Released { .. } => {
             return None;
         }
-        DbEvent::FileLocked(_) => return None,
+        DbEvent::FileLocked(_) | DbEvent::FileRead(_) => return None,
         DbEvent::ReadersWait => "readers wait".into(),
         DbEvent::Done { outcome: Outcome::Affected(n), .. } => format!("{n} rows"),
         DbEvent::Done { .. } => "done".into(),
@@ -510,4 +510,31 @@ async fn a_failed_run_with_savepoints_of_its_own_is_undone_or_said_to_stay() {
     assert_eq!(db.run(&[("ROLLBACK TO z", AS_IS)]).await, ["done"]);
     db.end(true).await;
     assert_eq!(seen(&db.path, ALL), "a,b,c,i");
+}
+
+/// That a session reads the file is said while its transaction, or a result not read to its end,
+/// keeps another one's commit waiting: not after a read that is over, and not with the write lock.
+#[tokio::test]
+async fn a_session_that_reads_the_file_says_so() {
+    let dir = Scratch::new("reads");
+    let path = dir.db("r.db", "CREATE TABLE t(a); INSERT INTO t VALUES (1), (2), (3);");
+    let (session, mut rx) = query(&profile(&path), options(2)).await;
+    let mut said = async |id, sql: &[&str], paging| {
+        execute_in(&session, id, sql, None, paging);
+        // The next command ends a held result.
+        execute(&session, id + 1, &["PRAGMA user_version"]);
+        let mut reads = Vec::new();
+        loop {
+            match next_any(&mut rx).await {
+                DbEvent::FileRead(r) => reads.push(r),
+                DbEvent::Page { id: i, .. } if i == id + 1 => return reads,
+                _ => {}
+            }
+        }
+    };
+    assert_eq!(said(1, &["SELECT count(*) FROM t"], PagingMode::Hold).await, [false; 0], "over at once");
+    assert_eq!(said(3, &["SELECT * FROM t"], PagingMode::Hold).await, [true, false], "held, then ended");
+    assert_eq!(said(5, &["BEGIN", "SELECT count(*) FROM t"], PagingMode::Hold).await, [true], "in a transaction");
+    assert_eq!(said(7, &["INSERT INTO t VALUES (4)"], PagingMode::Hold).await, [false], "it writes now");
+    assert_eq!(said(9, &["ROLLBACK"], PagingMode::Hold).await, [false; 0]);
 }

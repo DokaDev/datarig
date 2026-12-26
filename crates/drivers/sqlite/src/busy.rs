@@ -33,6 +33,8 @@ thread_local! {
     static WAIT: RefCell<Option<Wait>> = const { RefCell::new(None) };
     /// The statement being compiled is a `PRAGMA busy_timeout`.
     static ASKED: Cell<bool> = const { Cell::new(false) };
+    /// It reads the table that is refused.
+    static REFUSED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The library's steps in milliseconds (`sqliteDefaultBusyCallback`); the last one repeats.
@@ -69,6 +71,9 @@ pub(crate) fn install(conn: &mut Connection, total: Duration, stop: Stop) -> rus
     conn.busy_handler(Some(look))
 }
 
+/// What an error says of a statement that was refused as it reads the table `pragma_busy_timeout`.
+pub(crate) const TABLE: &str = "pragma_busy_timeout";
+
 /// What the library may do with `action` as far as the wait goes; `None`: it is not about it, or this
 /// wait is not installed.
 pub(crate) fn authorize(action: &AuthAction<'_>) -> Option<Authorization> {
@@ -83,6 +88,7 @@ pub(crate) fn authorize(action: &AuthAction<'_>) -> Option<Authorization> {
                 Some(Authorization::Ignore)
             }
             AuthAction::Read { table_name, .. } if table_name.eq_ignore_ascii_case("pragma_busy_timeout") => {
+                REFUSED.set(true);
                 Some(Authorization::Deny)
             }
             _ => None,
@@ -114,7 +120,13 @@ fn time(value: &str) -> Option<Duration> {
 pub(crate) fn prepare<'c>(conn: &'c Connection, sql: &str) -> rusqlite::Result<Statement<'c>> {
     let before = WAIT.with_borrow(|w| w.as_ref().map(|w| w.total));
     ASKED.set(false);
+    REFUSED.set(false);
     let stmt = conn.prepare(sql);
+    // The library names the table only when a column of it is read.
+    if REFUSED.take() && stmt.is_err() {
+        let denied = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_AUTH);
+        return Err(rusqlite::Error::SqliteFailure(denied, Some(TABLE.to_string())));
+    }
     if !ASKED.take() {
         return stmt;
     }

@@ -299,6 +299,11 @@ pub struct TabSession {
     pub tx_open: bool,
     /// That transaction holds the write lock of the session's file (SQLite).
     pub file_locked: bool,
+    /// The session reads its file: a commit of another connection waits for it
+    /// ([`DbEvent::FileRead`]).
+    ///
+    /// [`DbEvent::FileRead`]: datarig_core::driver::DbEvent::FileRead
+    pub file_read: bool,
     /// The commit that is about to be said failed keeps other programs from reading the file
     /// ([`DbEvent::ReadersWait`]).
     ///
@@ -551,6 +556,7 @@ impl TabSession {
             running: None,
             tx_open: false,
             file_locked: false,
+            file_read: false,
             readers_wait: false,
             apply_failed: None,
             tx_aborted: false,
@@ -1211,10 +1217,13 @@ impl Tab {
     pub fn tx_reset(&mut self) {
         self.exec.tx_open = false;
         self.exec.file_locked = false;
+        self.exec.file_read = false;
         self.exec.readers_wait = false;
         self.apply_unanswered();
-        // The server rolls the user's transaction back when its session ends.
-        self.block_ended(TxEnd::Session);
+        // The server rolls the user's transaction back when its session ends, unless a commit got
+        // there first.
+        let end = self.exec.closing.take().unwrap_or(TxEnd::Session);
+        self.block_ended(end);
         // So it does the one an Apply left open whose opening was not reported yet (the Apply's
         // answer comes first).
         self.applied_gone(datarig_i18n::Label::EditAppliedSession);

@@ -874,11 +874,12 @@ fn a_typed_commit_that_is_stopped_is_rolled_back() {
 fn a_typed_commit_is_waited_for() {
     for action in WAYS_OUT {
         for file in [true, false] {
-            for before in [true, false] {
+            // A file's session always says the end first.
+            for before in if file { &[true][..] } else { &[true, false] } {
                 let (mut h, id) = typing_commit(file, "COMMIT");
                 h.app.dispatch(action);
                 h.keys("c");
-                got_through(&mut h, before, id);
+                got_through(&mut h, *before, id);
                 assert!(went(&h, &action), "{action:?} on a file: {file}, its end said first: {before}");
             }
 
@@ -1029,4 +1030,157 @@ fn a_commit_that_a_reader_held_up_says_that_nobody_can_read_the_file() {
     let (mut h, id) = committing(true);
     h.tab_db(0, still_open(id));
     assert!(matches!(status(&h), Some(Msg::TxCommitCancelled { .. })), "never tried");
+}
+
+/// On a server `y` leaves a commit on its way: whether it was kept nobody will learn, so nothing says
+/// that it was rolled back, the app's own commit or a typed one.
+#[test]
+fn leaving_a_commit_on_a_server_says_that_its_end_is_not_known() {
+    for typed in [false, true] {
+        for action in WAYS_OUT {
+            let mut h = if typed { typing_commit(false, "COMMIT").0 } else { committing(false).0 };
+            h.app.dispatch(action);
+            h.keys("y");
+            if action == Action::Quit && !h.app.quit {
+                // The cancel of a typed one is given a moment.
+                h.app.on_tick(std::time::Instant::now() + datarig_tui::app::QUIT_GRACE);
+            }
+            assert!(went(&h, &action), "{action:?}");
+            let said = match action {
+                Action::Quit => h.app.parting.join(" "),
+                _ => h.app.transient.as_ref().map(|(n, _)| n.render(&h.app.i18n).to_string()).unwrap_or_default(),
+            };
+            assert!(said.contains("on its way") && said.contains("not known"), "{action:?} {typed}: {said:?}");
+            assert!(!said.contains("roll"), "{action:?} {typed}: {said:?}");
+            if action == Action::DisconnectCurrent {
+                let ended = h.app.tab().exec.tx_ended.expect("it is not open any more").1;
+                assert_eq!(ended, datarig_tui::app::tabs::TxEnd::Unknown);
+            }
+        }
+    }
+    // One that only holds changes is rolled back, and says so.
+    let mut h = connected();
+    write(&mut h, "INSERT INTO shop.users (name) VALUES ('a')", 1);
+    h.app.dispatch(Action::DisconnectCurrent);
+    h.keys("y");
+    assert!(matches!(status(&h), Some(Msg::ConnDisconnectedTx { .. })), "{:?}", status(&h));
+}
+
+/// `COMMIT AND CHAIN`: the transaction waited for ended, and the next one is another. What waited goes
+/// on, and the changes of the old one are not counted as open.
+#[test]
+fn a_chained_commit_ends_what_was_waited_for() {
+    let (mut h, id) = typing_commit(false, "COMMIT AND CHAIN");
+    h.app.dispatch(Action::Quit);
+    h.keys("c");
+    h.tab_db(0, DbEvent::Done { id, outcome: Outcome::Command("COMMIT".into()), elapsed: MS });
+    h.tab_db(0, DbEvent::Block(false));
+    h.tab_db(0, DbEvent::TxOpen(false));
+    assert!(h.app.quit);
+
+    let (mut h, id) = typing_commit(false, "COMMIT AND CHAIN");
+    h.tab_db(0, DbEvent::Done { id, outcome: Outcome::Command("COMMIT".into()), elapsed: MS });
+    for ev in [DbEvent::Block(false), DbEvent::TxOpen(false), DbEvent::Block(true), DbEvent::TxOpen(true)] {
+        h.tab_db(0, ev);
+    }
+    assert_eq!(h.app.tab().exec.tx.as_ref().expect("the next one is open").changes, 0);
+}
+
+/// Another tab that reads the file is named as what a commit waits for.
+#[test]
+fn a_tab_that_reads_the_file_is_named() {
+    let (mut h, id) = committing(true);
+    h.ctrl('t');
+    h.tab_db(1, DbEvent::FileRead(true));
+    h.app.dispatch(Action::Quit);
+    let text = &h.app.overlays.confirm().expect("it asks").text;
+    assert_eq!(*text, Msg::TxCommitWayFileTab { tabs: "1".into(), tab: "2".into() });
+    h.key(KeyCode::Enter);
+    let error = || DbError::TxStillOpen(Box::new(DbError::LockTimeout("database is locked".into())));
+    h.tab_db(0, DbEvent::ReadersWait);
+    h.tab_db(0, DbEvent::Failed { id, error: error(), cancelled: false });
+    let said = h.app.tabs.iter().next().unwrap().exec.run.notes.last().unwrap().msg.clone();
+    assert!(matches!(&said, Msg::TxFileNotCommittedTab { tab, .. } if tab == "2"), "{said:?}");
+    h.tab_db(1, DbEvent::FileRead(false));
+    h.keys("gT");
+    h.app.dispatch(Action::TxCommit);
+    let id = ends(&mut h)[0].0;
+    h.tab_db(0, DbEvent::ReadersWait);
+    h.tab_db(0, DbEvent::Failed { id, error: error(), cancelled: false });
+    assert!(matches!(status(&h), Some(Msg::TxFileNotCommitted { .. })), "{:?}", status(&h));
+}
+
+/// A tab on a SQLite file, in a transaction, whose `RELEASE` has no answer. The run's number.
+fn releasing() -> (Harness, u64) {
+    let mut cfg = config(None);
+    cfg.connections[0].driver = "sqlite".into();
+    cfg.connections[0].path = Some("/data/shop.db".into());
+    let mut h = Harness::with_config(&cfg, Lang::En);
+    h.db(DbEvent::Connected);
+    h.db(DbEvent::Schemas(Ok(vec!["main".into()])));
+    let id = run(&mut h, "SAVEPOINT a; INSERT INTO t VALUES (1)");
+    h.tab_db(0, DbEvent::Started { id, index: 0 });
+    h.tab_db(0, DbEvent::Block(true));
+    h.tab_db(0, DbEvent::TxOpen(true));
+    h.tab_db(0, DbEvent::Done { id, outcome: Outcome::Affected(1), elapsed: MS });
+    let id = run(&mut h, "RELEASE a");
+    h.sent();
+    (h, id)
+}
+
+/// On a file the outermost savepoint's `RELEASE` is a commit: waited for, or stopped. An inner one
+/// ends nothing, so what is open is asked about.
+#[test]
+fn a_release_that_waits_is_a_commit() {
+    let (mut h, id) = releasing();
+    h.app.dispatch(Action::Quit);
+    let text = &h.app.overlays.confirm().expect("it asks").text;
+    assert_eq!(*text, Msg::TxCommitWayFile { tabs: "1".into() });
+    h.keys("c");
+    for ev in [DbEvent::Block(false), DbEvent::TxOpen(false)] {
+        h.tab_db(0, ev);
+    }
+    h.tab_db(0, DbEvent::Done { id, outcome: Outcome::Command("RELEASE".into()), elapsed: MS });
+    assert!(h.app.quit);
+
+    let (mut h, id) = releasing();
+    h.app.dispatch(Action::Quit);
+    h.keys("r");
+    h.tab_db(0, stopped(id));
+    assert!(matches!(ends(&mut h)[..], [(_, false)]));
+
+    let (mut h, id) = releasing();
+    h.app.dispatch(Action::Quit);
+    h.keys("c");
+    h.tab_db(0, DbEvent::Done { id, outcome: Outcome::Command("RELEASE".into()), elapsed: MS });
+    assert!(!h.app.quit && h.app.end_pending_status().is_none(), "nothing waits for good");
+    assert!(h.app.overlays.confirm().is_some());
+
+    // On a server it is no commit.
+    let (mut h, _) = typing_commit(false, "RELEASE a");
+    h.app.dispatch(Action::Quit);
+    let text = &h.app.overlays.confirm().expect("it asks").text;
+    assert!(!matches!(text, Msg::TxCommitWayServer { .. }), "{text:?}");
+}
+
+/// The question before a cancel counts no changes once a `ROLLBACK TO` undid some of them.
+#[test]
+fn a_cancel_after_going_back_to_a_savepoint_counts_nothing() {
+    for back in [false, true] {
+        let mut h = connected();
+        write(&mut h, "INSERT INTO shop.users (name) VALUES ('a')", 1);
+        if back {
+            let id = run(&mut h, "ROLLBACK TRANSACTION TO SAVEPOINT s");
+            h.tab_db(0, DbEvent::Done { id, outcome: Outcome::Command("ROLLBACK".into()), elapsed: MS });
+        }
+        run(&mut h, "INSERT INTO shop.users (name) VALUES ('b')");
+        h.app.profiles[0].driver = "sqlite".into();
+        h.app.profiles[0].path = Some("/data/shop.db".into());
+        h.app.dispatch(Action::CancelQuery);
+        let text = &h.app.overlays.confirm().expect("it asks").text;
+        match back {
+            true => assert_eq!(*text, Msg::Label(Label::TxCancelWriteTextSome)),
+            false => assert_eq!(*text, Msg::TxCancelWriteText { count: 1 }),
+        }
+    }
 }
