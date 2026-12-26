@@ -4586,6 +4586,26 @@ async fn an_import_knows_the_defaults_of_domains() {
     }
 }
 
+/// An import into a table that another session holds for a moment, as autovacuum does when it cuts off the
+/// end of a table (#1199), waits for it; one held longer than the wait is said to be locked. Makes schema
+/// `zz_it_held_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_waits_for_a_table_that_is_held_for_a_moment() {
+    let Some(url) = pg_url("an_import_waits_for_a_table_that_is_held_for_a_moment") else { return };
+    let s = format!("zz_it_held_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    let im = imports(&url, &s, &[]);
+    im.sql(&format!("CREATE SCHEMA {s}")).await;
+    im.new_table("t").await;
+    let hold = ["BEGIN".to_string(), format!("LOCK TABLE {s}.t IN ACCESS EXCLUSIVE MODE")];
+    let refused = async |held: Duration| import_live::round::refused_behind(&im, "t", &hold, held).await;
+    assert_eq!(refused(Duration::from_millis(500)).await, None);
+    let start = Instant::now();
+    let said = refused(Duration::from_secs(5)).await.expect("locked");
+    assert!(said.contains("another session's lock was in the way"), "{said}");
+    assert!(start.elapsed() < Duration::from_secs(9), "{:?}", start.elapsed());
+}
+
 /// A user who may insert into some columns only cannot lock the table with `LOCK TABLE`: the import works,
 /// and what changes the table waits or is seen all the same.
 #[tokio::test(flavor = "multi_thread")]

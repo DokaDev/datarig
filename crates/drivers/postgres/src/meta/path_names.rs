@@ -21,6 +21,7 @@ fn statements() -> Vec<(&'static str, String)> {
         ("KEY_FOREIGN_18", KEY_FOREIGN_18.to_string()),
         ("FUNCTIONS", FUNCTIONS.to_string()),
         ("TABLE_STRUCTURE", super::structure::SQL.to_string()),
+        ("TABLE_WAIT", super::structure::WAIT.to_string()),
         ("ORDER_KEYS", super::order_keys::ORDER_KEYS.to_string()),
         ("TYPE_KINDS", super::type_kinds::TYPE_KINDS.to_string()),
         ("EXTENSION_FUNCTIONS", super::extension_functions::EXTENSION_FUNCTIONS.to_string()),

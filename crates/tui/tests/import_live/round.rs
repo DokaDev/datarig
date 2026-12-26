@@ -144,6 +144,37 @@ pub async fn problems(im: &Imports<'_>, name: &str, text: &str) -> Vec<Problem> 
     found
 }
 
+/// What the dialog says when an import into table `name` is prepared while another session holds the table
+/// by `hold`, for `held`; `None` when it goes on to the columns.
+pub async fn refused_behind(im: &Imports<'_>, name: &str, hold: &[String], held: Duration) -> Option<String> {
+    let from = std::env::temp_dir().join(format!("datarig-it-{}-{name}.csv", im.server.schema));
+    std::fs::write(&from, "n,v\n1,a\n").unwrap();
+    let mut d = Driven::open(im).await;
+    d.app.open_import(d.app.profiles[0].id, None, im.table(name));
+    from.to_str().unwrap().chars().for_each(|c| d.key(KeyCode::Char(c)));
+    let mut other = im.session().await;
+    for sql in hold {
+        other.must(sql).await;
+    }
+    let let_go = async move {
+        tokio::time::sleep(held).await;
+        other.must("ROLLBACK").await;
+    };
+    d.key(KeyCode::Enter);
+    let said = |a: &App| match a.import() {
+        Some(i) if i.step == Step::Columns => Some(None),
+        Some(i) => i.refused().map(|n| Some(n.render(&a.i18n).to_string())),
+        None => None,
+    };
+    let prepared = async {
+        d.until("the table", |a| said(a).is_some()).await;
+        said(&d.app).unwrap()
+    };
+    let (found, ()) = tokio::join!(prepared, let_go);
+    std::fs::remove_file(&from).unwrap();
+    found
+}
+
 /// `text`: a type of text of 60 characters of any script; `number`: one that keeps two digits after
 /// the point as they are written. The table is the caller's to drop.
 pub async fn a_file_comes_back(im: &Imports<'_>, name: &str, text: &str, number: &str) {

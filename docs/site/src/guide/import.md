@@ -171,7 +171,7 @@ Until the import ends, other sessions do not see its rows. What they wait for de
 
 Over a million rows the review warns that the server keeps its locks and its log for all of them until the end.
 The import itself, and the read of the table before it, wait at most 5 seconds for a lock of another session, then
-they give up.
+they give up. On PostgreSQL the read of the table's structure, the first step, waits at most 2 seconds.
 
 ## When it fails
 

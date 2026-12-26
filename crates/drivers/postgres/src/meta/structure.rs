@@ -194,6 +194,30 @@ pub(crate) async fn load_structure(client: &Client, schema: &str, table: &str) -
     }
 }
 
+/// Waits for whoever holds the table so that its structure cannot be read, for as long as a read
+/// waits for a lock (`lock_timeout`, [`super::BEGIN_READ`]): the size of a relation is read under
+/// its `AccessShareLock`, without a right to the table. `$1` and `$2` as for [`SQL`].
+pub(crate) const WAIT: &str = "SELECT pg_catalog.pg_relation_size(pg_catalog.format('%I.%I', $1::pg_catalog.text, \
+     $2::pg_catalog.text)::pg_catalog.regclass)";
+
+/// [`load_structure`] that waits for a table that is locked, then reads it once more. It asks for the
+/// lock instead of looking again: autovacuum, which locks a table for a moment to cut off its empty
+/// end, gives way to a session that waits, and does not see one that looks. For a session of the
+/// caller's own: others that share it would wait too.
+pub(crate) async fn load_structure_waiting(
+    client: &Client,
+    schema: &str,
+    table: &str,
+) -> Result<TableStructure, DbError> {
+    match load_structure(client, schema, table).await {
+        Err(DbError::Locked) => {
+            super::read(client, WAIT, &[(&schema, Type::TEXT), (&table, Type::TEXT)]).await?;
+            load_structure(client, schema, table).await
+        }
+        read => read,
+    }
+}
+
 /// [`load_structure`] inside the transaction that is open, in the names it has set.
 pub(crate) async fn load_structure_here(
     client: &Client,
