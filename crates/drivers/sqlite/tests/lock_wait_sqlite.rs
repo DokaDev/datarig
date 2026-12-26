@@ -314,6 +314,27 @@ async fn a_wait_stops_also_after_its_pragma() {
     }
 }
 
+/// The table that says the time of the library's own wait would say 0: refused, in whatever way it is
+/// read, and the pragma is named as the way.
+#[tokio::test]
+async fn the_table_of_the_wait_is_refused() {
+    let dir = Scratch::new("pragma-table");
+    let path = dir.db("w.db", "CREATE TABLE t(a); CREATE VIEW v AS SELECT timeout FROM pragma_busy_timeout;");
+    let (session, mut rx) = query(&profile(&path), options(100)).await;
+    let reads = [
+        "SELECT * FROM pragma_busy_timeout",
+        "SELECT count(*) FROM PRAGMA_BUSY_TIMEOUT",
+        "INSERT INTO t SELECT timeout FROM pragma_busy_timeout",
+    ];
+    for (id, sql) in (1..).zip(reads) {
+        execute(&session, id, &[sql]);
+        assert_eq!(failed(&mut rx).await, DbError::WaitTable, "{sql}");
+    }
+    // The library itself keeps views from it (`trusted_schema`).
+    execute(&session, 9, &["SELECT * FROM v"]);
+    failed(&mut rx).await;
+}
+
 /// `PRAGMA busy_timeout = 0`: no wait at all, and it says so.
 #[tokio::test]
 async fn a_time_of_0_waits_for_nothing() {

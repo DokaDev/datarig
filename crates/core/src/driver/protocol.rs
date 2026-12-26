@@ -415,6 +415,9 @@ pub enum DbError {
     /// the transaction reads an older state and can no longer write. It did not wait for a lock,
     /// and waiting does not help: only ending the transaction does.
     FileChanged,
+    /// SQLite: the table `pragma_busy_timeout` was read. The session waits for a lock by itself, so
+    /// the table would say 0; `PRAGMA busy_timeout` says the time.
+    WaitTable,
     /// A MySQL login would encrypt the password with the server's RSA public key, and the
     /// password is too long for that key: `max` bytes at most (UTF-8; 213 with a 2048-bit key,
     /// RSA-OAEP's limit less the zero byte the client ends it with). Nothing about the password
@@ -687,6 +690,7 @@ impl DbError {
             | DbError::CommitUnknown
             | DbError::UnfinishedTransaction
             | DbError::FileChanged
+            | DbError::WaitTable
             | DbError::TxEndStopped { .. }
             | DbError::ReservedSavepoint
             | DbError::ApplyNotUndone

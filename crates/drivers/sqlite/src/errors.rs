@@ -22,6 +22,7 @@ pub(crate) fn db_error(e: rusqlite::Error) -> DbError {
     match code {
         _ if unfinished(&e) => DbError::UnfinishedTransaction,
         _ if changed(&e) => DbError::FileChanged,
+        _ if wait_table(&e) => DbError::WaitTable,
         _ if in_words => DbError::Cancelled,
         Some(ErrorCode::OperationInterrupted) => DbError::Cancelled,
         Some(ErrorCode::DatabaseBusy) => DbError::LockTimeout(e.to_string()),
@@ -39,6 +40,14 @@ pub(crate) fn unfinished(e: &rusqlite::Error) -> bool {
 /// (`SQLITE_BUSY_SNAPSHOT`, in WAL): at once, whatever the lock wait.
 fn changed(e: &rusqlite::Error) -> bool {
     matches!(e, rusqlite::Error::SqliteFailure(f, _) if f.extended_code == rusqlite::ffi::SQLITE_BUSY_SNAPSHOT)
+}
+
+/// Whether `e` refuses the table [`busy::authorize`](crate::busy::authorize) lets nobody read, which
+/// the library names.
+fn wait_table(e: &rusqlite::Error) -> bool {
+    matches!(e, rusqlite::Error::SqliteFailure(f, Some(text))
+        if f.code == ErrorCode::AuthorizationForStatementDenied
+            && text.to_ascii_lowercase().contains("access to pragma_busy_timeout"))
 }
 
 /// Whether a commit that failed with `e` and ended its transaction may have been kept: the error

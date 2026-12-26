@@ -111,7 +111,8 @@ fn closes_its_own(control: &[&String]) -> bool {
         let words: Vec<String> = lex(sql)
             .iter()
             .filter(|t| !t.is_trivia() && t.text(sql) != ";")
-            .map(|t| Dialect::Sqlite.unquote_lenient(t.text(sql)).to_ascii_lowercase())
+            .map(|t| t.text(sql))
+            .map(|word| Dialect::Sqlite.unquote(word).unwrap_or_else(|| word.to_string()).to_ascii_lowercase())
             .collect();
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         let at = |open: &[String], name: &str| open.iter().rposition(|n| n == name);

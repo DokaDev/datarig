@@ -492,7 +492,8 @@ async fn a_failed_run_with_savepoints_of_its_own_is_undone_or_said_to_stay() {
     }
     // An earlier run's `[x]` is not this run's `x`: releasing it would end ours too, and with it the
     // way to undo the run alone.
-    for (earlier, named) in [("\"[x]\"", "\"[x]\""), ("\"a\"\"b\"", "[a\"b]"), ("`'x'`", "\"'x'\"")] {
+    for (earlier, named) in [("\"[x]\"", "\"[x]\""), ("\"a\"\"b\"", "[a\"b]"), ("`'x'`", "\"'x'\""), ("[[x]", "\"[x\"")]
+    {
         let mut db = Db::new("own-savepoint-names", "DELETE").await;
         assert_eq!(db.run(&[("INSERT INTO t VALUES (9, 'i')", OPEN)]).await, BEGUN);
         assert_eq!(db.run(&[(&format!("SAVEPOINT {earlier}"), AS_IS)]).await, ["done"]);

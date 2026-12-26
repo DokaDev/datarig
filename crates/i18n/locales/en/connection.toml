@@ -198,6 +198,7 @@
 "db.commit_unknown" = "the connection ended while committing: whether the commit happened is not known, and it may still happen while the server has the lost session open, so check the data"
 "db.file_commit_unknown" = "the commit failed as the file was written: whether it was kept is not known, so check the data"
 "db.file_changed" = "the file changed after this transaction's first read, so it can't write any more: roll back and begin again"
+"db.wait_table" = "the time of the lock wait can't be read from this table: run PRAGMA busy_timeout"
 "db.file_lock_timeout" = "Another connection holds the file's lock, and the statement waited longer than {wait} for it: {error}"
 "db.file_held_by_tab" = "Tab {tab}'s open transaction holds the file's lock: commit or roll back there, then try again"
 "db.file_lock_timeout_any" = "Another connection holds the file's lock, and the statement waited too long for it: {error}"
