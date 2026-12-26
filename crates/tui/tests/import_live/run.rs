@@ -339,6 +339,8 @@ pub struct Proxy {
     pub loses: Arc<AtomicBool>,
     /// What a client sent last.
     last: Arc<std::sync::Mutex<Vec<u8>>>,
+    /// The last that came on the way was from the server.
+    answered: Arc<AtomicBool>,
     cut: watch::Sender<bool>,
 }
 
@@ -362,6 +364,8 @@ impl Proxy {
         let session = first.clone();
         let loses = Arc::new(AtomicBool::new(false));
         let lost = loses.clone();
+        let answered = Arc::new(AtomicBool::new(false));
+        let answers = answered.clone();
         tokio::spawn(async move {
             while let Ok((client, _)) = listener.accept().await {
                 let there = tokio::net::TcpStream::connect(&server).await.unwrap();
@@ -371,11 +375,13 @@ impl Proxy {
                 let (there, back) = way.lock().unwrap().clone();
                 let slow = slowly.clone();
                 let ends = Ends { first, slow, at_commit: commit.clone(), open: count.clone(), last: said.clone() };
-                tokio::spawn(forward(cr, sw, (there, lost.clone()), Some(ends), cutting.clone()));
-                tokio::spawn(forward(sr, cw, (back, lost.clone()), None, cutting.clone()));
+                let ways = [(there, lost.clone(), answers.clone()), (back, lost.clone(), answers.clone())];
+                let [there, back] = ways;
+                tokio::spawn(forward(cr, sw, there, Some(ends), cutting.clone()));
+                tokio::spawn(forward(sr, cw, back, None, cutting.clone()));
             }
         });
-        Self { port, to_server, to_client, at_commit, slow, open, opened, first, ways, loses, last, cut }
+        Self { port, to_server, to_client, at_commit, slow, open, opened, first, ways, loses, last, answered, cut }
     }
 
     /// The line lets nothing through any more, or everything again, what it held first.
@@ -408,6 +414,27 @@ impl Proxy {
     pub fn cut(&self) {
         let _ = self.cut.send(true);
     }
+
+    /// Returns once the server answered the last statement of the import into table `name`, which has `rows`
+    /// then: what is held from here on is the commit or its answer, not a statement's. The rows are looked for
+    /// before they are committed; PostgreSQL shows none of them, there [`Proxy::at_commit`] knows the moment.
+    async fn answered(&self, im: &Imports<'_>, name: &str, rows: u64) {
+        let dirty = match im.server.format {
+            datarig_core::driver::EditFormat::Postgres => return,
+            datarig_core::driver::EditFormat::Mssql => "SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED",
+            _ => "SET SESSION TRANSACTION ISOLATION LEVEL READ UNCOMMITTED",
+        };
+        let mut other = im.session().await;
+        other.must(dirty).await;
+        let count = format!("SELECT COUNT(*) FROM {}", im.named(name));
+        let start = Instant::now();
+        while other.must(&count).await[0][0].as_deref() != Some(&*rows.to_string())
+            || !self.answered.load(Ordering::SeqCst)
+        {
+            assert!(start.elapsed() < MOST, "{name}: the statements are not answered");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
 }
 
 /// What is watched on the way from a client.
@@ -422,7 +449,7 @@ struct Ends {
 async fn forward(
     mut from: tokio::net::tcp::OwnedReadHalf,
     mut to: tokio::net::tcp::OwnedWriteHalf,
-    (pass, loses): (Arc<AtomicBool>, Arc<AtomicBool>),
+    (pass, loses, answered): (Arc<AtomicBool>, Arc<AtomicBool>, Arc<AtomicBool>),
     client: Option<Ends>,
     mut cut: watch::Receiver<bool>,
 ) {
@@ -431,8 +458,14 @@ async fn forward(
     let (mut held, mut ended) = (Vec::new(), false);
     loop {
         if pass.load(Ordering::SeqCst) {
-            if !held.is_empty() && to.write_all(&std::mem::take(&mut held)).await.is_err() {
-                return;
+            if !held.is_empty() {
+                // Said before it arrives: what the client sends after it takes it back.
+                if client.is_none() {
+                    answered.store(true, Ordering::SeqCst);
+                }
+                if to.write_all(&std::mem::take(&mut held)).await.is_err() {
+                    return;
+                }
             }
             if ended {
                 return;
@@ -444,6 +477,7 @@ async fn forward(
             n = from.read(&mut buf), if !ended => match n {
                 Ok(n) if n > 0 => {
                     if let Some(c) = &client {
+                        answered.store(false, Ordering::SeqCst);
                         *c.last.lock().unwrap() = buf[..n].to_vec();
                     }
                     if let Some(way) = client.as_ref().and_then(|c| c.at_commit.lock().unwrap().clone())
@@ -778,7 +812,7 @@ pub async fn all_or_none(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
     }
 
     if w.server {
-        connection_lost(im, prefix).await;
+        connection_lost(im, w, prefix).await;
         lost_in_the_search(im, prefix).await;
         line_silent(im, prefix).await;
         undecided(im, prefix).await;
@@ -1021,22 +1055,33 @@ async fn lost_in_the_search(im: &Imports<'_>, prefix: &str) {
     }
 }
 
-/// The connection ends before the commit, while its answer is on the way, and before the commit
-/// reached the server. The last two look the same from here: every row is there, or none is.
-async fn connection_lost(im: &Imports<'_>, prefix: &str) {
+/// The connection ends while the server is at a statement, before the commit, while its answer is on the way,
+/// and before the commit reached the server. The last two look the same from here: every row is there, or none
+/// is. Before the commit was sent none is, and the app says so.
+async fn connection_lost(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
     let (address, at) = through(&im.server.cfg);
     let file = rows(ROWS);
-    for (what, unknown, there) in [("lost", false, 1), ("answer", true, ROWS + 1), ("commit", true, 1)] {
+    let cases = [("statement", false, 1), ("lost", false, 1), ("answer", true, ROWS + 1), ("commit", true, 1)];
+    for (what, unknown, there) in cases {
         let t = format!("{prefix}{what}");
         println!("the connection: {what}");
         im.new_table(&t).await;
         let (plan, statements) = im.ready(&t, &file).await;
         let proxy = Proxy::to(address.clone()).await;
         let mut going = im.start_on(im.open(&at(proxy.port), false).await, plan);
+        // The last statement waits for this session's row of the same key.
+        let mut other = im.session().await;
+        if what == "statement" {
+            other.must(w.begin).await;
+            other.must(&format!("INSERT INTO {} (n, v) VALUES ({ROWS}, 'held')", im.named(&t))).await;
+        }
         for s in &statements {
             going.send(s).await;
         }
         going.settled().await;
+        if what != "statement" {
+            proxy.answered(im, &t, ROWS + 1).await;
+        }
         let way = match what {
             "answer" => Some(proxy.to_client.clone()),
             "commit" => Some(proxy.to_server.clone()),
@@ -1052,7 +1097,13 @@ async fn connection_lost(im: &Imports<'_>, prefix: &str) {
         }
         if unknown {
             going.end(ROWS).await;
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            going.said_commit().await;
+            // The rows are there for all once the server took the commit.
+            let start = Instant::now();
+            while what == "answer" && im.rows_in(&t).await != there {
+                assert!(start.elapsed() < MOST, "{what}: the server did not commit");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
         }
         proxy.cut();
         if !unknown {
@@ -1063,6 +1114,10 @@ async fn connection_lost(im: &Imports<'_>, prefix: &str) {
         // Cut before the commit, the session may see it only as it sends it.
         if unknown {
             assert_eq!(failure.left, Left::Unknown, "{what}: {failure:?}");
+        }
+        if what == "statement" {
+            assert_eq!((&failure.left, going.committing), (&Left::Nothing, false), "{what}");
+            other.must("ROLLBACK").await;
         }
         if failure.left == Left::Unknown {
             assert_eq!(failure.why, ImportError::Db(DbError::CommitUnknown), "{what}");
@@ -1097,6 +1152,7 @@ async fn line_silent(im: &Imports<'_>, prefix: &str) {
         going.settled().await;
         assert_eq!(proxy.open.load(Ordering::SeqCst), 1);
         if commit {
+            proxy.answered(im, &t, ROWS + 1).await;
             match im.server.format {
                 datarig_core::driver::EditFormat::Postgres => {
                     *proxy.at_commit.lock().unwrap() = Some(proxy.to_client.clone());
@@ -1151,6 +1207,7 @@ async fn undecided(im: &Imports<'_>, prefix: &str) {
         let mut going = im.start_on(im.open(&at(proxy.port), false).await, plan);
         going.send(&statements[0]).await;
         going.settled().await;
+        proxy.answered(im, &t, 11).await;
         match im.server.format {
             datarig_core::driver::EditFormat::Postgres => {
                 *proxy.at_commit.lock().unwrap() = Some(proxy.to_server.clone());

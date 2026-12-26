@@ -244,6 +244,27 @@ fn a_failed_table_is_skipped_and_the_job_goes_on() {
 }
 
 #[test]
+fn a_table_locked_for_a_moment_is_still_read_by_its_key() {
+    let dir = scratch("locked");
+    let mut h = Harness::connected(Lang::En);
+    h.sent();
+    h.app.start_tables_export(request(&h, &dir, &["a"])).unwrap();
+    let asked = |h: &mut Harness| {
+        wait_sent(h, "the structure", |c| matches!(c, DbCommand::LoadStructure { .. }).then_some(()));
+    };
+    asked(&mut h);
+    let locked = DbEvent::Structure { schema: "shop".into(), table: "a".into(), result: Err(DbError::Locked) };
+    h.meta_db("local-pg", locked);
+    assert!(!h.sent().iter().any(|c| matches!(c, DbCommand::Peek { .. })), "it waits for the second read");
+    h.advance(Duration::from_millis(500));
+    answer_structure(&mut h, "a", true);
+    answer_peek(&mut h, Ok(()));
+    let (_, _, guard, sink) = export_sent(&mut h);
+    assert_eq!(guard, ExportGuard::Keyset);
+    drop(sink);
+}
+
+#[test]
 fn a_file_in_the_way_stops_the_job() {
     let dir = scratch("in-the-way");
     let mut h = Harness::connected(Lang::En);

@@ -4601,7 +4601,7 @@ async fn an_import_waits_for_a_table_that_is_held_for_a_moment() {
     let refused = async |held: Duration| import_live::round::refused_behind(&im, "t", &hold, held).await;
     assert_eq!(refused(Duration::from_millis(500)).await, None);
     let start = Instant::now();
-    let said = refused(Duration::from_secs(5)).await.expect("locked");
+    let said = refused(Duration::from_secs(5)).await.expect("refused, but it went on to the columns");
     assert!(said.contains("another session's lock was in the way"), "{said}");
     assert!(start.elapsed() < Duration::from_secs(9), "{:?}", start.elapsed());
 }

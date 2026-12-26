@@ -86,14 +86,17 @@ async fn app(url: &str, tag: &str, policy: Option<&str>) -> (App, UnboundedRecei
     (app, rx)
 }
 
+/// Events and timers as the binary's loop takes them, until `done` holds.
 async fn pump(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>, secs: u64, done: impl Fn(&App) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(secs);
     while !done(app) {
-        let left = deadline.saturating_duration_since(Instant::now());
-        match tokio::time::timeout(left, rx.recv()).await {
+        let now = Instant::now();
+        assert!(now < deadline, "timed out after {secs}s (status {:?})", app.tab().status);
+        let until = app.next_tick(now).map_or(deadline, |t| t.min(deadline));
+        match tokio::time::timeout(until.saturating_duration_since(now), rx.recv()).await {
             Ok(Some(ev)) => app.on_app_event(ev),
             Ok(None) => panic!("event channel closed"),
-            Err(_) => panic!("timed out after {secs}s (status {:?})", app.tab().status),
+            Err(_) => app.on_tick(Instant::now()),
         }
     }
 }

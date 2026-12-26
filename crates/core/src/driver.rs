@@ -58,6 +58,10 @@ pub struct Capabilities {
     /// with [`DbEvent::Structure`]); the explorer shows them under the table's node. Without
     /// it an open table shows its columns from the completion catalog.
     pub structure: bool,
+    /// A structure of a table that another session locks is answered at once
+    /// ([`DbError::Locked`]), without a wait and without another try: what needs it asks again
+    /// a moment later. Without it the driver tried for a while already.
+    pub structure_at_once: bool,
     /// Stored routines: the metadata session lists a schema's procedures and functions when asked
     /// (`DbCommand::LoadRoutines`, answered with [`DbEvent::Routines`]) and reads the definition
     /// of one ([`ddl::DdlObject::Routine`]); the explorer shows them in groups of their own.
@@ -821,6 +825,7 @@ mod cancel_tests {
             key_metadata: false,
             contexts: false,
             structure: false,
+            structure_at_once: false,
             routines: false,
             ddl: false,
             explain: None,

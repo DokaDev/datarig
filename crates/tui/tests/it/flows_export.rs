@@ -691,11 +691,10 @@ fn a_question_that_comes_later_is_not_asked_over_another() {
     std::fs::write(&there, "mine\n").unwrap();
     h.command(&format!("export {}", there.display()));
     pump_until(&mut h, "the question", |h| h.overlay_kind() == Some(OverlayKind::Confirm));
-    // The structure comes: tab 1's question would open over tab 2's.
-    h.meta_db(
-        "local-pg",
-        DbEvent::Structure { schema: "shop".into(), table: "users".into(), result: Err(DbError::Locked) },
-    );
+    // The table is still locked at the second read: tab 1's question would open over tab 2's.
+    users_locked(&mut h);
+    h.advance(Duration::from_millis(500));
+    users_locked(&mut h);
     assert_eq!(h.app.overlays.confirm().map(|c| c.action), Some(ConfirmAction::ExportReplace), "still tab 2's");
     assert!(!h.app.exporting(first));
     let t1 = h.app.tabs.get(first).and_then(|t| t.status.as_ref()).map(|n| n.render(&h.app.i18n).to_string());
@@ -714,6 +713,49 @@ fn table_tab(h: &mut Harness, n: usize) {
 fn said(h: &Harness) -> Vec<String> {
     let t = h.app.tab();
     t.exec.run.notes.iter().chain(t.status.iter()).map(|n| n.render(&h.app.i18n).to_string()).collect()
+}
+
+/// How many structures were asked for since the last call.
+fn structures_asked(h: &mut Harness) -> usize {
+    h.sent().iter().filter(|c| matches!(c, DbCommand::LoadStructure { .. })).count()
+}
+
+fn users_locked(h: &mut Harness) {
+    let result = Err(DbError::Locked);
+    h.meta_db("local-pg", DbEvent::Structure { schema: "shop".into(), table: "users".into(), result });
+}
+
+#[test]
+fn an_export_reads_a_locked_tables_key_once_more_then_goes_on_without_it() {
+    let dir = scratch("key-locked");
+    let mut h = Harness::connected(Lang::En);
+    table_tab(&mut h, 10);
+    h.command(&format!("export {}", dir.join("k.csv").display()));
+    assert_eq!(structures_asked(&mut h), 1);
+    users_locked(&mut h);
+    assert!(h.app.exporting(h.app.tab().id), "it still waits for the key");
+    h.advance(Duration::from_millis(500));
+    assert_eq!(structures_asked(&mut h), 1);
+    users_locked(&mut h);
+    let (_, _, guard, sink) = wait_export(&mut h);
+    assert_eq!(guard, ExportGuard::Repeatable, "one statement, as without a key");
+    drop(sink);
+    h.advance(Duration::from_secs(2));
+    assert_eq!(structures_asked(&mut h), 0);
+}
+
+#[test]
+fn an_export_cancelled_before_the_second_read_asks_nothing_more() {
+    let dir = scratch("key-locked-cancel");
+    let mut h = Harness::connected(Lang::En);
+    table_tab(&mut h, 10);
+    h.command(&format!("export {}", dir.join("k.csv").display()));
+    assert_eq!(structures_asked(&mut h), 1);
+    users_locked(&mut h);
+    h.ctrl('c');
+    assert!(!h.app.exporting(h.app.tab().id));
+    h.advance(Duration::from_secs(2));
+    assert_eq!(structures_asked(&mut h), 0);
 }
 
 #[test]

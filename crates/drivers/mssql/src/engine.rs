@@ -40,6 +40,7 @@ pub(crate) fn capabilities() -> Capabilities {
         // A session opens in the database the caller chose (the login's), and says where it is.
         contexts: true,
         structure: true,
+        structure_at_once: false,
         routines: true,
         ddl: true,
         explain: Some(ExplainFormat::MssqlShowplanXml),

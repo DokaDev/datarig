@@ -35,6 +35,7 @@ pub(crate) fn capabilities() -> Capabilities {
         // One file is one database: no other to switch to.
         contexts: false,
         structure: true,
+        structure_at_once: false,
         // SQLite has no stored routines.
         routines: false,
         ddl: true,

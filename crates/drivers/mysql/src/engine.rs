@@ -39,6 +39,7 @@ pub(crate) const CAPABILITIES: Capabilities = Capabilities {
     key_metadata: true,
     contexts: false,
     structure: true,
+    structure_at_once: false,
     routines: true,
     ddl: true,
     explain: Some(ExplainFormat::MySqlTree),

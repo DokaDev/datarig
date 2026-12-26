@@ -615,6 +615,24 @@ impl App {
         }
     }
 
+    /// The explorer's export waits for the structure of `schema.table` of `profile` in
+    /// `database` (`None`: its own).
+    pub(in crate::app) fn tables_await(
+        &self,
+        profile: ProfileId,
+        database: Option<&str>,
+        schema: &str,
+        table: &str,
+    ) -> bool {
+        self.exports.tables.as_ref().is_some_and(|j| {
+            matches!(j.step, Step::Structure(_))
+                && j.profile == profile
+                && j.database.as_deref() == database
+                && j.schema == schema
+                && j.current.is_some_and(|c| j.tables[c].name == table)
+        })
+    }
+
     /// The structure of `schema.table` of `profile` in `database` (`None`: its own) came: the
     /// table the explorer's export waits for goes on with it (none when it could not be read).
     pub(in crate::app) fn tables_structure_came(
@@ -625,15 +643,10 @@ impl App {
         table: &str,
         result: Result<&TableStructure, &DbError>,
     ) {
-        let Some(j) = self.exports.tables.as_mut() else { return };
-        let waits = matches!(j.step, Step::Structure(_))
-            && j.profile == profile
-            && j.database.as_deref() == database
-            && j.schema == schema
-            && j.current.is_some_and(|c| j.tables[c].name == table);
-        if !waits {
+        if !self.tables_await(profile, database, schema, table) {
             return;
         }
+        let Some(j) = self.exports.tables.as_mut() else { return };
         if let (Ok(s), Some(c)) = (result, j.current) {
             j.tables[c].estimate = s.estimated_rows;
             j.structure = Some(s.clone());
