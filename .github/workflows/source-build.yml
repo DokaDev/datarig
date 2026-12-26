@@ -9,6 +9,8 @@
 # main and to release branches (`release/X.Y`), on pull requests that touch the install page,
 # the Cargo files, build scripts or this workflow, and every week (a new distribution release
 # can break it with no change here).
+#
+# The weekly run also looks for crates of Cargo.lock that were withdrawn from crates.io (yanked).
 name: Source build
 
 on:
@@ -81,3 +83,18 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo build --locked -p datarig-tui
       - run: ./target/debug/datarig --version
+
+  # cargo-deny only warns of a withdrawn crate in CI (ci.yml), where the job stays green: an error there
+  # would turn every pull request red on the day somebody withdraws one. Here it is an error.
+  yanked:
+    name: withdrawn crates
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: cargo-deny
+        run: bash .github/scripts/check-tools.sh cargo-deny
+      - run: cargo deny --log-level warn --manifest-path ./Cargo.toml --all-features check advisories --deny yanked
