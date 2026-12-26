@@ -401,6 +401,10 @@ pub enum DbError {
     /// for writing; this one was opened read-only (a read-only profile's session, a connection
     /// test), or the file or its folder may not be written, so it cannot be read.
     UnfinishedTransaction,
+    /// SQLite: another connection changed the file after the open transaction's first read, so
+    /// the transaction reads an older state and can no longer write. It did not wait for a lock,
+    /// and waiting does not help: only ending the transaction does.
+    FileChanged,
     /// A MySQL login would encrypt the password with the server's RSA public key, and the
     /// password is too long for that key: `max` bytes at most (UTF-8; 213 with a 2048-bit key,
     /// RSA-OAEP's limit less the zero byte the client ends it with). Nothing about the password
@@ -670,6 +674,7 @@ impl DbError {
             | DbError::TxNotOpened
             | DbError::CommitUnknown
             | DbError::UnfinishedTransaction
+            | DbError::FileChanged
             | DbError::TxEndStopped { .. }
             | DbError::ReservedSavepoint
             | DbError::ApplyNotUndone

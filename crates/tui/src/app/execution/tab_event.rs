@@ -240,14 +240,22 @@ impl App {
         // What a result read now is bound to: its edits are taken only while that holds.
         let bound = self.tabs.get(id).and_then(|t| self.edit_bound(t));
         let now = self.now();
+        // SQLite works in this process: no server does what a server's texts say.
+        let file = profile.and_then(|p| self.profile(p)).is_some_and(|p| p.expected().opens_file());
         let text = match &ev {
             // How long it waited, when the session was opened with a limit the app knows.
             DbEvent::Failed { error: DbError::LockTimeout(s), .. } => {
                 match self.tabs.get(id).and_then(|t| t.exec.lock_wait) {
                     Some(w) => {
                         let wait = crate::app::sessions::wait_text(w);
-                        self.i18n.msg(&Msg::DbLockTimeout { wait, error: s.clone() }).to_string()
+                        let error = s.clone();
+                        let m = match file {
+                            true => Msg::DbFileLockTimeout { wait, error },
+                            false => Msg::DbLockTimeout { wait, error },
+                        };
+                        self.i18n.msg(&m).to_string()
                     }
+                    None if file => self.i18n.msg(&Msg::DbFileLockTimeoutAny { error: s.clone() }).to_string(),
                     None => self.event_error_text(&ev),
                 }
             }
@@ -556,7 +564,8 @@ impl App {
                     DbError::CommitUnknown => {
                         t.exec.tx_open = false;
                         t.block_ended(TxEnd::Unknown);
-                        Notice::new(Label::DbCommitUnknown, Level::Error)
+                        let l = if file { Label::DbFileCommitUnknown } else { Label::DbCommitUnknown };
+                        Notice::new(l, Level::Error)
                     }
                     DbError::NotSupported => Notice::new(Label::TxNotSupported, Level::Warning),
                     // The transaction is still open: nothing ended.
@@ -577,7 +586,9 @@ impl App {
                     // failure): it rolled the transaction back.
                     _ if commit => {
                         t.exec.closing = Some(TxEnd::RolledBack);
-                        Notice::new(Msg::TxCommitFailed { error: text.clone() }, Level::Error)
+                        let error = text.clone();
+                        let m = if file { Msg::TxFileCommitFailed { error } } else { Msg::TxCommitFailed { error } };
+                        Notice::new(m, Level::Error)
                     }
                     _ => Notice::new(Msg::TxRollbackFailed { error: text.clone() }, Level::Error),
                 };
@@ -596,7 +607,8 @@ impl App {
                 let step = (t.exec.run.current().or_else(|| t.ending_statement()).unwrap_or(0) + 1).to_string();
                 let (m, end) = match how {
                     ServerEnd::RolledBack => {
-                        (Notice::new(Msg::TxServerRolledBack { count }, Level::Warning), TxEnd::RolledBack)
+                        let m = if file { Msg::TxFileRolledBack { count } } else { Msg::TxServerRolledBack { count } };
+                        (Notice::new(m, Level::Warning), TxEnd::RolledBack)
                     }
                     ServerEnd::Committed => {
                         (Notice::new(Msg::TxCommittedImplicitly { step, count }, Level::Warning), TxEnd::Committed)
@@ -828,7 +840,7 @@ impl App {
                 // An Apply whose result is not known says so on until the tab's next action.
                 let apply = t.status.clone().filter(|n| n.msg == Msg::Label(Label::EditFailedUnknown));
                 // Whether it is decided: the session, looked for on another connection.
-                let commit = t.exec.run.notes.last().is_some_and(|n| n.msg == Msg::Label(Label::DbCommitUnknown));
+                let commit = t.exec.run.notes.last().is_some_and(|n| commit_unknown(&n.msg));
                 let there = match std::mem::take(&mut t.exec.there) {
                     SessionThere::Known(Some(sql)) if not_known.is_some() || apply.is_some() || commit => {
                         Some(Notice::new(Msg::QueryNotKnownAsk { sql }, Level::Info))
@@ -856,14 +868,16 @@ impl App {
                     Some(m)
                 } else {
                     if had_tx && not_known.is_none() {
-                        t.exec.run.notes.push(Notice::new(Label::TxLost, Level::Warning));
+                        t.exec
+                            .run
+                            .notes
+                            .push(Notice::new(if file { Label::TxFileLost } else { Label::TxLost }, Level::Warning));
                     }
                     let lost = Notice::new(Msg::QueryLost { error: text }, Level::Warning);
                     if idle {
                         idle_end = Some(Ok(lost.clone()));
                     }
                     // Lost while committing: what matters is that the outcome is not known.
-                    let unknown = Msg::Label(Label::DbCommitUnknown);
                     let first = if let Some(l) = uncommitted {
                         let n = Notice::new(l, Level::Warning);
                         t.exec.run.notes.push(n.clone());
@@ -880,7 +894,7 @@ impl App {
                         t.exec.run.notes.extend([n.clone(), Notice::new(Label::QueryNotKnownLater, Level::Warning)]);
                         Some(n)
                     } else {
-                        t.exec.run.notes.last().filter(|n| n.msg == unknown).cloned().or(apply)
+                        t.exec.run.notes.last().filter(|n| commit_unknown(&n.msg)).cloned().or(apply)
                     };
                     t.exec.run.notes.extend(there);
                     match first {
@@ -1750,4 +1764,9 @@ fn may_set_lock_wait(sql: &str, d: datarig_core::sql::dialect::Dialect) -> bool 
 fn page_classes(exec: &mut crate::app::tabs::TabSession) -> Option<datarig_core::driver::StorageClasses> {
     let query = exec.query_id;
     exec.classes.take().filter(|(id, _)| *id == query).map(|(_, classes)| classes)
+}
+
+/// Whether `m` says that a commit failed and that its outcome is not known.
+fn commit_unknown(m: &Msg) -> bool {
+    matches!(m, Msg::Label(Label::DbCommitUnknown | Label::DbFileCommitUnknown))
 }

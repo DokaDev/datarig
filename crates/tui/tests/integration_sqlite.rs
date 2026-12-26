@@ -1956,3 +1956,49 @@ async fn a_pragma_a_transaction_would_ignore_is_refused_there() {
     pump(&mut app, &mut rx, 10, |a| idle(a) && cell(a).is_some()).await;
     assert_eq!(cell(&app).as_deref(), Some("0"));
 }
+
+/// Runs `sql` and waits for its answer and what the session says right after it; what its
+/// Messages say, in words.
+async fn told(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>, sql: &[&str]) -> String {
+    app.run(sql.iter().map(|s| s.to_string()).collect());
+    pump(app, rx, 10, idle).await;
+    while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(200), rx.recv()).await {
+        app.on_app_event(ev);
+    }
+    let run = &app.tab().exec.run;
+    let errors = run.statements.iter().map(|s| format!("{:?}", s.outcome));
+    let notes = run.notes.iter().map(|n| app.i18n.msg(&n.msg).to_string());
+    errors.chain(notes).collect::<Vec<_>>().join("\n")
+}
+
+/// No server's words for what the library does in this process: a transaction it ended, a file
+/// that changed after the transaction's first read, and a file another connection locks.
+#[tokio::test]
+async fn what_ends_or_stops_a_transaction_is_said_in_sqlites_words() {
+    let dir = Scratch::new("words");
+    let path = dir.db("PRAGMA journal_mode = WAL; CREATE TABLE t(a);
+         CREATE TRIGGER no_nines BEFORE INSERT ON t WHEN new.a = 9 BEGIN SELECT RAISE(ROLLBACK, 'no nines'); END;");
+    let (mut app, mut rx) = app_with(profile(&path));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    told(&mut app, &mut rx, &["BEGIN", "INSERT INTO t VALUES (1)"]).await;
+    let ended = told(&mut app, &mut rx, &["INSERT INTO t VALUES (9)"]).await;
+    assert!(ended.contains("SQLite rolled back the whole transaction: 1 change is gone"), "{ended}");
+    assert!(!app.tab().exec.user_tx());
+
+    told(&mut app, &mut rx, &["BEGIN", "SELECT count(*) FROM t"]).await;
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other.execute_batch("INSERT INTO t VALUES (2)").unwrap();
+    let changed = told(&mut app, &mut rx, &["INSERT INTO t VALUES (3)"]).await;
+    assert!(changed.contains("the file changed after this transaction's first read"), "{changed}");
+    assert!(app.tab().exec.user_tx(), "it is still open");
+    told(&mut app, &mut rx, &["ROLLBACK"]).await;
+
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let locked = told(&mut app, &mut rx, &["INSERT INTO t VALUES (3)"]).await;
+    assert!(locked.contains("Another connection holds the file's lock"), "{locked}");
+    for text in [&ended, &changed, &locked] {
+        assert!(!text.contains("server") && !text.contains("deadlock"), "{text}");
+    }
+}

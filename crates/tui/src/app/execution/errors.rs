@@ -147,6 +147,7 @@ impl App {
             DbError::NoTransaction => Label::DbNoTransaction,
             DbError::TxNotOpened => Label::DbTxNotOpened,
             DbError::CommitUnknown => Label::DbCommitUnknown,
+            DbError::FileChanged => Label::DbFileChanged,
             DbError::TxEndStopped { commit } => {
                 let statement = if *commit { "COMMIT" } else { "ROLLBACK" }.to_string();
                 let key = self.key_for(crate::app::action::Action::TxRollback, crate::keymap::Ctx::Nav);

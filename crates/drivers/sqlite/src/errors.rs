@@ -21,6 +21,7 @@ pub(crate) fn db_error(e: rusqlite::Error) -> DbError {
         if f.extended_code == rusqlite::ffi::SQLITE_ERROR && text == "interrupted");
     match code {
         _ if unfinished(&e) => DbError::UnfinishedTransaction,
+        _ if changed(&e) => DbError::FileChanged,
         _ if in_words => DbError::Cancelled,
         Some(ErrorCode::OperationInterrupted) => DbError::Cancelled,
         Some(ErrorCode::DatabaseBusy) => DbError::LockTimeout(e.to_string()),
@@ -32,6 +33,12 @@ pub(crate) fn db_error(e: rusqlite::Error) -> DbError {
 /// this connection cannot undo as it is read-only.
 pub(crate) fn unfinished(e: &rusqlite::Error) -> bool {
     matches!(e, rusqlite::Error::SqliteFailure(f, _) if f.extended_code == rusqlite::ffi::SQLITE_READONLY_ROLLBACK)
+}
+
+/// Whether `e` refuses a write as the file changed after the transaction's first read
+/// (`SQLITE_BUSY_SNAPSHOT`, in WAL): at once, whatever the lock wait.
+fn changed(e: &rusqlite::Error) -> bool {
+    matches!(e, rusqlite::Error::SqliteFailure(f, _) if f.extended_code == rusqlite::ffi::SQLITE_BUSY_SNAPSHOT)
 }
 
 /// Whether a commit that failed with `e` and ended its transaction may have been kept: the error
