@@ -21,12 +21,13 @@ use crate::apply;
 use crate::engine::{capabilities, facts};
 use crate::errors::db_error;
 use crate::import;
+use crate::manual::{self, ManualTx};
 use crate::meta;
 use crate::open::{self, Access, Barrier, DbFile};
 use crate::own;
 use crate::query;
 use datarig_core::driver::{
-    CancelMark, Canceller, ConnectOptions, DbCommand, DbError, DbEvent, SessionRole, SessionStatement,
+    CancelMark, Canceller, ConnectOptions, DbCommand, DbError, DbEvent, SessionRole, SessionStatement, TxRule,
 };
 use datarig_core::engine::{OpenVerdict, ReadOnlyProof};
 use datarig_core::fault::Fault;
@@ -120,6 +121,8 @@ pub(crate) struct Served<'c> {
     pub(crate) read_only: bool,
     /// A transaction block is open (the connection is out of autocommit), as last said.
     pub(crate) block: bool,
+    /// The transaction opened for manual commit, and what the run going on did about it.
+    pub(crate) manual: ManualTx,
     /// When the running statement must stop, if it must.
     pub(crate) deadline: Deadline,
 }
@@ -152,11 +155,18 @@ impl Served<'_> {
     }
 
     /// Reports the transaction block opening or closing after a statement of run `id`
-    /// (`failed`: one that failed, so a block it closed was rolled back by the library).
+    /// (`failed`: one that failed, so a block it closed was rolled back by the library). One the
+    /// run opened for manual commit is said open only once its statement succeeded.
     pub(crate) fn tx_after(&mut self, id: u64, failed: bool) {
         let block = !self.conn.is_autocommit();
-        if block == self.block {
+        if !block {
+            self.manual.closed();
+        }
+        if block == self.block || (failed && block && self.manual.unsaid()) {
             return;
+        }
+        if block && let Some(index) = self.manual.said() {
+            self.send(DbEvent::ManualBegun { id, index });
         }
         if !block && failed {
             self.send(DbEvent::TxClosedBy { id, how: datarig_core::driver::ServerEnd::RolledBack });
@@ -290,6 +300,7 @@ fn serve(
         page: opts.page_size.max(1),
         read_only: access == Access::ReadOnly,
         block: false,
+        manual: ManualTx::default(),
         deadline,
     };
     if role == SessionRole::Meta {
@@ -347,13 +358,13 @@ fn answer(s: &mut Served<'_>, role: SessionRole, cmd: DbCommand) -> Next {
     let (_, cmd) = cmd.unwrap_judged();
     match (role, cmd) {
         (SessionRole::Query, DbCommand::Execute { id, statements, paging, tx, max_rows }) => {
-            if matches!(tx, datarig_core::driver::TxRule::Manual { .. }) {
-                // Manual commit is not offered on SQLite: nothing runs.
-                s.send(DbEvent::Failed { id, error: DbError::NotSupported, cancelled: false });
-                return Next::Wait;
-            }
-            query::execute(s, id, &statements, paging, max_rows)
+            let steps = match tx {
+                TxRule::Auto => Vec::new(),
+                TxRule::Manual { steps, .. } => steps,
+            };
+            query::execute(s, id, &statements, &steps, paging, max_rows)
         }
+        (SessionRole::Query, DbCommand::EndTx { id, commit }) => manual::end_tx(s, id, commit),
         (SessionRole::Query, DbCommand::Resume { id, sql, skip, paging, max_rows }) => {
             query::resume(s, id, &sql, skip, paging, max_rows)
         }

@@ -12,8 +12,8 @@
 //! the commit is refused (a file another connection reads, in the rollback journal's mode):
 //! nothing is written then. Inside the user's transaction the steps run under the driver's
 //! savepoint [`SAVEPOINT`], released when every step stood and rolled back to otherwise, so the
-//! transaction keeps what it held before. Manual commit is not offered on SQLite: an Apply that
-//! would leave its transaction open is refused before anything runs.
+//! transaction keeps what it held before. With manual commit ([`ApplyTx::Keep`]) a transaction of
+//! its own is left open once every step stood, as one the session opened for a run.
 //!
 //! A cancel stops the step that runs (the library rolls back the whole transaction a write was
 //! interrupted in, the user's included: said with `TxClosedBy`) or the next one, and nothing of
@@ -62,9 +62,9 @@ pub(crate) fn apply(s: &mut Served<'_>, id: u64, steps: &[Step], rule: ApplyTx) 
         return Next::Wait;
     }
     let savepoint = s.block;
-    // Manual commit is not offered: a transaction is never left open for the user. One of
-    // several identical rows is never written (the writer has no form for it).
-    if (!savepoint && matches!(rule, ApplyTx::Keep { .. })) || steps.iter().any(|st| st.one) {
+    let keep = !savepoint && matches!(rule, ApplyTx::Keep { .. });
+    // One of several identical rows is never written (the writer has no form for it).
+    if steps.iter().any(|st| st.one) {
         answer(s, Err(fail(None, DbError::NotSupported)));
         return Next::Wait;
     }
@@ -109,6 +109,7 @@ pub(crate) fn apply(s: &mut Served<'_>, id: u64, steps: &[Step], rule: ApplyTx) 
     }
     let failed = match failed {
         Some(f) => Some(f),
+        None if keep => None,
         None => {
             let end = if savepoint { format!("RELEASE {SAVEPOINT}") } else { "COMMIT".to_string() };
             s.conn.execute_batch(&end).err().map(|e| fail(None, db_error(e)))
@@ -116,6 +117,9 @@ pub(crate) fn apply(s: &mut Served<'_>, id: u64, steps: &[Step], rule: ApplyTx) 
     };
     let Some(failure) = failed else {
         answer(s, Ok(done));
+        if keep {
+            s.manual.began(0);
+        }
         s.tx_after(id, false);
         return Next::Wait;
     };
