@@ -230,6 +230,10 @@ impl App {
                 let error = self.reason_text(&crate::app::fault_reason(fault));
                 self.text_of(Msg::ImportNotOpened { error })
             }
+            FileError::OpenDatabase(path) => {
+                let error = self.held_text(path);
+                self.text_of(Msg::ImportNotOpened { error })
+            }
             FileError::NotAFile => self.text_of(Label::ImportNotAFile),
             FileError::Read(e) => self.import_unread(e),
             FileError::Changed => self.text_of(Label::ImportFileChanged),
@@ -690,7 +694,15 @@ impl App {
             }
             Report::Failed { failure, source, lines } => match &failure.left {
                 Left::Unknown => {
-                    l.say(Label::ImportUnknownWhy, Look::Error);
+                    // SQLite: no server goes on with it, so it is decided already.
+                    let of_file = match &failure.why {
+                        ImportError::Db(DbError::WriteUnknown(error)) => Some(escape_controls(error)),
+                        _ => None,
+                    };
+                    match of_file.clone() {
+                        Some(error) => l.say(Msg::ImportUnknownFileWhy { error }, Look::Error),
+                        None => l.say(Label::ImportUnknownWhy, Look::Error),
+                    }
                     l.blank();
                     let count = i.run.as_ref().map_or(0, |r| r.total);
                     l.say(Msg::ImportUnknownEither { count }, Look::Plain);
@@ -703,6 +715,8 @@ impl App {
                         l.blank();
                     }
                     let (answer, twice) = match how {
+                        Decided::Now | Decided::Waits if of_file.is_some() => (Label::ImportUnknownFileAnswer, false),
+                        _ if of_file.is_some() => (Label::ImportUnknownFileNoKey, false),
                         Decided::Status => (Label::ImportUnknownStatus, false),
                         Decided::Waits => (Label::ImportUnknownWaits, false),
                         Decided::Now => (Label::ImportUnknownNow, false),

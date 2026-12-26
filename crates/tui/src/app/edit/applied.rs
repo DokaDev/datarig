@@ -185,7 +185,12 @@ impl App {
             Ok(_) if stale => rs.edit.apply_unknown = true,
             // What the table holds now is not known: a commit not confirmed, or an undo that
             // left changes in place. Applying the same edits again could repeat them.
-            Err(f) if matches!(f.why, ApplyError::Db(DbError::CommitUnknown | DbError::ApplyKept)) => {
+            Err(f)
+                if matches!(
+                    f.why,
+                    ApplyError::Db(DbError::CommitUnknown | DbError::WriteUnknown(_) | DbError::ApplyKept)
+                ) =>
+            {
                 rs.edit.apply_unknown = true
             }
             _ if stale => return,
@@ -305,7 +310,7 @@ impl App {
         let row = step.map(|s| self.applied_row(tab, result, a, s.origin));
         match (&f.why, row) {
             (ApplyError::Db(DbError::Cancelled), _) => Label::EditFailedCancelled.into(),
-            (ApplyError::Db(DbError::CommitUnknown), _) => Label::EditFailedUnknown.into(),
+            (ApplyError::Db(DbError::CommitUnknown | DbError::WriteUnknown(_)), _) => Label::EditFailedUnknown.into(),
             (ApplyError::Db(DbError::ApplyKept), Some(row)) => Msg::EditFailedKept { row },
             (ApplyError::Db(DbError::ApplyKept), None) => Label::EditFailedKeptPlain.into(),
             (ApplyError::Count { got: 0 }, Some(row)) => Msg::EditFailedChanged { row },

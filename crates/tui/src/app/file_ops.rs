@@ -102,6 +102,21 @@ impl App {
         self.focus = Focus::Editor;
     }
 
+    /// Why the file at `path` is neither read nor replaced: a SQLite database that sessions have
+    /// open ([`datarig_core::held`]), in the tab named if one is connected to it.
+    pub(super) fn held_text(&self, path: &Path) -> String {
+        use datarig_core::held;
+        let database = held::check(path).err().map_or_else(|| path.to_path_buf(), |h| h.database);
+        let connected = |t: &Tab| {
+            let file = t.profile.and_then(|p| self.profile(p)).and_then(|p| p.path.as_deref());
+            t.exec.session.is_some() && file.is_some_and(|f| held::same_file(Path::new(f), &database))
+        };
+        match self.tabs.iter().position(connected) {
+            Some(i) => self.i18n.msg(&Msg::DbHeldByTab { tab: (i + 1).to_string() }).to_string(),
+            None => self.i18n.label(Label::DbHeld).to_string(),
+        }
+    }
+
     /// Why the file `e.path` was not opened, in words (it names the file, never its text).
     pub(super) fn not_opened(&self, e: &FileError) -> Msg {
         let name = file_name(&e.path);
@@ -114,6 +129,7 @@ impl App {
                 limit: crate::text::human_bytes(limit),
             },
             Problem::Io(std::io::ErrorKind::PermissionDenied) => Msg::FilesNotOpenedUnreadable { name },
+            Problem::OpenDatabase => Msg::FilesNotOpened { name, error: self.held_text(&e.path) },
             Problem::NotAFile => Msg::FilesNotOpened { name, error: self.i18n.label(Label::FilesNotAFile).to_string() },
             p => Msg::FilesNotOpened { name, error: self.reason_text(&io_reason(p.io_kind())) },
         }
@@ -203,6 +219,7 @@ impl App {
                 Msg::FilesNotSavedReadOnly { name }
             }
             Problem::FolderReadOnly => Msg::Label(Label::FilesNotSavedFolder),
+            Problem::OpenDatabase => Msg::ScriptsSaveFailed { error: self.held_text(&e.path) },
             p => {
                 let io = std::io::Error::from(p.io_kind());
                 ErrorLog::new(self.paths.errors_log()).record("files.save_failed", &Fault::io_at(&io, &e.path));

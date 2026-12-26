@@ -328,6 +328,8 @@ pub enum Failure {
     PartialInTheWay(PathBuf),
     /// The path names a folder or a link, not a file to write.
     NotAFile(PathBuf),
+    /// The file to replace is a SQLite database that a session has open ([`datarig_core::held`]).
+    OpenDatabase(PathBuf),
     /// A file appeared at the path while the export ran (its rows stay in the partial file).
     TargetAppeared(PathBuf),
     /// The result's columns changed (the table was altered between two chunks).
@@ -1821,6 +1823,10 @@ impl App {
             Failure::NotAFile(p) => {
                 self.i18n.msg(&Msg::ExportWhyNotAFile { path: p.display().to_string() }).to_string()
             }
+            Failure::OpenDatabase(p) => {
+                let (path, why) = (p.display().to_string(), self.held_text(p));
+                self.i18n.msg(&Msg::ExportWhyOpenDatabase { path, why }).to_string()
+            }
             Failure::PartialInTheWay(p) => {
                 self.i18n.msg(&Msg::ExportWhyPartialInTheWay { path: p.display().to_string() }).to_string()
             }
@@ -2467,6 +2473,8 @@ fn open_partial(
         // A folder or a link is never replaced (renaming over it would fail, or replace the
         // link rather than what it names).
         Ok(m) if !m.is_file() => return Err(Some(Failure::NotAFile(path))),
+        // Before anybody is asked whether to replace it.
+        Ok(_) if datarig_core::held::check(&path).is_err() => return Err(Some(Failure::OpenDatabase(path))),
         Ok(_) if !overwrite => return Err(None),
         Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -2483,6 +2491,10 @@ fn open_partial(
 /// The finished `partial` file becomes `path`: replacing a file only when that was confirmed
 /// (`overwrite`), else never (a file that appeared meanwhile stays).
 fn place(partial: &Path, path: &Path, overwrite: bool) -> Result<(), Failure> {
+    // A session may have opened it while the export ran.
+    if datarig_core::held::check(path).is_err() {
+        return Err(Failure::OpenDatabase(path.to_path_buf()));
+    }
     let renamed = if overwrite {
         std::fs::rename(partial, path).inspect(|()| {
             if let Some(dir) = path.parent() {

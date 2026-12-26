@@ -172,6 +172,7 @@
 "export.runs_in_chunks" = "Reads the table in chunks by its key for the export, the first one: {sql}"
 "export.cancelled_closed" = "Export cancelled; the session was closed, and what was written is in {path} (if anything was)"
 "export.why.not_a_file" = "{path} is a folder or a link, not a file to write: name a file"
+"export.why.open_database" = "{path} is not replaced: {why}"
 "export.bad_option" = "Not an export option: {option} (for example delim=; delim=tab quote=necessary|always|non_numeric|never header=on|off null=NULL)"
 "export.dialog.title" = "Export {name}"
 "export.dialog.keys" = "Tab/↑↓ field · Enter list or export · ←→ change · Esc cancel"

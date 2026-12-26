@@ -46,3 +46,16 @@ fn a_refused_path_is_said_with_the_path() {
         DbError::DatabaseFile { path: "/data/absent.db".into(), refused: PathRefused::NotFound }
     );
 }
+
+/// An error of the file as something was committed does not say whether it was kept; any other
+/// does.
+#[test]
+fn a_commit_that_failed_in_the_file_is_not_known() {
+    use rusqlite::ffi::{SQLITE_CONSTRAINT, SQLITE_IOERR_UNLOCK, SQLITE_IOERR_WRITE};
+    let fail =
+        |code| commit_error(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), Some("words".into())));
+    for code in [SQLITE_IOERR_WRITE, SQLITE_IOERR_UNLOCK] {
+        assert!(matches!(fail(code), DbError::WriteUnknown(s) if s == "words"));
+    }
+    assert!(matches!(fail(SQLITE_CONSTRAINT), DbError::Server(_)));
+}

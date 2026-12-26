@@ -7,7 +7,7 @@
 //! connection rolls back what is open.
 
 use crate::engine::{DIALECT, EDIT};
-use crate::errors::db_error;
+use crate::errors::{commit_error, db_error};
 use crate::meta;
 use crate::session::{Next, Served};
 use crate::values;
@@ -110,8 +110,13 @@ pub(crate) fn import(s: &mut Served<'_>, id: u64, plan: &ImportPlan, rows: &Impo
         run(s, id, plan, rows, &mut count).map(|()| count.rows()).map_err(|why| {
             // Fails when the library rolled back already.
             let _ = s.conn.execute_batch("ROLLBACK");
-            let mut failure = count.failed(why, Left::Nothing);
-            if s.conn.is_autocommit()
+            let left = match why {
+                ImportError::Db(DbError::WriteUnknown(_)) => Left::Unknown,
+                _ => Left::Nothing,
+            };
+            let mut failure = count.failed(why, left);
+            if failure.left == Left::Nothing
+                && s.conn.is_autocommit()
                 && failure.row.is_none()
                 && let Some(mut rows) = count.search()
             {
@@ -204,7 +209,7 @@ fn run(
                 count.end(rows)?;
                 commit()?;
                 s.send(DbEvent::ImportCommitting { id, mark: None });
-                return s.conn.execute_batch("COMMIT").map_err(|e| db_error(e).into());
+                return s.conn.execute_batch("COMMIT").map_err(|e| commit_error(e).into());
             }
             None if stopped() => return Err(DbError::Cancelled.into()),
             None => return Err(ImportError::Source),

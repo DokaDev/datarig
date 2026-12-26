@@ -27,7 +27,8 @@ use crate::open::{self, Access, Barrier, DbFile};
 use crate::own;
 use crate::query;
 use datarig_core::driver::{
-    CancelMark, Canceller, ConnectOptions, DbCommand, DbError, DbEvent, SessionRole, SessionStatement, TxRule,
+    CancelMark, Canceller, ConnectOptions, DbCommand, DbError, DbEvent, ServerEnd, SessionRole, SessionStatement,
+    TxRule,
 };
 use datarig_core::engine::{OpenVerdict, ReadOnlyProof};
 use datarig_core::fault::Fault;
@@ -126,6 +127,8 @@ pub(crate) struct Served<'c> {
     pub(crate) block: bool,
     /// The transaction opened for manual commit, and what the run going on did about it.
     pub(crate) manual: ManualTx,
+    /// The statement that just failed may have committed ([`DbError::WriteUnknown`]).
+    pub(crate) unknown: bool,
     /// When the running statement must stop, if it must.
     pub(crate) deadline: Deadline,
 }
@@ -162,6 +165,7 @@ impl Served<'_> {
     /// run opened for manual commit is said open only once its statement succeeded.
     pub(crate) fn tx_after(&mut self, id: u64, failed: bool) {
         let block = !self.conn.is_autocommit();
+        let unknown = std::mem::take(&mut self.unknown);
         if !block {
             self.manual.closed();
         }
@@ -172,7 +176,8 @@ impl Served<'_> {
             self.send(DbEvent::ManualBegun { id, index });
         }
         if !block && failed {
-            self.send(DbEvent::TxClosedBy { id, how: datarig_core::driver::ServerEnd::RolledBack });
+            let how = if unknown { ServerEnd::Unknown } else { ServerEnd::RolledBack };
+            self.send(DbEvent::TxClosedBy { id, how });
         }
         self.block = block;
         self.send(DbEvent::Block(block));
@@ -304,6 +309,7 @@ fn serve(
         read_only: access == Access::ReadOnly,
         block: false,
         manual: ManualTx::default(),
+        unknown: false,
         deadline,
     };
     if role == SessionRole::Meta {

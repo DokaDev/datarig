@@ -182,7 +182,7 @@ fn a_change_on_disk_is_a_conflict_and_a_file_gone_is_missing() {
     // The same length, the modification time set back: only the hash tells.
     let mtime = fs::metadata(&path).unwrap().modified().unwrap();
     fs::write(&path, "select 2;\n").unwrap();
-    File::options().write(true).open(&path).unwrap().set_modified(mtime).unwrap();
+    fs::File::options().write(true).open(&path).unwrap().set_modified(mtime).unwrap();
     assert_eq!(Stamp::of(&path), Some(f.seen.stamp), "the stamp alone does not tell");
     assert_eq!(check(&path, &f.seen), Ok(Disk::Changed));
     let e = write(&path, "select 3;\n", f.format, Expect::Seen(f.seen)).unwrap_err();

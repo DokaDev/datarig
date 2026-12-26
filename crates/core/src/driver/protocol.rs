@@ -401,6 +401,9 @@ pub enum DbError {
     /// for writing; this one was opened read-only (a read-only profile's session, a connection
     /// test), or the file or its folder may not be written, so it cannot be read.
     UnfinishedTransaction,
+    /// SQLite: what was to be committed ended with this error of the file: the library says that
+    /// the transaction is over, not whether it was kept. The connection goes on.
+    WriteUnknown(String),
     /// A MySQL login would encrypt the password with the server's RSA public key, and the
     /// password is too long for that key: `max` bytes at most (UTF-8; 213 with a 2048-bit key,
     /// RSA-OAEP's limit less the zero byte the client ends it with). Nothing about the password
@@ -612,6 +615,7 @@ impl DbError {
             | DbError::LockTimeout(s)
             | DbError::LockBusy(s)
             | DbError::ServerLockTimeout(s)
+            | DbError::WriteUnknown(s)
             | DbError::IdleSessionTimeout(s) => Cow::Borrowed(s),
             DbError::Settings(f) | DbError::Connection(f) => Cow::Borrowed(&f.detail),
             DbError::Transport(e) => Cow::Borrowed(e.raw()),

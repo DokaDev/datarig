@@ -27,7 +27,7 @@
 //!   that is left in a transaction anyway is rolled back and closed.
 //! * Manual commit: what opens a transaction, and what a failed run leaves of it, is `manual`'s.
 
-use crate::errors::{db_error, interrupted};
+use crate::errors::{commit_error, db_error, interrupted};
 use crate::manual;
 use crate::session::{Next, Served};
 use crate::values;
@@ -42,6 +42,9 @@ const CHANGES_ROWS: [&str; 4] = ["INSERT", "UPDATE", "DELETE", "REPLACE"];
 
 /// The statements that are queries, by their first word (a `WITH` may be a write).
 const QUERIES: [&str; 3] = ["SELECT", "VALUES", "WITH"];
+
+/// The statements that commit the open transaction (`RELEASE` of the savepoint that opened it).
+const COMMITS: [&str; 3] = ["COMMIT", "END", "RELEASE"];
 
 /// The statements that open a transaction (`SAVEPOINT` when none is open).
 const OPENS_BLOCK: [&str; 2] = ["BEGIN", "SAVEPOINT"];
@@ -94,6 +97,8 @@ fn run(
         if let Err(e) = manual::before(s, index, steps.get(index).copied(), writes) {
             return failed_statement(s, id, e);
         }
+        // A write outside a transaction commits itself.
+        let commits = COMMITS.contains(&word.as_str()) || (s.conn.is_autocommit() && !stmt.readonly());
         if stmt.column_count() == 0 {
             let readonly = stmt.readonly();
             // A read-only session's is refused by the barrier, as before.
@@ -102,7 +107,7 @@ fn run(
                 false => stmt.execute([]).map(drop),
             };
             if let Err(e) = ran {
-                return failed_statement(s, id, db_error(e));
+                return failed_statement(s, id, ended_with(s, e, commits));
             }
             drop(stmt);
             if let Some(next) = left_in_tx(s, id) {
@@ -130,16 +135,17 @@ fn run(
         let columns = values::columns(&stmt);
         let width = columns.len();
         let writes = !stmt.readonly();
+        let error = if commits { commit_error } else { db_error };
         let mut rows = match stmt.query([]) {
             Ok(rows) => rows,
-            Err(e) => return failed_statement(s, id, db_error(e)),
+            Err(e) => return failed_statement(s, id, ended_with(s, e, commits)),
         };
         if index < last {
             // Read to its end, page by page.
             let mut columns = Some(columns);
             let mut ahead = None;
             loop {
-                let (page, next) = match read_page(&mut rows, width, ahead.take(), s.page, None) {
+                let (page, next) = match read_page(&mut rows, width, ahead.take(), s.page, None, error) {
                     Ok(read) => read,
                     Err(e) => {
                         drop(rows);
@@ -167,7 +173,7 @@ fn run(
             // A write that returns rows (`RETURNING`) commits, or fails to, only when its
             // statement ends: it runs to its end before anything of it is said, and its rows
             // come in one page, those past the cap dropped.
-            let all = read_to_end(&mut rows, width, s.page, max_rows);
+            let all = read_to_end(&mut rows, width, s.page, max_rows, error);
             drop(rows);
             let all = match all {
                 Ok(all) => all,
@@ -262,7 +268,7 @@ fn rows_answer(
     max_rows: Option<u64>,
 ) -> Next {
     let width = columns.len();
-    let (page, ahead) = match read_page(rows, width, None, s.page, max_rows) {
+    let (page, ahead) = match read_page(rows, width, None, s.page, max_rows, db_error) {
         Ok(read) => read,
         Err(e) => return failed_statement(s, id, e),
     };
@@ -299,7 +305,7 @@ fn hold(
             datarig_core::driver::DbCommand::FetchMore { id: asked } if asked == id => {
                 let start = Instant::now();
                 let left = max_rows.map(|m| m.saturating_sub(shown));
-                match read_page(rows, width, ahead.take(), s.page, left) {
+                match read_page(rows, width, ahead.take(), s.page, left, db_error) {
                     Ok((page, next)) => {
                         shown += page.len() as u64;
                         let more = next.is_some();
@@ -363,12 +369,13 @@ fn read_page(
     ahead: Option<values::Classed>,
     page: usize,
     left: Option<u64>,
+    error: fn(rusqlite::Error) -> DbError,
 ) -> Result<Page, DbError> {
     let take = left.map_or(page, |l| page.min(usize::try_from(l).unwrap_or(usize::MAX)));
     let mut out: Vec<values::Classed> = Vec::with_capacity(take);
     out.extend(ahead.into_iter().take(take));
     while out.len() < take {
-        match rows.next().map_err(db_error)? {
+        match rows.next().map_err(error)? {
             Some(row) => out.push(values::classed(row, width)),
             None => return Ok((out, None)),
         }
@@ -376,7 +383,7 @@ fn read_page(
     if left.is_some_and(|l| l <= out.len() as u64) {
         return Ok((out, None));
     }
-    let next = rows.next().map_err(db_error)?.map(|row| values::classed(row, width));
+    let next = rows.next().map_err(error)?.map(|row| values::classed(row, width));
     Ok((out, next))
 }
 
@@ -386,11 +393,12 @@ fn read_to_end(
     width: usize,
     page: usize,
     cap: Option<u64>,
+    error: fn(rusqlite::Error) -> DbError,
 ) -> Result<Vec<values::Classed>, DbError> {
     let mut kept = Vec::new();
     let mut ahead = None;
     loop {
-        let (read, next) = read_page(rows, width, ahead.take(), page, None)?;
+        let (read, next) = read_page(rows, width, ahead.take(), page, None, error)?;
         let room = cap.map_or(usize::MAX, |c| usize::try_from(c).unwrap_or(usize::MAX).saturating_sub(kept.len()));
         kept.extend(read.into_iter().take(room));
         match next {
@@ -412,11 +420,18 @@ fn left_in_tx(s: &mut Served<'_>, id: u64) -> Option<Next> {
     Some(Next::End)
 }
 
+/// The failure `e` of a statement that `commits` its work or the transaction's: not known to be
+/// undone once the library says that no transaction is open ([`commit_error`]).
+fn ended_with(s: &Served<'_>, e: rusqlite::Error, commits: bool) -> DbError {
+    if commits && s.conn.is_autocommit() { commit_error(e) } else { db_error(e) }
+}
+
 /// A statement of run `id` failed: the run's answer, then what it did to the transaction.
 fn failed_statement(s: &mut Served<'_>, id: u64, error: DbError) -> Next {
     if let Some(next) = left_in_tx(s, id) {
         return next;
     }
+    s.unknown = matches!(error, DbError::WriteUnknown(_));
     let next = fail(s, id, error);
     s.tx_after(id, true);
     next

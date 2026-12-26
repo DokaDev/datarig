@@ -50,6 +50,16 @@ pub(crate) fn commit_undecided(e: &rusqlite::Error) -> bool {
     )
 }
 
+/// The failure of what commits by itself or was the commit: one of the file (an I/O error) says
+/// that the transaction is over and not whether it was kept, as it may come once the commit is
+/// in the file. Any other as [`db_error`].
+pub(crate) fn commit_error(e: rusqlite::Error) -> DbError {
+    match e.sqlite_error_code() {
+        Some(ErrorCode::SystemIoFailure) => DbError::WriteUnknown(e.to_string()),
+        _ => db_error(e),
+    }
+}
+
 /// Whether `e` is the library stopping a statement it was asked to interrupt.
 pub(crate) fn interrupted(e: &DbError) -> bool {
     matches!(e, DbError::Cancelled)

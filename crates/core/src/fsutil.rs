@@ -40,6 +40,8 @@ fn write_atomically_named(
     names: &mut dyn Iterator<Item = String>,
 ) -> io::Result<()> {
     let target = write_target(path)?;
+    // Replaced, an open database would go on without a name.
+    crate::held::check(&target).map_err(io::Error::other)?;
     let dir = parent_of(&target);
     fs::create_dir_all(&dir)?;
     let (access, mode) = temp_access(&target, private)?;
