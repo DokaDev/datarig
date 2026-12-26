@@ -8,7 +8,7 @@ use super::{
     EngineSpec, ExportRules, Fact, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts,
     InputRules, Like, NameMatch, NullSafe, OpenVerdict, PlanRules, PresetSettings, READ_ONLY_NOT_PROVEN, ReadOnlyProof,
     ResultTables, RiskRules, RoutinesShownTo, ServerFacts, SessionRules, SortRules, Support, TextRules, Transport,
-    TxRules, TxStatement, TxVerdict, TypedName, ValueRules, Why,
+    TxAsk, TxRefusal, TxRules, TxStatement, TxVerdict, TypedName, ValueRules, Why,
 };
 use crate::driver::{
     ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, StorageClass,
@@ -152,10 +152,19 @@ const TX_ROLLBACK_ANSWER_WAIT: Duration = Duration::from_secs(10);
 struct SqliteTx;
 
 impl TxRules for SqliteTx {
-    /// Nothing is refused, asked about or noted: every statement may run in a transaction, none
-    /// commits the open one by itself, and DDL is rolled back with it.
-    fn statement(&self, _: &TxStatement) -> TxVerdict {
-        TxVerdict::default()
+    /// A statement the library refuses in a transaction, or ignores there without a word
+    /// ([`Risk::no_tx_block`](crate::sql::risk::Risk::no_tx_block)), is refused while one is
+    /// open, the user's own `BEGIN` too. With manual commit and none open `VACUUM` asks (it
+    /// rewrites the file at once); a setting of the connection or a checkpoint changes no data
+    /// and runs. Nothing commits the open transaction by itself, and DDL is rolled back with it.
+    fn statement(&self, s: &TxStatement) -> TxVerdict {
+        let mut v = TxVerdict::default();
+        if s.risk.no_tx_block && s.open {
+            v.refused = Some(TxRefusal::NoTxBlock);
+        } else if s.risk.no_tx_block && s.manual && !crate::sql::risk::sqlite::is_pragma(s.sql) {
+            v.ask = Some(TxAsk::OutsideTx);
+        }
+        v
     }
 
     fn rollback_wait(&self) -> Duration {

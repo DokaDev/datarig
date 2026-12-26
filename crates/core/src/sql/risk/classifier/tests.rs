@@ -408,3 +408,50 @@ fn startup_sql_takes_no_executable_comment() {
         assert!(Classifier::session_set(lang, "SET SESSION sql_mode = 'ANSI'").is_ok(), "{lang:?}");
     }
 }
+
+/// SQLite: no query opens the transaction, which would take the file's write lock for a read;
+/// what writes does, and what a transaction refuses or ignores stays outside.
+#[test]
+fn where_sqlites_statements_run_with_manual_commit() {
+    use super::TxStep::{Opens as X, Outside as O, ReadOutside as R};
+    let c = Classifier::new(Language::Sql(Dialect::Sqlite));
+    for (sql, step) in [
+        ("SELECT * FROM t", R),
+        ("SELECT random(), datetime('now'), CURRENT_TIMESTAMP", R),
+        ("SELECT not_known(1)", R),
+        ("WITH a AS (SELECT 1) SELECT * FROM a", R),
+        ("VALUES (1)", R),
+        ("EXPLAIN QUERY PLAN DELETE FROM t", R),
+        ("PRAGMA table_info(t)", R),
+        ("PRAGMA foreign_keys", R),
+        ("PRAGMA journal_mode", R),
+        ("INSERT INTO t VALUES (1)", X),
+        ("INSERT INTO t VALUES (1) RETURNING a", X),
+        ("WITH a AS (SELECT 1) DELETE FROM t", X),
+        ("CREATE TABLE t (a)", X),
+        ("DROP TABLE t", X),
+        ("PRAGMA user_version = 3", X),
+        ("PRAGMA auto_vacuum = FULL", X),
+        ("PRAGMA incremental_vacuum", X),
+        ("PRAGMA optimize", X),
+        ("ANALYZE", X),
+        ("REINDEX", X),
+        ("SELECT load_extension('x')", X),
+        ("SELECT 1; SELECT 2", X),
+        ("SELEC 1", X),
+        ("VACUUM", O),
+        ("PRAGMA wal_checkpoint", O),
+        ("PRAGMA wal_checkpoint(TRUNCATE)", O),
+        ("PRAGMA foreign_keys = OFF", O),
+        ("PRAGMA main.synchronous = 1", O),
+        ("PRAGMA journal_mode(WAL)", O),
+        ("PRAGMA cache_size = 100", O),
+        ("PRAGMA page_size = 8192", O),
+        ("PRAGMA encoding = 'UTF-16'", O),
+        ("BEGIN", O),
+        ("COMMIT", O),
+        ("SAVEPOINT s", O),
+    ] {
+        assert_eq!(c.tx_step(sql), step, "{sql}");
+    }
+}

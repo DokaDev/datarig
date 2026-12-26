@@ -220,7 +220,7 @@ impl Classifier {
     /// ([`Classifier::repeatable`]; on MySQL also one that only reads a
     /// variable), or a `SHOW`, a `HELP`, a `DESCRIBE` or an `EXPLAIN` without `ANALYZE` that
     /// calls nothing. Several statements, a text that cannot be read and anything unknown open
-    /// it.
+    /// it. SQLite has a rule of its own: no query opens it ([`sqlite::tx_step`]).
     ///
     /// Judged on two engines ([`Judged::WithSibling`]), a statement whose step the two give
     /// differently opens the transaction.
@@ -238,7 +238,7 @@ impl Classifier {
             Self::MariaDb(mode, Judged::Own) => {
                 (mysql::form(sql, Judge::mariadb(*mode)), mysql::classify(sql, Judge::mariadb(*mode)))
             }
-            Self::Sqlite => (sqlite::form(sql), sqlite::classify(sql)),
+            Self::Sqlite => return sqlite::tx_step(sql),
             Self::Mssql => (mssql::form(sql), mssql::classify(sql)),
         };
         let plain_read = match form {

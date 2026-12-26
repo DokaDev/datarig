@@ -1050,3 +1050,39 @@ fn which_statements_the_sessions_of_a_profile_may_judge_differently() {
         }
     }
 }
+
+/// SQLite's statements that fail in a transaction, or do nothing there without a word: refused
+/// while one is open; with manual commit and none open only `VACUUM` asks.
+#[test]
+fn sqlite_refuses_what_a_transaction_would_ignore() {
+    use crate::engine::{TxAsk, TxRefusal, TxStatement};
+    use crate::sql::dialect::Dialect;
+    use crate::sql::risk::Classifier;
+    let rules = EngineId::Sqlite.spec().tx;
+    let verdict = |sql: &str, open: bool, manual: bool| {
+        let c = Classifier::new(Language::Sql(Dialect::Sqlite));
+        let step = c.tx_step(sql);
+        let risk = c.clone().classify(sql);
+        rules.statement(&TxStatement { sql, risk: &risk, step, open, manual })
+    };
+    for sql in [
+        "VACUUM",
+        "PRAGMA foreign_keys = OFF",
+        "PRAGMA foreign_keys(0)",
+        "PRAGMA main.journal_mode = WAL",
+        "PRAGMA synchronous = NORMAL",
+        "PRAGMA wal_checkpoint",
+    ] {
+        for manual in [false, true] {
+            let v = verdict(sql, true, manual);
+            assert_eq!((v.refused, v.ask), (Some(TxRefusal::NoTxBlock), None), "{sql}");
+        }
+        assert_eq!(verdict(sql, false, false), Default::default(), "{sql}");
+        let ask = (sql == "VACUUM").then_some(TxAsk::OutsideTx);
+        assert_eq!(verdict(sql, false, true).ask, ask, "{sql}");
+    }
+    for sql in ["PRAGMA foreign_keys", "PRAGMA cache_size = 10", "ANALYZE", "DELETE FROM t WHERE a = 1", "DROP TABLE t"]
+    {
+        assert_eq!(verdict(sql, true, true), Default::default(), "{sql}");
+    }
+}
