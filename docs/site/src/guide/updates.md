@@ -40,9 +40,17 @@ and where What's new is.
 
 | Installed with | The notice says |
 |---|---|
-| Homebrew | `brew upgrade dokadev/tap/datarig` |
+| Homebrew | `brew upgrade dokadev/tap/datarig`. From another tap (the install's `INSTALL_RECEIPT.json` says which) its name instead, and from homebrew/core `brew upgrade datarig` |
+| A conda package in an environment of `pixi global` | `pixi global update` with the environment's name |
+| A conda package in another environment | To update the package with the tool that manages the environment: conda, mamba and pixi use the same packages, and it cannot be told which of them you use |
 | From the source: a binary in Cargo's `bin` folder (`$CARGO_HOME/bin`, else `~/.cargo/bin`), in a `target/release` or `target/debug` folder, or in another folder Cargo built it in (a target folder of another name set with `CARGO_TARGET_DIR` or `build.target-dir`, a `--target` build, a profile of your own) | `git pull`, then `cargo install --locked --path crates/tui` |
 | A release archive, or anything else | Where to download it (the latest release's page) |
+
+A conda package is recognised by its record in the environment's `conda-meta` folder, which must list the
+program that runs: a datarig you built yourself inside such an environment keeps the commands for the source.
+A package that others make, or that is made after the release, may not be there yet when the notice shows. The
+notice says so for a conda package and for another tap than datarig's own. `pixi global update` changes nothing
+when the environment was made with a fixed version of datarig.
 
 | Key | What it does |
 |---|---|

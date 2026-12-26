@@ -9,10 +9,10 @@ fn detect(exe: &str, cargo_home: Option<&str>) -> Install {
 fn the_executable_s_folder_names_the_install() {
     let home = Some("/home/u/.cargo");
     for (exe, want) in [
-        ("/opt/homebrew/Cellar/datarig/0.39.0/bin/datarig", Install::Homebrew),
-        ("/usr/local/Cellar/datarig/0.39.0/bin/datarig", Install::Homebrew),
-        ("/home/linuxbrew/.linuxbrew/Cellar/datarig/0.39.0/bin/datarig", Install::Homebrew),
-        ("/srv/brew/Cellar/datarig/0.39.0/bin/datarig", Install::Homebrew),
+        ("/opt/homebrew/Cellar/datarig/0.39.0/bin/datarig", Install::Homebrew(Tap::Own)),
+        ("/usr/local/Cellar/datarig/0.39.0/bin/datarig", Install::Homebrew(Tap::Own)),
+        ("/home/linuxbrew/.linuxbrew/Cellar/datarig/0.39.0/bin/datarig", Install::Homebrew(Tap::Own)),
+        ("/srv/brew/Cellar/datarig/0.39.0/bin/datarig", Install::Homebrew(Tap::Own)),
         ("/home/u/.cargo/bin/datarig", Install::Source),
         ("/home/u/src/datarig/target/release/datarig", Install::Source),
         ("/home/u/src/datarig/target/debug/datarig", Install::Source),
@@ -41,7 +41,7 @@ fn a_link_into_the_cellar_is_homebrew() {
     std::fs::write(real.join("datarig"), "").unwrap();
     std::os::unix::fs::symlink(real.join("datarig"), d.join("bin").join("datarig")).unwrap();
     let exe = std::fs::canonicalize(d.join("bin").join("datarig")).unwrap();
-    assert_eq!(Install::detect(&exe, None), Install::Homebrew);
+    assert_eq!(Install::detect(&exe, None), Install::Homebrew(Tap::Own));
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -82,9 +82,14 @@ impl Scratch {
 
     /// An empty file at `rel` (its folders made), with its path.
     fn file(&self, rel: &str) -> PathBuf {
+        self.text(rel, "")
+    }
+
+    /// A file at `rel` (its folders made) that says `text`, with its path.
+    fn text(&self, rel: &str, text: &str) -> PathBuf {
         let p = rel.split('/').fold(self.0.clone(), |p, part| p.join(part));
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(&p, "").unwrap();
+        std::fs::write(&p, text).unwrap();
         p
     }
 }
@@ -114,5 +119,152 @@ fn a_build_in_a_cargo_build_folder_of_any_name_is_from_the_source() {
     for exe in ["dl/release/datarig", "dl/release/deps/datarig", "dl/x/.cargo-lock/datarig"] {
         let exe = d.file(exe);
         assert_eq!(Install::detect(&exe, None), Install::Other, "{}", exe.display());
+    }
+}
+
+/// The record of package `name` with `files`, as conda, mamba and pixi write it (what else they
+/// write is left out).
+fn record(name: &str, files: &[&str]) -> String {
+    serde_json::json!({ "name": name, "version": "0.65.0", "build": "h0_0", "files": files }).to_string()
+}
+
+const RECORD: &str = "conda-meta/datarig-0.65.0-h0_0.json";
+
+fn pixi(manifest: &str, environment: &str) -> String {
+    serde_json::json!({ "manifest_path": manifest, "environment_name": environment, "pixi_version": "0.87.0" })
+        .to_string()
+}
+
+#[test]
+fn a_conda_package_is_known_by_the_record_that_lists_this_file() {
+    let d = Scratch::new("conda");
+    let conda = Install::Conda(CondaTool::Any);
+    for (env, file) in [("a", "bin/datarig"), ("b", "Library/bin/datarig.exe"), ("c", "datarig.exe")] {
+        let exe = d.file(&format!("{env}/{file}"));
+        assert_eq!(Install::detect(&exe, None), Install::Other, "{env}: no record yet");
+        d.text(&format!("{env}/{RECORD}"), &record("datarig", &["share/doc/datarig/README.md", file]));
+        assert_eq!(Install::detect(&exe, None), conda, "{env}");
+    }
+    // `conda-meta` with other packages only, one with a name that begins alike.
+    let exe = d.file("other/bin/datarig");
+    d.text("other/conda-meta/python-3.13.1-h0_0.json", &record("python", &["bin/python"]));
+    d.text("other/conda-meta/datarig-extras-1.0-h0_0.json", &record("datarig-extras", &["bin/datarig"]));
+    d.file("other/conda-meta/history");
+    assert_eq!(Install::detect(&exe, None), Install::Other);
+    // Records that say nothing: not JSON, no list of files.
+    for text in ["", "{", "[]", r#"{"name": "datarig"}"#, r#"{"name": "datarig", "files": "bin/datarig"}"#] {
+        let exe = d.file("odd/bin/datarig");
+        d.text(&format!("odd/{RECORD}"), text);
+        assert_eq!(Install::detect(&exe, None), Install::Other, "{text}");
+    }
+}
+
+#[test]
+fn a_build_inside_an_environment_that_has_the_package_is_not_the_package() {
+    let d = Scratch::new("conda-source");
+    d.file("env/bin/datarig");
+    d.text(&format!("env/{RECORD}"), &record("datarig", &["bin/datarig"]));
+    // Its source checked out into the environment's folder, and Cargo's home there.
+    let built = d.file("env/target/release/datarig");
+    assert_eq!(Install::detect(&built, None), Install::Source);
+    let installed = d.file("env/cargo/bin/datarig");
+    assert_eq!(Install::detect(&installed, Some(&d.0.join("env/cargo"))), Install::Source);
+    // An archive unpacked there.
+    let unpacked = d.file("env/opt/datarig");
+    assert_eq!(Install::detect(&unpacked, None), Install::Other);
+}
+
+#[test]
+fn pixi_global_is_known_by_its_manifest_and_named_only_with_a_plain_environment() {
+    let d = Scratch::new("pixi");
+    let exe = d.file("env/bin/datarig");
+    d.text(&format!("env/{RECORD}"), &record("datarig", &["bin/datarig"]));
+    let global = "/home/u/.pixi/manifests/pixi-global.toml";
+    let named = |n: &str| Install::Conda(CondaTool::PixiGlobal(n.into()));
+    let any = Install::Conda(CondaTool::Any);
+    for (marker, want) in [
+        (pixi(global, "datarig"), named("datarig")),
+        (pixi(r"C:\Users\u\.pixi\manifests\pixi-global.toml", "my-tools_1.2"), named("my-tools_1.2")),
+        (pixi("/home/u/work/pixi.toml", "default"), any.clone()),
+        (pixi(global, "a; rm b"), any.clone()),
+        (pixi(global, "$(x)"), any.clone()),
+        (pixi(global, "--all"), any.clone()),
+        (pixi(global, ""), any.clone()),
+        ("not json".into(), any.clone()),
+        ("{}".into(), any.clone()),
+    ] {
+        d.text("env/conda-meta/pixi", &marker);
+        assert_eq!(Install::detect(&exe, None), want, "{marker}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_package_is_known_through_links_from_and_to_its_environment() {
+    use std::os::unix::fs::symlink;
+    let d = Scratch::new("conda-links");
+    let conda = Install::Conda(CondaTool::Any);
+    // A link to the environment's file.
+    let exe = d.file("env/bin/datarig");
+    d.text(&format!("env/{RECORD}"), &record("datarig", &["bin/datarig"]));
+    std::fs::create_dir_all(d.0.join("home/bin")).unwrap();
+    symlink(&exe, d.0.join("home/bin/datarig")).unwrap();
+    assert_eq!(Install::of(&d.0.join("home/bin/datarig"), None), conda);
+    // The environment's file a link into the cache of packages.
+    let cached = d.file("pkgs/datarig-0.65.0-h0_0/bin/datarig");
+    d.text(&format!("soft/{RECORD}"), &record("datarig", &["bin/datarig"]));
+    std::fs::create_dir_all(d.0.join("soft/bin")).unwrap();
+    symlink(&cached, d.0.join("soft/bin/datarig")).unwrap();
+    assert_eq!(Install::of(&d.0.join("soft/bin/datarig"), None), conda);
+    assert_eq!(Install::of(&cached, None), Install::Other);
+    // One's own link in its place, to a build from the source.
+    let built = d.file("src/target/release/datarig");
+    std::fs::remove_file(d.0.join("soft/bin/datarig")).unwrap();
+    symlink(&built, d.0.join("soft/bin/datarig")).unwrap();
+    assert_eq!(Install::of(&d.0.join("soft/bin/datarig"), None), Install::Source);
+}
+
+#[test]
+fn the_receipt_names_the_tap() {
+    let d = Scratch::new("tap");
+    let exe = d.file("Cellar/datarig/0.65.0/bin/datarig");
+    assert_eq!(Install::detect(&exe, None), Install::Homebrew(Tap::Own), "no receipt");
+    let receipt =
+        |tap: serde_json::Value| serde_json::json!({ "source": { "tap": tap, "spec": "stable" } }).to_string();
+    for (text, want) in [
+        (receipt("dokadev/tap".into()), Tap::Own),
+        (receipt("homebrew/core".into()), Tap::Core),
+        (receipt("some-one/my_tap.2".into()), Tap::Other("some-one/my_tap.2".into())),
+        (receipt(serde_json::Value::Null), Tap::Own),
+        (receipt("".into()), Tap::Own),
+        (receipt("tap".into()), Tap::Own),
+        (receipt("a/b/c".into()), Tap::Own),
+        (receipt("a/b; rm c".into()), Tap::Own),
+        (receipt("--x/b".into()), Tap::Own),
+        ("{}".into(), Tap::Own),
+        ("not json".into(), Tap::Own),
+    ] {
+        d.text("Cellar/datarig/0.65.0/INSTALL_RECEIPT.json", &text);
+        assert_eq!(Install::detect(&exe, None), Install::Homebrew(want), "{text}");
+    }
+    // Another version's receipt is not this one's.
+    let old = d.file("Cellar/datarig/0.64.0/bin/datarig");
+    d.text("Cellar/datarig/0.65.0/INSTALL_RECEIPT.json", &receipt("homebrew/core".into()));
+    assert_eq!(Install::detect(&old, None), Install::Homebrew(Tap::Own));
+}
+
+#[test]
+fn each_install_has_its_way_to_update() {
+    let commands = |c: &[&str]| Way::Commands(c.iter().map(|c| c.to_string()).collect());
+    for (install, way, later) in [
+        (Install::Homebrew(Tap::Own), commands(&["brew upgrade dokadev/tap/datarig"]), false),
+        (Install::Homebrew(Tap::Core), commands(&["brew upgrade datarig"]), true),
+        (Install::Homebrew(Tap::Other("a/b".into())), commands(&["brew upgrade a/b/datarig"]), true),
+        (Install::Conda(CondaTool::PixiGlobal("rig".into())), commands(&["pixi global update rig"]), true),
+        (Install::Conda(CondaTool::Any), Way::CondaPackage, true),
+        (Install::Source, commands(&["git pull", "cargo install --locked --path crates/tui"]), false),
+        (Install::Other, Way::Download, false),
+    ] {
+        assert_eq!(install.update(), Update { way, later }, "{install:?}");
     }
 }

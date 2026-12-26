@@ -7,7 +7,7 @@ use crate::text::{width, wrap_words};
 use crate::theme;
 use crate::widgets::dialog::{button_row, centered, modal};
 use crate::widgets::put;
-use datarig_core::update::install::{BREW_COMMAND, Install, RELEASES_URL, SOURCE_COMMANDS, WHATS_NEW_URL};
+use datarig_core::update::install::{RELEASES_URL, WHATS_NEW_URL, Way};
 use datarig_i18n::{Label, Msg};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -45,19 +45,23 @@ pub(crate) fn draw_update_notice(app: &mut App, area: Rect, buf: &mut Buffer) {
             }
         }
     };
-    let commands: Vec<(String, Style)> = match n.install {
-        Install::Homebrew => vec![(BREW_COMMAND.to_string(), code)],
-        Install::Source => SOURCE_COMMANDS.iter().map(|c| (c.to_string(), code)).collect(),
-        Install::Other => {
+    let update = n.install.update();
+    let mut how: Vec<(String, Style)> = match update.way {
+        Way::Commands(commands) => commands.into_iter().map(|c| (c, code)).collect(),
+        Way::CondaPackage => vec![(app.i18n.label(Label::UpdateNoticeCondaPackage).to_string(), plain)],
+        Way::Download => {
             vec![(app.i18n.msg(&Msg::UpdateNoticeDownload { url: RELEASES_URL.to_string() }).to_string(), plain)]
         }
     };
+    if update.later {
+        how.push((app.i18n.label(Label::UpdateNoticePackageLater).to_string(), plain));
+    }
     let to_update = app.i18n.label(Label::UpdateNoticeToUpdate).to_string();
     let whats_new = app.i18n.label(Label::UpdateNoticeWhatsNew).to_string();
     // Both labels as wide as the wider one, so the values line up.
     let lw = width(&to_update).max(width(&whats_new));
     let pad = |l: &str| format!("{l}{}", " ".repeat(lw - width(l)));
-    field(&pad(&to_update), &commands, &mut rows);
+    field(&pad(&to_update), &how, &mut rows);
     field(&pad(&whats_new), &[(WHATS_NEW_URL.to_string(), plain)], &mut rows);
     rows.push(Vec::new());
     text(&app.i18n.label(Label::UpdateNoticeOptOut).to_string(), muted, &mut rows);
