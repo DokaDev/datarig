@@ -27,6 +27,7 @@
 //!   that is left in a transaction anyway is rolled back and closed.
 //! * Manual commit: what opens a transaction, and what a failed run leaves of it, is `manual`'s.
 
+use crate::busy;
 use crate::errors::{commit_error, db_error, interrupted};
 use crate::manual;
 use crate::session::{Next, Served};
@@ -95,6 +96,13 @@ fn run(
             return fail(s, id, DbError::ReadWriteRefused);
         }
         let start = Instant::now();
+        // It reads or sets the library's own wait.
+        if word == "PRAGMA"
+            && sql.to_ascii_lowercase().contains("busy_timeout")
+            && let Err(e) = busy::library(s.conn)
+        {
+            return failed_statement(s, id, db_error(e));
+        }
         let mut stmt = match s.conn.prepare(sql) {
             Ok(stmt) => stmt,
             Err(e) => return failed_statement(s, id, db_error(e)),
@@ -451,7 +459,7 @@ fn failed_statement(s: &mut Served<'_>, id: u64, error: DbError) -> Next {
     if let Some(next) = left_in_tx(s, id) {
         return next;
     }
-    let error = s.why(error);
+    let error = s.or_cancelled(s.why(error));
     s.unknown = matches!(error, DbError::WriteUnknown(_));
     let refused = matches!(error, DbError::FileAstray { .. }).then(|| error.clone());
     let next = fail(s, id, error);

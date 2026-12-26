@@ -16,6 +16,7 @@
 //! waiting for room before reading on; when nobody reads the channel any more (the file failed)
 //! the statement ends there and the answer says it was not read to its end.
 
+use crate::busy;
 use crate::errors::{db_error, interrupted};
 use crate::query::split;
 use crate::session::Served;
@@ -161,8 +162,8 @@ pub(crate) type Exported = (Result<ExportRead, DbError>, bool);
 pub(crate) fn export(s: &mut Served<'_>, sql: &str, guard: ExportGuard, sink: ExportSink, batch: usize) -> Exported {
     let bound = Duration::from_secs(u64::from(LOCK_WAIT_SECS));
     let longer = if matches!(guard, ExportGuard::RepeatableBounded | ExportGuard::ConfirmedBounded) {
-        match s.conn.pragma_query_value(None, "busy_timeout", |r| r.get::<_, i64>(0)) {
-            Ok(ms) => Some(Duration::from_millis(u64::try_from(ms).unwrap_or(0))).filter(|w| *w > bound),
+        match busy::total(s.conn) {
+            Ok(wait) => Some(wait).filter(|w| *w > bound),
             // How long it would wait is not known: not run.
             Err(e) => return failed(db_error(e)),
         }
@@ -170,14 +171,14 @@ pub(crate) fn export(s: &mut Served<'_>, sql: &str, guard: ExportGuard, sink: Ex
         None
     };
     if longer.is_some()
-        && let Err(e) = s.conn.busy_timeout(bound)
+        && let Err(e) = busy::set(s.conn, bound)
     {
         return failed(db_error(e));
     }
     let out = read_all(s, sql, guard, sink, batch);
     // Set back failing leaves the shorter wait: the session gives up sooner, never later.
     if let Some(wait) = longer {
-        let _ = s.conn.busy_timeout(wait);
+        let _ = busy::set(s.conn, wait);
     }
     out
 }

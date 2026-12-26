@@ -104,3 +104,147 @@ async fn a_metadata_session_opening_on_a_locked_file_says_it_did_not_wait() {
     assert!(matches!(ev, DbEvent::ConnectFailed { error: DbError::Locked, .. }), "{ev:?}");
     other.execute_batch("COMMIT").unwrap();
 }
+
+const LONG: Duration = Duration::from_secs(20);
+
+/// A session that waits [`LONG`] for a lock, with a write in an open transaction, and another
+/// connection that reads the file, so a commit waits for it.
+async fn commit_that_waits(
+    dir: &Scratch,
+) -> (datarig_core::driver::Session, tokio::sync::mpsc::UnboundedReceiver<DbEvent>, rusqlite::Connection) {
+    let path = dir.db("c.db", "CREATE TABLE t(a); INSERT INTO t VALUES (1);");
+    let (session, mut rx) = query(&profile(&path), options(100).lock_wait(Some(LONG))).await;
+    execute(&session, 1, &["BEGIN", "INSERT INTO t VALUES (2)"]);
+    assert_eq!(outcome(&mut rx, 1).await, Ok(()));
+    let reader = rusqlite::Connection::open(&path).unwrap();
+    reader.execute_batch("BEGIN").unwrap();
+    assert_eq!(rows(&reader), 1);
+    (session, rx, reader)
+}
+
+fn rows(conn: &rusqlite::Connection) -> i64 {
+    conn.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).unwrap()
+}
+
+async fn failed(rx: &mut tokio::sync::mpsc::UnboundedReceiver<DbEvent>) -> DbError {
+    match until(rx, |ev| matches!(ev, DbEvent::Failed { .. })).await.pop() {
+        Some(DbEvent::Failed { error, .. }) => error,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A commit that waits stops when asked, long before its wait is over, and the transaction is
+/// open: it can be rolled back, or committed later. Stopped by its number, also before its turn.
+#[tokio::test]
+async fn a_waiting_commit_stops_and_leaves_the_transaction_open() {
+    use datarig_core::driver::{DbCommand, TxOutcome};
+    let dir = Scratch::new("stop-commit");
+    let (session, mut rx, reader) = commit_that_waits(&dir).await;
+    // A cancelled run before it is not a word about the commit.
+    execute(&session, 2, &["WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c"]);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    session.cancel();
+    assert_eq!(outcome(&mut rx, 2).await, Err(DbError::Cancelled));
+    let started = Instant::now();
+    session.send(DbCommand::EndTx { id: 3, commit: true });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(rx.try_recv().is_err(), "it waits");
+    session.stop_commit(3);
+    assert_eq!(failed(&mut rx).await, DbError::TxStillOpen(Box::new(DbError::Cancelled)));
+    assert!(started.elapsed() < LONG / 4, "{:?}", started.elapsed());
+    session.stop_commit(4);
+    session.send(DbCommand::EndTx { id: 4, commit: true });
+    assert_eq!(failed(&mut rx).await, DbError::TxStillOpen(Box::new(DbError::Cancelled)));
+    session.send(DbCommand::EndTx { id: 5, commit: false });
+    let ended = until(&mut rx, |ev| matches!(ev, DbEvent::TxEnded { .. })).await;
+    assert!(matches!(ended.last(), Some(DbEvent::TxEnded { outcome: TxOutcome::RolledBack, .. })));
+    reader.execute_batch("COMMIT").unwrap();
+    assert_eq!(rows(&reader), 1);
+}
+
+/// A typed `COMMIT` and a write that wait for a lock are cancelled as any statement.
+#[tokio::test]
+async fn a_cancel_reaches_a_statement_that_waits_for_a_lock() {
+    let dir = Scratch::new("cancel-wait");
+    let (session, mut rx, reader) = commit_that_waits(&dir).await;
+    for (id, sql, open) in [(2, "COMMIT", true), (3, "ROLLBACK", false), (4, "INSERT INTO t VALUES (3)", false)] {
+        let started = Instant::now();
+        execute(&session, id, &[sql]);
+        if sql != "ROLLBACK" {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            session.cancel();
+            assert_eq!(failed(&mut rx).await, DbError::Cancelled, "{sql}");
+        }
+        assert!(started.elapsed() < LONG / 4, "{sql}: {:?}", started.elapsed());
+        execute(&session, id + 10, &["SELECT 1"]);
+        let events = until(&mut rx, |ev| matches!(ev, DbEvent::Page { .. })).await;
+        let closed = events.iter().any(|ev| matches!(ev, DbEvent::TxOpen(false)));
+        assert_eq!(closed, sql == "ROLLBACK", "{sql} left it open: {open}");
+    }
+    reader.execute_batch("COMMIT").unwrap();
+    assert_eq!(rows(&reader), 1);
+}
+
+/// The app is gone while a commit waits: nobody would hear that it got through, so it does not,
+/// also once the reader is gone.
+#[tokio::test]
+async fn a_dropped_session_does_not_commit_later() {
+    use datarig_core::driver::DbCommand;
+    for typed in [false, true] {
+        let dir = Scratch::new(&format!("drop-commit-{typed}"));
+        let (session, mut rx, reader) = commit_that_waits(&dir).await;
+        match typed {
+            true => execute(&session, 2, &["COMMIT"]),
+            false => session.send(DbCommand::EndTx { id: 2, commit: true }),
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        session.close();
+        let started = Instant::now();
+        while rx.recv().await.is_some() {}
+        assert!(started.elapsed() < LONG / 4, "it ends at once: {:?}", started.elapsed());
+        reader.execute_batch("COMMIT").unwrap();
+        assert_eq!(rows(&reader), 1, "typed: {typed}");
+        reader.execute_batch("BEGIN IMMEDIATE; ROLLBACK").unwrap();
+    }
+}
+
+/// A lock let go after a while is taken soon after, as the library takes it.
+#[tokio::test]
+async fn a_lock_let_go_is_taken_soon_after() {
+    use datarig_core::driver::DbCommand;
+    let dir = Scratch::new("let-go");
+    let (session, mut rx, reader) = commit_that_waits(&dir).await;
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        reader.execute_batch("COMMIT").unwrap();
+        (Instant::now(), reader)
+    });
+    session.send(DbCommand::EndTx { id: 2, commit: true });
+    until(&mut rx, |ev| matches!(ev, DbEvent::TxEnded { .. })).await;
+    let done = Instant::now();
+    let (free, reader) = release.join().unwrap();
+    // The library looks every 25 to 50 ms by then; the rest is for a machine that is busy.
+    assert!(done.saturating_duration_since(free) < Duration::from_millis(500), "{:?}", done - free);
+    assert_eq!(rows(&reader), 2);
+}
+
+/// `PRAGMA busy_timeout` says and sets the wait as before.
+#[tokio::test]
+async fn the_wait_is_read_and_set_by_its_pragma() {
+    let dir = Scratch::new("pragma");
+    let path = dir.db("p.db", "CREATE TABLE t(a);");
+    let (session, mut rx) = query(&profile(&path), options(100).lock_wait(Some(LONG))).await;
+    let mut says = async |id, sql: &str| {
+        execute(&session, id, &[sql]);
+        let Some(DbEvent::Page { rows, .. }) = answer(&mut rx, id).await.pop() else { panic!("{sql}") };
+        rows[0][0].clone().unwrap()
+    };
+    assert_eq!(says(1, "PRAGMA busy_timeout").await, "20000");
+    assert_eq!(says(2, "PRAGMA busy_timeout = 100").await, "100");
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let started = Instant::now();
+    execute(&session, 3, &["INSERT INTO t VALUES (1)"]);
+    assert!(matches!(outcome(&mut rx, 3).await, Err(DbError::LockTimeout(_))));
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+}

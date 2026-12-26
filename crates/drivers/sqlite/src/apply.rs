@@ -79,7 +79,7 @@ pub(crate) fn apply(s: &mut Served<'_>, id: u64, steps: &[Step], rule: ApplyTx) 
     }
     let start = if savepoint { format!("SAVEPOINT {SAVEPOINT}") } else { "BEGIN IMMEDIATE".to_string() };
     if let Err(e) = s.conn.execute_batch(&start) {
-        answer(s, Err(fail(None, db_error(e))));
+        answer(s, Err(fail(None, s.or_cancelled(db_error(e)))));
         s.tx_after(id, true);
         return Next::Wait;
     }
@@ -103,7 +103,7 @@ pub(crate) fn apply(s: &mut Served<'_>, id: u64, steps: &[Step], rule: ApplyTx) 
             }
             Ok((count, _)) => done.push(AppliedStep { count, ..AppliedStep::default() }),
             Err(e) => {
-                failed = Some(fail(Some(i), s.why(db_error(e))));
+                failed = Some(fail(Some(i), s.or_cancelled(s.why(db_error(e)))));
                 break;
             }
         }
@@ -125,7 +125,7 @@ pub(crate) fn apply(s: &mut Served<'_>, id: u64, steps: &[Step], rule: ApplyTx) 
                 true => db_error(e),
                 false => commit_error(e),
             };
-            s.conn.execute_batch(&end).err().map(|e| fail(None, error(e)))
+            s.conn.execute_batch(&end).err().map(|e| fail(None, s.or_cancelled(error(e))))
         }
     };
     let Some(failure) = failed else {

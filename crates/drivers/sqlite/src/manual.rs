@@ -174,13 +174,18 @@ pub(crate) fn end_tx(s: &mut Served<'_>, id: u64, commit: bool) -> Next {
         failed(s, DbError::NoTransaction);
         return Next::Wait;
     }
+    // Stopped before its turn came: not tried, as it could get through.
+    if commit && s.end_stopped(id) {
+        failed(s, DbError::TxStillOpen(Box::new(DbError::Cancelled)));
+        return Next::Wait;
+    }
     // A rollback needs no file to go to.
     if commit && let Err(e) = s.in_place() {
         failed(s, DbError::TxStillOpen(Box::new(e.clone())));
         s.say_refused(Some(e));
         return Next::Wait;
     }
-    let ended = s.conn.execute_batch(if commit { "COMMIT" } else { "ROLLBACK" });
+    let ended = s.while_ending(id, || s.conn.execute_batch(if commit { "COMMIT" } else { "ROLLBACK" }));
     match (ended, s.conn.is_autocommit()) {
         (Ok(()), true) => {
             let outcome = if commit { TxOutcome::Committed } else { TxOutcome::RolledBack };
@@ -189,7 +194,13 @@ pub(crate) fn end_tx(s: &mut Served<'_>, id: u64, commit: bool) -> Next {
                 s.say_committed();
             }
         }
-        (Err(e), false) => failed(s, DbError::TxStillOpen(Box::new(db_error(e)))),
+        (Err(e), false) => {
+            let why = match db_error(e) {
+                DbError::LockTimeout(_) if commit && s.end_stopped(id) => DbError::Cancelled,
+                e => e,
+            };
+            failed(s, DbError::TxStillOpen(Box::new(why)));
+        }
         (Ok(()), false) => failed(s, DbError::TxStillOpen(Box::new(DbError::NoResult))),
         (Err(e), true) if commit && commit_undecided(&e) => failed(s, DbError::CommitUnknown),
         (Err(e), true) if commit => {
