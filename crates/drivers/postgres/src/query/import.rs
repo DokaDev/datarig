@@ -172,7 +172,8 @@ pub(super) async fn prepare(
     if env.read_only || tx.block || tx.unsure {
         return Ok(Err(if env.read_only { DbError::ReadWriteRefused } else { DbError::NotSupported }));
     }
-    let structure = match link.guard(None, structure::load_structure(client, &table.schema, &table.name)).await? {
+    let known = structure::load_structure_waiting(client, &table.schema, &table.name);
+    let structure = match link.guard(None, known).await? {
         Ok(s) => s,
         Err(e) => return Ok(Err(e)),
     };

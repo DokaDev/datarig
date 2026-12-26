@@ -226,6 +226,14 @@ impl Import {
         self.form.head.as_ref().and_then(|h| h.as_ref().ok())
     }
 
+    /// Why the table takes no import, as the first step says it.
+    pub fn refused(&self) -> Option<&Notice> {
+        match &self.about {
+            Table::Refused(n) => Some(n),
+            _ => None,
+        }
+    }
+
     pub fn checked(&self) -> Option<&Arc<Checked>> {
         match &self.check {
             Some(Check::Done(c)) => Some(c),
