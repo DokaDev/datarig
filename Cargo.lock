@@ -892,6 +892,7 @@ dependencies = [
  "unicode-width",
  "uuid",
  "windows-native-keyring-store",
+ "zbus",
  "zbus-secret-service-keyring-store",
 ]
 
