@@ -241,3 +241,24 @@ fn a_connection_is_not_saved_closed() {
     assert!(!h.form_open());
     assert!(dir.text().contains("open-copy"));
 }
+
+/// It is not moved to the keychain, so it is said, once and without the password.
+#[test]
+fn a_password_that_stays_in_the_file_is_told() {
+    let plain = |name: &str| format!("name = \"{name}\"\ndriver = \"postgres\"\n");
+    let with = |text: &str, name: &str, line: &str| text.replace(&plain(name), &format!("{}{line}\n", plain(name)));
+    let text = with(FILE, "open", "password = \"hunter2\"");
+    let text = with(&text, "shut", "password = \"hunter3\"");
+    // One that never goes to a store.
+    let text = with(&text, "guarded", "password = \"hunter4\"\npassword_source = \"prompt\"");
+    let told = |h: &Harness| -> Vec<String> {
+        let all = h.app.notices.iter().map(|n| n.render(&h.app.i18n).to_string());
+        all.filter(|n| n.contains("plain text")).collect()
+    };
+    let (dir, h) = app("plain", &text);
+    let said = told(&h);
+    assert!(said.len() == 1 && said[0].contains("the password of open, shut."), "{said:?}");
+    assert!(!said[0].contains("hunter"), "{said:?}");
+    assert_eq!(dir.text(), text);
+    assert!(told(&app("no-plain", FILE).1).is_empty());
+}

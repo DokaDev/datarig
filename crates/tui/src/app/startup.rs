@@ -50,6 +50,7 @@ impl App {
             // The profiles are unknown, not gone: every binding is kept as it is.
             self.notices.push(Notice::new(Label::ConfigConnectionsUnavailable, Level::Warning));
         }
+        self.notices.extend(self.plaintext_kept_notice());
         self.probe_keychain();
         self.open_workspace();
         // After the workspace: a second instance does not keep it as shown.
@@ -80,6 +81,19 @@ impl App {
         // Over the workspace, after the icons question.
         self.whats_new_at_launch();
         self.updates_at_launch();
+    }
+
+    /// The connections whose password stays in the config file as plain text, because nothing is moved out
+    /// of a file with something that is not known here ([`config::Config::needs_migration`]). Else the
+    /// user would take it to be in the keychain.
+    fn plaintext_kept_notice(&self) -> Option<Notice> {
+        if self.unread.is_empty() {
+            return None;
+        }
+        let kept = self.profiles.iter().filter(|p| config::has_movable_plaintext(p));
+        let names: Vec<&str> = kept.map(|p| p.name.as_str()).collect();
+        let names = Some(names.join(", ")).filter(|n| !n.is_empty())?;
+        Some(Notice::new(Msg::SecretPlaintextKept { names }, Level::Warning))
     }
 
     /// The event loop drew its first frame: a deferred `datarig <profile>` may connect now
