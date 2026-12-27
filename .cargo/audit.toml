@@ -6,11 +6,4 @@
 # own SSH login, locally, with the user's own key (through russh); it never decrypts, and never
 # runs a private-key operation on data an attacker supplies. There is no fixed version.
 # Revisit when rsa has one, or when russh no longer needs it.
-# RUSTSEC-2026-0370/0371/0372 (zvariant, zbus_names, zvariant_derive): unmaintained, not a
-# vulnerability; they were merged into zbus 6. They come only with keyring's Linux Secret
-# Service store (secret-service 5.2, the newest, needs zbus 5). Revisit when it moves to zbus 6.
-# RUSTSEC-2026-0724 (zbus): a message with a header field that zbus 5 does not know makes it stop
-# reading from the connection. Only keyring's Linux Secret Service store uses it, on the user's
-# own session bus. The advisory is about a lost connection, not about data that gets out. It is
-# fixed in zbus 6.9.0; the newest stable keyring (4.2) needs zbus 5. Tracked in issue #1246.
-ignore = ["RUSTSEC-2023-0071", "RUSTSEC-2026-0370", "RUSTSEC-2026-0371", "RUSTSEC-2026-0372", "RUSTSEC-2026-0724"]
+ignore = ["RUSTSEC-2023-0071"]

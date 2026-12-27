@@ -20,7 +20,7 @@ fnv.workspace = true
 futures.workspace = true
 # The local time zone (`local_time`) and the update check's times (`update.toml`).
 jiff.workspace = true
-keyring.workspace = true
+keyring-core.workspace = true
 pg_query.workspace = true
 # Only for its feature: see the workspace manifest.
 prost.workspace = true
@@ -51,3 +51,12 @@ test-util = ["tokio/net"]
 
 [lints]
 workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus-secret-service-keyring-store.workspace = true

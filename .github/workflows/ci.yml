@@ -181,9 +181,9 @@ jobs:
       # DATARIG_TEST_PG_URL the PostgreSQL, pooler and SSH integration tests print SKIPPED; the
       # `integration` job runs them for real. insta never rewrites snapshots under CI, so any
       # rendering change fails here. The real OS keychain test only runs with
-      # DATARIG_TEST_KEYCHAIN=1 and never when CI is set. On macOS the test of the
-      # /usr/bin/security store runs for real, on a scratch keychain file of its own that it
-      # deletes again (DATARIG_TEST_SECURITY_CLI=1). --no-fail-fast: a failing test target does
+      # DATARIG_TEST_KEYCHAIN=1 and never when CI is set; the `keychain` job tries the Linux one.
+      # On macOS the test of the /usr/bin/security store runs for real, on a scratch keychain file
+      # of its own that it deletes again (DATARIG_TEST_SECURITY_CLI=1). --no-fail-fast: a failing test target does
       # not hide the failures of the targets after it.
       - if: env.RUN == 'all'
         run: cargo test --workspace --locked --no-fail-fast
@@ -196,6 +196,48 @@ jobs:
         run: >-
           cargo test -p datarig-tui --locked --no-fail-fast --test book_refs --test book_screens
           --test cli_doc --test config_doc --test keybindings_doc --test themes_doc
+
+  # The OS keychain on Linux: a real Secret Service (GNOME Keyring), with the keychain code of this
+  # tree and that of 0.65.1, the last release with the store on zbus 5
+  # (.github/scripts/keychain-test.sh). Each has to read what the other one saved.
+  keychain:
+    name: keychain (Linux Secret Service)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    env:
+      OLD: v0.65.1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - name: C compiler and libclang for pg_query
+        run: bash .github/scripts/pg-query-build-deps.sh
+      - name: GNOME Keyring
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends dbus gnome-keyring
+      # Built once and kept between runs: the release does not change, only the example may.
+      - uses: actions/cache@v6
+        id: old
+        with:
+          path: ~/.cache/ci-tools/keychain-old
+          key: keychain-${{ env.OLD }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/core/examples/keychain_entry.rs') }}
+      - uses: actions/checkout@v7
+        if: steps.old.outputs.cache-hit != 'true'
+        with:
+          ref: ${{ env.OLD }}
+          path: old
+          persist-credentials: false
+      - name: The example with the older release's code and its Cargo.lock
+        if: steps.old.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p old/crates/core/examples ~/.cache/ci-tools/keychain-old
+          cp crates/core/examples/keychain_entry.rs old/crates/core/examples/
+          cd old
+          cargo build --locked -p datarig-core --example keychain_entry
+          cp target/debug/examples/keychain_entry ~/.cache/ci-tools/keychain-old/
+      - run: cargo build --locked -p datarig-core --example keychain_entry
+      - run: bash .github/scripts/keychain-test.sh ~/.cache/ci-tools/keychain-old/keychain_entry target/debug/examples/keychain_entry
 
   integration:
     name: integration (PostgreSQL 17, PgBouncer, MySQL 8.4, SSH, TLS)

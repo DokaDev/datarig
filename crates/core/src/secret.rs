@@ -3,7 +3,7 @@
 //! Passwords never go into the config file. Each profile picks a [`source`]: the OS keychain
 //! (the default), the secrets file, a command, an environment variable, or a prompt on every
 //! connect. [`KeyringStore`] uses the OS credential store (macOS Keychain, Linux Secret
-//! Service, Windows Credential Manager) through the `keyring` crate; on macOS,
+//! Service, Windows Credential Manager) through `keyring-core`; on macOS,
 //! `[secrets] macos_keychain_access = "security_tool"` sends the keychain calls through Apple's
 //! `security` tool instead (`SecurityCliStore`, chosen per call by [`SwitchedKeychain`]); [`FileStore`] is
 //! `secrets.toml` next to the config file; [`MemoryStore`] is the in-process implementation used

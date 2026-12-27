@@ -70,7 +70,12 @@ insta = "1.48.0"
 # `TZ` variable, `/etc/localtime`) and a copy bundled into the binary on Windows; the update
 # check's times.
 jiff = "1.1"
-keyring = "4.2.0"
+# The OS keychain: the common interface and one store for each system. Not through `keyring`, whose
+# stable release needs zbus 5 for the Linux store (RUSTSEC-2026-0724).
+keyring-core = "1.0.0"
+apple-native-keyring-store = { version = "1.0.0", features = ["keychain"] }
+windows-native-keyring-store = "1.0.0"
+zbus-secret-service-keyring-store = { version = "2.0.0", features = ["crypto-rust"] }
 log = "0.4"
 # The MySQL driver's client (the vendored copy of `vendor/`, see [patch.crates-io]): none of its
 # TLS features (datarig does the handshake over the stream, crates/tls), no compression C library (pure Rust `flate2`, never negotiated), none of the value conversion
@@ -104,7 +109,7 @@ rusqlite = { version = "0.43", default-features = false, features = ["bundled", 
 # repository.
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 # The editor's search (`/`, `?`, `*`): Rust regular expressions, linear time, Unicode-aware.
-# Already in the tree on Windows (through keyring).
+# Already in the tree on Windows (through windows-native-keyring-store).
 regex = "1.13"
 # PostgreSQL SCRAM channel binding: the hash of the server's certificate. Already in the tree
 # through russh and rustls.
