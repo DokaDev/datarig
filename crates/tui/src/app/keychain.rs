@@ -234,9 +234,11 @@ impl App {
         self.secrets.unavailable = Some(fault.clone());
     }
 
-    /// The keychain answered: if it was only known not to answer, it works again.
+    /// The keychain answered: if it was only known not to answer, or to have failed (a lost
+    /// connection), it works again.
     fn keychain_answered(&mut self) {
-        if self.secrets.unavailable.as_ref().is_some_and(|f| f.kind == FaultKind::Keychain(KeychainFault::NoAnswer)) {
+        let failed = self.secrets.unavailable.as_ref().map(|f| &f.kind);
+        if let Some(FaultKind::Keychain(KeychainFault::NoAnswer | KeychainFault::Failure)) = failed {
             self.secrets.unavailable = None;
         }
     }

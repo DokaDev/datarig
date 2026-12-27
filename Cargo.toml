@@ -76,6 +76,8 @@ keyring-core = "1.0.0"
 apple-native-keyring-store = { version = "1.0.0", features = ["keychain"] }
 windows-native-keyring-store = "1.0.0"
 zbus-secret-service-keyring-store = { version = "2.0.0", features = ["crypto-rust"] }
+# Only its error type, to tell a lost connection from other failures. The version is the store's.
+zbus = { version = "6.9", default-features = false }
 log = "0.4"
 # The MySQL driver's client (the vendored copy of `vendor/`, see [patch.crates-io]): none of its
 # TLS features (datarig does the handshake over the stream, crates/tls), no compression C library (pure Rust `flate2`, never negotiated), none of the value conversion

@@ -6,6 +6,9 @@
 # Usage: keychain-test.sh <old keychain_entry> <new keychain_entry>
 #   (crates/core/examples/keychain_entry.rs, built with the code of each)
 #
+# Then the keyring's daemon and the bus are restarted under one run of this tree's code: it has to
+# connect again by itself.
+#
 # It runs on a session bus and in a home folder of its own, so it never meets a real keyring.
 set -euo pipefail
 
@@ -21,15 +24,19 @@ if [ -z "${KEYCHAIN_TEST_HOME:-}" ]; then
 fi
 
 old=$1 new=$2
-# Makes the login keyring, the default one, with this password and unlocks it.
-printf 'keychain-test' | gnome-keyring-daemon --daemonize --unlock --components=secrets >/dev/null
+# Starts the daemon. The first time it makes the login keyring, the default one, with this password;
+# it is unlocked with it.
+daemon() {
+  printf 'keychain-test' | gnome-keyring-daemon --daemonize --unlock --components=secrets >/dev/null
+}
+daemon
 
 failed=0
 # check <what> <expected answer> <command...>
 check() {
   local what=$1 want=$2 got
   shift 2
-  got=$(timeout 20 "$@" 2>&1) || got="failed ($?): $got"
+  got=$("$@" 2>&1) || got="failed ($?): $got"
   if [ "$got" = "$want" ]; then
     echo "ok    $what"
   else
@@ -65,5 +72,66 @@ check "the older version replaces it" "saved" "$old" set beside "$p2"
 check "this version reads the new one" "$p2" "$new" get beside
 check "the older version deletes it" "deleted" "$old" delete beside
 check "it is gone for this version" "(none)" "$new" get beside
+
+# A bus of its own, at an address that stays the same when it is started again.
+address="unix:path=$KEYCHAIN_TEST_HOME/run/bus-test"
+bus() {
+  rm -f "$KEYCHAIN_TEST_HOME/run/bus-test"
+  bus_pid=$(dbus-daemon --session --fork --print-pid --address="$address")
+}
+stop() {
+  kill "$1" 2>/dev/null || true
+  while kill -0 "$1" 2>/dev/null; do sleep 0.05; done
+}
+# The bus, and the daemon that was on it (a new one does not start beside it).
+stop_bus() {
+  local daemon
+  daemon=$(keyring_pid)
+  stop "$bus_pid"
+  stop "$daemon"
+}
+keyring_pid() {
+  dbus-send --session --print-reply=literal --dest=org.freedesktop.DBus / \
+    org.freedesktop.DBus.GetConnectionUnixProcessID string:org.freedesktop.secrets | awk '{print $2}'
+}
+
+stop "$(keyring_pid)"
+bus
+export DBUS_SESSION_BUS_ADDRESS=$address
+daemon
+
+mkfifo "$KEYCHAIN_TEST_HOME/ask" "$KEYCHAIN_TEST_HOME/answer"
+"$new" - <"$KEYCHAIN_TEST_HOME/ask" >"$KEYCHAIN_TEST_HOME/answer" &
+exec 3>"$KEYCHAIN_TEST_HOME/ask" 4<"$KEYCHAIN_TEST_HOME/answer"
+# ask <command>: one line for the run, and its answer.
+ask() {
+  local answer
+  echo "$1" >&3
+  read -r -t 20 answer <&4 || answer="no answer"
+  echo "$answer"
+}
+
+check "one run saves" "saved" ask "set run first"
+stop "$(keyring_pid)"
+daemon
+check "it reads after the daemon was restarted" "first" ask "get run"
+stop "$(keyring_pid)"
+daemon
+check "it saves after the daemon was restarted" "saved" ask "set run second"
+
+stop_bus
+got=$(ask "get run")
+case $got in
+  failed*Failure*) echo "ok    without a bus it says that the keychain failed" ;;
+  *) echo "FAIL  without a bus: got '$got'" && failed=1 ;;
+esac
+bus
+daemon
+check "it reads once the bus is back" "second" ask "get run"
+stop_bus
+bus
+daemon
+check "it deletes after the bus was restarted" "deleted" ask "delete run"
+check "it is gone" "(none)" ask "get run"
 
 exit "$failed"
