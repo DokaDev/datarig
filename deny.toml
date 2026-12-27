@@ -30,6 +30,11 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "unmaintained (merged into zbus 6); only keyring's Linux Secret Service store, whose newest release needs zbus 5" },
     { id = "RUSTSEC-2026-0371", reason = "unmaintained (merged into zbus 6); only keyring's Linux Secret Service store, whose newest release needs zbus 5" },
     { id = "RUSTSEC-2026-0372", reason = "unmaintained (merged into zbus 6); only keyring's Linux Secret Service store, whose newest release needs zbus 5" },
+    # RUSTSEC-2026-0724 (zbus): a message with a header field that zbus 5 does not know makes it stop
+    # reading from the connection. Only keyring's Linux Secret Service store uses it, on the user's
+    # own session bus. The advisory is about a lost connection, not about data that gets out. It is
+    # fixed in zbus 6.9.0; the newest stable keyring (4.2) needs zbus 5. Tracked in issue #1246.
+    { id = "RUSTSEC-2026-0724", reason = "a lost connection to the user's own session bus, no data gets out; only keyring's Linux Secret Service store, whose newest stable release needs zbus 5; tracked in #1246" },
     # RUSTSEC-2026-0543 (chrono): unmaintained, informational, not a vulnerability. datarig's own
     # code no longer uses it; only parquet (the Parquet export) still requires it, and upstream
     # has dropped it in a release yet to come. Tracked in issue #466.
