@@ -30,13 +30,21 @@ struct Keychain {
 
 type Shared = Arc<Mutex<Keychain>>;
 
+/// What the system's store says when its connection is gone.
+fn broken_pipe() -> Box<dyn std::error::Error + Send + Sync> {
+    let e = io::Error::from(io::ErrorKind::BrokenPipe);
+    #[cfg(target_os = "linux")]
+    let e = zbus::Error::InputOutput(Arc::new(e));
+    Box::new(e)
+}
+
 /// One connection. Once lost, it stays so.
 #[derive(Clone, Debug)]
 struct Connection(Shared, Arc<Mutex<bool>>);
 
 impl Connection {
     fn call<T>(&self, name: &'static str, act: impl Fn(&mut Keychain) -> Result<T, Error>) -> Result<T, Error> {
-        let gone = || Error::PlatformFailure(Box::new(io::Error::from(io::ErrorKind::BrokenPipe)));
+        let gone = || Error::PlatformFailure(broken_pipe());
         let (mut k, mut lost) = (self.0.lock().unwrap(), self.1.lock().unwrap());
         if *lost {
             return Err(gone());
