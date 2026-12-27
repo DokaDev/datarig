@@ -15,9 +15,10 @@
 //! Another datarig may write the index at the same time. So a change is made in the index as the
 //! file is at that moment ([`crate::fsutil::change`]): the entries it is about, and those of files
 //! that are gone. What others wrote stays, and so do keys this version does not know. An index that
-//! was emptied or removed while datarig runs is written again from what is known here. One that
-//! cannot be read or written is left alone: the change holds in memory and goes along with the next
-//! one that works.
+//! was emptied or removed while datarig runs is written again from what is known here, and that is
+//! told ([`ScriptStore::take_rewritten`]). One that cannot be read or written is left alone: the
+//! change holds in memory and goes along with the next one that works. It is compared with the index
+//! then: what another datarig chose meanwhile stays ([`ScriptStore::take_refused`]).
 //!
 //! Paths given to and returned by the store are relative to the scripts directory and use `/`
 //! on every OS.
@@ -154,6 +155,10 @@ pub struct ScriptStore {
     unsaved: BTreeMap<String, Change>,
     /// See [`ScriptStore::take_refused`].
     refused: Vec<Refused>,
+    /// There was an index with something in it when it was last read or written.
+    had_index: bool,
+    /// See [`ScriptStore::take_rewritten`].
+    rewritten: bool,
     /// The index could not be read at open (see [`IndexProblem`]).
     pub index_problem: Option<IndexProblem>,
     /// The broken index could not be moved aside: never write over it.
@@ -171,12 +176,14 @@ impl ScriptStore {
             bindings: BTreeMap::new(),
             unsaved: BTreeMap::new(),
             refused: Vec::new(),
+            had_index: false,
+            rewritten: false,
             index_problem: None,
             index_frozen: false,
         };
         match fs::read_to_string(&s.index) {
             Ok(text) => match parse_index(&text) {
-                Ok(b) => s.bindings = b,
+                Ok(b) => (s.bindings, s.had_index) = (b, !text.trim().is_empty()),
                 Err(e) => s.repair_index(e, &text),
             },
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -196,7 +203,7 @@ impl ScriptStore {
             && !text.trim().is_empty()
             && let Ok(b) = parse_index(&text)
         {
-            self.bindings = b;
+            (self.bindings, self.had_index) = (b, true);
             for (rel, change) in self.unsaved.clone() {
                 self.hold(&rel, change.to);
             }
@@ -216,6 +223,18 @@ impl ScriptStore {
     /// The changes since the last call that the index did not take ([`ScriptStore::rebind`]).
     pub fn take_refused(&mut self) -> Vec<Refused> {
         std::mem::take(&mut self.refused)
+    }
+
+    /// The index was emptied or removed since the last call, and was written again from what is known
+    /// here. What another datarig chose since this one last read it is not in it.
+    pub fn take_rewritten(&mut self) -> bool {
+        std::mem::take(&mut self.rewritten)
+    }
+
+    /// A change of `rel` to `to` that is written later, if the index has then what is known here now.
+    fn later(&self, rel: &str, to: Option<ProfileId>) -> Change {
+        // Nothing of an earlier change that is not in the index yet was seen by anybody else.
+        Change { from: Some(self.unsaved.get(rel).map_or(self.binding(rel), |c| c.from.flatten())), to }
     }
 
     /// Bind `rel` in memory only.
@@ -490,8 +509,14 @@ impl ScriptStore {
             }
         });
         if saved.is_err() {
-            let to = |to| Change { from: None, to };
-            self.keep_unsaved(ours.into_iter().flat_map(|(k, p)| [(moved(&k), to(Some(p))), (k, to(None))]));
+            let later: Vec<_> = ours
+                .into_iter()
+                .flat_map(|(k, p)| {
+                    let new = moved(&k);
+                    [(new.clone(), self.later(&new, Some(p))), (k.clone(), self.later(&k, None))]
+                })
+                .collect();
+            self.keep_unsaved(later);
         }
         Ok(saved)
     }
@@ -504,7 +529,7 @@ impl ScriptStore {
             t.remove(rel);
         });
         if saved.is_err() {
-            self.keep_unsaved([(rel.to_string(), Change { from: None, to: None })]);
+            self.keep_unsaved([(rel.to_string(), self.later(rel, None))]);
         }
         Ok(saved)
     }
@@ -531,8 +556,14 @@ impl ScriptStore {
     }
 
     /// Bind script `rel` to `profile` (`None`: unbind), whatever it is bound to, and save the index.
+    /// When that fails and it is written later, what another datarig bound it to meanwhile stays.
     pub fn bind(&mut self, rel: &str, profile: Option<ProfileId>) -> Result<(), Fault> {
-        self.change(rel, Change { from: None, to: profile })
+        let later = self.later(rel, profile);
+        let saved = self.change(rel, Change { from: None, to: profile });
+        if let Some(kept) = self.unsaved.get_mut(rel) {
+            *kept = later;
+        }
+        saved
     }
 
     /// [`ScriptStore::bind`], for a script that was bound to `from`: when another datarig bound it to
@@ -576,14 +607,15 @@ impl ScriptStore {
             self.bindings = read_bindings(&doc);
             return Ok(());
         }
-        let (root, known, unsaved) = (&self.root, &self.bindings, &self.unsaved);
+        let (root, known, unsaved, had_index) = (&self.root, &self.bindings, &self.unsaved, self.had_index);
         let gone = |rel: &str| match fs::metadata(rel.split('/').fold(root.clone(), |p, part| p.join(part))) {
             Ok(m) => !m.is_file(),
             Err(e) => matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory),
         };
         let changed = fsutil::change(&self.index, !known.is_empty(), |text| {
+            let text = text.filter(|t| !t.trim().is_empty());
             let mut doc = match text {
-                Some(t) if !t.trim().is_empty() => {
+                Some(t) => {
                     parse_index(t)?;
                     t.parse().map_err(|e| Fault::toml_edit(t, &e))?
                 }
@@ -607,16 +639,19 @@ impl ScriptStore {
             let now = read_bindings(&doc);
             // Nothing to keep and no file yet: none is made.
             let new = (text.is_some() || !now.is_empty()).then(|| doc.to_string());
-            Ok((new, (now, refused)))
+            let rewritten = had_index && text.is_none() && new.is_some();
+            let has = new.is_some();
+            Ok((new, (now, refused, rewritten, has)))
         });
-        let (now, refused) = changed.map_err(|e| match e {
+        let (now, refused, rewritten, has) = changed.map_err(|e| match e {
             ChangeError::Io(e) => Fault::io_at(&e, &self.index),
             ChangeError::Refused(fault) => fault,
             ChangeError::Locked | ChangeError::Changing => {
                 Fault::io_at(&io::ErrorKind::ResourceBusy.into(), &self.index)
             }
         })?;
-        self.bindings = now;
+        (self.bindings, self.had_index) = (now, has);
+        self.rewritten |= rewritten;
         self.refused.extend(refused);
         self.unsaved.clear();
         Ok(())

@@ -18,6 +18,7 @@
 "scripts.saved" = "{name} 저장됨"
 "scripts.saved_unbound" = "{name} 저장됨, 그러나 연결 정보는 scripts.toml에 저장하지 못했습니다: {error}"
 "scripts.binding_kept" = "{name}의 연결로 {connection}을(를) 저장하지 않았습니다: 다른 창에서 다른 연결을 골랐습니다"
+"scripts.index_rewritten" = "scripts.toml이 비었거나 없어져서 다시 썼습니다. 저장된 쿼리의 연결은 이 창이 알던 것입니다"
 "scripts.save_failed" = "저장 안 됨: {error}"
 "scripts.write_quit_failed" = "저장 안 됨: {error}. 탭을 닫지 않았습니다"
 "scripts.read_only" = "읽기 전용 파일입니다 · {key}로 사본 저장"

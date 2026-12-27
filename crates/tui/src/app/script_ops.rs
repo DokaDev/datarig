@@ -147,8 +147,9 @@ impl App {
             t.doc.conflict = false;
         }
         self.reveal_script(&path);
-        self.save_workspace();
         self.flash(Notice::new(Msg::ScriptsSaved { name: display_name(&path, false).to_string() }, Level::Success));
+        // What it says about the connections stands after that.
+        self.save_workspace();
         if let Some(Err(e)) = bound {
             self.index_unsaved(&e, Some(&path));
         }
@@ -165,7 +166,9 @@ impl App {
             self.focus = Focus::Editor;
             return;
         }
-        let Some(store) = self.scripts.as_ref() else { return };
+        let Some(store) = self.scripts.as_mut() else { return };
+        // On the connection that it has now: another datarig may have given it a new one.
+        store.reload();
         let f = match store.read(path) {
             Ok(f) => f,
             Err(e) => {
@@ -418,9 +421,9 @@ impl App {
         if folder {
             self.explorer.select_kind(explorer::RowKind::ScriptFolder(to.clone()));
         }
-        self.save_workspace();
         let (from_t, to_t) = (from.to_string(), to.clone());
         self.flash(Notice::new(Msg::ScriptsRenamed { from: from_t, to: to_t }, Level::Success));
+        self.save_workspace();
         if let Err(e) = bound {
             self.index_unsaved(&e, None);
         }

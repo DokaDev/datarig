@@ -673,6 +673,9 @@ impl App {
     /// Connections chosen here that the index did not take, as another datarig chose others for
     /// their queries: each is said by name. The tab stays on its own, and shows it.
     pub(super) fn say_kept_bindings(&mut self) {
+        if self.scripts.as_mut().is_some_and(ScriptStore::take_rewritten) {
+            self.say_index(Notice::new(Label::ScriptsIndexRewritten, Level::Warning));
+        }
         let refused = self.scripts.as_mut().map(ScriptStore::take_refused).unwrap_or_default();
         for r in refused {
             if let Some(t) = self.tabs.find_script(&r.rel).and_then(|id| self.tabs.get_mut(id)) {
