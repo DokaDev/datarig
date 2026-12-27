@@ -25,9 +25,10 @@ fi
 
 old=$1 new=$2
 # Starts the daemon. The first time it makes the login keyring, the default one, with this password;
-# it is unlocked with it.
+# it is unlocked with it. Neither the daemon nor the bus gets the pipes of a run (3 and 4, below): it
+# would hold them open, and the run would never see the end of its input.
 daemon() {
-  printf 'keychain-test' | gnome-keyring-daemon --daemonize --unlock --components=secrets >/dev/null
+  printf 'keychain-test' | gnome-keyring-daemon --daemonize --unlock --components=secrets >/dev/null 3>&- 4<&-
 }
 daemon
 
@@ -77,7 +78,7 @@ check "it is gone for this version" "(none)" "$new" get beside
 address="unix:path=$KEYCHAIN_TEST_HOME/run/bus-test"
 bus() {
   rm -f "$KEYCHAIN_TEST_HOME/run/bus-test"
-  bus_pid=$(dbus-daemon --session --fork --print-pid --address="$address")
+  bus_pid=$(dbus-daemon --session --fork --print-pid --address="$address" 3>&- 4<&-)
 }
 stop() {
   kill "$1" 2>/dev/null || true
