@@ -2398,7 +2398,14 @@ async fn manual_commit_keeps_a_write_to_itself_until_it_is_committed() {
     app.run(vec![format!("SELECT * FROM {table}")]);
     pump(&mut app, &mut rx, 10, |a| idle(a, 0) && a.tab().exec.session.is_some()).await;
     assert!(!app.tab().exec.user_tx());
-    assert_eq!(obs.column(&state).await, ["idle"]);
+    // The rows of a plain read are shown before its own transaction ends: that takes one more moment.
+    let until = Instant::now() + Duration::from_secs(5);
+    let mut now = obs.column(&state).await;
+    while now != ["idle"] && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        now = obs.column(&state).await;
+    }
+    assert_eq!(now, ["idle"]);
     // The write opens the transaction, kept from other sessions.
     app.run(vec![format!("INSERT INTO {table} VALUES (1), (2)")]);
     pump(&mut app, &mut rx, 10, |a| idle(a, 0) && a.tab().exec.user_tx()).await;
