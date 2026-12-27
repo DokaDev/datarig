@@ -1623,6 +1623,7 @@ fn recovery_trash_and_failure_messages_en_ko() {
             datarig_core::config::parse("version = 9\n").unwrap_err(),
             datarig_core::config::parse("page_size = 0\n").unwrap_err(),
             datarig_core::config::parse("a = [\n").unwrap_err(),
+            datarig_core::config::parse("version = 2\n[grid]\nstripes = \"on\"\n").unwrap_err(),
         ];
         for e in &config_errors {
             let body = i.msg(&datarig_tui::app::config_error_msg(&i, e)).to_string();

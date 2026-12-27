@@ -147,6 +147,16 @@ steps count as done.
 release, a version you skipped and when you last closed the notice. A second datarig open at the
 same time reads it but never writes it.
 
+## "This datarig does not know …" in the config file
+
+The config file has a setting, or a value of one, that your version of datarig does not have. datarig then
+does not use the file at all: it shows no connections, and it does not change the file either, so nothing in
+it is lost. The message names the setting and its line.
+
+Most often a newer datarig wrote it. Every datarig of yours reads the same config file, also when one came
+from Homebrew and another from a conda package. Update the older one, or use the newer one. Otherwise the
+name is misspelt: correct it in the file, and start datarig again.
+
 ## Where is `errors.log`?
 
 A message that ends in "(details in errors.log)" keeps the status line short; the full text of

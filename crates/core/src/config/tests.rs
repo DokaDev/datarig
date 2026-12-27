@@ -480,7 +480,7 @@ fn password_sources_are_read_and_checked() {
     for (bad, what) in [
         ("[secrets]\ndefault_source = \"vault\"\n", "secrets.default_source"),
         ("[secrets]\ndefault = \"file\"\n", "unknown field"),
-        ("[[connections]]\nname = \"x\"\npassword_source = \"vault\"\n", "password_source"),
+        ("[[connections]]\nname = \"x\"\npassword_source = \"vault\"\n", "Unknown { name: \"vault\", line: 3 }"),
         ("[[connections]]\nname = \"x\"\npassword_source = \"command\"\n", "Missing { key: \"password_command\""),
         (
             "[[connections]]\nname = \"x\"\npassword_source = \"command\"\npassword_command = \" \"\n",
