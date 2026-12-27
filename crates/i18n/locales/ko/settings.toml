@@ -248,7 +248,7 @@
 "config.changed.setting" = "{name} 값이 파일에서 바뀌었습니다(다른 프로그램이 변경). 파일은 그대로 두었습니다. datarig를 다시 시작한 뒤 다시 변경하세요"
 "config.gone" = "“{name}” 항목이 파일에서 삭제되었습니다(다른 프로그램이 삭제). datarig를 다시 시작하면 지금 파일의 내용이 보입니다"
 "config.taken" = "다른 프로그램이 파일의 다른 항목에 “{name}” 이름을 썼습니다. 다른 이름을 고르거나 datarig를 다시 시작해 확인하세요"
-"config.earlier" = "“{name}”의 이전 변경이 저장되지 않은 사이 파일에서도 바뀌었습니다(다른 프로그램이 변경). datarig를 다시 시작해야 저장할 수 있고, 그때 이 창의 이전 변경은 사라집니다"
+"config.earlier" = "이 창의 이전 변경({names})이 저장되지 않았고, 그 뒤 다른 프로그램이 파일에 쓴 내용과 충돌합니다. datarig를 다시 시작해야 저장할 수 있고, 그때 이전 변경은 사라집니다"
 "config.missing.tunnel" = "“{user}” 항목에 필요한 터널 “{name}”: 다른 프로그램이 파일을 바꿔 둘 중 하나만 남게 됩니다. datarig를 다시 시작해 확인하세요"
 "config.missing.environment" = "“{user}” 항목에 필요한 환경 “{name}”: 다른 프로그램이 파일을 바꿔 둘 중 하나만 남게 됩니다. datarig를 다시 시작해 확인하세요"
 "config.missing.startup" = "“{user}” 항목에 필요한 접속 시 SQL “{name}”: 다른 프로그램이 파일을 바꿔 둘 중 하나만 남게 됩니다. datarig를 다시 시작해 확인하세요"

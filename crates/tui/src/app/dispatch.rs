@@ -882,21 +882,18 @@ impl App {
     /// Why a save was refused: `f`, or a change from before that is here and could not be saved
     /// ([`Fault::never_writable`]). That one stands in the way if a save is refused without the change
     /// it is for, too.
-    fn or_earlier(&mut self, f: datarig_core::fault::Fault) -> datarig_core::fault::Fault {
+    pub(super) fn or_earlier(&mut self, f: datarig_core::fault::Fault) -> datarig_core::fault::Fault {
         use datarig_core::fault::{ConfigConflict, Fault, FaultKind};
         self.swap_kept();
         let earlier = self.check_config();
+        let mut names = self.on_config(|base, settings, profiles| base.unsaved(settings, profiles));
         self.swap_kept();
         let Err(Fault { kind: FaultKind::ConfigConflict(c), detail }) = earlier else { return f };
-        let name = match *c {
-            ConfigConflict::Changed { name, .. } | ConfigConflict::Gone { name, .. } => name,
-            ConfigConflict::Taken { name, .. } | ConfigConflict::Earlier { name } => name,
-            ConfigConflict::Missing { user, .. } => user,
-        };
-        // What it is called here: the file has it by the name it had.
-        let here = self.kept.profiles.iter().find(|p| p.origin.as_ref() == Some(&name));
-        let name = here.map_or(name, |p| p.name.clone());
-        Fault { kind: FaultKind::ConfigConflict(Box::new(ConfigConflict::Earlier { name })), detail }
+        // No connection: a setting.
+        if let (true, ConfigConflict::Changed { name, .. }) = (names.is_empty(), *c) {
+            names.push(name);
+        }
+        Fault { kind: FaultKind::ConfigConflict(Box::new(ConfigConflict::Earlier { names })), detail }
     }
 
     fn swap_kept(&mut self) {

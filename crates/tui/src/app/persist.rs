@@ -769,7 +769,10 @@ fn conflict_reason(c: &ConfigConflict) -> Msg {
         },
         ConfigConflict::Gone { name, .. } => Msg::ConfigGone { name },
         ConfigConflict::Taken { name, .. } => Msg::ConfigTaken { name },
-        ConfigConflict::Earlier { name } => Msg::ConfigEarlier { name },
+        ConfigConflict::Earlier { names } => {
+            let names = names.iter().map(|n| format!("“{n}”")).collect::<Vec<_>>().join(", ");
+            Msg::ConfigEarlier { names }
+        }
         ConfigConflict::Missing { item, name, user } => match item {
             Tunnel => Msg::ConfigMissingTunnel { name, user },
             Startup => Msg::ConfigMissingStartup { name, user },

@@ -745,6 +745,7 @@ impl App {
         self.profiles[i] = old;
         if let Err(fault) = checked {
             self.pending_tunnel_secret = None;
+            let fault = if fault.is_config_conflict() { self.or_earlier(fault) } else { fault };
             let error = self.fault_text("source.change.failed", &fault);
             return self.flash(Notice::new(Msg::SourceChangeFailed { error }, Level::Error));
         }

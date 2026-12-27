@@ -113,6 +113,15 @@ impl Base {
         shown(id, &now, &known, &parse(&theirs)?)
     }
 
+    /// The connections made or changed here that are not saved, by the names they have here.
+    pub fn unsaved(&self, settings: Settings, profiles: Profiles) -> Vec<String> {
+        let now = render(&self.ours, settings, Some(profiles)).and_then(|t| parse(&t));
+        let (Ok(saved), Ok(now)) = (parse(&self.ours), now) else { return Vec::new() };
+        let saved = entries(&saved, ConfigItem::Connection);
+        let same = |e: &Entry| find(&saved, e).is_some_and(|i| saved[i].says() == e.says());
+        entries(&now, ConfigItem::Connection).into_iter().filter(|e| !same(e)).map(|e| e.name).collect()
+    }
+
     /// Whether [`Base::save`] would be refused as the file is now. Writes nothing.
     pub fn check(&self, path: &Path, settings: Settings, profiles: Profiles) -> Result<(), Fault> {
         self.next(read(path)?.as_deref(), settings, profiles).map(drop)
