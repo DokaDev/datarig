@@ -29,6 +29,12 @@ en secret.migrate_failed: Keychain unavailable (no keychain on this system); pas
 en secret.error.file: Secrets file: a TOML error on line 3
 en secret.unavailable: Keychain unavailable (no keychain on this system); password will be asked when connecting
 en secret.error.keychain: OS keychain: the keychain is locked or access was denied
+en secret.not_stored: The password of prod is not saved, only kept until you quit: OS keychain: the keychain is locked or access was denied
+en ssh.secret_not_stored: The SSH secret of prod is not saved, only kept until you quit: OS keychain: the keychain is locked or access was denied
+en secret.maybe_not_stored: The password of prod may not be saved. It is kept until you quit: OS keychain: the keychain is locked or access was denied
+en ssh.secret_maybe_not_stored: The SSH secret of prod may not be saved. It is kept until you quit: OS keychain: the keychain is locked or access was denied
+en secret.left_in_config: The password of prod stays in the config file: OS keychain: the keychain is locked or access was denied
+en secret.maybe_not_removed: The password may still be in the OS keychain: its removal is not confirmed (OS keychain: the keychain is locked or access was denied). Look for the entry profile:1 there
 en secret.error.command_parse: Password command could not be split: a quote is not closed
 en secret.error.command_start: Password command: cannot run pass (permission denied)
 en source.change.failed: Nothing changed: permission denied

@@ -1091,7 +1091,7 @@ impl App {
         if kind == SourceKind::Keychain {
             self.save_account_to_keychain(&p, account, text, keychain::AfterSave::Form { plaintext: false });
         } else if let Err(e) = self.secrets.save_in(kind, &account, &text) {
-            let m = Notice::new(self.source_error(&e), Level::Warning);
+            let m = self.not_stored(&p.name, true, &e);
             self.flash(m);
         }
     }
@@ -1112,7 +1112,7 @@ impl App {
         } else {
             let m = match self.secrets.save_in(kind, &account, &text) {
                 Ok(()) => Notice::new(Msg::SshSecretSavedFile { name: p.name.clone() }, Level::Success),
-                Err(e) => Notice::new(self.source_error(&e), Level::Warning),
+                Err(e) => self.not_stored(&p.name, true, &e),
             };
             self.flash(m);
         }

@@ -13,7 +13,7 @@ use super::keychain::AfterSave;
 use super::persist::fault_reason;
 use super::*;
 use crate::app::profiles::source_name;
-use datarig_core::fault::{ErrorLog, Fault};
+use datarig_core::fault::{ErrorLog, Fault, FaultKind, KeychainFault};
 use datarig_core::secret::command::{self, CommandError};
 use datarig_core::secret::file::FileError;
 use datarig_core::secret::source::{self, SwitchError, Switched};
@@ -103,6 +103,13 @@ pub fn source_error_msg(i18n: &I18n, e: &SourceError) -> Msg {
     }
 }
 
+/// Whether a change in a store may have been made although it ended with `e`: the keychain failed on the
+/// way, or did not answer in time and may still do it.
+fn outcome_unknown(e: &SourceError) -> bool {
+    let SourceError::Keychain(f) = e else { return false };
+    matches!(f.kind, FaultKind::Keychain(KeychainFault::Failure | KeychainFault::NoAnswer))
+}
+
 impl App {
     /// [`source_error_msg`] in the UI language; the raw detail of a fault inside goes to the
     /// error log.
@@ -136,11 +143,34 @@ impl App {
         }
     }
 
-    /// A secret that has to go is still in its store.
+    /// A password (`ssh`: a tunnel's secret) of `name` that could not be saved, or may not be
+    /// ([`outcome_unknown`]): it is remembered until datarig quits.
+    pub(super) fn not_stored(&self, name: &str, ssh: bool, e: &SourceError) -> Notice {
+        let (name, error) = (name.to_string(), self.i18n.msg(&self.source_error(e)).to_string());
+        let msg = match (ssh, outcome_unknown(e)) {
+            (false, false) => Msg::SecretNotStored { name, error },
+            (false, true) => Msg::SecretMaybeNotStored { name, error },
+            (true, false) => Msg::SshSecretNotStored { name, error },
+            (true, true) => Msg::SshSecretMaybeNotStored { name, error },
+        };
+        Notice::new(msg, Level::Warning)
+    }
+
+    /// [`App::not_stored`] for a password that was plaintext in the config file: it stays there.
+    pub(super) fn left_in_config(&self, name: &str, e: &SourceError) -> Notice {
+        let (name, error) = (name.to_string(), self.i18n.msg(&self.source_error(e)).to_string());
+        Notice::new(Msg::SecretLeftInConfig { name, error }, Level::Warning)
+    }
+
+    /// A secret that has to go is still in its store, or may be ([`outcome_unknown`]).
     pub(super) fn secret_not_removed(&mut self, kind: SourceKind, account: &str, e: &SourceError) {
         let error = self.source_error(e);
-        let (from, error) = (self.source_text(kind), self.i18n.msg(&error).to_string());
-        let notice = Notice::new(Msg::SecretNotRemoved { from, account: account.to_string(), error }, Level::Warning);
+        let (from, error, account) = (self.source_text(kind), self.i18n.msg(&error).to_string(), account.to_string());
+        let msg = match outcome_unknown(e) {
+            true => Msg::SecretMaybeNotRemoved { from, account, error },
+            false => Msg::SecretNotRemoved { from, account, error },
+        };
+        let notice = Notice::new(msg, Level::Warning);
         self.notices.push(notice.clone());
         self.flash(notice);
     }
@@ -703,16 +733,20 @@ impl App {
             let stored = self.secrets.save_in(to, &account, &pw);
             // Not stored: remembered for this session only. A password that was already plaintext in
             // the file is replaced there rather than being lost.
-            if !p.password.is_empty() {
+            let plaintext = !p.password.is_empty();
+            if plaintext {
                 p.password = if stored.is_ok() { String::new() } else { pw.clone() };
                 self.profiles[idx].password = p.password.clone();
                 let _ = self.persist();
             }
-            warn = stored.err().map(|e| self.source_error(&e));
+            warn = stored.err().map(|e| match plaintext {
+                true => self.left_in_config(&p.name, &e),
+                false => self.not_stored(&p.name, false, &e),
+            });
         }
         self.form_saved(idx);
         let msg = match (warn, saved) {
-            (Some(e), _) => Notice::new(e, Level::Warning),
+            (Some(m), _) => m,
             (None, Some(m)) => m,
             (None, None) => Notice::new(Msg::ProfilesSaved { name: p.name.clone() }, Level::Success),
         };

@@ -432,7 +432,7 @@ impl App {
             } else {
                 flash = Some(match self.secrets.save_in(kind, &id.account(), &pw) {
                     Ok(()) => Notice::new(Msg::SecretSavedFile { name: name.clone() }, Level::Success),
-                    Err(e) => Notice::new(self.source_error(&e), Level::Warning),
+                    Err(e) => self.not_stored(&name, false, &e),
                 });
             }
         }

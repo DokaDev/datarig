@@ -270,6 +270,8 @@
 "ssh.passphrase_wrong" = "이 암호로 키를 열 수 없습니다. 다시 입력하세요."
 "ssh.secret_saved" = "{name}의 SSH 시크릿을 OS 키체인에 저장했습니다"
 "ssh.secret_saved_file" = "{name}의 SSH 시크릿을 시크릿 파일에 저장했습니다"
+"ssh.secret_not_stored" = "{name}의 SSH 시크릿을 저장하지 못해 종료할 때까지만 보관합니다: {error}"
+"ssh.secret_maybe_not_stored" = "{name}의 SSH 시크릿이 저장되지 않았을 수 있습니다. 종료할 때까지 보관합니다: {error}"
 "ssh.stage_connecting" = "연결"
 "ssh.stage_handshake" = "핸드셰이크"
 "ssh.stage_host_key" = "호스트 키 확인"

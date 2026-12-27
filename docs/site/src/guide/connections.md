@@ -56,7 +56,9 @@ Passwords are never written to the config file. Each profile picks a source with
 
 - Every keychain call runs off the UI thread with a 10-second limit, so a locked or slow
   keychain cannot freeze the app. When the keychain does not work, datarig asks for the
-  password when connecting and keeps it in memory only.
+  password when connecting and keeps it in memory only. A password that could not be saved is kept
+  until you quit, and datarig says so. When it cannot tell whether the keychain saved or removed a
+  password, it says that too; for a removal it names the entry to look for.
 - When a PostgreSQL server asks for a password and none was given (nothing is saved for the
   profile yet), the status bar says a password is needed and the password prompt opens, on
   connect and on Test connection. The test's prompt tests with what you type and saves

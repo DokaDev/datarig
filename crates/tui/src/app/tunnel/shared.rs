@@ -361,7 +361,7 @@ impl App {
         } else {
             let m = match self.secrets.save_in(kind, &account, &text) {
                 Ok(()) => Notice::new(Msg::TunnelSecretSavedFile { name }, Level::Success),
-                Err(e) => Notice::new(self.source_error(&e), Level::Warning),
+                Err(e) => self.not_stored(&name, true, &e),
             };
             self.flash(m);
         }
