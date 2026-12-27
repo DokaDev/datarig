@@ -10,7 +10,8 @@
 //! * Its answer is kept; a newer release found now is said on the status line only (the notice
 //!   comes at the next launch).
 //! * `:update` says what is known, and never "up to date" after a check that failed. It also names
-//!   this install and the others on the `PATH`, which are looked for only then.
+//!   this install and the others on the `PATH`, which are looked for only then, on a thread of their
+//!   own: a folder there may be on a network that does not answer.
 //!
 //! Nothing checks with `[updates] check = "off"`, `DATARIG_NO_UPDATE_CHECK`, `CI`, in a debug
 //! build (unless a test gave its own fetcher), without a state directory, with an
@@ -24,7 +25,8 @@
 use super::overlay::{Buttons, Overlay, OverlayKind};
 use super::{App, AppEvent, Level, Notice};
 use datarig_core::config::{UpdateCheck, WhatsNewSetting};
-use datarig_core::update::install::{Found, Install, OnPath, cargo_home, on_path};
+use datarig_core::update::install::on_path::{OnPath, on_path, path_var};
+use datarig_core::update::install::{Found, Install, cargo_home};
 use datarig_core::update::proxy::{self, Proxy, Vars};
 use datarig_core::update::{self, Answer, Cache, Decision, Off, Outcome, Start, State, Switches, Version};
 use datarig_i18n::{Label, Msg};
@@ -51,6 +53,8 @@ pub struct Updates {
     pub running: bool,
     /// The notice waits for What's new to close.
     pub pending: bool,
+    /// The installs on the `PATH` are looked for.
+    pub looking: bool,
     /// This install, looked for once (tests set it).
     pub installed: OnceCell<Option<Found>>,
 }
@@ -88,7 +92,8 @@ pub struct Installs {
     pub this: Found,
     /// The program that runs.
     pub program: PathBuf,
-    pub on_path: OnPath,
+    /// `None`: still looked for.
+    pub on_path: Option<OnPath>,
     /// The user's home folder, for `~`.
     pub home: Option<PathBuf>,
 }
@@ -134,13 +139,35 @@ impl App {
         cargo_home((self.env)("CARGO_HOME").map(PathBuf::from), home)
     }
 
-    /// This install and the others on the `PATH`.
-    fn installs(&self) -> Option<Installs> {
+    /// This install, and a search for the others on the `PATH`, unless one is going on: its answer comes
+    /// as [`AppEvent::InstallsFound`].
+    fn installs(&mut self) -> Option<Installs> {
         let this = self.installed()?.clone();
-        let cargo = self.cargo_home().map(|h| std::fs::canonicalize(&h).unwrap_or(h));
-        let on_path = on_path((self.env)("PATH").unwrap_or_default().as_ref(), &this, cargo.as_deref());
         let program = std::env::current_exe().unwrap_or_else(|_| this.home.clone());
-        Some(Installs { this, program, on_path, home: self.home() })
+        let mut installs = Installs { this: this.clone(), program: program.clone(), on_path: None, home: self.home() };
+        let path = path_var((self.env)("PATH"), std::env::var_os("PATH"));
+        let cargo = self.cargo_home();
+        let look = move || on_path(&path, &this, &program, cargo);
+        let Some(tx) = self.tx.clone() else {
+            installs.on_path = Some(look());
+            return Some(installs);
+        };
+        if !self.updates.looking {
+            // Detached, as the check: quitting does not wait for it.
+            let looks = std::thread::Builder::new().name("installs".into()).spawn(move || {
+                let _ = tx.send(AppEvent::InstallsFound(look()));
+            });
+            self.updates.looking = looks.is_ok();
+        }
+        Some(installs)
+    }
+
+    /// The installs on the `PATH` were found.
+    pub(super) fn installs_found(&mut self, found: OnPath) {
+        self.updates.looking = false;
+        if let Some(i) = self.overlays.update_notice_mut().and_then(|n| n.installs.as_mut()) {
+            i.on_path = Some(found);
+        }
     }
 
     /// The folder that what is kept for this install is kept by.

@@ -71,7 +71,8 @@ that failed).
 
 It also names the datarig that runs, with its version and how it was installed, and the
 [other installs](#several-installs) in the folders of your `PATH`, and says which of them typing `datarig`
-starts by that `PATH` (a shell alias is not seen). A link to a program already named is not another install.
+starts by that `PATH` (a shell alias is not seen). They are looked for while the dialog is open, for about
+two seconds at most: a folder that does not answer, for example on a network, is named and holds nothing up. A link to a program already named is not another install.
 The other programs are only looked at, never run: the version of one is named only when Homebrew or conda
 recorded it. It also says when the one that runs was updated since it started. An install in no folder of your `PATH`, such as one in a conda environment that is not active, is
 not found.

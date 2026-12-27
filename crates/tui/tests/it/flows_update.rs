@@ -465,14 +465,16 @@ fn update_says_what_is_known_and_never_up_to_date_after_a_failure() {
 #[cfg(unix)]
 #[test]
 fn update_names_the_installs_on_the_path() {
-    use datarig_core::update::install::{Named, OnPath};
+    use datarig_core::update::install::on_path::{Named, OnPath};
     let named = |path: &str, install: Install, version: Option<&str>| Named {
         path: path.into(),
         found: Found { install, home: path.into(), version: version.map(str::to_string) },
+        script: path.contains("/w/"),
     };
     let brew = || named("/opt/homebrew/bin/datarig", Install::Homebrew(Tap::Own), Some("0.66.0"));
     let conda = || named("/home/u/envs/work/bin/datarig", Install::Conda(CondaTool::Any), Some("0.65.1"));
     let tool = || named("/home/u/a/very/long/way/to/a/folder/with/tools/of/mine/datarig", Install::Other, None);
+    let script = || named("/home/u/w/datarig", Install::Other, None);
     let source = || named("/home/u/.cargo/bin/datarig", Install::Source, None);
     // Its name, what is on the PATH, whether this one is the first there, a newer release.
     let cases = [
@@ -482,6 +484,8 @@ fn update_names_the_installs_on_the_path() {
         ("many", vec![conda(), tool(), source(), named("/x/datarig", Install::Other, None)], true, true, true),
         ("nowhere", vec![], false, false, false),
         ("updated", vec![conda()], true, true, false),
+        ("looking", vec![], false, false, false),
+        ("unanswered", vec![conda(), script(), tool(), source()], true, true, true),
     ];
     for (tag, others, here, first, newer) in cases {
         for lang in [Lang::En, Lang::Ko] {
@@ -499,17 +503,65 @@ fn update_names_the_installs_on_the_path() {
             }
             let i = n.installs.as_mut().unwrap();
             (i.this, i.program, i.home) = (brew().found, "/opt/homebrew/bin/datarig".into(), Some("/home/u".into()));
-            i.on_path = OnPath { this: here.then(brew), others: others.clone(), this_first: first };
+            i.on_path = Some(OnPath {
+                this: here.then(brew),
+                others: others.clone(),
+                this_first: first,
+                first_known: true,
+                ..OnPath::default()
+            });
             if tag == "updated" {
-                i.on_path.this.as_mut().unwrap().found.version = Some("0.67.0".into());
+                i.on_path.as_mut().unwrap().now = Some("0.67.0".into());
+            }
+            if tag == "unanswered" {
+                let dead = ["/Volumes/share/bin", "/Volumes/other/bin"].map(std::path::PathBuf::from);
+                let on = i.on_path.as_mut().unwrap();
+                (on.unanswered, on.first_known, on.now) = (dead.to_vec(), false, Some("0.67.0".into()));
+            }
+            if tag == "looking" {
+                i.on_path = None;
             }
             let name = format!("update_installs_{tag}_80x24");
             assert_screen!(name, lang, h.draw(80, 24));
             // Nothing is cut off at the bottom.
             let text = h.screen(80, 24);
             assert!(text.contains(&*h.app.i18n.label(Label::DialogButtonClose)), "{text}");
+            if tag == "unanswered" {
+                let restart = ko_or_en(lang, &Msg::UpdateNoticeUpdated { version: "0.67.0".into() });
+                assert!(text.contains(&restart[..20.min(restart.floor_char_boundary(20))]), "{text}");
+            }
         }
     }
+}
+
+fn ko_or_en(lang: Lang, m: &Msg) -> String {
+    datarig_i18n::I18n::new(lang).msg(m).to_string()
+}
+
+/// The dialog opens at once; the installs on the `PATH` come later, or never.
+#[test]
+fn the_dialog_does_not_wait_for_the_path() {
+    let s = State::new("looking");
+    let (mut h, mut rx) = launch(&s.config(), Some(&s), &[], FakeFetch::new(newer()));
+    let found = |h: &Harness| h.app.overlays.update_notice().unwrap().installs.as_ref().unwrap().on_path.is_some();
+    h.command("update");
+    assert!(!found(&h) && h.app.updates.looking);
+    // Closed and opened again meanwhile: one search, whose answer goes to the dialog that is open.
+    h.key(KeyCode::Esc);
+    h.command("update");
+    assert!(!found(&h));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.app.updates.looking && Instant::now() < deadline {
+        match rx.try_recv() {
+            Ok(ev) => h.app.on_app_event(ev),
+            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+    assert!(found(&h) && !h.app.updates.looking);
+    // One that comes when the dialog is closed goes nowhere.
+    h.key(KeyCode::Esc);
+    h.app.on_app_event(AppEvent::InstallsFound(Default::default()));
+    assert_eq!(h.overlay_kind(), None);
 }
 
 /// Without a newer release there is nothing to skip: the dialog closes, and nothing is kept.

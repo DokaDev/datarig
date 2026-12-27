@@ -246,6 +246,7 @@ impl App {
             AppEvent::GridSummary(a) => self.on_grid_summary(a),
             AppEvent::Clipboard(a) => self.on_clipboard_answer(a),
             AppEvent::UpdateChecked(a) => self.update_answered(a),
+            AppEvent::InstallsFound(f) => self.installs_found(f),
             AppEvent::FilterHistory(s) => self.on_filter_history_saved(s),
             AppEvent::TableView(s) => self.on_table_view_saved(s),
         }

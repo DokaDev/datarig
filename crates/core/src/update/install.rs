@@ -5,6 +5,8 @@
 //! A name read from a file goes into a command only when it is a plain one ([`plain`]): the
 //! command is made to be pasted into a shell.
 
+pub mod on_path;
+
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -144,67 +146,9 @@ impl Found {
     }
 }
 
-/// A program named datarig in a folder of the `PATH`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Named {
-    /// By the folder as the `PATH` has it.
-    pub path: PathBuf,
-    pub found: Found,
-}
-
-/// The datarigs that the `PATH` has.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct OnPath {
-    /// The first one that is the install asked about.
-    pub this: Option<Named>,
-    /// The other installs, each once, in the order of the `PATH`.
-    pub others: Vec<Named>,
-    /// The first of all is the install asked about.
-    pub this_first: bool,
-}
-
-impl OnPath {
-    /// The version that this install has on the disk by its record, when that is not `running`: it was
-    /// updated since it started.
-    pub fn updated(&self, running: &super::Version) -> Option<super::Version> {
-        let recorded = self.this.as_ref()?.found.version.as_deref()?;
-        // Homebrew's `0.66.0_1` is the second package of 0.66.0.
-        let version = super::Version::parse(recorded.split('_').next()?)?;
-        (version != *running).then_some(version)
-    }
-}
-
-/// The programs named datarig in the folders of `path` (the `PATH`), for the install `this`. Only
-/// looked at, never run. A link to a program already named is not another one. An install in no
-/// folder of the `PATH`, such as one in a conda environment that is not active, is not found.
-pub fn on_path(path: &std::ffi::OsStr, this: &Found, cargo_home: Option<&Path>) -> OnPath {
-    let mut out = OnPath::default();
-    for dir in std::env::split_paths(path) {
-        let path = dir.join(format!("datarig{}", std::env::consts::EXE_SUFFIX));
-        if !runs(&path) {
-            continue;
-        }
-        let found = Found::of(&path, cargo_home);
-        // By its place, not by the file: it may have been updated since this one started.
-        let is = |f: &Found| same(&f.home.to_string_lossy(), &found.home.to_string_lossy(), cfg!(windows));
-        if is(this) {
-            out.this_first |= out.this.is_none() && out.others.is_empty();
-            out.this.get_or_insert(Named { path, found });
-        } else if !out.others.iter().any(|o| is(&o.found)) {
-            out.others.push(Named { path, found });
-        }
-    }
-    out
-}
-
-/// Whether a shell would run the file at `path`.
-fn runs(path: &Path) -> bool {
-    let Ok(m) = std::fs::metadata(path) else { return false };
-    #[cfg(unix)]
-    let may = std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0;
-    #[cfg(not(unix))]
-    let may = true;
-    m.is_file() && may
+/// `path` as text that no other path has: as it is, else (it is not Unicode) with its bytes spelled out.
+pub(super) fn text(path: &Path) -> String {
+    path.to_str().map_or_else(|| format!("bytes:{path:?}"), str::to_string)
 }
 
 /// In a Homebrew `Cellar`: the formula's folder there, without the version's.

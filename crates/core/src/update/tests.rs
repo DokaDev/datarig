@@ -580,6 +580,18 @@ fn an_install_starts_from_what_an_older_version_kept_for_all() {
     let mut other = read_as(&path, "/envs/x");
     assert_eq!(other.clone().take_whats_new(&at("0.66.0", day)), None);
     assert_eq!(other.take_whats_new(&at("0.67.0", day)), Some(Some(v("0.66.0"))));
+    // Folders whose names are not Unicode, and differ in that only, are two installs.
+    #[cfg(unix)]
+    {
+        let odd = |b: &[u8]| PathBuf::from(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b));
+        let (one, two, spelled) = (odd(b"/envs/\xff"), odd(b"/envs/\xfe"), PathBuf::from("/envs/\\xff"));
+        let before = std::fs::read_to_string(&path).unwrap();
+        change(&path, Some(&one), |s| s.skip(v("0.68.0"))).unwrap();
+        let own = |p: &Path| load(&path, Some(p)).unwrap();
+        assert_eq!((own(&one).first, own(&two).first, own(&spelled).first), (false, true, true));
+        assert_eq!(own(&one).own.unwrap().skipped, Some(v("0.68.0")));
+        std::fs::write(&path, before).unwrap();
+    }
     // From then on each has its own.
     change(&path, Some(Path::new("/envs/x")), |s| {
         s.take_whats_new(&at("0.67.0", day));
