@@ -22,9 +22,9 @@
 
 use super::{CONFIG_VERSION, Config, ConfigError, parse};
 use crate::fault::FaultKind;
-use crate::policy;
-use crate::profile::ConnectionConfig;
+use crate::policy::{self, Policies};
 use crate::profile::session::SessionRef;
+use crate::profile::{ConnectionConfig, ProfileId};
 use toml::{Table, Value};
 use toml_edit::{Document, DocumentMut, Item, TableLike};
 
@@ -36,8 +36,8 @@ pub enum Effect {
     /// The careful choice is taken for the whole table, as the default may do what the user has
     /// forbidden: store a password in a place, ask a server, keep what was typed.
     Careful(Careful),
-    /// The connection at this place in the file does not open.
-    Connection(usize),
+    /// This connection does not open.
+    Connection(ProfileId),
     /// No connection with this environment opens.
     Environment(String),
     /// No connection through this tunnel preset opens.
@@ -82,14 +82,17 @@ impl InPart {
     /// Why connection `c` of [`Self::config`] must not open: the first of what is unread that
     /// concerns it.
     pub fn closed(&self, c: &ConnectionConfig) -> Option<&Unread> {
-        self.unread.iter().find(|u| self.concerns(&u.effect, c))
+        self.unread.iter().find(|u| u.closes(c, &self.config.policies))
     }
+}
 
-    fn concerns(&self, effect: &Effect, c: &ConnectionConfig) -> bool {
-        match effect {
+impl Unread {
+    /// Whether connection `c`, with the environments `policies`, must not open for it.
+    pub fn closes(&self, c: &ConnectionConfig, policies: &Policies) -> bool {
+        match &self.effect {
             Effect::Default | Effect::Careful(_) => false,
             Effect::All => true,
-            Effect::Connection(i) => self.config.connections.get(*i).is_some_and(|x| x.id == c.id),
+            Effect::Connection(id) => c.id == *id,
             Effect::Environment(name) => c.policy.as_deref() == Some(name),
             Effect::Tunnel(name) => c.tunnel.as_deref() == Some(name),
             Effect::Startup(name) => match &c.session {
@@ -98,7 +101,7 @@ impl InPart {
                 // Its environment's for its database. One whose environment is missing does not open
                 // for that.
                 SessionRef::Inherit => {
-                    let rules = self.config.policies.get(c.policy.as_deref()).ok();
+                    let rules = policies.get(c.policy.as_deref()).ok();
                     let mapped = rules.zip(c.dbms()).and_then(|(r, d)| r.session.get(d).map(str::to_string));
                     mapped.as_deref() == Some(name)
                 }
@@ -255,7 +258,8 @@ fn pieces(all: &Table) -> Vec<Piece> {
             ("connections", Value::Array(a)) => out.extend(a.iter().enumerate().map(|(i, v)| Piece {
                 path: vec![key(name), Step::Nth(i)],
                 value: v.clone(),
-                effect: Effect::Connection(i),
+                // One without an id gets the file refused.
+                effect: Effect::Connection(id_of(v)),
             })),
             ("policy", Value::Table(t)) => {
                 out.extend(entry(|k| if k == policy::DEFAULT { Effect::All } else { Effect::Environment(k) }, t))
@@ -269,6 +273,10 @@ fn pieces(all: &Table) -> Vec<Piece> {
         }
     }
     out
+}
+
+fn id_of(connection: &Value) -> ProfileId {
+    connection.get("id").and_then(Value::as_str).and_then(ProfileId::parse).unwrap_or_else(ProfileId::unset)
 }
 
 /// What the parser says to a file with only `piece` in it: the error, and what tells it from another

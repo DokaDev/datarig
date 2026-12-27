@@ -35,6 +35,13 @@ impl App {
             let m = Notice::new(Msg::ConnUnknownDriver { driver: conn.driver.clone() }, Level::Error);
             return self.attempt_failed(id, m);
         }
+        // Something about it is not known here: nothing is asked, run or sent.
+        if let Some(m) = self.closed_notice(&conn) {
+            self.close_tunnel(id);
+            self.attempt_failed(id, m.clone());
+            self.status = Some(m);
+            return;
+        }
         // An environment that is not defined: nothing is asked or sent (never under the default
         // rules instead).
         if let Err(e) = self.policy_of(id) {
@@ -106,6 +113,9 @@ impl App {
     pub(super) fn start_connect(&mut self, conn: ConnectionConfig, password: String) {
         if self.driver(&conn.driver).is_none() {
             return;
+        }
+        if let Some(m) = self.closed_notice(&conn) {
+            return self.attempt_failed(conn.id, m);
         }
         // Its environment went away while its password was asked for (or its session preset).
         if let Err(e) = self.policy_of(conn.id) {
@@ -185,6 +195,9 @@ impl App {
     /// is defined and its tunnel setting names a preset that is there (a session that starts
     /// with something else, a Startup SQL's test, checks its own statements).
     pub(super) fn reach_checks(&self, cfg: &ConnectionConfig) -> Result<(), Notice> {
+        if let Some(m) = self.closed_notice(cfg) {
+            return Err(m);
+        }
         if let Err(e) = self.policy_of(cfg.id) {
             return Err(self.unknown_environment_notice(&cfg.name, &e));
         }
@@ -301,6 +314,10 @@ impl App {
         context: datarig_core::driver::SessionContext,
         session_sql: Vec<datarig_core::driver::SessionStatement>,
     ) -> Option<Session> {
+        // The last door: every session of the app is opened here. The callers said why.
+        if self.closed_notice(cfg).is_some() {
+            return None;
+        }
         let driver = self.driver(&cfg.driver)?;
         let (etx, mut erx) = unbounded_channel();
         match self.tx.clone() {
@@ -1050,6 +1067,9 @@ impl App {
     }
 
     pub(super) fn start_test(&mut self, cfg: ConnectionConfig) {
+        if self.test_closed(&cfg) {
+            return;
+        }
         // What its sessions would start with must be valid first (the test itself opens no query
         // session: it asks the server's version).
         if let Err(e) = self.session_plan_of(&cfg) {
@@ -1104,6 +1124,14 @@ impl App {
         }
     }
 
+    /// Whether connection `cfg` stays closed ([`App::closed_notice`]), a test of it included: it says why.
+    fn test_closed(&mut self, cfg: &ConnectionConfig) -> bool {
+        let Some(m) = self.closed_notice(cfg) else { return false };
+        let text = m.render(&self.i18n).to_string();
+        self.test_refused(text);
+        true
+    }
+
     /// "Test connection": the form being edited (its source and password), else `profile`
     /// (the result goes to the status bar). The password comes through the profile's source.
     pub(super) fn test_in_context(&mut self, profile: Option<ProfileId>) {
@@ -1141,6 +1169,11 @@ impl App {
             }
             None => profile.and_then(|id| self.profile(id)).cloned().map(Target::Profile),
         };
+        if let Some(Target::Form(c, _) | Target::Profile(c)) = &target
+            && self.test_closed(&c.clone())
+        {
+            return;
+        }
         // An environment that is not defined: nothing is tried (a preset the form writes with
         // the profile is one).
         let made = self.overlays.form().and_then(|f| f.made_environment()).map(|e| e.name.clone());
@@ -1165,6 +1198,9 @@ impl App {
     /// (headless: here), then the server is asked.
     pub(super) fn start_test_with_command(&mut self, cfg: ConnectionConfig, cmd: String) {
         use datarig_core::secret::command;
+        if self.test_closed(&cfg) {
+            return;
+        }
         match self.route_of(&cfg) {
             Ok(datarig_core::profile::tunnel::Route::Direct) => {}
             Ok(_) if self.tx.is_some() => return self.start_tunnel_test(cfg, Some(cmd)),
