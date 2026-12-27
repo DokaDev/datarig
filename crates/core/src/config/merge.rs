@@ -299,7 +299,7 @@ fn merge(
         merge_items(kind, before, after, known, &mut doc, unread, &mut changed)?;
     }
     merge_settings(before, after, known, &mut doc, replaced)?;
-    merge_folders(before, after, &mut doc);
+    merge_folders(before, after, &mut doc, unread);
     merge_last_used(before, after, &mut doc);
     check_names((before, after), known, &theirs, &doc, &changed)?;
     Ok(doc)
@@ -525,10 +525,12 @@ fn merge_items(
         if !untouched(there, was.unwrap_or(e)) {
             return Err(both(was.unwrap_or(e)));
         }
-        // A new name here that somebody else gave to another one meanwhile.
+        // A new name here that somebody else gave to another one meanwhile, or that one has of which
+        // nothing could be read.
         let same = |a: &str| a.trim().to_lowercase() == e.name.trim().to_lowercase();
         let took = |(i, t): (usize, &Entry)| {
-            Some(i) != place && same(&t.name) && !find(&known, t).is_some_and(|k| same(&known[k].name))
+            let read = || find(&old, t).is_some();
+            Some(i) != place && same(&t.name) && !(find(&known, t).is_some_and(|k| same(&known[k].name)) && read())
         };
         if was.is_none_or(|w| w.name != e.name) && theirs.iter().enumerate().any(took) {
             return Err(conflict(ConfigConflict::Taken { item, name }));
@@ -961,8 +963,17 @@ fn folders(doc: &DocumentMut) -> Vec<String> {
     all.into_iter().flat_map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string))).collect()
 }
 
-fn merge_folders(before: &DocumentMut, after: &DocumentMut, doc: &mut DocumentMut) {
+fn merge_folders(before: &DocumentMut, after: &DocumentMut, doc: &mut DocumentMut, unread: &[Vec<Step>]) {
     let (old, new) = (folders(before), folders(after));
+    if unread.iter().any(|p| p.first().is_some_and(|s| is_key(s, "folders"))) {
+        // In a form that is not known here: the names that are changed here go in and out, if it is a list.
+        let theirs = folders(doc);
+        let Some(all) = doc.get_mut("folders").and_then(Item::as_array_mut) else { return };
+        let gone = |f: &str| old.iter().any(|o| o == f) && !new.iter().any(|n| n == f);
+        all.retain(|v| !v.as_str().is_some_and(gone));
+        new.iter().filter(|f| !old.contains(f) && !theirs.contains(f)).for_each(|f| all.push(f.as_str()));
+        return;
+    }
     let theirs = folders(doc);
     let mut all: Vec<&String> = theirs.iter().filter(|f| new.contains(f) || !old.contains(f)).collect();
     all.extend(new.iter().filter(|f| !old.contains(f) && !theirs.contains(f)));
@@ -971,12 +982,16 @@ fn merge_folders(before: &DocumentMut, after: &DocumentMut, doc: &mut DocumentMu
     }
 }
 
-/// The profile connected to last, if it is (still) in the file.
+/// The profile connected to last, if it is (still) in the file. One in a form that is not known here
+/// stays.
 fn merge_last_used(before: &DocumentMut, after: &DocumentMut, doc: &mut DocumentMut) {
     let has = |doc: &DocumentMut, id: &str| {
         entries(doc, ConfigItem::Connection).iter().any(|e| e.id.as_deref() == Some(id) || e.name == id)
     };
     let last = |d: &DocumentMut| text_of(d.as_table(), "last_used");
+    if last(doc).is_none() && doc.contains_key("last_used") {
+        return;
+    }
     match last(after) {
         Some(id) if last(before).as_ref() != Some(&id) && has(doc, &id) => {
             super::set(doc.as_table_mut(), "last_used", id);

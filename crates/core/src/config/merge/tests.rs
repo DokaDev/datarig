@@ -1307,3 +1307,56 @@ fn a_table_with_nothing_known_left_keeps_what_was_not_read() {
     assert!(new.iter().all(|l| l.trim().is_empty() || l.starts_with('#')), "{new:?}");
     assert_eq!(keys(&r).len(), known);
 }
+
+/// What is in the way of a change here without being known: it is not written over.
+#[test]
+fn what_was_not_read_is_not_written_over() {
+    let d = dir("in-part-over");
+    let path = d.0.join("config.toml");
+    let open = |text: &str| {
+        std::fs::write(&path, text).unwrap();
+        in_part(&path)
+    };
+    // An environment, a tunnel and a preset of which nothing could be read: their names are taken.
+    let whole = file()
+        .replace("[policy.prod]\n", "[policy]\nlive = \"see elsewhere\"\n\n[policy.prod]\n")
+        .replace("[startup.utc]\n", "[startup]\nzone = \"later\"\n\n[startup.utc]\n")
+        .replace("[tunnels.jump]\n", "[tunnels]\nhop = \"later\"\n\n[tunnels.jump]\n");
+    let taken = |item, name: &str| ConfigConflict::Taken { item, name: name.into() };
+    let mut r = open(&whole);
+    assert_eq!(keys(&r).len(), 3, "{:?}", keys(&r));
+    r.cfg.policies.environments_mut()[0].name = "live".into();
+    r.connection("two").policy = Some("live".into());
+    refused(&mut r, taken(ConfigItem::Environment, "live"));
+    let mut r = open(&whole);
+    r.cfg.sessions[0].name = "zone".into();
+    refused(&mut r, taken(ConfigItem::Startup, "zone"));
+    let mut r = open(&whole);
+    r.cfg.tunnels[0].name = "hop".into();
+    refused(&mut r, taken(ConfigItem::Tunnel, "hop"));
+    assert_eq!(text(&r), whole);
+    // Folders in a form that is not known.
+    for (folders, with_new) in [
+        (
+            "folders = [\"a\", { name = \"b\", color = \"red\" }] # mine",
+            Some("folders = [\"a\", { name = \"b\", color = \"red\" }, \"new\"] # mine"),
+        ),
+        ("folders = { a = 1 }", None),
+    ] {
+        let was = file().replace("theme = \"nord\"", &format!("{folders}\ntheme = \"nord\""));
+        let mut r = open(&was);
+        r.cfg.folders.insert(&FolderPath::parse("new").unwrap());
+        r.connection("one").folder = Some("new".into());
+        r.save().unwrap();
+        let now = text(&r);
+        assert!(now.contains(with_new.unwrap_or(folders)), "{now}");
+        assert!(now.contains("folder = \"new\""), "{now}");
+        assert_eq!(keys(&r).len(), 1);
+    }
+    // The connection used last, too.
+    let was = file().replace("theme = \"nord\"", "last_used = { id = \"x\" }\ntheme = \"nord\"");
+    let mut r = open(&was);
+    r.cfg.last_used = id(TWO);
+    r.save().unwrap();
+    assert_eq!(text(&r), was);
+}
