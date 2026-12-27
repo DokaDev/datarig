@@ -1,20 +1,53 @@
 //! The update notice ([`crate::app::updates`]): the new version, the command that updates this
-//! install, where What's new is, and how to turn the checks off.
+//! install, where What's new is, and how to turn the checks off. `:update` shows the installs in
+//! place of the last, and without a newer version what is known of the check.
 
 use crate::app::App;
 use crate::app::overlay::OverlayKind;
-use crate::text::{width, wrap_words};
+use crate::app::tunnel::short_path;
+use crate::app::updates::{Installs, NoticeAnswer};
+use crate::text::{sanitize_cell, width, wrap_words};
 use crate::theme;
 use crate::widgets::dialog::{button_row, centered, modal};
 use crate::widgets::put;
-use datarig_core::update::install::{RELEASES_URL, WHATS_NEW_URL, Way};
-use datarig_i18n::{Label, Msg};
+use datarig_core::update::install::{Found, Install, RELEASES_URL, WHATS_NEW_URL, Way};
+use datarig_i18n::{I18n, Label, Msg};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
+use std::path::Path;
 
 /// The notice is at most this wide.
 const MAX_W: u16 = 72;
+
+/// So many other installs are named; of more, how many there are.
+const OTHERS: usize = 3;
+
+/// So many rows of the summary show beside the installs.
+const SUMMARY: usize = 3;
+
+/// An install on one row of at most `w` columns: how it was installed and its version as far as they
+/// are known, and the program.
+fn install_row(
+    i18n: &I18n,
+    found: &Found,
+    version: Option<&str>,
+    program: &Path,
+    home: Option<&Path>,
+    w: usize,
+) -> String {
+    let kind = match found.install {
+        Install::Homebrew(_) => Some(Label::UpdateNoticeKindHomebrew),
+        Install::Conda(_) => Some(Label::UpdateNoticeKindConda),
+        Install::Source => Some(Label::UpdateNoticeKindSource),
+        Install::Other => None,
+    };
+    let kind = kind.map(|l| i18n.label(l).to_string());
+    let what: Vec<String> = version.map(str::to_string).into_iter().chain(kind).collect();
+    let what = if what.is_empty() { String::new() } else { format!("{}: ", what.join(", ")) };
+    let room = w.saturating_sub(width(&what)).max(12);
+    format!("{what}{}", sanitize_cell(&short_path(program, home, room)))
+}
 
 pub(crate) fn draw_update_notice(app: &mut App, area: Rect, buf: &mut Buffer) {
     let th = theme::cur();
@@ -29,10 +62,16 @@ pub(crate) fn draw_update_notice(app: &mut App, area: Rect, buf: &mut Buffer) {
     let text = |t: &str, style: Style, rows: &mut Vec<Vec<(String, Style)>>| {
         rows.extend(wrap_words(t, iw).into_iter().map(|r| vec![(r, style)]));
     };
-    let out = app.i18n.msg(&Msg::UpdateNoticeOut { version: n.version.to_string(), running: n.running.to_string() });
-    text(&out.to_string(), strong, &mut rows);
-    if let Some(s) = &n.summary {
-        text(s, plain, &mut rows);
+    let newer = Msg::UpdateNoticeOut { version: n.version.to_string(), running: n.running.to_string() };
+    text(&app.i18n.msg(n.status.as_ref().unwrap_or(&newer)).to_string(), strong, &mut rows);
+    if let Some(s) = n.summary.as_ref().filter(|_| n.status.is_none()) {
+        let mut lines = wrap_words(s, iw);
+        if n.installs.is_some() && lines.len() > SUMMARY {
+            lines.truncate(SUMMARY);
+            let last = &mut lines[SUMMARY - 1];
+            *last = crate::text::clip(&format!("{last} …"), iw);
+        }
+        rows.extend(lines.into_iter().map(|r| vec![(r, plain)]));
     }
     rows.push(Vec::new());
     // A label, then its values lined up after it; a value wraps under itself, at spaces only.
@@ -61,17 +100,61 @@ pub(crate) fn draw_update_notice(app: &mut App, area: Rect, buf: &mut Buffer) {
     // Both labels as wide as the wider one, so the values line up.
     let lw = width(&to_update).max(width(&whats_new));
     let pad = |l: &str| format!("{l}{}", " ".repeat(lw - width(l)));
-    field(&pad(&to_update), &how, &mut rows);
-    field(&pad(&whats_new), &[(WHATS_NEW_URL.to_string(), plain)], &mut rows);
-    rows.push(Vec::new());
-    text(&app.i18n.label(Label::UpdateNoticeOptOut).to_string(), muted, &mut rows);
-    let title = app.i18n.label(Label::UpdateNoticeTitle);
-    let keys = app.i18n.label(Label::UpdateNoticeKeys);
-    let labels = [
-        app.i18n.label(Label::DialogButtonClose),
-        app.i18n.label(Label::UpdateNoticeSkip),
-        app.i18n.label(Label::UpdateNoticeTurnOff),
-    ];
+    if n.status.is_none() {
+        field(&pad(&to_update), &how, &mut rows);
+        field(&pad(&whats_new), &[(WHATS_NEW_URL.to_string(), plain)], &mut rows);
+        rows.push(Vec::new());
+    }
+    match &n.installs {
+        None => text(&app.i18n.label(Label::UpdateNoticeOptOut).to_string(), muted, &mut rows),
+        Some(Installs { this, program, on_path, home }) => {
+            let i18n = &app.i18n;
+            let (mine, others) = (i18n.label(Label::UpdateNoticeThis), i18n.label(Label::UpdateNoticeOthers));
+            let lw = width(&mine).max(width(&others));
+            let pad = |l: &str| format!("{l}{}", " ".repeat(lw - width(l)));
+            let row = |f: &Found, version: Option<&str>, program: &Path| {
+                (install_row(i18n, f, version, program, home.as_deref(), iw.saturating_sub(lw + 2)), plain)
+            };
+            let program = on_path.this.as_ref().map_or(program, |t| &t.path);
+            field(&pad(&mine), &[row(this, Some(&n.running.to_string()), program)], &mut rows);
+            let mut named: Vec<_> = on_path
+                .others
+                .iter()
+                .take(OTHERS)
+                .map(|o| row(&o.found, o.found.version.as_deref(), &o.path))
+                .collect();
+            if let Some(more) = on_path.others.len().checked_sub(OTHERS).filter(|n| *n > 0) {
+                named.push((i18n.msg(&Msg::UpdateNoticeMore { number: more.to_string() }).to_string(), plain));
+            }
+            field(&pad(&others), &named, &mut rows);
+            // What the shell starts, as far as the PATH says: not an alias.
+            let said = match (on_path.others.first(), &on_path.this) {
+                (None, Some(_)) => i18n.label(Label::UpdateNoticeOnlyOne),
+                (None, None) => i18n.label(Label::UpdateNoticeNotOnPath),
+                (Some(_), _) if on_path.this_first => i18n.label(Label::UpdateNoticeStartsThis),
+                (Some(first), _) => {
+                    let path = sanitize_cell(&short_path(&first.path, home.as_deref(), iw));
+                    i18n.msg(&Msg::UpdateNoticeStarts { path })
+                }
+            };
+            text(&said.to_string(), muted, &mut rows);
+            if let Some(version) = on_path.updated(&n.running) {
+                let updated = Msg::UpdateNoticeUpdated { version: version.to_string() };
+                text(&i18n.msg(&updated).to_string(), plain, &mut rows);
+            }
+        }
+    }
+    let (title, keys) = match n.status {
+        None => (Label::UpdateNoticeTitle, Label::UpdateNoticeKeys),
+        Some(_) => (Label::UpdateNoticeStatusTitle, Label::UpdateNoticeStatusKeys),
+    };
+    let (title, keys) = (app.i18n.label(title), app.i18n.label(keys));
+    let label = |a: &NoticeAnswer| match a {
+        NoticeAnswer::Close => Label::DialogButtonClose,
+        NoticeAnswer::Skip => Label::UpdateNoticeSkip,
+        NoticeAnswer::TurnOff => Label::UpdateNoticeTurnOff,
+    };
+    let labels: Vec<_> = n.answers().iter().map(|a| app.i18n.label(label(a))).collect();
     let focus = n.focus;
     // Border (2), the rows, a blank line, the buttons.
     let shown = rows.len().min((area.height as usize).saturating_sub(4));

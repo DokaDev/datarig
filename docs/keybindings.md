@@ -916,7 +916,7 @@ Reserved (what's new): `Esc` `q` `Enter` `j` `k` `Down` `Up` `Ctrl+D` `Ctrl+U` `
 
 ## `overlay.update_notice`
 
-A newer release is out (at launch, from the last check; or `:update`): the version, the command that updates this install, and how to turn the checks off. Close has the focus: `Enter` presses the focused button, `Esc` or `q` closes (told again after a week), `s` skips this version, `o` turns the checks off (`[updates] check = "off"`); `Tab`, the arrows and `h`/`l` move the focus; a click on a button does what its key does. Inside `root`.
+A newer release is out (at launch, from the last check; or `:update`): the version, the command that updates this install, and how to turn the checks off. Close has the focus: `Enter` presses the focused button, `Esc` or `q` closes (told again after a week), `s` skips this version, `o` turns the checks off (`[updates] check = "off"`); `Tab`, the arrows and `h`/`l` move the focus; a click on a button does what its key does. `:update` also names this install and the others on your `PATH`; without a newer release it says what the last check found, and has Close only. Inside `root`.
 
 Reserved (the update notice (Close has the focus)): `Esc` `q` `Enter` `s` `o` `Tab` `Shift+Tab` `Left` `Right` `h` `l`
 

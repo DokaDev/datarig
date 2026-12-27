@@ -328,7 +328,8 @@ impl App {
         let now = self.now();
         let Some(n) = self.overlays.update_notice_mut() else { return };
         if let Some(i) = n.buttons.press(m.kind, m.column, m.row, now) {
-            self.update_notice_answer(super::updates::NoticeAnswer::ALL[i]);
+            let a = n.answers()[i];
+            self.update_notice_answer(a);
         }
     }
 

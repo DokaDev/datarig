@@ -476,6 +476,7 @@ const SAME_IN_KO: &[&str] = &[
     // The input mode indicator shows both scripts in either language.
     "status.hangul",
     // Protocol, tool and format names.
+    "update_notice.kind_homebrew",
     "relations_export.format.mermaid",
     "relations_export.format.d2",
     "form.field.dsn",
