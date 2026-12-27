@@ -28,15 +28,13 @@ day. There is one attempt a day, whether it worked or not, and no retries.
 datarig keeps what it learnt in `update.toml` in its state directory (see
 [where datarig keeps its files](../faq.md#where-does-datarig-keep-its-files)): when it last
 asked and how that ended, GitHub's tag for the answer, the latest version with its date and the
-opening paragraph of its notes (as one line, at most 300 characters), the newest version that
-ran here, a version you skipped, when you last closed the notice, and, after
-an update from a version before 0.65.0, that it still has to tell you that writes to SQLite files
-[wait for a commit](manual-commit.md).
+opening paragraph of its notes (as one line, at most 300 characters). And for each install, what is
+[its own](#several-installs).
 
 ## The notice
 
 When a newer release is known, the next start shows a notice, unless you skipped that version,
-closed its notice in the last week, or turned the checks off. It shows the new version and
+the notice has shown in the last week, or you turned the checks off. It shows the new version and
 yours, the opening paragraph of its notes (when they open with one), how to update your install,
 and where What's new is.
 
@@ -57,7 +55,7 @@ when the environment was made with a fixed version of datarig.
 | Key | What it does |
 |---|---|
 | `Enter` | Presses the button with the focus (Close at first) |
-| `Esc`, `q` | Close: the notice comes back after a week |
+| `Esc`, `q` | Close: the notice comes back after a week, as it also does when you quit without an answer |
 | `s` | Skip this version: not told about it again (a newer one is) |
 | `o` | Turn off the checks (saved as `[updates] check = "off"`) |
 | `Tab`, the arrows, `h`, `l` | Move the focus between the buttons |
@@ -83,9 +81,8 @@ Any of these turns the check off:
 
 datarig does not check either when `CI` is set to a value that is not empty (a CI service), in a
 development build (`cargo build` without `--release`), without a state directory, or when
-`update.toml` cannot be read (it is then left as it is). A second datarig open at the same time does not ask: it shows the
-notice from what the first one learnt, but does not keep your answer to it (closing it or
-skipping the version is done in the first one).
+`update.toml` cannot be read (it is then left as it is). A second datarig open at the same time does not
+ask: it knows what the first one learnt.
 
 ## What's new
 
@@ -94,3 +91,27 @@ ran before. The notes come with the program: nothing is fetched, and they are th
 [What's new](../whats-new.md) page of this site. `:whatsnew` shows them any time, and
 `[updates] whats_new = "off"` stops them from showing by themselves. See
 [Getting started](../getting-started.md#whats-new) for its keys.
+
+## Several installs
+
+You can have more than one datarig on a machine, for example from Homebrew and in a conda environment,
+each with a version of its own. They share the update check: together they ask GitHub once a day at most.
+Each has its own notice and What's new, so skipping a version in one says nothing about the others. When
+you have several windows of the same install open, one of them shows them.
+
+For each install `update.toml` keeps the folder it is in, the newest version that ran, a version you
+skipped, when its notice last showed, the day it last ran, and that it has told you that writes to SQLite files
+[wait for a commit](manual-commit.md) since 0.65.0. It tells you so once in each install where a version before
+0.66.0 has run on the machine.
+The folder can have your user name in it; the file is never sent anywhere. The 64 installs used last are
+kept.
+
+| Installed with | It is the same install as long as this stays the same |
+|---|---|
+| Homebrew | The formula's folder, `Cellar/datarig` |
+| A conda package | The environment's folder |
+| From the source, a release archive, or anything else | The path of the program, with links followed |
+
+**An install that runs for the first time with 0.66.0 or later does not repeat notes that another one has
+shown,** also when it was updated from an older version: `:whatsnew` shows them. Versions before 0.66.0 share
+the skipped version and What's new among themselves, as before.

@@ -5,13 +5,14 @@ use common::*;
 use datarig_core::config::{Config, WhatsNewSetting};
 use datarig_core::paths::Paths;
 use datarig_core::secret::{MemoryStore, SecretStore};
+use datarig_core::update::install::{Found, Install};
 use datarig_core::update::{self, Version, notes};
 use datarig_i18n::{Label, Lang};
 use datarig_tui::app::Startup;
 use datarig_tui::app::overlay::{Overlay, OverlayKind};
 use datarig_tui::app::whats_new::WhatsNewView;
 use ratatui::crossterm::event::{KeyCode, MouseEventKind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Notes of three versions, fixed (the screens do not change with each release's notes).
@@ -40,7 +41,10 @@ impl State {
         self.0.join(update::FILE)
     }
     fn seen(&self) -> Option<Version> {
-        update::load(&self.update()).unwrap().seen
+        self.seen_by(&Found::current(None).unwrap().home)
+    }
+    fn seen_by(&self, home: &Path) -> Option<Version> {
+        update::load(&self.update(), Some(home)).unwrap().own.unwrap().seen
     }
     fn write_seen(&self, v: &str) {
         std::fs::write(self.update(), format!("seen = \"{v}\"\n")).unwrap();
@@ -62,7 +66,15 @@ fn no_profiles() -> Config {
 }
 
 fn launch_at(cfg: &Config, state: &State) -> Harness {
+    launch_as(None, cfg, state)
+}
+
+/// Launched as the install in the folder `home` (`None`: the test's own).
+fn launch_as(home: Option<&str>, cfg: &Config, state: &State) -> Harness {
     let (mut app, clock) = new_app_with_clock(cfg, Lang::En);
+    if let Some(home) = home {
+        app.updates.installed.set(Some(Found { install: Install::Other, home: home.into() })).unwrap();
+    }
     app.whats_new_paused = false;
     let store = Arc::new(MemoryStore::new());
     app.set_secret_store(store.clone() as Arc<dyn SecretStore>);
@@ -144,17 +156,32 @@ fn turned_off_it_shows_nothing_but_seen_moves_on() {
     assert_eq!(s.seen(), Some(running()));
 }
 
+/// Two installs that were updated, both open: each shows what is new in it, in one of its windows.
 #[test]
-fn a_second_instance_and_an_unreadable_file_show_and_write_nothing() {
-    let s = State::new("second");
-    s.write_seen("0.1.0");
-    let _lock = datarig_core::workspace::acquire(&s.0).unwrap();
-    let h = launch_at(&no_profiles(), &s);
-    assert!(h.app.read_only);
-    assert_eq!(shown(&h), None);
-    assert_eq!(s.seen(), Some(Version::parse("0.1.0").unwrap()));
-    drop(h);
+fn each_install_shows_its_notes_in_one_window() {
+    let all = datarig_tui::app::whats_new::notes();
+    let (older, newer) = (all.sections[2].version, all.sections[1].version);
+    let s = State::new("installs");
+    let entry = |home: &str, seen: Version| format!("[[installs]]\npath = \"{home}\"\nseen = \"{seen}\"\n\n");
+    std::fs::write(s.update(), entry("/brew", older) + &entry("/envs/x", newer)).unwrap();
+    let since =
+        |v: &Version| Some(all.between(v, &running()).iter().map(|x| x.version.to_string()).collect::<Vec<_>>());
+    let first = launch_as(Some("/brew"), &no_profiles(), &s);
+    assert_eq!(shown(&first), since(&older));
+    let second = launch_as(Some("/brew"), &no_profiles(), &s);
+    assert!(second.app.read_only);
+    assert_eq!(shown(&second), None);
+    assert_eq!(s.seen_by(Path::new("/envs/x")), Some(newer), "the other one's stays");
+    let other = launch_as(Some("/envs/x"), &no_profiles(), &s);
+    assert_eq!(shown(&other), since(&newer));
+    // One that comes new does not show again what the others have shown.
+    let new = launch_as(Some("/envs/y"), &no_profiles(), &s);
+    assert_eq!(shown(&new), None);
+    assert_eq!(s.seen_by(Path::new("/envs/y")), Some(running()));
+}
 
+#[test]
+fn an_unreadable_file_shows_and_writes_nothing() {
     let s = State::new("unreadable");
     s.used_before();
     std::fs::write(s.update(), "seen = 39\n").unwrap();

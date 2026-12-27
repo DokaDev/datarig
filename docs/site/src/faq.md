@@ -141,11 +141,10 @@ holds no times, statements or names of yours, is never sent anywhere, and is not
 again (with connections or a saved workspace there, the first steps stay done). If you used datarig before tips existed, the first
 steps count as done.
 
-`update.toml` keeps the newest version of datarig that ran on this machine, so
-[What's new](getting-started.md#whats-new) shows once after an update, and what the
-[update check](guide/updates.md) learnt: when it last asked and how that ended, the latest
-release, a version you skipped and when you last closed the notice. A second datarig open at the
-same time reads it but never writes it.
+`update.toml` keeps what the [update check](guide/updates.md) learnt: when it last asked and how that
+ended, and the latest release. For [each install](guide/updates.md#several-installs) of datarig it keeps the
+folder the install is in, the newest version that ran, so [What's new](getting-started.md#whats-new) shows
+once after an update, a version you skipped and when the notice last showed. It is never sent anywhere.
 
 ## "This datarig does not know …" in the config file
 

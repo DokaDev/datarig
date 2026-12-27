@@ -13,19 +13,25 @@
 //!
 //! Nothing checks with `[updates] check = "off"`, `DATARIG_NO_UPDATE_CHECK`, `CI`, in a debug
 //! build (unless a test gave its own fetcher), without a state directory, with an
-//! `update.toml` that cannot be read, or in a second instance (which reads and tells only).
+//! `update.toml` that cannot be read, or in a second instance.
+//!
+//! What this install showed and what the user answered is kept for it alone ([`update::Own`]), also
+//! by a second instance, which may be another install. What's new and the notice are taken in the
+//! file, so two windows of one install do not both show them: the notice right before it is drawn for
+//! the first time ([`App::notice_shows`]), so one that nobody saw is not taken.
 
 use super::overlay::{Buttons, Overlay, OverlayKind};
 use super::{App, AppEvent, Level, Notice};
-use datarig_core::config::UpdateCheck;
-use datarig_core::update::install::{Install, cargo_home};
+use datarig_core::config::{UpdateCheck, WhatsNewSetting};
+use datarig_core::update::install::{Found, Install, cargo_home};
 use datarig_core::update::proxy::{self, Proxy, Vars};
-use datarig_core::update::{self, Answer, Cache, Decision, Off, Outcome, State, Switches, Version};
+use datarig_core::update::{self, Answer, Cache, Decision, Off, Outcome, Start, State, Switches, Version};
 use datarig_i18n::{Label, Msg};
 use datarig_update::{Fetch, Https};
 use jiff::Timestamp;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
-use std::path::PathBuf;
+use std::cell::OnceCell;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// What the app knows of the update check this run.
@@ -43,7 +49,9 @@ pub struct Updates {
     /// A check of this run is on its way.
     pub running: bool,
     /// The notice waits for What's new to close.
-    pub pending: Option<Version>,
+    pub pending: bool,
+    /// This install, looked for once (tests set it).
+    pub installed: OnceCell<Option<Found>>,
 }
 
 /// The update notice.
@@ -54,6 +62,8 @@ pub struct UpdateNotice {
     /// The release's one line, when known.
     pub summary: Option<String>,
     pub install: Install,
+    /// It opened by itself and was not drawn yet: it is still to be taken.
+    pub untaken: bool,
     /// The button `Enter` presses: Close, Skip this version, Turn off checks.
     pub focus: usize,
     pub buttons: Buttons,
@@ -90,11 +100,39 @@ impl App {
         }
     }
 
-    /// How this datarig was installed.
-    fn install(&self) -> Install {
-        let home = (self.env)("HOME").or_else(|| (self.env)("USERPROFILE")).map(PathBuf::from);
-        let cargo = cargo_home((self.env)("CARGO_HOME").map(PathBuf::from), home);
-        Install::current(cargo.as_deref())
+    /// This install.
+    fn installed(&self) -> Option<&Found> {
+        let find = || {
+            let home = (self.env)("HOME").or_else(|| (self.env)("USERPROFILE")).map(PathBuf::from);
+            Found::current(cargo_home((self.env)("CARGO_HOME").map(PathBuf::from), home).as_deref())
+        };
+        self.updates.installed.get_or_init(find).as_ref()
+    }
+
+    /// The folder that what is kept for this install is kept by.
+    fn install_home(&self) -> Option<&Path> {
+        self.installed().map(|f| f.home.as_path())
+    }
+
+    /// Today in UTC, `YYYY-MM-DD`.
+    pub(super) fn today(&self) -> String {
+        self.utc_now().strftime("%Y-%m-%d").to_string()
+    }
+
+    /// This start of this install, on the day `today`.
+    pub(super) fn this_start<'a>(&self, today: &'a str) -> Start<'a> {
+        Start {
+            running: Version::running(),
+            existing: self.tips.existed || self.tips.usage.onboarding_done,
+            on: self.prefs.whats_new == WhatsNewSetting::On,
+            later: self.onboarding_shown(),
+            today,
+        }
+    }
+
+    /// `update.toml`, as this install sees it.
+    pub(super) fn update_cache(&self) -> Cache {
+        Cache::load(&self.paths, self.install_home())
     }
 
     /// Launch (after What's new): the notice from what is known, and whether to check.
@@ -112,7 +150,7 @@ impl App {
         );
         // A fetcher a test gave never reaches the network: the debug build's switch is its.
         sw.debug_build &= self.updates.fetch.is_none();
-        let cache = Cache::load(&self.paths);
+        let cache = self.update_cache();
         let now = self.utc_now();
         self.updates.switches = Some(sw);
         self.updates.decision = Some(update::decide(now, &cache, &sw));
@@ -120,13 +158,39 @@ impl App {
         if self.onboarding_shown() {
             return;
         }
-        if let Some(v) = update::notice(now, &cache, &sw, &Version::running()) {
+        if update::tells(now, &cache, &sw)
+            && cache.state().is_some_and(|s| s.to_tell(now, &Version::running()).is_some())
+        {
             if self.overlays.is_open(OverlayKind::WhatsNew) {
-                self.updates.pending = Some(v);
+                self.updates.pending = true;
             } else {
-                self.open_update_notice(v, &cache);
+                self.open_notice_by_itself();
             }
         }
+    }
+
+    /// The notice opens by itself, if it is still to be told.
+    fn open_notice_by_itself(&mut self) {
+        let (now, cache) = (self.utc_now(), self.update_cache());
+        if let Some(v) = cache.state().and_then(|s| s.to_tell(now, &Version::running())) {
+            self.open_update_notice(v, &cache, true);
+        }
+    }
+
+    /// The notice is about to be drawn, on a screen that is large enough: whether it shows. Before the
+    /// first time it is taken in the file; if another window of this install has taken it since it
+    /// opened here, it closes. Where the file cannot be written it shows all the same.
+    pub fn notice_shows(&mut self) -> bool {
+        let Some(n) = self.overlays.update_notice_mut() else { return false };
+        if !std::mem::take(&mut n.untaken) {
+            return true;
+        }
+        let (now, running) = (self.utc_now(), Version::running());
+        let shows = self.change_update_state(|s| s.take_notice(now, &running)).is_none_or(|(_, taken)| taken.is_some());
+        if !shows {
+            self.overlays.close(OverlayKind::UpdateNotice);
+        }
+        shows
     }
 
     /// The first frame is drawn: a due check starts.
@@ -139,7 +203,7 @@ impl App {
         let now = self.utc_now();
         // The attempt is kept before anything is sent; if it cannot be, nothing is sent (the
         // interval could not be kept).
-        let Some(state) = self.change_update_state(|s| s.claim(now)) else { return };
+        let Some((state, ())) = self.change_update_state(|s| s.claim(now)) else { return };
         // A proxy that cannot be used: no request at all, never a direct one.
         let proxy = proxy::for_host(&self.proxy_vars(), update::HOST);
         if proxy == Proxy::Unsupported {
@@ -171,28 +235,23 @@ impl App {
             Answer::Release(r, _) => Some(r.version),
             _ => None,
         };
-        let Some(state) = self.change_update_state(|s| s.record(answer)) else { return };
+        let Some((state, ())) = self.change_update_state(|s| s.record(answer.clone())) else { return };
         if let Some(v) = found
             && v > Version::running()
             && !v.is_rc()
-            && state.skipped != Some(v)
+            && state.own.is_none_or(|o| o.skipped != Some(v))
         {
             self.flash(Notice::new(Msg::UpdateFound { version: v.to_string() }, Level::Info));
         }
     }
 
-    /// Change `update.toml` with `change`, read again first (another part of this run may have
-    /// written it). `None`, nothing written, when it cannot be read or written (or this instance
-    /// may not write it).
-    fn change_update_state(&mut self, change: impl FnOnce(&mut State)) -> Option<State> {
-        if self.read_only {
-            return None;
-        }
-        let Cache::Known(path, state) = Cache::load(&self.paths) else { return None };
-        let mut state = *state;
-        change(&mut state);
-        match update::save(&path, &state) {
-            Ok(()) => Some(state),
+    /// Change `update.toml` with `change`, as it is at that moment ([`update::change`]): what it says
+    /// then, and what `change` answered. `None`, nothing written, when it cannot be read or written.
+    /// A second instance may change it too, but for what only the one that checks writes.
+    pub(super) fn change_update_state<T>(&mut self, change: impl FnMut(&mut State) -> T) -> Option<(State, T)> {
+        let Cache::Known(path, _) = self.update_cache() else { return None };
+        match update::change(&path, self.install_home(), change) {
+            Ok(changed) => Some(changed),
             Err(e) => {
                 datarig_core::fault::ErrorLog::new(self.paths.errors_log())
                     .record("update.save", &datarig_core::fault::Fault::io(&e));
@@ -201,18 +260,26 @@ impl App {
         }
     }
 
-    /// Whether the user is still to be told that writes to SQLite files wait for a commit: once,
-    /// where a version before 0.65.0 ran, as `update.toml` says (once per run where that cannot
-    /// be written).
+    /// Whether the user is still to be told that writes to SQLite files wait for a commit: once in
+    /// each install, where an older version may have run ([`State::sqlite_waits_to_tell`]; once per run
+    /// where `update.toml` cannot be written).
     fn sqlite_waits_to_tell(&mut self) -> bool {
         if std::mem::replace(&mut self.sqlite_waits_told, true) {
             return false;
         }
-        if !Cache::load(&self.paths).state().is_some_and(|s| s.tell_sqlite_waits) {
+        let today = self.today();
+        let start = self.this_start(&today);
+        let tell = match self.update_cache() {
+            Cache::Known(_, s) => s.sqlite_waits_to_tell(&start),
+            // Nothing says that no older version ran.
+            Cache::Unreadable(_) => true,
+            Cache::NoStateDir => start.existing,
+        };
+        if !tell {
             return false;
         }
-        self.change_update_state(|s| s.tell_sqlite_waits = false);
-        true
+        // Another window of this install may have said it just now.
+        self.change_update_state(|s| s.take_sqlite_waits(&start)).is_none_or(|(_, told)| told)
     }
 
     /// Says in tab `id`'s Messages, once, that writes to SQLite files wait for a commit: when what
@@ -233,13 +300,14 @@ impl App {
         }
     }
 
-    fn open_update_notice(&mut self, version: Version, cache: &Cache) {
+    fn open_update_notice(&mut self, version: Version, cache: &Cache, untaken: bool) {
         let summary = cache.state().filter(|s| s.latest == Some(version)).and_then(|s| s.summary.clone());
         let notice = UpdateNotice {
             version,
             running: Version::running(),
             summary,
-            install: self.install(),
+            install: self.installed().map_or(Install::Other, |f| f.install.clone()),
+            untaken,
             focus: 0,
             buttons: Buttons::default(),
         };
@@ -254,9 +322,8 @@ impl App {
 
     /// What's new closed: the notice that waited for it, which opens by itself.
     pub(super) fn whats_new_closed(&mut self) {
-        if let Some(v) = self.updates.pending.take() {
-            let cache = Cache::load(&self.paths);
-            self.by_itself(|app| app.open_update_notice(v, &cache));
+        if std::mem::take(&mut self.updates.pending) {
+            self.by_itself(Self::open_notice_by_itself);
         }
     }
 
@@ -292,12 +359,15 @@ impl App {
             }
             NoticeAnswer::Skip => {
                 // Said only once kept; else why it was not (it would come back at the next launch).
-                let msg = match self.change_update_state(|s| s.skip(version)) {
-                    Some(_) => Notice::new(Msg::UpdateSkipped { version: version.to_string() }, Level::Info),
-                    None if self.read_only => Notice::new(Label::UpdateNotSkippedSecond, Level::Warning),
-                    None => {
+                let kept = self.change_update_state(|s| s.skip(version)).is_some_and(|(s, ())| s.own.is_some());
+                let msg = match kept {
+                    true => Notice::new(Msg::UpdateSkipped { version: version.to_string() }, Level::Info),
+                    false => {
                         let path = self.paths.update_file().map(|p| p.display().to_string()).unwrap_or_default();
-                        Notice::new(Msg::UpdateNotSkipped { path }, Level::Warning)
+                        let read = self.update_cache().state().is_some_and(|s| s.own.is_some());
+                        let why =
+                            if read { Msg::UpdateNotSkipped { path } } else { Msg::UpdateNotSkippedUnread { path } };
+                        Notice::new(why, Level::Warning)
                     }
                 };
                 self.flash(msg);
@@ -314,10 +384,10 @@ impl App {
 
     /// `:update`: the notice when a newer release is known, else what is known, in words.
     pub(super) fn show_update_status(&mut self) {
-        let cache = Cache::load(&self.paths);
+        let cache = self.update_cache();
         let running = Version::running();
         if let Some(latest) = cache.state().and_then(|s| s.latest).filter(|l| *l > running && !l.is_rc()) {
-            return self.open_update_notice(latest, &cache);
+            return self.open_update_notice(latest, &cache, false);
         }
         let msg = self.update_status(&cache, &running);
         self.flash(Notice::new(msg, Level::Info));

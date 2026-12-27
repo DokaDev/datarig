@@ -66,7 +66,9 @@ fn cargo_s_home_is_cargo_home_else_in_the_home_folder() {
 fn the_running_test_is_built_from_the_source() {
     // `cargo test` runs from the `deps` folder of a folder Cargo builds into, whatever the
     // target folder is named.
-    assert_eq!(Install::current(None), Install::Source);
+    let found = Found::current(None).unwrap();
+    assert_eq!(found.install, Install::Source);
+    assert_eq!(found.home, std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap());
 }
 
 /// A folder for a test's files, removed when dropped.
@@ -209,19 +211,19 @@ fn a_package_is_known_through_links_from_and_to_its_environment() {
     d.text(&format!("env/{RECORD}"), &record("datarig", &["bin/datarig"]));
     std::fs::create_dir_all(d.0.join("home/bin")).unwrap();
     symlink(&exe, d.0.join("home/bin/datarig")).unwrap();
-    assert_eq!(Install::of(&d.0.join("home/bin/datarig"), None), conda);
+    assert_eq!(Found::of(&d.0.join("home/bin/datarig"), None).install, conda);
     // The environment's file a link into the cache of packages.
     let cached = d.file("pkgs/datarig-0.65.0-h0_0/bin/datarig");
     d.text(&format!("soft/{RECORD}"), &record("datarig", &["bin/datarig"]));
     std::fs::create_dir_all(d.0.join("soft/bin")).unwrap();
     symlink(&cached, d.0.join("soft/bin/datarig")).unwrap();
-    assert_eq!(Install::of(&d.0.join("soft/bin/datarig"), None), conda);
-    assert_eq!(Install::of(&cached, None), Install::Other);
+    assert_eq!(Found::of(&d.0.join("soft/bin/datarig"), None).install, conda);
+    assert_eq!(Found::of(&cached, None).install, Install::Other);
     // One's own link in its place, to a build from the source.
     let built = d.file("src/target/release/datarig");
     std::fs::remove_file(d.0.join("soft/bin/datarig")).unwrap();
     symlink(&built, d.0.join("soft/bin/datarig")).unwrap();
-    assert_eq!(Install::of(&d.0.join("soft/bin/datarig"), None), Install::Source);
+    assert_eq!(Found::of(&d.0.join("soft/bin/datarig"), None).install, Install::Source);
 }
 
 #[test]
@@ -267,4 +269,66 @@ fn each_install_has_its_way_to_update() {
     ] {
         assert_eq!(install.update(), Update { way, later }, "{install:?}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_install_keeps_its_place_when_it_is_updated() {
+    let d = Scratch::new("home");
+    let root = std::fs::canonicalize(&d.0).unwrap();
+    let put = |path: &str, text: &str| {
+        let p = root.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, text).unwrap();
+        p
+    };
+    let link = |to: &Path, at: &str| {
+        let at = root.join(at);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&at);
+        std::os::unix::fs::symlink(to, &at).unwrap();
+        at
+    };
+    let home = |started: &Path| Found::of(started, None).home;
+    // Homebrew: by its link, by a link to that, and in the next version's folder.
+    for version in ["0.66.0", "0.67.0"] {
+        let exe = put(&format!("brew/Cellar/datarig/{version}/bin/datarig"), "");
+        let bin = link(&exe, "brew/bin/datarig");
+        let own = link(&bin, "me/bin/dr");
+        for started in [&exe, &bin, &own] {
+            assert_eq!(home(started), root.join("brew/Cellar/datarig"), "{version} {}", started.display());
+        }
+    }
+    // A conda environment, by a link to its folder too.
+    for version in ["0.66.0", "0.67.0"] {
+        let exe = put("envs/x/bin/datarig", version);
+        let _ = std::fs::remove_dir_all(root.join("envs/x/conda-meta"));
+        let record = r#"{"name": "datarig", "files": ["bin/datarig"]}"#;
+        put(&format!("envs/x/conda-meta/datarig-{version}-0.json"), record);
+        link(&root.join("envs/x"), "current");
+        for started in [exe, root.join("current/bin/datarig")] {
+            assert_eq!(home(&started), root.join("envs/x"), "{version} {}", started.display());
+        }
+    }
+    // Anything else is the program: replaced in its place it is the same, moved it is another.
+    let exe = put("tools/datarig", "1");
+    put("tools/datarig", "2");
+    assert_eq!((home(&exe), home(&link(&exe, "bin/datarig"))), (exe.clone(), exe.clone()));
+    let moved = root.join("tools/datarig-old");
+    std::fs::rename(&exe, &moved).unwrap();
+    assert_eq!(home(&moved), moved);
+}
+
+#[test]
+fn on_windows_neither_case_nor_slashes_make_another_install() {
+    let one = r"C:\Tools\datarig\datarig.exe";
+    for other in [r"c:\tools\DATARIG\datarig.exe", "C:/Tools/datarig/datarig.exe", r"\\?\C:\Tools\datarig\datarig.exe"]
+    {
+        assert!(same(one, other, true) && !same(one, other, false), "{other}");
+    }
+    assert!(same(r"\\?\UNC\server\share\datarig.exe", r"\\Server\share\datarig.exe", true));
+    assert!(!same(one, r"C:\Tools\datarig2\datarig.exe", true));
+    assert_eq!(kept(r"\\?\C:\Tools\datarig.exe", true), r"C:\Tools\datarig.exe");
+    assert!(same("/opt/a", "/opt/a", false) && !same("/opt/a", "/opt/A", false));
+    assert_eq!(kept("/opt/a", false), "/opt/a");
 }
