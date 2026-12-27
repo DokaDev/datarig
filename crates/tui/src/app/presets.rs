@@ -104,6 +104,9 @@ impl App {
             return;
         }
         let p = id.and_then(|id| self.preset(id)).cloned();
+        if let Some(m) = p.as_ref().filter(|_| duplicate).and_then(|p| self.copy_refused(&p.name, Effect::Tunnel)) {
+            return self.flash(m);
+        }
         let taken = |n: &str| self.presets.iter().any(|q| preset::same_name(&q.name, n));
         let copy = p.as_ref().filter(|_| duplicate).map(|p| profiles::copy_name(&p.name, taken));
         let mut f = ProfileForm::for_tunnel(p.as_ref(), copy);
@@ -401,8 +404,8 @@ impl App {
         // Something in its table is not known here, such as what is to be checked of the server.
         let unknown = |u: &&Unread| matches!(&u.effect, Effect::Tunnel(name) if *name == p.name);
         if let Some(u) = self.unread.iter().find(unknown) {
-            let line = u.line.map_or_else(|| "?".to_string(), |l| l.to_string());
-            let m = Msg::ConfigClosed { name: p.name.clone(), key: u.key.clone(), line };
+            let (key, line) = Self::unread_place(u);
+            let m = Msg::ConfigClosed { name: p.name.clone(), key, line };
             let text = self.i18n.msg(&m).to_string();
             return self.test_refused(text);
         }

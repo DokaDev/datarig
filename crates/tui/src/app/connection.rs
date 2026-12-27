@@ -1310,6 +1310,9 @@ impl App {
         if self.form_open_already() {
             return;
         }
+        if let Some(m) = idx.and_then(|i| self.profiles.get(i)).and_then(|p| self.closed_edit_notice(p)) {
+            return self.flash(m);
+        }
         let keychain_ok = self.keychain_ok();
         let form = match idx.and_then(|i| self.profiles.get(i).cloned().map(|p| (i, p))) {
             Some((i, p)) => {

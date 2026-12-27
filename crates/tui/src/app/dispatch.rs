@@ -1013,6 +1013,8 @@ impl App {
             p.origin = Some(p.name.clone());
         }
         self.keep();
+        // By the names that the items have now, and without what was deleted or set anew.
+        self.unread = self.config_base.unread().to_vec();
         if saved.foreign {
             self.notices.push(Notice::new(Label::ConfigForeign, Level::Info));
         }

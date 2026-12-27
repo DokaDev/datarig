@@ -1048,3 +1048,201 @@ fn a_password_goes_with_the_connection_and_its_tunnel_as_shown() {
     assert_eq!([ONE, TWO, T1, new.as_str()].map(|id| of(&here, id)), [false; 4]);
     assert_eq!(all(), [true; 3], "it is written again with all of them");
 }
+
+// ── a file read in part ─────────────────────────────────────────────────────
+
+/// [`file`] with something unknown in every place there is.
+fn newer() -> String {
+    file()
+        .replace("theme = \"nord\" # dark\n", "theme = \"nord\" # dark\npage_size = 0 # any\nicons = \"sometimes\"\n")
+        .replace("[ui]\n", "[holograms]\non = true\n\n[ui.grid2]\nwide = [1, 2]\n\n[ui]\nsmell  =  3 # odd\n")
+        .replace(
+            "read_only = true # never write\n",
+            "read_only = true # never write\nmask = [ \"mail\" ] # new\n\n[policy.prod.startup]\npostgres = \"utc\"\noracle = \"ora\" # new too\n",
+        )
+        .replace("dbms = \"postgres\"\n", "dbms = \"postgres\"\nwhen = \"first\"\n")
+        .replace("host = \"jump\"\n", "host = \"jump\"\ncertificate = \"c\"\n")
+        .replace("host = \"a\"\n", "host = \"a\"\nproxy = { kind = \"socks\" } # by hand\n")
+}
+
+fn in_part(path: &Path) -> Rig {
+    let mut cfg = part::read(&std::fs::read_to_string(path).unwrap()).unwrap().config;
+    (cfg.path, cfg.exists) = (Some(path.to_path_buf()), true);
+    Rig { cfg, path: path.to_path_buf() }
+}
+
+fn newer_rig(tag: &str) -> (Dir, Rig) {
+    let d = dir(tag);
+    let path = d.0.join("config.toml");
+    std::fs::write(&path, newer()).unwrap();
+    let r = in_part(&path);
+    (d, r)
+}
+
+/// The lines that `after` lacks and has more than `before`, each in the order of its file.
+fn lines(before: &str, after: &str) -> (Vec<String>, Vec<String>) {
+    let less = |a: &str, b: &str| {
+        let mut b: Vec<&str> = b.lines().collect();
+        let mut out = Vec::new();
+        for l in a.lines() {
+            match b.iter().position(|x| *x == l) {
+                Some(i) => drop(b.remove(i)),
+                None => out.push(l.to_string()),
+            }
+        }
+        out
+    };
+    (less(before, after), less(after, before))
+}
+
+fn keys(r: &Rig) -> Vec<(&str, &part::Effect)> {
+    r.cfg.base.unread().iter().map(|u| (u.key.as_str(), &u.effect)).collect()
+}
+
+/// What can be done here: its name, the change, the lines that go and those that come.
+type Deed = (&'static str, fn(&mut Rig), &'static [&'static str], &'static [&'static str]);
+
+const DEEDS: [Deed; 9] = [
+    ("a connect", |r| r.cfg.last_used = id(TWO), &[], &["last_used = \"22222222-2222-4222-8222-222222222222\""]),
+    ("a setting", |r| r.cfg.theme = "dracula".into(), &["theme = \"nord\" # dark"], &["theme = \"dracula\" # dark"]),
+    (
+        "a setting that was not understood",
+        |r| r.cfg.icons = super::super::IconsSetting::On,
+        &["icons = \"sometimes\""],
+        &["icons = \"on\""],
+    ),
+    ("an edit", |r| r.connection("one").host = "z".into(), &["host = \"a\""], &["host = \"z\""]),
+    ("a move", |r| r.connection("one").folder = Some("f".into()), &[], &["folder = \"f\""]),
+    (
+        "another name for an environment",
+        |r| {
+            r.cfg.policies.environments_mut()[0].name = "live".into();
+            r.connection("two").policy = Some("live".into());
+        },
+        &["[policy.prod]", "[policy.prod.startup]", "policy = \"prod\""],
+        &["[policy.live]", "[policy.live.startup]", "policy = \"live\""],
+    ),
+    ("another name for a tunnel", |r| r.cfg.tunnels[0].name = "hop".into(), &["[tunnels.jump]"], &["[tunnels.hop]"]),
+    (
+        "another name for a preset",
+        |r| {
+            r.cfg.sessions[0].name = "zone".into();
+            let map = &mut r.cfg.policies.environments_mut()[0].policy.session;
+            map.set(session::Dbms::Postgres, Some("zone".into()));
+        },
+        &["postgres = \"utc\"", "[startup.utc]"],
+        &["postgres = \"zone\"", "[startup.zone]"],
+    ),
+    (
+        "the last of a table with something unknown",
+        |r| {
+            let map = &mut r.cfg.policies.environments_mut()[0].policy.session;
+            map.set(session::Dbms::Postgres, None);
+        },
+        &["postgres = \"utc\""],
+        &[],
+    ),
+];
+
+#[test]
+fn what_was_not_read_stays_byte_for_byte() {
+    for (what, deed, less, more) in DEEDS {
+        let (_d, mut r) = newer_rig("in-part");
+        let known = keys(&r).len();
+        assert_eq!(known, 10, "{:?}", keys(&r));
+        deed(&mut r);
+        r.save().unwrap_or_else(|e| panic!("{what}: {e:?}"));
+        let (gone, new) = lines(&newer(), &text(&r));
+        assert_eq!(
+            (gone, new),
+            (less.iter().map(|s| s.to_string()).collect(), more.iter().map(|s| s.to_string()).collect()),
+            "{what}: {}",
+            text(&r)
+        );
+        // It is known still, and a second save changes nothing.
+        let left = if what.starts_with("a setting that") { known - 1 } else { known };
+        assert_eq!(keys(&r).len(), left, "{what}");
+        assert_eq!(in_part(&r.path).cfg.base.unread(), r.cfg.base.unread(), "{what}");
+        let once = text(&r);
+        r.save().unwrap();
+        assert_eq!(text(&r), once, "{what}");
+    }
+}
+
+#[test]
+fn what_was_not_read_goes_by_the_new_names() {
+    let (_d, mut r) = newer_rig("in-part-names");
+    let effect = |r: &Rig, key: &str| keys(r).into_iter().find(|(k, _)| *k == key).map(|(_, e)| e.clone());
+    assert_eq!(effect(&r, "policy.prod.mask"), Some(part::Effect::Environment("prod".into())));
+    r.cfg.policies.environments_mut()[0].name = "live".into();
+    r.connection("two").policy = Some("live".into());
+    r.cfg.tunnels[0].name = "hop".into();
+    r.save().unwrap();
+    assert_eq!(effect(&r, "policy.live.mask"), Some(part::Effect::Environment("live".into())));
+    assert_eq!(effect(&r, "tunnels.hop.certificate"), Some(part::Effect::Tunnel("hop".into())));
+    assert_eq!(effect(&r, "policy.prod.mask"), None);
+}
+
+#[test]
+fn a_deleted_item_takes_only_its_own_along() {
+    let (_d, mut r) = newer_rig("in-part-delete");
+    r.delete("one");
+    r.save().unwrap();
+    let (gone, new) = lines(&newer(), &text(&r));
+    assert!(new.is_empty(), "{new:?}");
+    let rest = |s: &String| !(s.is_empty() || s.starts_with('#'));
+    let of_one = ["[[connections]]", "name = \"one\"", "host = \"a\"", "proxy = { kind = \"socks\" } # by hand"];
+    let gone: Vec<&String> = gone.iter().filter(|s| rest(s)).collect();
+    assert!(of_one.iter().all(|l| gone.iter().any(|g| g == l)) && gone.len() == 8, "{gone:?}");
+    assert!(!keys(&r).iter().any(|(k, _)| k.starts_with("connections")), "{:?}", keys(&r));
+    assert_eq!(keys(&r).len(), 9);
+}
+
+#[test]
+fn a_table_that_holds_only_what_is_not_known_takes_a_new_key() {
+    let (_d, mut r) = newer_rig("in-part-table");
+    let set = |r: &mut Rig, to: Option<String>| {
+        r.cfg.policies.environments_mut()[0].policy.session.set(session::Dbms::Postgres, to);
+        r.save().unwrap();
+    };
+    set(&mut r, None);
+    set(&mut r, Some("utc".into()));
+    let (gone, new) = lines(&newer(), &text(&r));
+    assert!(gone.is_empty() && new.is_empty(), "{gone:?} {new:?}");
+}
+
+#[test]
+fn a_file_that_went_away_is_written_with_what_was_not_read() {
+    let (_d, mut r) = newer_rig("in-part-gone");
+    std::fs::remove_file(&r.path).unwrap();
+    r.cfg.theme = "dracula".into();
+    r.save().unwrap();
+    assert_eq!(text(&r), newer().replace("\"nord\"", "\"dracula\""));
+}
+
+#[test]
+fn what_others_write_meanwhile_stays_next_to_what_was_not_read() {
+    let (_d, mut r) = newer_rig("in-part-others");
+    let theirs = newer().replace("tips = \"off\"\n", "tips = \"off\"\ntaste = \"salt\"\n");
+    std::fs::write(&r.path, &theirs).unwrap();
+    r.connection("two").host = "b2".into();
+    assert!(r.save().unwrap().foreign);
+    assert_eq!(text(&r), theirs.replace("host = \"b\"", "host = \"b2\""));
+    // The same connection changed there, in what is not known here: theirs stays.
+    let theirs = text(&r).replace("socks", "http");
+    std::fs::write(&r.path, &theirs).unwrap();
+    r.connection("one").host = "a2".into();
+    refused(&mut r, changed(ConfigItem::Connection, "one"));
+    assert_eq!(text(&r), theirs);
+}
+
+#[test]
+fn passwords_are_not_moved_out_of_a_file_read_in_part() {
+    let d = dir("in-part-migration");
+    let path = d.0.join("config.toml");
+    let plain = file().replace("host = \"b\"\n", "host = \"b\"\npassword = \"pw\"\n");
+    std::fs::write(&path, &plain).unwrap();
+    assert!(Rig::open(&path).cfg.needs_migration());
+    std::fs::write(&path, plain.replace("[ui]\n", "[holograms]\non = true\n\n[ui]\n")).unwrap();
+    assert!(!in_part(&path).cfg.needs_migration());
+}

@@ -254,4 +254,7 @@
 "config.missing.startup" = "“{user}” 항목에 필요한 접속 시 SQL “{name}”: 다른 프로그램이 파일을 바꿔 둘 중 하나만 남게 됩니다. datarig를 다시 시작해 확인하세요"
 "config.for_this_run" = "저장 안 됨: “{name}”에 입력한 내용은 종료할 때까지만 유지됩니다. 설정 파일에 쓸 수 없습니다({error})"
 "config.closed" = "{name} 연결을 열지 않습니다: 설정 파일 {line}번째 줄의 “{key}”를 이 datarig가 알지 못합니다. 더 새로운 datarig가 썼거나 철자가 틀렸을 수 있습니다"
+"config.closed.edit" = "{name} 연결은 여기서 편집하거나 복제할 수 없습니다: 설정 파일 {line}번째 줄의 “{key}”를 이 datarig가 알지 못합니다. 옮기거나 삭제할 수 있고, 파일을 직접 고칠 수도 있습니다"
+"config.closed.save" = "저장 안 됨: {name} 연결을 열 수 없게 됩니다. 설정 파일 {line}번째 줄의 “{key}”를 이 datarig가 알지 못합니다"
+"config.closed.copy" = "“{name}” 항목은 여기서 복제할 수 없습니다: 설정 파일 {line}번째 줄의 “{key}”를 이 datarig가 알지 못해 복제본에서 빠지게 됩니다"
 "config.not_deleted" = "“{name}” 연결을 삭제하지 않았습니다: 설정 파일에 쓸 수 없습니다({error}). 쓸 수 있게 한 뒤 다시 삭제하세요"

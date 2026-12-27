@@ -20,7 +20,7 @@
 //! understands it. A file with a mistake of its own, such as a tunnel without a host, is refused as a
 //! whole, as ever.
 
-use super::{CONFIG_VERSION, Config, ConfigError, parse};
+use super::{Base, CONFIG_VERSION, Config, ConfigError, parse};
 use crate::fault::FaultKind;
 use crate::policy::{self, Policies};
 use crate::profile::session::SessionRef;
@@ -177,7 +177,7 @@ struct Piece {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Step {
+pub(super) enum Step {
     Key(String),
     Nth(usize),
 }
@@ -189,9 +189,34 @@ fn key(k: &str) -> Step {
 /// Reads `text`, leaving out what this version does not know. An error when it cannot be read even
 /// so: it is not TOML, it is of another format version (an older one would be migrated), or a
 /// connection has no id that could be kept.
+///
+/// The config's [`Config::base`] knows what was left out, so a save leaves it in the file.
 pub fn read(text: &str) -> Result<InPart, ConfigError> {
+    let Looked { mut config, kept, left } = look(text)?;
+    let unread = left.unread.clone();
+    config.base = Base::in_part(text, kept.as_deref().unwrap_or(text), &config, left);
+    Ok(InPart { config, unread })
+}
+
+/// What [`read`] left out of a file.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct Left {
+    pub unread: Vec<Unread>,
+    /// Where each of [`Self::unread`] is.
+    pub paths: Vec<Vec<Step>>,
+}
+
+pub(super) struct Looked {
+    config: Config,
+    /// The file's text without what is not known (`None`: all of it is).
+    kept: Option<String>,
+    pub left: Left,
+}
+
+/// [`read`], without the base for a save.
+pub(super) fn look(text: &str) -> Result<Looked, ConfigError> {
     let refused = match parse(text) {
-        Ok(config) => return Ok(InPart { config, unread: Vec::new() }),
+        Ok(config) => return Ok(Looked { config, kept: None, left: Left::default() }),
         Err(e) => e,
     };
     let (Ok(all), Ok(spans), Ok(mut kept)) =
@@ -202,7 +227,7 @@ pub fn read(text: &str) -> Result<InPart, ConfigError> {
     if all.get("version").and_then(Value::as_integer) != Some(CONFIG_VERSION.into()) {
         return Err(refused);
     }
-    let mut unread = Vec::new();
+    let mut left = Left::default();
     for mut piece in pieces(&all) {
         // A setting that is known here was taken out of it for its value.
         let mut lacks = false;
@@ -226,7 +251,8 @@ pub fn read(text: &str) -> Result<InPart, ConfigError> {
             let shown = matches!(path.as_slice(), [Step::Key(k)] if shown(&piece.effect, k));
             if unknown {
                 let effect = if shown { Effect::Default } else { piece.effect.clone() };
-                unread.push(Unread { key: named(&full), line: line_of(text, spans.as_table(), &full), effect });
+                left.unread.push(Unread { key: named(&full), line: line_of(text, spans.as_table(), &full), effect });
+                left.paths.push(full);
             }
             // A key that is not known here is not missed by anything.
             lacks |= !shown && !is_unknown_key(&e);
@@ -237,11 +263,12 @@ pub fn read(text: &str) -> Result<InPart, ConfigError> {
         }
     }
     // Something about several pieces at once, such as an id that two connections have.
-    let config = parse(&kept.to_string()).map_err(|_| refused.clone())?;
-    if unread.is_empty() || config.ids_assigned {
+    let kept = kept.to_string();
+    let config = parse(&kept).map_err(|_| refused.clone())?;
+    if left.unread.is_empty() || config.ids_assigned {
         return Err(refused);
     }
-    Ok(InPart { config, unread })
+    Ok(Looked { config, kept: Some(kept), left })
 }
 
 /// The pieces of a file.

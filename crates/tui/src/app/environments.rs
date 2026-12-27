@@ -13,6 +13,7 @@
 
 use super::profiles::{FormKind, ProfileForm};
 use super::*;
+use datarig_core::config::part::Effect;
 use datarig_core::policy::{self, Environment, EnvironmentId, Policy};
 use datarig_core::profile::tunnel::same_name;
 
@@ -255,6 +256,10 @@ impl App {
             return;
         }
         let e = id.and_then(|id| self.environment(id)).cloned();
+        if let Some(m) = e.as_ref().filter(|_| duplicate).and_then(|e| self.copy_refused(&e.name, Effect::Environment))
+        {
+            return self.flash(m);
+        }
         let taken = |n: &str| self.environments().iter().any(|q| same_name(&q.name, n));
         let copy = e.as_ref().filter(|_| duplicate).map(|e| profiles::copy_name(&e.name, taken));
         let mut f = ProfileForm::for_environment(e.as_ref(), copy);

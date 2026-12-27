@@ -132,7 +132,11 @@ const DOORS: [Door; 8] = [
     }),
     ("a test in the form", |h| {
         h.explore(NAME);
+        // No form opens for a closed one, but one that is open can be made to be.
+        let unread = std::mem::take(&mut h.app.unread);
         h.command("conn.edit");
+        assert!(h.app.overlays.form().is_some());
+        h.app.unread = unread;
         h.command("conn.test");
     }),
     ("a test of the tab's connection", |h| {

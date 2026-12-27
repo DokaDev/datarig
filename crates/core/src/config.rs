@@ -1408,10 +1408,13 @@ impl Default for Config {
 
 impl Config {
     /// The launch-time migration has work to do: an old file, profiles without
-    /// ids, or plaintext passwords. Never for a missing, unreadable or broken file.
+    /// ids, or plaintext passwords. Never for a missing, unreadable or broken file, nor for one with
+    /// something that is not known here ([`part`]): it writes the file as a whole, and what is not
+    /// known may say where a password goes.
     pub fn needs_migration(&self) -> bool {
         self.path.is_some()
             && self.exists
+            && self.base.unread().is_empty()
             && (self.version < CONFIG_VERSION
                 || self.ids_assigned
                 || self.connections.iter().any(has_movable_plaintext))

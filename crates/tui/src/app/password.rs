@@ -526,6 +526,9 @@ impl App {
         // A change of where the profile connects disconnects it: refused while that would end
         // something of a tab's (the form stays open, with its edits).
         let p = form.to_profile();
+        if let Some(m) = self.closed_save_notice(&p) {
+            return self.flash(m);
+        }
         if self.connect_change_refused(editing, &p) {
             return;
         }

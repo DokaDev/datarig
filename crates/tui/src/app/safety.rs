@@ -25,6 +25,7 @@
 use super::conn::{ExtensionRead, ExtensionState};
 use super::overlay::RunConfirm;
 use super::*;
+use datarig_core::config::part::{Effect, Unread};
 use datarig_core::engine::Fact;
 use datarig_core::policy::{Confirm, Policy, UnknownEnvironment};
 use datarig_core::sql::risk::{CallHint, Class, Danger, ExtensionLookup, NoWhere, ReadOnlyBlock, ReadOnlyContext, Why};
@@ -67,9 +68,40 @@ impl App {
     /// known here, so it may be a restriction. Asked before anything is read, run or sent for `c`, a
     /// password command and an SSH tunnel included.
     pub(super) fn closed_notice(&self, c: &ConnectionConfig) -> Option<Notice> {
-        let u = self.unread.iter().find(|u| u.closes(c, &self.policies))?;
-        let line = u.line.map_or_else(|| "?".to_string(), |l| l.to_string());
-        Some(Notice::new(Msg::ConfigClosed { name: c.name.clone(), key: u.key.clone(), line }, Level::Error))
+        let (key, line) = self.closed_by(c)?;
+        Some(Notice::new(Msg::ConfigClosed { name: c.name.clone(), key, line }, Level::Error))
+    }
+
+    /// Why connection `c` is not edited, renamed or copied: it is closed, and the form shows only what is
+    /// known here. (It can be moved and deleted.)
+    pub(super) fn closed_edit_notice(&self, c: &ConnectionConfig) -> Option<Notice> {
+        let (key, line) = self.closed_by(c)?;
+        Some(Notice::new(Msg::ConfigClosedEdit { name: c.name.clone(), key, line }, Level::Warning))
+    }
+
+    /// Why connection `c` of a form is not saved: it would be closed at once, and then not be edited any
+    /// more ([`App::closed_edit_notice`]).
+    pub(super) fn closed_save_notice(&self, c: &ConnectionConfig) -> Option<Notice> {
+        let (key, line) = self.closed_by(c)?;
+        Some(Notice::new(Msg::ConfigClosedSave { name: c.name.clone(), key, line }, Level::Warning))
+    }
+
+    /// Why the environment, tunnel or preset `name` that `effect` is of is not copied: the copy would
+    /// lack what is not known here, and may allow more.
+    pub(super) fn copy_refused(&self, name: &str, effect: fn(String) -> Effect) -> Option<Notice> {
+        let of = effect(name.to_string());
+        let (key, line) = Self::unread_place(self.unread.iter().find(|u| u.effect == of)?);
+        Some(Notice::new(Msg::ConfigClosedCopy { name: name.to_string(), key, line }, Level::Warning))
+    }
+
+    /// The place of the first thing that closes connection `c`.
+    fn closed_by(&self, c: &ConnectionConfig) -> Option<(String, String)> {
+        self.unread.iter().find(|u| u.closes(c, &self.policies)).map(Self::unread_place)
+    }
+
+    /// The key of `u`, and its line in words.
+    pub(super) fn unread_place(u: &Unread) -> (String, String) {
+        (u.key.clone(), u.line.map_or_else(|| "?".to_string(), |l| l.to_string()))
     }
 
     /// The rules profile `id` is held to: [`App::policy_of`], and for an environment that is not
