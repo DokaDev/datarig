@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_update.rs
+expression: backend
+---
+"╭ Ex╭ Update available ────────────────────────────────────────────────────╮───╮"
+"│   │ datarig 99.0.0 is out. You have 0.66.0.                              │   │"
+"│▾ C│ A summary that is long. A summary that is long. A summary that is    │   │"
+"│  ▸│ long. A summary that is long. A summary that is long. A summary that │   │"
+"│  ▸│ is long. A summary that is long. A summary that is long. A summary   │   │"
+"│  ▸│ that is long. A summary that is long. A summary that is long. A      │   │"
+"│▾ T│ summary that is long.                                                │   │"
+"│   │                                                                      │   │"
+"│▾ E│ To update:   Update the package datarig with the tool that manages   │   │"
+"│  ▸│              this environment (conda, mamba or pixi).                │   │"
+"│   │              The package may come out later than the release.        │   │"
+"│▾ S│ What's new:  https://dokadev.github.io/datarig/whats-new.html        │   │"
+"│   │                                                                      │   │"
+"│   │ This one:  0.66.0, Homebrew: /opt/homebrew/bin/datarig               │   │"
+"│   │ Others:    0.65.1, conda package: ~/envs/work/bin/datarig            │   │"
+"│   │            ~/a/very/long/way/to/a/folder/with/tools/of/mine/datarig  │   │"
+"│   │            built from the source: ~/.cargo/bin/datarig               │   │"
+"│   │            and 1 more                                                │   │"
+"│   │ By your PATH, typing datarig starts this one.                        │   │"
+"│   │                                                                      │   │"
+"│   │       [ Close ]     Skip this version       Turn off checks          │   │"
+"│   ╰────────────────────────────────── Enter close · s skip · o turn off ─╯   │"
+"╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
+"                                                                             EN "

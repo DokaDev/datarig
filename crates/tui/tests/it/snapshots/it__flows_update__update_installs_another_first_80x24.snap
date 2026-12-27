@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_update.rs
+expression: backend
+---
+"╭ Explorer ────────────╮╭ Workspace ───────────────────────────────────────────╮"
+"│  ＋ New connection   ││                                                      │" Hidden by multi-width symbols: [(4, " ")]
+"│▾ C╭ Update available ────────────────────────────────────────────────────╮   │"
+"│  ▸│ datarig 99.0.0 is out. You have 0.66.0.                              │   │"
+"│  ▸│ A summary that is long. A summary that is long. A summary that is    │   │"
+"│  ▸│ long. A summary that is long. A summary that is long. A summary that │   │"
+"│▾ T│ is long. A summary that is long. A summary that is long. A summary   │   │"
+"│   │ that is long. A summary that is long. A summary that is long. A      │   │"
+"│▾ E│ summary that is long.                                                │   │"
+"│  ▸│                                                                      │   │"
+"│   │ To update:   Update the package datarig with the tool that manages   │   │"
+"│▾ S│              this environment (conda, mamba or pixi).                │   │"
+"│   │              The package may come out later than the release.        │   │"
+"│   │ What's new:  https://dokadev.github.io/datarig/whats-new.html        │   │"
+"│   │                                                                      │   │"
+"│   │ This one:  0.66.0, Homebrew: /opt/homebrew/bin/datarig               │   │"
+"│   │ Others:    0.65.1, conda package: ~/envs/work/bin/datarig            │   │"
+"│   │ By your PATH, typing datarig starts ~/envs/work/bin/datarig          │   │"
+"│   │                                                                      │   │"
+"│   │       [ Close ]     Skip this version       Turn off checks          │   │"
+"│   ╰────────────────────────────────── Enter close · s skip · o turn off ─╯   │"
+"│                      ││                                                      │"
+"╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
+"                                                                             EN "

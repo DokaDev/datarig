@@ -34,6 +34,7 @@ environment:
 | `ALL_PROXY` | As `HTTPS_PROXY`, when neither it nor `https_proxy` is set; `all_proxy` when it is not set. |
 | `NO_PROXY` | Host names (with their subdomains) the update check reaches without the proxy, separated by commas; `*` for every host. `no_proxy` when it is not set. |
 | `CARGO_HOME` | Cargo's home (else `.cargo` in the home directory): a datarig in its `bin` was built from the source, and the update notice names the commands for that. |
+| `PATH` | `:update` looks in its folders for other installs of datarig, and names them. It never runs what it finds there. |
 | `DATARIG_SECRET_STORE` | `memory` keeps passwords in memory only: the OS keychain and the secrets file are never touched. `keychain`, or unset (or empty): the profiles' own password stores. Any other value is an error and datarig does not start. |
 | `XDG_CONFIG_HOME` | The config file is `$XDG_CONFIG_HOME/datarig/config.toml` when it is set (and `--config` is not given). |
 | `HOME` | The home directory: the config file is `~/.config/datarig/config.toml` without `XDG_CONFIG_HOME`, the data and state directories default to places under it, and `~` in an SSH key file is it. |

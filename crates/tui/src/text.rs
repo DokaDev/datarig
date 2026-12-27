@@ -255,6 +255,25 @@ pub fn cut_middle(s: &str, w: usize) -> String {
     format!("{head}…{}", tail.concat())
 }
 
+/// Shorten the path `s` to at most `w` columns: its longest part is cut in the middle ([`cut_middle`]), then
+/// the next longest, so the other folders stay and long names still read apart. When all parts are
+/// short and it is still too wide, the path as a whole is cut in the middle.
+pub fn cut_path(s: &str, w: usize) -> String {
+    /// A part keeps at least so many columns.
+    const PART: usize = 12;
+    let mut parts: Vec<String> = s.split_inclusive(std::path::is_separator).map(str::to_string).collect();
+    loop {
+        let over = parts.iter().map(|p| width(p)).sum::<usize>().saturating_sub(w);
+        if over == 0 {
+            return parts.concat();
+        }
+        let Some(longest) = parts.iter_mut().max_by_key(|p| width(p)).filter(|p| width(p) > PART) else {
+            return cut_middle(&parts.concat(), w);
+        };
+        *longest = cut_middle(longest, (width(longest).saturating_sub(over)).max(PART));
+    }
+}
+
 /// The ` · ` parts of `s` that fit `w` columns: the first always (clipped when even it does not
 /// fit), then each next one while it fits whole, so no part is ever cut in its middle.
 pub fn whole_parts(s: &str, w: usize) -> String {

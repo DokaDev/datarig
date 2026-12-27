@@ -73,7 +73,7 @@ fn launch_at(cfg: &Config, state: &State) -> Harness {
 fn launch_as(home: Option<&str>, cfg: &Config, state: &State) -> Harness {
     let (mut app, clock) = new_app_with_clock(cfg, Lang::En);
     if let Some(home) = home {
-        app.updates.installed.set(Some(Found { install: Install::Other, home: home.into() })).unwrap();
+        app.updates.installed.set(Some(Found { install: Install::Other, home: home.into(), version: None })).unwrap();
     }
     app.whats_new_paused = false;
     let store = Arc::new(MemoryStore::new());

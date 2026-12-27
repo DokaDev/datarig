@@ -399,7 +399,7 @@ fn entries(doc: &DocumentMut) -> Result<Vec<&Table>, Unreadable> {
 
 /// The place of the entry of the install in the folder `me`.
 fn place(entries: &[&Table], me: &Path) -> Option<usize> {
-    let me = me.to_string_lossy();
+    let me = install::text(me);
     let same = |t: &&Table| t.get("path").and_then(Item::as_str).is_some_and(|p| install::same(p, &me, cfg!(windows)));
     entries.iter().position(same)
 }
@@ -500,7 +500,7 @@ fn write_state(doc: &mut DocumentMut, was: &State, is: &State, me: Option<&Path>
         (Some(i), Some(was)) => (i, was.clone()),
         _ => {
             let mut t = Table::new();
-            t.insert("path", Item::Value(install::kept(&me.to_string_lossy(), cfg!(windows)).into()));
+            t.insert("path", Item::Value(install::kept(&install::text(me), cfg!(windows)).into()));
             all.push(t);
             (all.len() - 1, Own::default())
         }

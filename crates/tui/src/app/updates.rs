@@ -9,7 +9,9 @@
 //!   never waits for it, whatever it is stuck on (a name lookup that never returns).
 //! * Its answer is kept; a newer release found now is said on the status line only (the notice
 //!   comes at the next launch).
-//! * `:update` says what is known, and never "up to date" after a check that failed.
+//! * `:update` says what is known, and never "up to date" after a check that failed. It also names
+//!   this install and the others on the `PATH`, which are looked for only then, on a thread of their
+//!   own: a folder there may be on a network that does not answer.
 //!
 //! Nothing checks with `[updates] check = "off"`, `DATARIG_NO_UPDATE_CHECK`, `CI`, in a debug
 //! build (unless a test gave its own fetcher), without a state directory, with an
@@ -23,6 +25,7 @@
 use super::overlay::{Buttons, Overlay, OverlayKind};
 use super::{App, AppEvent, Level, Notice};
 use datarig_core::config::{UpdateCheck, WhatsNewSetting};
+use datarig_core::update::install::on_path::{OnPath, on_path, path_var};
 use datarig_core::update::install::{Found, Install, cargo_home};
 use datarig_core::update::proxy::{self, Proxy, Vars};
 use datarig_core::update::{self, Answer, Cache, Decision, Off, Outcome, Start, State, Switches, Version};
@@ -50,23 +53,49 @@ pub struct Updates {
     pub running: bool,
     /// The notice waits for What's new to close.
     pub pending: bool,
+    /// The installs on the `PATH` are looked for.
+    pub looking: bool,
     /// This install, looked for once (tests set it).
     pub installed: OnceCell<Option<Found>>,
 }
 
-/// The update notice.
+/// The update notice, or what `:update` says without a newer version.
 #[derive(Clone, Debug)]
 pub struct UpdateNotice {
+    /// The newer version; the running one when none is known.
     pub version: Version,
+    /// What is known of the check, when no newer version is.
+    pub status: Option<Msg>,
+    /// This install and the others on the `PATH` (`:update`).
+    pub installs: Option<Installs>,
     pub running: Version,
     /// The release's one line, when known.
     pub summary: Option<String>,
     pub install: Install,
     /// It opened by itself and was not drawn yet: it is still to be taken.
     pub untaken: bool,
-    /// The button `Enter` presses: Close, Skip this version, Turn off checks.
+    /// The button `Enter` presses, of [`UpdateNotice::answers`].
     pub focus: usize,
     pub buttons: Buttons,
+}
+
+impl UpdateNotice {
+    /// The buttons. Without a newer version there is nothing to skip.
+    pub fn answers(&self) -> &'static [NoticeAnswer] {
+        if self.status.is_some() { &NoticeAnswer::ALL[..1] } else { &NoticeAnswer::ALL }
+    }
+}
+
+/// The installs that `:update` names.
+#[derive(Clone, Debug)]
+pub struct Installs {
+    pub this: Found,
+    /// The program that runs.
+    pub program: PathBuf,
+    /// `None`: still looked for.
+    pub on_path: Option<OnPath>,
+    /// The user's home folder, for `~`.
+    pub home: Option<PathBuf>,
 }
 
 /// What a press on the notice does.
@@ -102,11 +131,43 @@ impl App {
 
     /// This install.
     fn installed(&self) -> Option<&Found> {
-        let find = || {
-            let home = (self.env)("HOME").or_else(|| (self.env)("USERPROFILE")).map(PathBuf::from);
-            Found::current(cargo_home((self.env)("CARGO_HOME").map(PathBuf::from), home).as_deref())
+        self.updates.installed.get_or_init(|| Found::current(self.cargo_home().as_deref())).as_ref()
+    }
+
+    fn cargo_home(&self) -> Option<PathBuf> {
+        let home = (self.env)("HOME").or_else(|| (self.env)("USERPROFILE")).map(PathBuf::from);
+        cargo_home((self.env)("CARGO_HOME").map(PathBuf::from), home)
+    }
+
+    /// This install, and a search for the others on the `PATH`, unless one is going on: its answer comes
+    /// as [`AppEvent::InstallsFound`].
+    fn installs(&mut self) -> Option<Installs> {
+        let this = self.installed()?.clone();
+        let program = std::env::current_exe().unwrap_or_else(|_| this.home.clone());
+        let mut installs = Installs { this: this.clone(), program: program.clone(), on_path: None, home: self.home() };
+        let path = path_var((self.env)("PATH"), std::env::var_os("PATH"));
+        let cargo = self.cargo_home();
+        let look = move || on_path(&path, &this, &program, cargo);
+        let Some(tx) = self.tx.clone() else {
+            installs.on_path = Some(look());
+            return Some(installs);
         };
-        self.updates.installed.get_or_init(find).as_ref()
+        if !self.updates.looking {
+            // Detached, as the check: quitting does not wait for it.
+            let looks = std::thread::Builder::new().name("installs".into()).spawn(move || {
+                let _ = tx.send(AppEvent::InstallsFound(look()));
+            });
+            self.updates.looking = looks.is_ok();
+        }
+        Some(installs)
+    }
+
+    /// The installs on the `PATH` were found.
+    pub(super) fn installs_found(&mut self, found: OnPath) {
+        self.updates.looking = false;
+        if let Some(i) = self.overlays.update_notice_mut().and_then(|n| n.installs.as_mut()) {
+            i.on_path = Some(found);
+        }
     }
 
     /// The folder that what is kept for this install is kept by.
@@ -173,7 +234,7 @@ impl App {
     fn open_notice_by_itself(&mut self) {
         let (now, cache) = (self.utc_now(), self.update_cache());
         if let Some(v) = cache.state().and_then(|s| s.to_tell(now, &Version::running())) {
-            self.open_update_notice(v, &cache, true);
+            self.open_update_notice(v, &cache, true, None, None);
         }
     }
 
@@ -300,10 +361,19 @@ impl App {
         }
     }
 
-    fn open_update_notice(&mut self, version: Version, cache: &Cache, untaken: bool) {
+    fn open_update_notice(
+        &mut self,
+        version: Version,
+        cache: &Cache,
+        untaken: bool,
+        status: Option<Msg>,
+        installs: Option<Installs>,
+    ) {
         let summary = cache.state().filter(|s| s.latest == Some(version)).and_then(|s| s.summary.clone());
         let notice = UpdateNotice {
             version,
+            status,
+            installs,
             running: Version::running(),
             summary,
             install: self.installed().map_or(Install::Other, |f| f.install.clone()),
@@ -332,15 +402,17 @@ impl App {
     /// move the focus.
     pub(super) fn update_notice_key(&mut self, key: KeyEvent, repeat: bool) {
         let Some(n) = self.overlays.update_notice_mut() else { return };
+        let count = n.answers().len();
         match key.code {
-            KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => n.focus = (n.focus + 1) % 3,
-            KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => n.focus = (n.focus + 2) % 3,
+            KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => n.focus = (n.focus + 1) % count,
+            KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => n.focus = (n.focus + count - 1) % count,
             _ if repeat => {}
             KeyCode::Enter => {
-                let a = NoticeAnswer::ALL[n.focus];
+                let a = n.answers()[n.focus];
                 self.update_notice_answer(a);
             }
             KeyCode::Esc | KeyCode::Char('q') => self.update_notice_answer(NoticeAnswer::Close),
+            KeyCode::Char('s' | 'o') if count == 1 => {}
             KeyCode::Char('s') => self.update_notice_answer(NoticeAnswer::Skip),
             KeyCode::Char('o') => self.update_notice_answer(NoticeAnswer::TurnOff),
             _ => {}
@@ -350,8 +422,11 @@ impl App {
     /// The notice was answered with `a`.
     pub(super) fn update_notice_answer(&mut self, a: NoticeAnswer) {
         let Some(n) = self.overlays.update_notice() else { return };
-        let version = n.version;
+        let (version, newer) = (n.version, n.status.is_none());
         self.overlays.close(OverlayKind::UpdateNotice);
+        if !newer {
+            return;
+        }
         let now = self.utc_now();
         match a {
             NoticeAnswer::Close => {
@@ -382,15 +457,17 @@ impl App {
         }
     }
 
-    /// `:update`: the notice when a newer release is known, else what is known, in words.
+    /// `:update`: the notice when a newer release is known, else what is known, in words; and the
+    /// installs.
     pub(super) fn show_update_status(&mut self) {
         let cache = self.update_cache();
         let running = Version::running();
         if let Some(latest) = cache.state().and_then(|s| s.latest).filter(|l| *l > running && !l.is_rc()) {
-            return self.open_update_notice(latest, &cache, false);
+            let installs = self.installs();
+            return self.open_update_notice(latest, &cache, false, None, installs);
         }
-        let msg = self.update_status(&cache, &running);
-        self.flash(Notice::new(msg, Level::Info));
+        let (msg, installs) = (self.update_status(&cache, &running), self.installs());
+        self.open_update_notice(running, &cache, false, Some(msg), installs);
     }
 
     /// What is known of the update check, in words.

@@ -112,7 +112,7 @@ fn launch_as(
 ) -> (Harness, UnboundedReceiver<AppEvent>) {
     let (mut app, clock) = new_app_with_clock(cfg, Lang::En);
     if let Some(home) = home {
-        app.updates.installed.set(Some(Found { install: Install::Other, home: home.into() })).unwrap();
+        app.updates.installed.set(Some(Found { install: Install::Other, home: home.into(), version: None })).unwrap();
     }
     app.set_secret_store(Arc::new(MemoryStore::new()) as Arc<dyn SecretStore>);
     app.set_env_lookup(Arc::new(move |k: &str| env.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())));
@@ -357,6 +357,12 @@ fn a_debug_build_never_makes_the_real_request() {
     }
 }
 
+/// What `:update` says of the check when no newer release is known.
+fn status(h: &Harness) -> String {
+    let n = h.app.overlays.update_notice().expect("a dialog");
+    h.app.i18n.msg(n.status.as_ref().expect("no newer release")).to_string()
+}
+
 /// Launched at `s` with `latest` already known: the notice is up.
 fn with_notice(s: &State, latest: &str) -> Harness {
     std::fs::write(s.file(), format!("latest = \"{latest}\"\nsummary = \"The summary line.\"\n")).unwrap();
@@ -420,8 +426,8 @@ fn update_says_what_is_known_and_never_up_to_date_after_a_failure() {
         }
         let (mut h, _rx) = launch(&cfg, Some(&s), env, FakeFetch::new(newer()));
         h.command("update");
-        let shown = h.overlay_kind();
-        (shown, h.status(160, 24))
+        let newer = h.app.overlays.update_notice().unwrap().status.is_none();
+        (newer, if newer { String::new() } else { status(&h) })
     };
     let skip = &[("DATARIG_NO_UPDATE_CHECK", "1")];
     let (_, t) = say(None, &[], true);
@@ -452,7 +458,123 @@ fn update_says_what_is_known_and_never_up_to_date_after_a_failure() {
     assert!(t.contains("Not checked: update.toml could not be read"), "{t}");
     // A newer release known: the notice, even skipped or closed.
     let (shown, _) = say(Some("latest = \"99.0.0\"\nskipped = \"99.0.0\"\n"), skip, false);
-    assert_eq!(shown, Some(OverlayKind::UpdateNotice));
+    assert!(shown);
+}
+
+/// `:update` names this install and the others on the `PATH`. Nothing looks for them at the start.
+#[cfg(unix)]
+#[test]
+fn update_names_the_installs_on_the_path() {
+    use datarig_core::update::install::on_path::{Named, OnPath};
+    let named = |path: &str, install: Install, version: Option<&str>| Named {
+        path: path.into(),
+        found: Found { install, home: path.into(), version: version.map(str::to_string) },
+        script: path.contains("/w/"),
+    };
+    let brew = || named("/opt/homebrew/bin/datarig", Install::Homebrew(Tap::Own), Some("0.66.0"));
+    let conda = || named("/home/u/envs/work/bin/datarig", Install::Conda(CondaTool::Any), Some("0.65.1"));
+    let tool = || named("/home/u/a/very/long/way/to/a/folder/with/tools/of/mine/datarig", Install::Other, None);
+    let script = || named("/home/u/w/datarig", Install::Other, None);
+    let source = || named("/home/u/.cargo/bin/datarig", Install::Source, None);
+    // Its name, what is on the PATH, whether this one is the first there, a newer release.
+    let cases = [
+        ("alone", vec![], true, true, false),
+        ("others", vec![conda(), tool()], true, true, false),
+        ("another_first", vec![conda()], true, false, true),
+        ("many", vec![conda(), tool(), source(), named("/x/datarig", Install::Other, None)], true, true, true),
+        ("nowhere", vec![], false, false, false),
+        ("updated", vec![conda()], true, true, false),
+        ("looking", vec![], false, false, false),
+        ("unanswered", vec![conda(), script(), tool(), source()], true, true, true),
+    ];
+    for (tag, others, here, first, newer) in cases {
+        for lang in [Lang::En, Lang::Ko] {
+            let s = State::new("look-installs");
+            let mut h = with_notice(&s, "99.0.0");
+            assert!(h.app.overlays.update_notice().unwrap().installs.is_none(), "not at the start");
+            h.key(KeyCode::Esc);
+            h.command("update");
+            h.app.i18n = datarig_i18n::I18n::new(lang);
+            let n = h.app.overlays.update_notice_mut().unwrap();
+            (n.running, n.install) = (v("0.66.0"), Install::Conda(CondaTool::Any));
+            n.summary = Some("A summary that is long. ".repeat(12));
+            if !newer {
+                n.status = Some(Msg::UpdateStatusUpToDate { version: "0.66.0".into(), age: "1 h".into() });
+            }
+            let i = n.installs.as_mut().unwrap();
+            (i.this, i.program, i.home) = (brew().found, "/opt/homebrew/bin/datarig".into(), Some("/home/u".into()));
+            i.on_path = Some(OnPath {
+                this: here.then(brew),
+                others: others.clone(),
+                this_first: first,
+                first_known: true,
+                ..OnPath::default()
+            });
+            if tag == "updated" {
+                i.on_path.as_mut().unwrap().now = Some("0.67.0".into());
+            }
+            if tag == "unanswered" {
+                let dead = ["/Volumes/share/bin", "/Volumes/other/bin"].map(std::path::PathBuf::from);
+                let on = i.on_path.as_mut().unwrap();
+                (on.unanswered, on.first_known, on.now) = (dead.to_vec(), false, Some("0.67.0".into()));
+            }
+            if tag == "looking" {
+                i.on_path = None;
+            }
+            let name = format!("update_installs_{tag}_80x24");
+            assert_screen!(name, lang, h.draw(80, 24));
+            // Nothing is cut off at the bottom.
+            let text = h.screen(80, 24);
+            assert!(text.contains(&*h.app.i18n.label(Label::DialogButtonClose)), "{text}");
+            if tag == "unanswered" {
+                let restart = h.app.i18n.msg(&Msg::UpdateNoticeUpdated { version: "0.67.0".into() }).to_string();
+                assert!(text.contains(&restart[..20.min(restart.floor_char_boundary(20))]), "{text}");
+            }
+        }
+    }
+}
+
+/// The dialog opens at once; the installs on the `PATH` come later, or never.
+#[test]
+fn the_dialog_does_not_wait_for_the_path() {
+    let s = State::new("looking");
+    let (mut h, mut rx) = launch(&s.config(), Some(&s), &[], FakeFetch::new(newer()));
+    let found = |h: &Harness| h.app.overlays.update_notice().unwrap().installs.as_ref().unwrap().on_path.is_some();
+    h.command("update");
+    assert!(!found(&h) && h.app.updates.looking);
+    // Closed and opened again meanwhile: one search, whose answer goes to the dialog that is open.
+    h.key(KeyCode::Esc);
+    h.command("update");
+    assert!(!found(&h));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.app.updates.looking && Instant::now() < deadline {
+        match rx.try_recv() {
+            Ok(ev) => h.app.on_app_event(ev),
+            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+    assert!(found(&h) && !h.app.updates.looking);
+    // One that comes when the dialog is closed goes nowhere.
+    h.key(KeyCode::Esc);
+    h.app.on_app_event(AppEvent::InstallsFound(Default::default()));
+    assert_eq!(h.overlay_kind(), None);
+}
+
+/// Without a newer release there is nothing to skip: the dialog closes, and nothing is kept.
+#[test]
+fn the_dialog_without_a_newer_release_only_closes() {
+    let s = State::new("status-keys");
+    let (mut h, _rx) = launch(&s.config(), Some(&s), &[], FakeFetch::new(newer()));
+    let before = s.own();
+    for key in [KeyCode::Char('s'), KeyCode::Char('o'), KeyCode::Tab, KeyCode::Left] {
+        h.command("update");
+        h.key(key);
+        assert_eq!(h.overlay_kind(), Some(OverlayKind::UpdateNotice), "{key:?}");
+        assert_eq!(h.app.prefs.update_check, UpdateCheck::On);
+        h.key(KeyCode::Enter);
+        assert_eq!(h.overlay_kind(), None);
+    }
+    assert_eq!(s.own(), before);
 }
 
 #[test]
@@ -538,14 +660,16 @@ fn update_follows_the_setting_as_it_is_now() {
     cfg.prefs.update_check = UpdateCheck::Off;
     let (mut h, _rx) = launch(&cfg, Some(&s), &[], FakeFetch::new(newer()));
     h.command("update");
-    assert!(h.status(160, 24).contains("Update checks are off (updates.check)"));
+    assert!(status(&h).contains("Update checks are off (updates.check)"));
+    h.key(KeyCode::Esc);
     h.command("set updates.check=on");
     h.command("update");
-    let t = h.status(160, 24);
+    let t = status(&h);
+    h.key(KeyCode::Esc);
     assert!(!t.contains("are off") && t.contains("Not checked yet"), "{t}");
     h.command("set updates.check=off");
     h.command("update");
-    assert!(h.status(160, 24).contains("Update checks are off (updates.check)"));
+    assert!(status(&h).contains("Update checks are off (updates.check)"));
 }
 
 #[test]

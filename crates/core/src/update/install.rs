@@ -5,6 +5,8 @@
 //! A name read from a file goes into a command only when it is a plain one ([`plain`]): the
 //! command is made to be pasted into a shell.
 
+pub mod on_path;
+
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -105,6 +107,9 @@ pub struct Found {
     /// The place that stays the same when this install is updated, and that no other install has: what
     /// is kept for it is kept by this ([`super::Own`]).
     pub home: PathBuf,
+    /// The version as the package manager wrote it down for this very file; never one that was asked
+    /// from the program or guessed.
+    pub version: Option<String>,
 }
 
 /// Finds one kind of install by the place of its executable (links followed), with Cargo's home.
@@ -133,25 +138,35 @@ impl Found {
     /// followed, and there such an install is not recognised).
     fn of(started: &Path, cargo_home: Option<&Path>) -> Self {
         let exe = std::fs::canonicalize(started).unwrap_or_else(|_| started.to_path_buf());
-        Self::by_place(&exe, cargo_home)
-            .or_else(|| conda(started))
-            .unwrap_or(Found { install: Install::Other, home: exe })
+        Self::by_place(&exe, cargo_home).or_else(|| conda(started)).unwrap_or(Found {
+            install: Install::Other,
+            home: exe,
+            version: None,
+        })
     }
+}
+
+/// `path` as text that no other path has: as it is, else (it is not Unicode) with its bytes spelled out.
+pub(super) fn text(path: &Path) -> String {
+    path.to_str().map_or_else(|| format!("bytes:{path:?}"), str::to_string)
 }
 
 /// In a Homebrew `Cellar`: the formula's folder there, without the version's.
 fn homebrew(exe: &Path, _: Option<&Path>) -> Option<Found> {
     let is = |p: Option<&Path>, name: &str| p.and_then(Path::file_name).is_some_and(|n| n == name);
     let formula = exe.ancestors().skip(1).find(|d| is(Some(d), "datarig") && is(d.parent(), "Cellar"))?;
-    Some(Found { install: Install::Homebrew(tap(exe)), home: formula.to_path_buf() })
+    // `Cellar/datarig/<version>/bin/datarig`.
+    let version = exe.strip_prefix(formula).ok()?.iter().next().and_then(|v| v.to_str()).filter(|v| plain(v));
+    let version = version.map(str::to_string);
+    Some(Found { install: Install::Homebrew(tap(exe)), home: formula.to_path_buf(), version })
 }
 
 /// From a conda package: the environment's folder.
 fn conda(exe: &Path) -> Option<Found> {
-    let (tool, environment) = conda_package(exe)?;
+    let (tool, environment, version) = conda_package(exe)?;
     // Its links followed, so that it is the same by whatever path it was started.
     let home = std::fs::canonicalize(&environment).unwrap_or(environment);
-    Some(Found { install: Install::Conda(tool), home })
+    Some(Found { install: Install::Conda(tool), home, version })
 }
 
 /// Built from the source: the program itself.
@@ -164,7 +179,7 @@ fn source(exe: &Path, cargo_home: Option<&Path>) -> Option<Found> {
     let found = cargo_home.is_some_and(|h| dir == Some(&h.join("bin")))
         || exe.ancestors().skip(1).any(built)
         || dir.is_some_and(cargo_build_folder);
-    found.then(|| Found { install: Install::Source, home: exe.to_path_buf() })
+    found.then(|| Found { install: Install::Source, home: exe.to_path_buf(), version: None })
 }
 
 /// The path of an install as it is kept: on Windows without the prefix `\\?\` that following links
@@ -208,14 +223,14 @@ fn tap(exe: &Path) -> Tap {
     }
 }
 
-/// What manages the conda environment that has `exe` from its package datarig, and its folder: the environment's
-/// `conda-meta` has a record of the package, and the record lists this very file. A build from the
+/// What manages the conda environment that has `exe` from its package datarig, its folder, and the
+/// package's version: the environment's `conda-meta` has a record of the package, and the record lists this very file. A build from the
 /// source inside the environment is in no record, whatever else is installed there.
 ///
 /// Neither `CONDA_PREFIX` nor a folder's name says it: both are there for other programs too.
-fn conda_package(exe: &Path) -> Option<(CondaTool, PathBuf)> {
+fn conda_package(exe: &Path) -> Option<(CondaTool, PathBuf, Option<String>)> {
     // The deepest place of a program in an environment is `Library/bin` (Windows).
-    let (environment, meta) = exe.ancestors().skip(1).take(3).find_map(|prefix| {
+    let (environment, meta, record) = exe.ancestors().skip(1).take(3).find_map(|prefix| {
         let file = exe.strip_prefix(prefix).ok()?.to_str()?.replace('\\', "/");
         let meta = prefix.join("conda-meta");
         let records = std::fs::read_dir(&meta).ok()?;
@@ -223,7 +238,7 @@ fn conda_package(exe: &Path) -> Option<(CondaTool, PathBuf)> {
             p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("datarig-") && n.ends_with(".json"))
         });
         let mut record = record.filter_map(|p| json(&p));
-        record.any(|r| lists(&r, &file)).then(|| (prefix.to_path_buf(), meta))
+        record.find(|r| lists(r, &file)).map(|r| (prefix.to_path_buf(), meta, r))
     })?;
     // pixi says which of its manifests made the environment; `pixi global` has one of its own.
     let pixi = json(&meta.join("pixi"));
@@ -233,7 +248,8 @@ fn conda_package(exe: &Path) -> Option<(CondaTool, PathBuf)> {
         Some(name) if global && plain(name) => CondaTool::PixiGlobal(name.to_string()),
         _ => CondaTool::Any,
     };
-    Some((tool, environment))
+    let version = record.get("version").and_then(Value::as_str).filter(|v| plain(v)).map(str::to_string);
+    Some((tool, environment, version))
 }
 
 /// Whether `record` (of `conda-meta`) is of the package datarig and lists `file`, a path from the

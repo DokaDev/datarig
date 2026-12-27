@@ -35,6 +35,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("core/src/shown.rs", "the program's own state"),
     ("core/src/update.rs", "update.toml"),
     ("core/src/update/install.rs", "the package manager's record of this installation"),
+    ("core/src/update/install/on_path.rs", "the first bytes of a program named datarig on the PATH: a script or not"),
     ("core/src/usage.rs", "usage.toml"),
     ("core/src/workspace.rs", "the program's own state"),
     ("tui/src/app/chooser.rs", "the trash of the consoles"),

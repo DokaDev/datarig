@@ -114,6 +114,23 @@ fn clip_start_keeps_the_end() {
 }
 
 #[test]
+fn cut_path_cuts_the_longest_folder_in_its_middle() {
+    let cut = |s: &str, w| {
+        let out = cut_path(s, w);
+        assert!(width(&out) <= w, "{out}");
+        out
+    };
+    assert_eq!(cut("~/envs/x/bin/datarig", 20), "~/envs/x/bin/datarig");
+    // Two that differ at the end of a long name still read apart.
+    let long = |end: &str| format!("~/envs/{}-{end}/bin/datarig", "analytics-warehouse".repeat(3));
+    assert_eq!(cut(&long("a"), 40), "~/envs/analytics-w…rehouse-a/bin/datarig");
+    assert_ne!(cut(&long("a"), 40), cut(&long("b"), 40));
+    // Many short ones: the path as a whole.
+    assert_eq!(cut("/a/b/c/d/e/f/g/h/i/j/k/l/m", 11), "/a/b/…k/l/m");
+    assert_eq!(cut("/\u{ac00}\u{ac01}\u{ac04}/x", 3), "/…x");
+}
+
+#[test]
 fn cut_middle_keeps_the_start_and_the_end() {
     assert_eq!(cut_middle("orders", 8), "orders");
     assert_eq!(cut_middle("order_items", 8), "orde…ems");

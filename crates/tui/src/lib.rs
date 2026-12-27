@@ -55,6 +55,11 @@ pub const ENV_VARS: &[(&str, &str)] = &[
          from the source, and the update notice names the commands for that.",
     ),
     (
+        "PATH",
+        "`:update` looks in its folders for other installs of datarig, and names them. It never runs \
+         what it finds there.",
+    ),
+    (
         "DATARIG_SECRET_STORE",
         "`memory` keeps passwords in memory only: the OS keychain and the secrets file are never \
          touched. `keychain`, or unset (or empty): the profiles' own password stores. Any other \

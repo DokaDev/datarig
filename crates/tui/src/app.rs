@@ -348,6 +348,8 @@ pub enum AppEvent {
     Clipboard(edit::ClipAnswer),
     /// The update check answered.
     UpdateChecked(datarig_core::update::Answer),
+    /// The installs of datarig on the `PATH`, looked for by `:update`.
+    InstallsFound(datarig_core::update::install::on_path::OnPath),
     /// The filter history's writer wrote the file, or failed to.
     FilterHistory(filter_history::Saved),
     /// The hidden columns' writer wrote (or failed to).

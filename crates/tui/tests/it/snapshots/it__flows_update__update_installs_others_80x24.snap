@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_update.rs
+expression: backend
+---
+"╭ Explorer ────────────╮╭ Workspace ───────────────────────────────────────────╮"
+"│  ＋ New connection   ││                                                      │" Hidden by multi-width symbols: [(4, " ")]
+"│▾ Connections 3       ││  No open tabs                                        │"
+"│  ▸ ○   local-pg      ││  Pick a connection in the explorer, or press         │"
+"│  ▸ ○   v6            ││  Ctrl+O.                                             │"
+"│  ▸ ○   分析-replica  ││                                                      │" Hidden by multi-width symbols: [(10, " "), (12, " ")]
+"│▾ T╭ Updates ─────────────────────────────────────────────────────────────╮   │"
+"│   │ datarig 0.66.0 is up to date (checked 1 h)                           │   │"
+"│▾ E│                                                                      │   │"
+"│  ▸│ This one:  0.66.0, Homebrew: /opt/homebrew/bin/datarig               │   │"
+"│   │ Others:    0.65.1, conda package: ~/envs/work/bin/datarig            │   │"
+"│▾ S│            ~/a/very/long/way/to/a/folder/with/tools/of/mine/datarig  │   │"
+"│   │ By your PATH, typing datarig starts this one.                        │   │"
+"│   │                                                                      │   │"
+"│   │                              [ Close ]                               │   │"
+"│   ╰──────────────────────────────────────────────────────── Enter close ─╯   │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
+"                                                                             EN "
