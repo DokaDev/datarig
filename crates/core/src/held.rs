@@ -117,6 +117,12 @@ struct Held {
     kept: Vec<File>,
 }
 
+/// What a look at a file in its place saw ([`Held::look`]).
+struct Seen {
+    stamp: (u64, SystemTime),
+    own: Vec<(&'static str, Id, Option<SystemTime>)>,
+}
+
 impl Held {
     /// Whether `id` is the file, or the `-shm` file beside it. Looked up now, as SQLite makes
     /// that one when it first needs it (a session may change the journal mode).
@@ -171,13 +177,28 @@ impl Held {
     /// Remembers which files of the library's are the file's, while it is in its place: later
     /// another program may keep files of the same names there for another database.
     fn note(&mut self) {
+        if let Some(seen) = self.look() {
+            self.take(seen);
+        }
+    }
+
+    /// What is at the path, if that is the file.
+    fn look(&self) -> Option<Seen> {
+        if self.elsewhere(&self.path).is_some() {
+            return None;
+        }
+        let own = |end: &&'static str| {
+            let path = with(&self.path, end);
+            Some((*end, Id::of(&path).ok()?, born(&path)))
+        };
+        Some(Seen { stamp: stamp(&self.path)?, own: ENDS.iter().filter_map(own).collect() })
+    }
+
+    /// Takes over what a look saw, if the file is still in its place: one that went during the look
+    /// would be taken for changed when it is back.
+    fn take(&mut self, seen: Seen) {
         if self.elsewhere(&self.path).is_none() && !self.changed() {
-            (self.away, self.stamp) = (false, stamp(&self.path));
-            let seen = |end: &&'static str| {
-                let path = with(&self.path, end);
-                Some((*end, Id::of(&path).ok()?, born(&path)))
-            };
-            self.own = ENDS.iter().filter_map(seen).collect();
+            (self.away, self.stamp, self.own) = (false, Some(seen.stamp), seen.own);
         }
     }
 

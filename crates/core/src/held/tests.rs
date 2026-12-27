@@ -84,3 +84,47 @@ fn a_file_a_session_takes_while_it_is_read_is_closed_after_the_session() {
     assert!(!held().iter().any(|h| h.id == id));
     fs::remove_dir_all(&d).unwrap();
 }
+
+/// The file is moved during a look at it, and comes back untouched: it opens. What the look saw
+/// is not taken over, whether the file went in the middle of it or right after.
+#[cfg(unix)]
+#[test]
+fn a_file_moved_during_a_look_and_put_back_is_not_changed() {
+    let d = dir("race");
+    let (db, away) = (d.join("f.db"), d.join("moved.db"));
+    for name in ["f.db", "f.db-wal", "f.db-shm"] {
+        fs::write(d.join(name), "rows").unwrap();
+    }
+    let hold = Hold::on(&db).unwrap();
+    let with = |f: &dyn Fn(&mut Held)| f(held().iter_mut().find(|h| h.id == hold.id).unwrap());
+    let at = || hold.astray().map(|a| a.at);
+
+    // Another file is there when the look ends, or was there while it looked.
+    with(&|h| {
+        let seen = h.look().unwrap();
+        fs::rename(&db, &away).unwrap();
+        fs::write(&db, "another one").unwrap();
+        h.take(seen);
+        assert!(h.look().is_none(), "nothing is seen of another file");
+    });
+    assert_eq!(at(), Some(At::Another));
+    fs::rename(&away, &db).unwrap();
+    assert_eq!((at(), left_beside(&db)), (None, None));
+
+    // Nothing is there when the file's size and time are read.
+    fs::rename(&db, &away).unwrap();
+    hold.note();
+    assert_eq!(at(), Some(At::Nothing));
+    fs::rename(&away, &db).unwrap();
+    assert_eq!((at(), left_beside(&db)), (None, None));
+
+    // Written to while it was away, it is still told.
+    fs::rename(&db, &away).unwrap();
+    assert_eq!(at(), Some(At::Nothing));
+    fs::write(&away, "more rows").unwrap();
+    fs::rename(&away, &db).unwrap();
+    hold.note();
+    assert_eq!((at(), left_beside(&db).map(|a| a.at)), (Some(At::Changed), Some(At::Changed)));
+    drop(hold);
+    fs::remove_dir_all(&d).unwrap();
+}
