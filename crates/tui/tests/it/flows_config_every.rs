@@ -288,7 +288,8 @@ const KEYS: [&str; 15] = [
     "9m",
     "clear",
     "X7",
-    "/new",
+    // (A path has to be a full one.)
+    if cfg!(windows) { "C:/new" } else { "/new" },
     "SET jit = off",
     "next",
     "next",

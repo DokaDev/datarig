@@ -119,7 +119,7 @@ impl App {
     /// Remove `account`'s secret from the store of `kind`, and say so when it could not be.
     pub(super) fn remove_secret(&mut self, kind: SourceKind, account: &str) {
         if let Err(e) = self.secrets.remove_in(kind, account) {
-            self.secret_not_removed(kind, &e);
+            self.secret_not_removed(kind, account, &e);
         }
     }
 
@@ -130,17 +130,17 @@ impl App {
             SourceKind::Keychain => self.remove_from_keychain(vec![account.to_string()]),
             to => {
                 if let Some(Err(Unavailable(e))) = self.secrets.stores().of(to).map(|s| s.delete(account)) {
-                    self.secret_not_removed(to, &SourceError::File(FileError::Io(e)));
+                    self.secret_not_removed(to, account, &SourceError::File(FileError::Io(e)));
                 }
             }
         }
     }
 
     /// A secret that has to go is still in its store.
-    pub(super) fn secret_not_removed(&mut self, kind: SourceKind, e: &SourceError) {
+    pub(super) fn secret_not_removed(&mut self, kind: SourceKind, account: &str, e: &SourceError) {
         let error = self.source_error(e);
         let (from, error) = (self.source_text(kind), self.i18n.msg(&error).to_string());
-        let notice = Notice::new(Msg::SecretNotRemoved { from, error }, Level::Warning);
+        let notice = Notice::new(Msg::SecretNotRemoved { from, account: account.to_string(), error }, Level::Warning);
         self.notices.push(notice.clone());
         self.flash(notice);
     }
@@ -656,20 +656,17 @@ impl App {
             self.folders.insert(&f);
         }
         let saved = self.try_persist();
-        let mut for_this_run = false;
         let mut p = match (editing, old) {
             (Some(i), Some(old)) => std::mem::replace(&mut self.profiles[i], old),
             _ => self.profiles.pop().unwrap_or(p),
         };
-        let saved = match saved {
+        let mut not_written = None;
+        let mut saved = match saved {
             Ok(n) => n,
             // A config file that is not to be written (its folder read-only): for this run.
             Err(fault) if fault.never_writable() && made.is_none() && made_env.is_none() => {
-                for_this_run = true;
-                let (name, error) = (p.name.clone(), self.fault_text("config.save_failed", &fault));
-                let notice = Notice::new(Msg::ConfigForThisRun { name, error }, Level::Warning);
-                self.notices.push(notice.clone());
-                Some(notice)
+                not_written = Some(self.fault_text("config.save_failed", &fault));
+                None
             }
             Err(fault) => {
                 // Nothing changed, and the form stays open with what was typed. (The preset or the
@@ -683,8 +680,14 @@ impl App {
         let idx = self.put_profile(editing, p.clone());
         self.keep();
         // Its passwords are not left in a store for a new one that is gone after quitting, nor for the
-        // server that the file still has.
-        if for_this_run && self.config_shows(&p.id.to_string()).is_err() {
+        // server that the file still has. (If the file has it as it is here, it was another change that
+        // could not be written.)
+        if let Some(error) = not_written
+            && self.config_shows(&p.id.to_string()).is_err()
+        {
+            let notice = Notice::new(Msg::ConfigForThisRun { name: p.name.clone(), error }, Level::Warning);
+            self.notices.push(notice.clone());
+            saved = Some(notice);
             if !pw.is_empty() {
                 self.secrets.remember(&account, &pw);
             }

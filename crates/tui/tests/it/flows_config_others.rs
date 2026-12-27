@@ -281,13 +281,19 @@ fn with_a_config_that_cannot_be_written_a_new_connection_holds_for_this_run() {
     save_form(&mut h);
     h.settle();
     assert!(!h.form_open());
-    assert!(flashed(&h).contains("“two-copy” is there for this run only"), "{}", flashed(&h));
-    assert_eq!(said(&h, "“two-copy” is there for this run only"), 1);
+    assert!(flashed(&h).contains("what you entered for “two-copy” holds only until you quit"), "{}", flashed(&h));
+    assert_eq!(said(&h, "what you entered for “two-copy” holds only until you quit"), 1);
     assert_eq!((h.app.profiles.len(), h.app.theme_name.as_str(), s.text()), (3, "nord", before));
     let account = h.account("two-copy");
     assert_eq!(store.get(&account).unwrap(), None);
     assert_eq!(h.app.secrets.session(&account), Some("secret"));
     connect(&mut h, "two-copy");
+    // Nothing is deleted there, and that is said.
+    h.explore("two");
+    h.keys("d");
+    h.key(KeyCode::Char('y'));
+    assert!(flashed(&h).contains("“two” was not deleted: the config file cannot be written"), "{}", flashed(&h));
+    assert_eq!(h.app.profiles.len(), 3);
     // Another server for this run: its password is not kept for the one that the file has.
     let two = h.account("two");
     store.set(&two, "p2").unwrap();
@@ -322,6 +328,48 @@ fn with_a_config_that_cannot_be_written_a_new_connection_holds_for_this_run() {
     folder(0o700);
     set(&mut h, "ui.yank_flash=off");
     assert_eq!((s.read().connections.len(), s.read().theme.as_str()), (3, "nord"));
+}
+
+/// A change that only holds for this run, of a connection that is changed elsewhere before the file
+/// can be written: from then on it is in the way of every save, and each one says that it is this.
+#[cfg(unix)]
+#[test]
+fn a_save_refused_for_an_earlier_change_names_that_one() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Scratch::new("earlier");
+    let folder = |mode| std::fs::set_permissions(&s.0, std::fs::Permissions::from_mode(mode)).unwrap();
+    let mut h = s.open();
+    folder(0o500);
+    if std::fs::write(s.0.join("probe"), "").is_ok() {
+        return folder(0o700); // root
+    }
+    h.explore("two");
+    h.keys("e");
+    h.app.overlays.form_mut().unwrap().name.set("dos");
+    save_form(&mut h);
+    assert!(flashed(&h).contains("what you entered for “dos” holds only until you quit"), "{}", flashed(&h));
+    // The password of another one is saved: the file does not change for it.
+    h.explore("one");
+    h.keys("e");
+    h.settle();
+    h.app.overlays.form_mut().unwrap().password.set("p1");
+    save_form(&mut h);
+    h.settle();
+    assert_eq!(flashed(&h), "Saved one");
+    assert_eq!(h.store.get(&h.account("one")).unwrap().as_deref(), Some("p1"));
+    folder(0o700);
+    s.edit("policy = \"prod\"", "policy = \"prod\"\ncolor = \"red\"");
+    let before = s.text();
+    let says = "your earlier change of “dos” was not saved";
+    h.explore("one");
+    h.keys("c");
+    save_form(&mut h);
+    assert!(h.form_open() && flashed(&h).contains(says), "{}", flashed(&h));
+    h.key(KeyCode::Esc);
+    set(&mut h, "theme=nord");
+    assert!(flashed(&h).contains(says), "{}", flashed(&h));
+    assert_eq!(s.text(), before);
+    assert_eq!(h.app.profiles.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["one", "dos"]);
 }
 
 /// The steps of a break test: the environment's name is given to a looser one elsewhere, then a
@@ -437,7 +485,7 @@ fn a_password_that_stays_behind_is_said() {
     h.key(KeyCode::Char('y'));
     h.settle();
     assert_eq!(s.read().connections.len(), 1);
-    assert_eq!(said(&h, "the password is still in the OS keychain"), 1);
+    assert_eq!(said(&h, "The password is still in the OS keychain"), 1);
 }
 
 /// The password typed here is for the server this window shows, not for the one that the file has now.
@@ -525,11 +573,15 @@ fn a_password_typed_to_connect_is_not_stored_for_what_the_file_has_now() {
         let stored = store.get(&account).unwrap();
         if there == 0 {
             assert_eq!(stored.as_deref(), Some("typed"));
-            assert_eq!(said(&h, "Password not saved"), 0);
+            assert_eq!(said(&h, "Password kept only"), 0);
         } else {
             assert_eq!(stored, None, "{tag}");
             assert_eq!(h.app.secrets.session(&account), Some("typed"), "for this run");
-            assert_eq!(said(&h, "Password not saved: the config file does not have “one”"), 1, "{tag}");
+            assert_eq!(
+                said(&h, "Password kept only until you quit: “one” or its tunnel is not in the config file"),
+                1,
+                "{tag}"
+            );
         }
     }
 }

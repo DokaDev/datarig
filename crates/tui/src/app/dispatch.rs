@@ -871,9 +871,43 @@ impl App {
         self.kept = Kept {
             profiles: self.profiles.clone(),
             folders: self.folders.clone(),
+            presets: self.presets.clone(),
+            policies: self.policies.clone(),
+            session_presets: self.session_presets.clone(),
             default_source: self.default_source,
             prefs: self.prefs,
         };
+    }
+
+    /// Why a save was refused: `f`, or a change from before that is here and could not be saved
+    /// ([`Fault::never_writable`]). That one stands in the way if a save is refused without the change
+    /// it is for, too.
+    fn or_earlier(&mut self, f: datarig_core::fault::Fault) -> datarig_core::fault::Fault {
+        use datarig_core::fault::{ConfigConflict, Fault, FaultKind};
+        self.swap_kept();
+        let earlier = self.check_config();
+        self.swap_kept();
+        let Err(Fault { kind: FaultKind::ConfigConflict(c), detail }) = earlier else { return f };
+        let name = match *c {
+            ConfigConflict::Changed { name, .. } | ConfigConflict::Gone { name, .. } => name,
+            ConfigConflict::Taken { name, .. } | ConfigConflict::Earlier { name } => name,
+            ConfigConflict::Missing { user, .. } => user,
+        };
+        // What it is called here: the file has it by the name it had.
+        let here = self.kept.profiles.iter().find(|p| p.origin.as_ref() == Some(&name));
+        let name = here.map_or(name, |p| p.name.clone());
+        Fault { kind: FaultKind::ConfigConflict(Box::new(ConfigConflict::Earlier { name })), detail }
+    }
+
+    fn swap_kept(&mut self) {
+        use std::mem::swap;
+        swap(&mut self.profiles, &mut self.kept.profiles);
+        swap(&mut self.folders, &mut self.kept.folders);
+        swap(&mut self.presets, &mut self.kept.presets);
+        swap(&mut self.policies, &mut self.kept.policies);
+        swap(&mut self.session_presets, &mut self.kept.session_presets);
+        swap(&mut self.default_source, &mut self.kept.default_source);
+        swap(&mut self.prefs, &mut self.kept.prefs);
     }
 
     fn go_back(&mut self) {
@@ -964,6 +998,7 @@ impl App {
             Ok(s) => s,
             Err(f) => {
                 // In full in Messages: the status bar cuts it.
+                let f = if f.is_config_conflict() { self.or_earlier(f) } else { f };
                 if f.is_config_conflict() {
                     let error = self.fault_words(&f);
                     self.notices.push(Notice::new(Msg::ConfigSaveFailed { error }, Level::Error));
@@ -999,6 +1034,9 @@ impl App {
 pub(super) struct Kept {
     profiles: Vec<ConnectionConfig>,
     folders: Folders,
+    presets: Vec<datarig_core::profile::tunnel::TunnelPreset>,
+    policies: Policies,
+    session_presets: Vec<datarig_core::profile::session::SessionPreset>,
     default_source: datarig_core::secret::DefaultSource,
     prefs: config::Prefs,
 }

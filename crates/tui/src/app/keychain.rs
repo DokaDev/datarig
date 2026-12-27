@@ -633,7 +633,11 @@ impl App {
             Err(f) => {
                 // Without a keychain there was nothing in it.
                 if f.kind != FaultKind::Keychain(KeychainFault::NoStore) {
-                    self.secret_not_removed(SourceKind::Keychain, &SourceError::Keychain(f.clone()));
+                    self.secret_not_removed(
+                        SourceKind::Keychain,
+                        &accounts.join(", "),
+                        &SourceError::Keychain(f.clone()),
+                    );
                 }
                 // Refused while an earlier call still hangs: asked again when it returns.
                 if f.kind == FaultKind::Keychain(KeychainFault::NoAnswer) {

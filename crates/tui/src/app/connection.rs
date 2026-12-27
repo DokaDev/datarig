@@ -771,7 +771,12 @@ impl App {
             Err(f) => {
                 self.last_used = last_used;
                 let error = self.fault_text("config.save_failed", &f);
-                return self.flash(Notice::new(Msg::ConfigSaveFailed { error }, Level::Error));
+                let msg = if f.never_writable() {
+                    Msg::ConfigNotDeleted { name: self.profiles[i].name.clone(), error }
+                } else {
+                    Msg::ConfigSaveFailed { error }
+                };
+                return self.flash(Notice::new(msg, Level::Error));
             }
         };
         // The cursor goes to the row above.

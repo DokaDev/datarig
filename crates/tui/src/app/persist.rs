@@ -769,6 +769,7 @@ fn conflict_reason(c: &ConfigConflict) -> Msg {
         },
         ConfigConflict::Gone { name, .. } => Msg::ConfigGone { name },
         ConfigConflict::Taken { name, .. } => Msg::ConfigTaken { name },
+        ConfigConflict::Earlier { name } => Msg::ConfigEarlier { name },
         ConfigConflict::Missing { item, name, user } => match item {
             Tunnel => Msg::ConfigMissingTunnel { name, user },
             Startup => Msg::ConfigMissingStartup { name, user },
