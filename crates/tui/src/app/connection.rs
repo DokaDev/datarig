@@ -806,11 +806,8 @@ impl App {
         self.conns.remove(id);
         // Deleted here, by the user: the only way a binding to a profile goes.
         self.tabs.unbind_closed(id);
-        if let Some(store) = self.scripts.as_mut()
-            && let Err(e) = store.unbind_profile(id)
-        {
-            let error = self.io_text(&e);
-            self.notices.push(Notice::new(Msg::ScriptsIndexSaveFailed { error }, Level::Error));
+        if let Some(Err(e)) = self.scripts.as_mut().map(|s| s.unbind_profile(id)) {
+            self.index_unsaved(&e, None);
         }
         let p = self.profiles.remove(i);
         // The database password, and the SSH tunnel's secret, each from its

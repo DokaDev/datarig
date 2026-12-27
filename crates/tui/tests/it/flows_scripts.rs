@@ -1024,6 +1024,118 @@ fn a_broken_index_keeps_the_connections_it_can_and_says_so() {
     assert_eq!(h.app.tab().profile, Some(other), "opens on its connection");
 }
 
+/// The failures to write the index that were said in Messages, and whether the status bar shows one.
+fn index_failures(h: &Harness) -> (usize, bool) {
+    let of = |n: &datarig_tui::app::Notice| {
+        matches!(n.msg, Msg::ScriptsIndexSaveFailed { .. } | Msg::ScriptsSavedUnbound { .. })
+    };
+    (h.app.notices.iter().filter(|n| of(n)).count(), h.app.transient.as_ref().is_some_and(|(n, _)| of(n)))
+}
+
+/// The index breaks while datarig runs: a query is saved, renamed and deleted all the same, each
+/// time it is said that its connection was not, and all of it is written once the index is mended.
+#[test]
+fn an_index_that_cannot_be_written_is_said_at_every_change() {
+    let dirs = Dirs::new("index-breaks");
+    let mut h = launch(&config(), &dirs);
+    connect(&mut h, "local-pg");
+    save_as(&mut h, "one");
+    // Not `dirs.read`: opening the store mends the index.
+    let there = |f: &str| dirs.root.join("data").join("scripts").join(f).is_file();
+    let index = dirs.root.join("data").join("scripts.toml");
+    let good = std::fs::read_to_string(&index).unwrap();
+    std::fs::write(&index, "version = 1\n[bindings.\"x").unwrap();
+    connect(&mut h, "other");
+    save_as(&mut h, "two");
+    assert!(there("two.sql"));
+    assert_eq!(index_failures(&h), (1, true));
+    let said = "Saved two, but not its connection in scripts.toml: a TOML error on line 2";
+    assert!(h.screen(140, 30).contains(said), "{}", h.screen(140, 30));
+    h.app.transient = None;
+    h.ctrl('s');
+    assert_eq!(index_failures(&h), (1, true), "asked for, it is said again");
+    select_row(&mut h, "two");
+    h.keys("R");
+    h.app.overlays.name_input_mut().unwrap().input.set("three");
+    h.key(KeyCode::Enter);
+    assert!(!there("two.sql") && there("three.sql"));
+    assert!(h.app.tabs.find_script("three.sql").is_some(), "the tab follows its file");
+    assert_eq!(index_failures(&h), (2, true));
+    select_row(&mut h, "one");
+    h.keys("dy");
+    assert!(!there("one.sql"));
+    assert_eq!(index_failures(&h), (2, true));
+    assert!(std::fs::read_to_string(&index).unwrap().ends_with("\"x"), "left alone");
+    std::fs::write(&index, good).unwrap();
+    h.app.dispatch(datarig_tui::app::action::Action::Quit);
+    let other = id(&h, "other");
+    assert_eq!((saved_binding(&dirs, "three.sql"), saved_binding(&dirs, "one.sql")), (Some(other), None));
+}
+
+/// Another datarig gives a query another connection, or none, while it is open here: that stays
+/// until the connection is changed here, also after a restart.
+#[test]
+fn an_open_query_does_not_take_back_the_connection_another_datarig_gave_it() {
+    let dirs = Dirs::new("index-shared");
+    let cfg = config();
+    let mut h = launch(&cfg, &dirs);
+    let (local, other) = (id(&h, "local-pg"), id(&h, "other"));
+    connect(&mut h, "local-pg");
+    save_as(&mut h, "one");
+    let there = |to: Option<ProfileId>| {
+        ScriptStore::open(&dirs.root.join("data")).bind("one.sql", to).unwrap();
+    };
+    for to in [Some(other), None] {
+        there(to);
+        h.ctrl('t');
+        save_as(&mut h, if to.is_some() { "two" } else { "three" });
+        h.app.dispatch(datarig_tui::app::action::Action::PrevTab);
+        assert_eq!(saved_binding(&dirs, "one.sql"), to);
+    }
+    there(Some(other));
+    h.app.dispatch(datarig_tui::app::action::Action::Quit);
+    drop(h);
+    let mut h = relaunch(&dirs.state(), || launch(&cfg, &dirs));
+    assert_eq!(saved_binding(&dirs, "one.sql"), Some(other), "a restored tab does not either");
+    // Changed here, it goes there.
+    let tab = h.app.tabs.find_script("one.sql").unwrap();
+    for to in [Some(other), Some(local)] {
+        h.app.tabs.bind(tab, to);
+        h.app.dispatch(datarig_tui::app::action::Action::NewTab);
+        assert_eq!(saved_binding(&dirs, "one.sql"), to);
+    }
+    assert!(!h.app.notices.iter().any(|n| matches!(n.msg, Msg::ScriptsBindingKept { .. })));
+}
+
+/// The connection of a query is changed here and, to another one, by another datarig: that one stays,
+/// it is said by name, and the tab stays on the one chosen here. Chosen again, it is saved.
+#[test]
+fn a_connection_that_two_windows_changed_is_not_saved_over() {
+    let dirs = Dirs::new("index-both");
+    let mut h = launch(&config(), &dirs);
+    let (local, other, third) = (id(&h, "local-pg"), id(&h, "other"), ProfileId::new());
+    connect(&mut h, "local-pg");
+    save_as(&mut h, "one");
+    ScriptStore::open(&dirs.root.join("data")).bind("one.sql", Some(third)).unwrap();
+    let tab = h.app.tabs.find_script("one.sql").unwrap();
+    h.app.tabs.bind(tab, Some(other));
+    h.ctrl('s');
+    assert_eq!((saved_binding(&dirs, "one.sql"), h.app.tab().profile), (Some(third), Some(other)));
+    let said = "other not saved as the connection of one: another window chose a different one";
+    assert!(h.screen(140, 30).contains(said), "{}", h.screen(140, 30));
+    // Said once, and not tried again by itself.
+    h.app.dispatch(datarig_tui::app::action::Action::NewTab);
+    h.app.dispatch(datarig_tui::app::action::Action::PrevTab);
+    let kept = |h: &Harness| h.app.notices.iter().filter(|n| matches!(n.msg, Msg::ScriptsBindingKept { .. })).count();
+    assert_eq!((kept(&h), saved_binding(&dirs, "one.sql")), (1, Some(third)));
+    for to in [local, other] {
+        h.app.tabs.bind(tab, Some(to));
+        h.ctrl('s');
+        assert_eq!(saved_binding(&dirs, "one.sql"), Some(to));
+    }
+    assert_eq!(kept(&h), 1);
+}
+
 #[test]
 fn wq_on_the_last_tab_quits_like_q_and_asks_the_same() {
     let dirs = Dirs::new("wq-last");

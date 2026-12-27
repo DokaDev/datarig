@@ -444,6 +444,7 @@ impl App {
                         t.doc.seen = Some(f.seen);
                         t.doc.format = f.format;
                     }
+                    self.sync_restored(id);
                     self.entered_tab();
                     self.focus = Focus::Editor;
                     return;

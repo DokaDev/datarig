@@ -208,6 +208,9 @@ End the statement from another connection then, for example in the [Monitor](mon
 - A saved query whose file was made read-only outside datarig is never saved over, and its
   permissions are never changed: the tab shows `*` and says why, and `Space s a` saves the text
   as another query. Once the file may be written again, the next autosave writes it.
+- A saved query opens on the connection it was last used with. With two datarig windows, only the
+  window where you change that connection saves it. When both changed it, the one saved first stays
+  and the other window says so. An open tab keeps the connection it shows.
 
 ## Your own editor, and suspending
 
