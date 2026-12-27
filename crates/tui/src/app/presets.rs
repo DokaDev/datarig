@@ -15,6 +15,7 @@ use super::chooser::{NameInput, NamePurpose};
 use super::profiles::{FormKind, ProfileForm};
 use super::tunnel::Probe;
 use super::*;
+use datarig_core::config::part::{Effect, Unread};
 use datarig_core::profile::ssh::SshSettings;
 use datarig_core::profile::tunnel::{self as preset, TunnelId, TunnelPreset};
 use datarig_core::secret::source;
@@ -397,6 +398,14 @@ impl App {
     /// channel to each database address of the profiles that name it (at most [`PROBE_MAX`]),
     /// opened and closed again: nothing is sent to a database.
     pub(super) fn start_preset_test(&mut self, p: &TunnelPreset, typed: Option<String>) {
+        // Something in its table is not known here, such as what is to be checked of the server.
+        let unknown = |u: &&Unread| matches!(&u.effect, Effect::Tunnel(name) if *name == p.name);
+        if let Some(u) = self.unread.iter().find(unknown) {
+            let line = u.line.map_or_else(|| "?".to_string(), |l| l.to_string());
+            let m = Msg::ConfigClosed { name: p.name.clone(), key: u.key.clone(), line };
+            let text = self.i18n.msg(&m).to_string();
+            return self.test_refused(text);
+        }
         self.clear_test();
         self.test_seq += 1;
         let seq = self.test_seq;

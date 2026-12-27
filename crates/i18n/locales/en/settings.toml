@@ -255,4 +255,5 @@
 "config.missing.environment" = "“{user}” needs the environment “{name}”, and another program changed the file so that one would be there without the other. Restart datarig to see it"
 "config.missing.startup" = "“{user}” needs the Startup SQL “{name}”, and another program changed the file so that one would be there without the other. Restart datarig to see it"
 "config.for_this_run" = "Not saved: what you entered for “{name}” holds only until you quit, as the config file cannot be written ({error})"
+"config.closed" = "{name} stays closed: this datarig does not know “{key}” on line {line} of the config file. A newer datarig may have written it, or it is misspelt"
 "config.not_deleted" = "“{name}” was not deleted: the config file cannot be written ({error}). Make it writable, then delete it again"

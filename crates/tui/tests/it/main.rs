@@ -14,6 +14,9 @@ mod common;
 mod app_flows;
 mod flows_cell_kinds;
 mod flows_chart;
+// Its password command is a shell's.
+#[cfg(unix)]
+mod flows_closed;
 mod flows_column_order;
 mod flows_column_popup;
 mod flows_config_every;

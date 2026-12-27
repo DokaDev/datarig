@@ -63,6 +63,15 @@ impl App {
         self.policies.get(self.profile(id).and_then(|p| p.policy.as_deref()))
     }
 
+    /// Why connection `c` stays closed: something that concerns it stands in the config file and is not
+    /// known here, so it may be a restriction. Asked before anything is read, run or sent for `c`, a
+    /// password command and an SSH tunnel included.
+    pub(super) fn closed_notice(&self, c: &ConnectionConfig) -> Option<Notice> {
+        let u = self.unread.iter().find(|u| u.closes(c, &self.policies))?;
+        let line = u.line.map_or_else(|| "?".to_string(), |l| l.to_string());
+        Some(Notice::new(Msg::ConfigClosed { name: c.name.clone(), key: u.key.clone(), line }, Level::Error))
+    }
+
     /// The rules profile `id` is held to: [`App::policy_of`], and for an environment that is not
     /// defined the strictest (read-only, every write asks), so that nothing runs under looser
     /// ones by mistake ([`App::read_only_refusal`] refuses everything then anyway).

@@ -602,6 +602,9 @@ pub struct App {
     /// The default rules and the environments (`[policy.<name>]`); a profile's environment
     /// applies to its tabs.
     pub policies: Policies,
+    /// What of the config file this version does not know ([`datarig_core::config::part`]): a
+    /// connection that one of them concerns does not open ([`App::closed_notice`]).
+    pub unread: Vec<datarig_core::config::part::Unread>,
     clock: Clock,
     time_of_day: TimeOfDay,
     wall: WallClock,
@@ -912,6 +915,7 @@ impl App {
             grid_summary: Default::default(),
             config_problem: status.clone(),
             policies: cfg.policies.clone(),
+            unread: Vec::new(),
             clock: Arc::new(Instant::now),
             time_of_day: Arc::new(local_time_of_day),
             wall: Arc::new(std::time::SystemTime::now),
