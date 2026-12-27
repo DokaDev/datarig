@@ -20,6 +20,7 @@
 "scripts.saved" = "Saved {name}"
 "scripts.saved_unbound" = "Saved {name}, but not its connection in scripts.toml: {error}"
 "scripts.binding_kept" = "{connection} not saved as the connection of {name}: another window chose a different one"
+"scripts.index_rewritten" = "scripts.toml was empty or gone and was written again: the connections of saved queries are the ones this window knew"
 "scripts.save_failed" = "Not saved: {error}"
 "scripts.write_quit_failed" = "Not saved: {error}; the tab stays open"
 "scripts.read_only" = "the file is read-only · {key} saves a copy"

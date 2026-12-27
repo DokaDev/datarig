@@ -107,7 +107,8 @@ pub fn load(path: &Path) -> Result<OfferState, Unreadable> {
 }
 
 /// Write `state` into the state file as it is now, atomically: keys this version does not know stay
-/// in it. A file that is not TOML is not written over.
+/// in it, those about the program only while it is the same one. A file that is not TOML is not written
+/// over.
 pub fn save(path: &Path, state: &OfferState) -> std::io::Result<()> {
     use crate::fsutil::{ChangeError, change};
     let ours: toml_edit::DocumentMut = toml::to_string(state)
@@ -117,7 +118,10 @@ pub fn save(path: &Path, state: &OfferState) -> std::io::Result<()> {
     let changed = change(path, false, |text| {
         let mut doc: toml_edit::DocumentMut =
             text.unwrap_or_default().parse().map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
-        for key in ["answer", "binary"] {
+        // The program as the file has it stays as it is, with what a later version keeps of it.
+        let has: Option<OfferState> = text.and_then(|t| toml::from_str(t).ok());
+        let same = has.is_some_and(|h| h.binary.is_some() && h.binary == state.binary);
+        for key in ["answer", "binary"].into_iter().filter(|k| !(same && *k == "binary")) {
             match ours.get(key) {
                 Some(item) => doc[key] = item.clone(),
                 None => {

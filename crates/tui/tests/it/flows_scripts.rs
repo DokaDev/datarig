@@ -1107,6 +1107,58 @@ fn an_open_query_does_not_take_back_the_connection_another_datarig_gave_it() {
     assert!(!h.app.notices.iter().any(|n| matches!(n.msg, Msg::ScriptsBindingKept { .. })));
 }
 
+/// A query renamed while the index was broken, and given another connection by another datarig once it
+/// was mended: that one stays, and it is said. So is that an emptied index was written again.
+#[test]
+fn what_is_written_later_keeps_another_windows_choice_and_says_so() {
+    let dirs = Dirs::new("index-later");
+    let mut h = launch(&config(), &dirs);
+    let third = ProfileId::new();
+    connect(&mut h, "local-pg");
+    save_as(&mut h, "qa");
+    let index = dirs.root.join("data").join("scripts.toml");
+    let good = std::fs::read_to_string(&index).unwrap();
+    std::fs::write(&index, "version = 1\n[bindings.\"x").unwrap();
+    select_row(&mut h, "qa");
+    h.keys("R");
+    h.app.overlays.name_input_mut().unwrap().input.set("qz");
+    h.key(KeyCode::Enter);
+    std::fs::write(&index, good).unwrap();
+    ScriptStore::open(&dirs.root.join("data")).bind("qz.sql", Some(third)).unwrap();
+    h.ctrl('t');
+    save_as(&mut h, "other");
+    assert_eq!(saved_binding(&dirs, "qz.sql"), Some(third));
+    let said = "local-pg not saved as the connection of qz: another window chose a different one";
+    assert!(h.screen(140, 30).contains(said), "{}", h.screen(140, 30));
+    std::fs::write(&index, "").unwrap();
+    h.ctrl('t');
+    save_as(&mut h, "more");
+    assert!(
+        h.screen(140, 30).contains("scripts.toml was empty or gone and was written again"),
+        "{}",
+        h.screen(140, 30)
+    );
+    assert_eq!(saved_binding(&dirs, "qz.sql"), Some(third), "as this window read it last");
+}
+
+/// A query opened again is on the connection that it has now, not on the one it had here.
+#[test]
+fn a_query_opens_on_the_connection_the_index_has_now() {
+    let dirs = Dirs::new("index-open");
+    let mut h = launch(&config(), &dirs);
+    let (local, other) = (id(&h, "local-pg"), id(&h, "other"));
+    connect(&mut h, "local-pg");
+    save_as(&mut h, "keep");
+    h.ctrl('t');
+    save_as(&mut h, "qa");
+    assert_eq!(h.app.tab().profile, Some(local));
+    h.ctrl('w');
+    ScriptStore::open(&dirs.root.join("data")).bind("qa.sql", Some(other)).unwrap();
+    h.command("e qa");
+    assert_eq!((h.app.tab().script(), h.app.tab().profile), (Some("qa.sql"), Some(other)));
+    assert_eq!(saved_binding(&dirs, "qa.sql"), Some(other));
+}
+
 /// The connection of a query is changed here and, to another one, by another datarig: that one stays,
 /// it is said by name, and the tab stays on the one chosen here. Chosen again, it is saved.
 #[test]

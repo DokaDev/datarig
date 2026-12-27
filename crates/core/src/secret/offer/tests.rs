@@ -114,6 +114,19 @@ fn the_state_file_round_trips_and_an_unreadable_one_is_not_empty() {
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.contains("asked = 3\n") && text.contains("[later]\nx = 1\n") && !text.contains("[binary]"), "{text}");
     assert_eq!(load(&file), Ok(OfferState { answer: Some(Answer::Accepted), binary: None }));
+    // What a later version keeps of the program stays with the answer to the offer; of another program
+    // it says nothing.
+    let same = OfferState { answer: None, binary: Some(binary("0.18.0")) };
+    save(&file, &same).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap().replace("[binary]\n", "[binary]\nhash = \"h\"\n");
+    std::fs::write(&file, text).unwrap();
+    let hash = || std::fs::read_to_string(&file).unwrap().contains("hash = \"h\"");
+    save(&file, &OfferState { answer: Some(Answer::Declined), ..same.clone() }).unwrap();
+    assert!(hash());
+    assert_eq!(load(&file).unwrap().answer, Some(Answer::Declined));
+    save(&file, &OfferState { binary: Some(binary("0.19.0")), ..same }).unwrap();
+    assert!(!hash());
+    assert_eq!(load(&file).unwrap().binary, Some(binary("0.19.0")));
     save(&file, &OfferState::default()).unwrap();
     // Not TOML, or not this shape: unreadable.
     std::fs::write(&file, "answer = [").unwrap();
