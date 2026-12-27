@@ -549,7 +549,7 @@ pub struct App {
     pub default_source: DefaultSource,
     /// The config file as this datarig knows it: a save writes only what changed since.
     config_base: datarig_core::config::Base,
-    /// What the last save wrote, to go back to when the file has another one's change.
+    /// How things were after the last save, to go back to when the next one is refused.
     kept: dispatch::Kept,
     /// Step 2's settings: the command line's position, the result inspector's form, the
     /// clipboard and the header row of copies.

@@ -134,6 +134,13 @@ impl Fault {
         matches!(self.kind, FaultKind::ConfigConflict(_))
     }
 
+    /// The file cannot be written at all, which some people want: no right to, or a file system
+    /// that is read-only.
+    pub fn never_writable(&self) -> bool {
+        use io::ErrorKind::{PermissionDenied, ReadOnlyFilesystem};
+        matches!(self.kind, FaultKind::Io(PermissionDenied | ReadOnlyFilesystem))
+    }
+
     /// Anything else.
     pub fn other(detail: impl Into<String>) -> Self {
         Self::new(FaultKind::Other, detail)

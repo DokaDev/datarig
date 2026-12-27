@@ -113,7 +113,7 @@ fn a_connect_keeps_what_another_window_saved_and_says_so_once() {
     assert_eq!(said(&b, "Another program changed the config file"), 1);
     // (What was said goes with the next connect.)
     connect(&mut b, "one");
-    set(&mut b, "yank_flash=off");
+    set(&mut b, "ui.yank_flash=off");
     assert_eq!(said(&b, "Another program changed the config file"), 0);
     assert_eq!(s.read().connections.len(), 3);
 }
@@ -184,6 +184,160 @@ fn a_file_that_cannot_be_saved_deletes_nothing() {
     assert!(flashed(&h).contains("Could not save config"), "{}", flashed(&h));
     assert_eq!((h.app.profiles.len(), s.text().as_str()), (2, "half = \""));
     assert_eq!(store.get(&account).unwrap().as_deref(), Some("p1"));
+}
+
+#[test]
+fn a_file_half_written_keeps_the_form_open_and_nothing_goes_missing_later() {
+    let s = Scratch::new("half");
+    s.edit("name = \"one\"", "name = \"one\"\nfolder = \"f\"");
+    let mut h = s.open();
+    let whole = s.text();
+    std::fs::write(s.path(), "half = \"").unwrap();
+    h.explore("two");
+    h.keys("c");
+    save_form(&mut h);
+    assert!(h.form_open(), "to be saved in a moment");
+    assert_eq!(h.app.profiles.len(), 2);
+    assert!(flashed(&h).contains("Could not save config"), "{}", flashed(&h));
+    std::fs::write(s.path(), whole).unwrap();
+    save_form(&mut h);
+    assert!(!h.form_open());
+    assert_eq!(s.read().connections.len(), 3);
+}
+
+#[test]
+fn a_change_that_is_not_saved_is_undone_and_stands_in_nobodys_way() {
+    for (tag, broken) in [("half", "half = \""), ("empty", "")] {
+        let s = Scratch::new(tag);
+        s.edit("name = \"one\"", "name = \"one\"\nfolder = \"team\"");
+        let mut h = s.open();
+        let whole = s.text();
+        std::fs::write(s.path(), broken).unwrap();
+        // A copy, a rename, a folder.
+        for (key, typed) in [("c", ""), ("e", "x")] {
+            h.explore("two");
+            h.keys(key);
+            h.type_text(typed);
+            let name = h.form().name.text().to_string();
+            save_form(&mut h);
+            assert!(h.form_open(), "{tag} {key}");
+            assert_eq!(h.form().name.text(), name, "what was typed is still there");
+            h.key(KeyCode::Esc);
+            if h.form_open() {
+                h.key(KeyCode::Char('y'));
+            }
+        }
+        h.explore("two");
+        h.keys("gg");
+        h.keys("jj");
+        assert_eq!(h.app.explorer.cursor(), &RowKind::Folder(FolderPath::parse("team").unwrap()));
+        h.keys("R");
+        h.type_text("s");
+        h.key(KeyCode::Enter);
+        assert!(flashed(&h).contains("Could not save config"), "{}", flashed(&h));
+        assert_eq!(h.app.profiles.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["one", "two"]);
+        assert_eq!(h.app.profiles[0].folder.as_deref(), Some("team"));
+        // The file is back, and `one` changed there: what is done here has nothing to do with it.
+        std::fs::write(s.path(), whole.replacen("name = \"one\"", "name = \"one\"\ncolor = \"red\"", 1)).unwrap();
+        h.explore("two");
+        h.keys("c");
+        save_form(&mut h);
+        assert!(!h.form_open(), "{}", flashed(&h));
+        let c = s.read();
+        assert_eq!((c.connections.len(), h.app.profiles.len()), (3, 3));
+        assert_eq!(c.connections[0].color.as_deref(), Some("red"));
+    }
+}
+
+/// A config that is not to be written (kept by another tool, on a read-only file system) is no
+/// reason not to work: as before, what is made holds for this run. It says so, nothing takes it back
+/// later, and no password of it is left behind.
+#[cfg(unix)]
+#[test]
+fn with_a_config_that_cannot_be_written_a_new_connection_holds_for_this_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Scratch::new("read-only");
+    let real = s.0.join("store");
+    std::fs::create_dir(&real).unwrap();
+    s.edit("name = \"one\"", "name = \"one\"\nfolder = \"team\"");
+    std::fs::rename(s.path(), real.join("config.toml")).unwrap();
+    std::os::unix::fs::symlink("store/config.toml", s.path()).unwrap();
+    let store = Arc::new(MemoryStore::new());
+    let mut h = s.open_with(store.clone());
+    let folder = |mode| std::fs::set_permissions(&real, std::fs::Permissions::from_mode(mode)).unwrap();
+    let before = s.text();
+    folder(0o500);
+    if std::fs::write(real.join("probe"), "").is_ok() {
+        return folder(0o700); // root
+    }
+    // Connecting works, and a setting holds.
+    connect(&mut h, "two");
+    assert!(h.app.conns.is_connected(h.app.profiles[1].id));
+    set(&mut h, "theme=nord");
+    assert_eq!(h.app.theme_name, "nord");
+    h.explore("two");
+    h.keys("c");
+    h.app.overlays.form_mut().unwrap().password.set("secret");
+    save_form(&mut h);
+    h.settle();
+    assert!(!h.form_open());
+    assert!(flashed(&h).contains("“two-copy” is there for this run only"), "{}", flashed(&h));
+    assert_eq!(said(&h, "“two-copy” is there for this run only"), 1);
+    assert_eq!((h.app.profiles.len(), h.app.theme_name.as_str(), s.text()), (3, "nord", before));
+    let account = h.account("two-copy");
+    assert_eq!(store.get(&account).unwrap(), None);
+    assert_eq!(h.app.secrets.session(&account), Some("secret"));
+    connect(&mut h, "two-copy");
+    // The tool puts another file there, and a change here is refused for it: only that one goes.
+    folder(0o700);
+    s.edit("name = \"one\"", "name = \"one\"\ncolor = \"red\"");
+    folder(0o500);
+    h.explore("two");
+    h.keys("gg");
+    h.keys("jj");
+    assert_eq!(h.app.explorer.cursor(), &RowKind::Folder(FolderPath::parse("team").unwrap()));
+    h.keys("R");
+    h.type_text("s");
+    h.key(KeyCode::Enter);
+    assert!(flashed(&h).contains("connection “one” was changed in the file"), "{}", flashed(&h));
+    assert_eq!(h.app.profiles[0].folder.as_deref(), Some("team"));
+    assert_eq!(h.app.profiles.len(), 3, "two-copy is still here");
+    // Once it can be written, all of it is saved.
+    folder(0o700);
+    set(&mut h, "ui.yank_flash=off");
+    assert_eq!((s.read().connections.len(), s.read().theme.as_str()), (3, "nord"));
+}
+
+/// The steps of a break test: the environment's name is given to a looser one elsewhere, then a
+/// connection is copied here. It would show as read-only and not be it after a restart.
+#[test]
+fn a_connection_is_not_saved_under_rules_that_are_not_the_ones_shown() {
+    for (tag, there) in [
+        ("swapped", "[policy.old]\nread_only = true\n\n[policy.prod]\ncolor = \"green\"\n"),
+        ("loosened", "[policy.prod]\nread_only = false\n"),
+        ("default", "[policy.prod]\nread_only = true\n\n[policy.default]\nread_only = true\n"),
+    ] {
+        let s = Scratch::new(tag);
+        let mut h = s.open();
+        s.edit("[policy.prod]\nread_only = true\n", there);
+        let before = s.text();
+        let (from, says) = match tag {
+            "default" => ("one", "the default rules were changed in the file"),
+            _ => ("two", "environment “prod” was changed in the file"),
+        };
+        h.explore(from);
+        h.keys("c");
+        save_form(&mut h);
+        assert!(h.form_open() && flashed(&h).contains(says), "{tag}: {}", flashed(&h));
+        h.key(KeyCode::Esc);
+        h.explore(from);
+        h.keys("e");
+        h.type_text("x");
+        save_form(&mut h);
+        assert!(h.form_open() && flashed(&h).contains(says), "{tag}: {}", flashed(&h));
+        assert_eq!(s.text(), before, "{tag}");
+        assert_eq!(h.app.profiles.len(), 2);
+    }
 }
 
 #[test]

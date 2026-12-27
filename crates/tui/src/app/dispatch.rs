@@ -844,22 +844,29 @@ impl App {
 
     /// Save the settings, profiles, folders and `last_used` to the config file. Plaintext passwords that
     /// could not be moved to the keychain at launch are written back unchanged. Returns a
-    /// message worth showing, if any. A change that somebody else's in the file does not go with is
-    /// undone here.
+    /// message worth showing, if any.
+    ///
+    /// A change of a profile or a folder that is not saved is undone: left here it would stand in the
+    /// way of later saves. Where the file can never be written ([`Fault::never_writable`]) it holds
+    /// for this run, and nothing takes it back later: [`App::go_back`] undoes the last change only. A
+    /// setting holds for this run too, unless somebody else changed the one that protects.
     pub(super) fn persist(&mut self) -> Option<Notice> {
         match self.try_persist() {
             Ok(notice) => notice,
             Err(f) => {
                 if f.is_config_conflict() {
                     self.go_back();
+                } else if !f.never_writable() {
+                    self.go_back_to_items();
                 }
+                self.keep();
                 let error = self.fault_text("config.save_failed", &f);
                 Some(Notice::new(Msg::ConfigSaveFailed { error }, Level::Error))
             }
         }
     }
 
-    /// Remember what is in the file now, for [`App::go_back`].
+    /// Remember how things are after a save (or a try), for [`App::go_back`] of the next one.
     pub(super) fn keep(&mut self) {
         self.kept = Kept {
             profiles: self.profiles.clone(),
@@ -870,7 +877,13 @@ impl App {
     }
 
     fn go_back(&mut self) {
-        let Kept { profiles, mut folders, default_source, prefs } = self.kept.clone();
+        (self.default_source, self.prefs) = (self.kept.default_source, self.kept.prefs);
+        self.secrets.stores().access.set(self.prefs.keychain_access);
+        self.go_back_to_items();
+    }
+
+    fn go_back_to_items(&mut self) {
+        let Kept { profiles, mut folders, .. } = self.kept.clone();
         // What was opened and closed since stays so.
         for f in folders.iter().cloned().collect::<Vec<_>>() {
             if folders.is_expanded(&f) != self.folders.is_expanded(&f) {
@@ -878,8 +891,6 @@ impl App {
             }
         }
         (self.profiles, self.folders) = (profiles, folders);
-        (self.default_source, self.prefs) = (default_source, prefs);
-        self.secrets.stores().access.set(prefs.keychain_access);
         for id in self.profiles.iter().map(|p| p.id).collect::<Vec<_>>() {
             self.sync_profile_tabs(id);
         }
@@ -946,7 +957,7 @@ impl App {
     }
 }
 
-/// What a save can be undone to ([`App::persist`]).
+/// What a change can be undone to ([`App::persist`]): how it was right before it.
 #[derive(Clone, Default)]
 pub(super) struct Kept {
     profiles: Vec<ConnectionConfig>,

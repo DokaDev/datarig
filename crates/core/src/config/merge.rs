@@ -99,7 +99,9 @@ impl Base {
                 return Err(Fault::new(FaultKind::FileBusy, "the config file changed since it was read"));
             }
             let text = render(theirs.unwrap_or_default(), settings, Some(profiles))?;
-            Ok((text.clone(), Self::whole(text), Saved::default()))
+            // Read again: what a later save writes out more fully (a preset without `sql`) is no change.
+            let base = super::parse(&text).map_or_else(|_| Self::whole(text.clone()), |cfg| Self::of(&text, &cfg));
+            Ok((text, base, Saved::default()))
         })
         .map(drop)
     }
@@ -216,14 +218,14 @@ fn merge(
     replaced: &mut Vec<(String, Option<String>)>,
 ) -> Result<DocumentMut, Fault> {
     let theirs = doc.clone();
-    let mut changed = BTreeSet::new();
+    let mut changed = Changed::default();
     for kind in [ConfigItem::Tunnel, ConfigItem::Startup, ConfigItem::Environment, ConfigItem::Connection] {
         merge_items(kind, before, after, known, &mut doc, &mut changed)?;
     }
     merge_settings(before, after, known, &mut doc, replaced)?;
     merge_folders(before, after, &mut doc);
     merge_last_used(before, after, &mut doc);
-    check_names(after, &theirs, &doc, &changed)?;
+    check_names(after, known, &theirs, &doc, &changed)?;
     Ok(doc)
 }
 
@@ -309,7 +311,7 @@ fn merge_items(
     after: &DocumentMut,
     known: &DocumentMut,
     doc: &mut DocumentMut,
-    changed: &mut BTreeSet<(String, String)>,
+    changed: &mut Changed,
 ) -> Result<(), Fault> {
     let (old, new) = (entries(before, kind), entries(after, kind));
     let known = entries(known, kind);
@@ -337,6 +339,7 @@ fn merge_items(
         if !untouched(Some(&theirs[i]), e) {
             return Err(both(e));
         }
+        changed.add(kind, e);
         remove(doc, kind, i, &theirs[i].name);
     }
     for (n, e) in new.iter().enumerate() {
@@ -344,7 +347,7 @@ fn merge_items(
         if was.is_some_and(|w| w.says() == e.says()) {
             continue;
         }
-        changed.insert(owner(kind, e));
+        changed.add(kind, e);
         let theirs = entries(doc, kind);
         // As others know it: by the name it had.
         let place = find(&theirs, was.unwrap_or(e));
@@ -554,57 +557,115 @@ fn owner(kind: ConfigItem, e: &Entry) -> (String, String) {
     (format!("{kind:?}"), e.id.clone().unwrap_or_else(|| e.name.clone()))
 }
 
-struct Broken {
+/// An item that names another one: a connection its environment (or the default rules), its tunnel
+/// and its startup SQL, an environment its startup SQL.
+struct Ref {
     owner: (String, String),
+    kind: ConfigItem,
+    /// What the owner is called.
     user: String,
     item: ConfigItem,
     name: String,
 }
 
-/// The items that name one that is not in `doc`.
-fn broken_names(doc: &DocumentMut) -> Vec<Broken> {
-    let names = |kind| entries(doc, kind).into_iter().map(|e| e.name).collect::<BTreeSet<_>>();
-    let (tunnels, envs, presets) =
-        (names(ConfigItem::Tunnel), names(ConfigItem::Environment), names(ConfigItem::Startup));
+impl Ref {
+    fn is(&self, other: &Ref) -> bool {
+        (&self.owner, self.item, &self.name) == (&other.owner, other.item, &other.name)
+    }
+}
+
+fn refs(doc: &DocumentMut) -> Vec<Ref> {
     let mut out = Vec::new();
-    let mut look = |kind, e: &Entry, item, name: Option<String>, has: &BTreeSet<String>| {
-        if let Some(name) = name.filter(|n| !has.contains(n)) {
-            out.push(Broken { owner: owner(kind, e), user: e.name.clone(), item, name });
+    let mut add = |kind, e: &Entry, item, name: Option<String>| {
+        if let Some(name) = name {
+            out.push(Ref { owner: owner(kind, e), kind, user: e.name.clone(), item, name });
         }
     };
     let preset = |n: &String| !session::same_name(n, session::NONE);
     for e in entries(doc, ConfigItem::Connection) {
         let Some(t) = e.item.as_table_like() else { continue };
-        let env = text_of(t, "policy").filter(|n| n != policy::DEFAULT);
-        look(ConfigItem::Connection, &e, ConfigItem::Environment, env, &envs);
-        look(ConfigItem::Connection, &e, ConfigItem::Tunnel, text_of(t, "tunnel"), &tunnels);
+        let env = text_of(t, "policy").unwrap_or_else(|| policy::DEFAULT.into());
+        add(ConfigItem::Connection, &e, ConfigItem::Environment, Some(env));
+        add(ConfigItem::Connection, &e, ConfigItem::Tunnel, text_of(t, "tunnel"));
         let startup = text_of(t, "startup").or_else(|| text_of(t, "session")).filter(preset);
-        look(ConfigItem::Connection, &e, ConfigItem::Startup, startup, &presets);
+        add(ConfigItem::Connection, &e, ConfigItem::Startup, startup);
     }
     for e in entries(doc, ConfigItem::Environment) {
         let map = e.item.as_table_like().and_then(|t| t.get("startup").or_else(|| t.get("session")));
         for (_, v) in map.and_then(Item::as_table_like).into_iter().flat_map(|t| t.iter()) {
-            let name = v.as_str().map(str::to_string).filter(preset);
-            look(ConfigItem::Environment, &e, ConfigItem::Startup, name, &presets);
+            add(ConfigItem::Environment, &e, ConfigItem::Startup, v.as_str().map(str::to_string).filter(preset));
         }
     }
     out
 }
 
-/// Refuses a file in which an item names one that the two sides together took away: without its
-/// environment a connection has lost its rules. What names nothing already, here (the user was
-/// told as it was deleted) or there, does not keep others from being saved.
+/// The ones that name what is not in `doc`. (The default rules are always there.)
+fn broken(doc: &DocumentMut) -> Vec<Ref> {
+    let names = |kind| entries(doc, kind).into_iter().map(|e| e.name).collect::<BTreeSet<_>>();
+    let (tunnels, envs, presets) =
+        (names(ConfigItem::Tunnel), names(ConfigItem::Environment), names(ConfigItem::Startup));
+    let there = |r: &Ref| match r.item {
+        ConfigItem::Tunnel => tunnels.contains(&r.name),
+        ConfigItem::Startup => presets.contains(&r.name),
+        _ => r.name == policy::DEFAULT || envs.contains(&r.name),
+    };
+    refs(doc).into_iter().filter(|r| !there(r)).collect()
+}
+
+/// What a merge changed: by [`owner`], and by the names the changed items have now.
+#[derive(Default)]
+struct Changed {
+    owners: BTreeSet<(String, String)>,
+    names: BTreeSet<(String, String)>,
+}
+
+impl Changed {
+    fn add(&mut self, kind: ConfigItem, e: &Entry) {
+        self.owners.insert(owner(kind, e));
+        self.names.insert((format!("{kind:?}"), e.name.clone()));
+    }
+
+    fn names(&self, r: &Ref) -> bool {
+        self.names.contains(&(format!("{:?}", r.item), r.name.clone()))
+    }
+}
+
+/// Items that are fine each on its own can protect less together than either side meant. Refused:
+///
+/// * an item that names one the two sides together took away: without its environment a connection
+///   has lost its rules. What names nothing already, here (the user was told as it was deleted) or
+///   there, does not keep others from being saved;
+/// * one changed here that names one changed there: what the user sees of it here (read-only, say) is
+///   not what it is in the file;
+/// * one changed here that an item is under which was put there elsewhere: the user here was not
+///   told whom it is for.
 fn check_names(
     after: &DocumentMut,
+    known: &DocumentMut,
     theirs: &DocumentMut,
     doc: &DocumentMut,
-    changed: &BTreeSet<(String, String)>,
+    changed: &Changed,
 ) -> Result<(), Fault> {
-    let (here, there) = (broken_names(after), broken_names(theirs));
-    let has =
-        |all: &[Broken], b: &Broken| all.iter().any(|x| (&x.owner, x.item, &x.name) == (&b.owner, b.item, &b.name));
-    match broken_names(doc).into_iter().find(|b| !has(&here, b) && (changed.contains(&b.owner) || !has(&there, b))) {
-        Some(Broken { user, item, name, .. }) => Err(conflict(ConfigConflict::Missing { item, name, user })),
+    let (here, there) = (broken(after), broken(theirs));
+    let has = |all: &[Ref], r: &Ref| all.iter().any(|x| x.is(r));
+    if let Some(r) =
+        broken(doc).into_iter().find(|r| !has(&here, r) && (changed.owners.contains(&r.owner) || !has(&there, r)))
+    {
+        return Err(conflict(ConfigConflict::Missing { item: r.item, name: r.name, user: r.user }));
+    }
+    let as_in = |doc: &DocumentMut, r: &Ref| {
+        entries(doc, r.item).into_iter().find(|e| e.name == r.name).map(|e| plain(&e.item))
+    };
+    for r in refs(after).iter().filter(|r| changed.owners.contains(&r.owner) && !changed.names(r)) {
+        if as_in(theirs, r) != as_in(known, r) {
+            let default = r.item == ConfigItem::Environment && r.name == policy::DEFAULT;
+            let item = if default { ConfigItem::DefaultRules } else { r.item };
+            return Err(conflict(ConfigConflict::Changed { item, name: r.name.clone() }));
+        }
+    }
+    let known = refs(known);
+    match refs(theirs).into_iter().find(|r| changed.names(r) && !has(&known, r)) {
+        Some(r) => Err(conflict(ConfigConflict::Changed { item: r.kind, name: r.user })),
         None => Ok(()),
     }
 }
@@ -695,8 +756,8 @@ fn merge_last_used(before: &DocumentMut, after: &DocumentMut, doc: &mut Document
         Some(id) if last(before).as_ref() != Some(&id) && has(doc, &id) => {
             super::set(doc.as_table_mut(), "last_used", id);
         }
-        // Deleted here just now.
-        _ if last(doc).is_some_and(|id| last(before) == Some(id.clone()) && !has(doc, &id)) => {
+        // None any more (it was deleted here), and nobody else wrote another.
+        None if last(before).is_some() && last(doc) == last(before) => {
             doc.remove("last_used");
         }
         _ => {}

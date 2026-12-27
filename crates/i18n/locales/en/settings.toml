@@ -253,3 +253,4 @@
 "config.missing.tunnel" = "“{user}” needs the tunnel “{name}”, and another program changed the file so that one would be there without the other. Restart datarig to see it"
 "config.missing.environment" = "“{user}” needs the environment “{name}”, and another program changed the file so that one would be there without the other. Restart datarig to see it"
 "config.missing.startup" = "“{user}” needs the Startup SQL “{name}”, and another program changed the file so that one would be there without the other. Restart datarig to see it"
+"config.for_this_run" = "Not saved: “{name}” is there for this run only, and gone after quitting ({error})"

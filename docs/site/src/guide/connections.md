@@ -159,12 +159,18 @@ something.
 - **The same thing changed on both sides:** a connection, a tunnel, an environment, a Startup SQL, or the
   default rules. The file keeps what is there, your change is not saved, and datarig names it. The form
   stays open, so you can copy what you typed. Restart datarig, then make the change again. The same goes
-  for something you delete that was changed elsewhere, for a new name that is taken there, and for a
-  connection that needs an environment, tunnel or Startup SQL which is not in the file any more.
+  for something you delete that was changed elsewhere, and for a new name that is taken there.
+- **A connection and what it uses:** when the environment, tunnel or Startup SQL of a connection you save
+  was changed or deleted elsewhere, the connection is not saved, as it would not get the rules this window
+  shows. For a connection without an environment that goes for the default rules. It is the same when you
+  change an environment, and a connection was put under it elsewhere.
 - **The same setting:** the value you choose last is saved, and datarig names the other one. Only
   `secrets.default_source` is not overwritten.
-- **A file that is empty or half written** at that moment is left alone, and datarig says that it did not
-  save.
+- **A file that is empty or half written** at that moment is left alone.
+
+A connection or folder that could not be saved is not changed in the window either. There is one exception:
+when the file cannot be written at all, as you have no right to or it is on a read-only file system, what
+you change holds until you quit. datarig says so, and does not store the password of such a new connection.
 
 An editor does not know about datarig: when it saves an older text of the file, what datarig wrote in the
 meantime is gone. Load the file again in the editor before you change it. **A datarig older than 0.65.1

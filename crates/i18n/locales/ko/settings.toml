@@ -251,3 +251,4 @@
 "config.missing.tunnel" = "“{user}” 항목에 필요한 터널 “{name}”: 다른 프로그램이 파일을 바꿔 둘 중 하나만 남게 됩니다. datarig를 다시 시작해 확인하세요"
 "config.missing.environment" = "“{user}” 항목에 필요한 환경 “{name}”: 다른 프로그램이 파일을 바꿔 둘 중 하나만 남게 됩니다. datarig를 다시 시작해 확인하세요"
 "config.missing.startup" = "“{user}” 항목에 필요한 접속 시 SQL “{name}”: 다른 프로그램이 파일을 바꿔 둘 중 하나만 남게 됩니다. datarig를 다시 시작해 확인하세요"
+"config.for_this_run" = "저장 안 됨: “{name}” 연결은 이번 실행에서만 쓸 수 있고, 종료하면 사라집니다({error})"

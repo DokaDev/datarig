@@ -2,6 +2,7 @@
 //! does. This test runs itself again as those processes.
 
 use datarig_core::config::{Config, Profiles, Settings, load};
+use datarig_core::fault::FaultKind;
 use datarig_core::profile::{ConnectionConfig, ProfileId};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -48,7 +49,13 @@ fn child() {
     let (mut cfg, e) = load(Some(file.into()));
     assert!(e.is_none(), "{e:?}");
     for i in 0..count.parse::<u32>().unwrap() {
-        add(&mut cfg, format!("{name}-{i}")).unwrap();
+        let mut saved = add(&mut cfg, format!("{name}-{i}"));
+        // On a slow machine the others may be at it for longer than a save waits: that is said, and
+        // the next try saves it.
+        while saved.as_ref().is_err_and(|f| f.kind == FaultKind::FileBusy) {
+            saved = save(&mut cfg);
+        }
+        saved.unwrap();
     }
     std::process::exit(0);
 }

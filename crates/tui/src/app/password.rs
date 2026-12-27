@@ -638,28 +638,42 @@ impl App {
             self.folders.insert(&f);
         }
         let saved = self.try_persist();
+        let mut for_this_run = false;
         let mut p = match (editing, old) {
             (Some(i), Some(old)) => std::mem::replace(&mut self.profiles[i], old),
             _ => self.profiles.pop().unwrap_or(p),
         };
         let saved = match saved {
             Ok(n) => n,
-            Err(fault) => {
-                let conflict = fault.is_config_conflict();
-                let error = self.fault_text("config.save_failed", &fault);
-                let notice = Notice::new(Msg::ConfigSaveFailed { error }, Level::Error);
-                // The preset (or environment) and the profile naming it go together, or not at all:
-                // the file keeps the profile's own tunnel (and its secret stays where it is) and its
-                // environment; the form stays open. So it does when others changed this profile.
-                if made.is_some() || made_env.is_some() || conflict {
-                    (self.presets, self.policies, self.folders) = before;
-                    self.pending_tunnel_secret = None;
-                    return self.flash(notice);
-                }
+            // A config file that is not to be written (its folder read-only): for this run.
+            Err(fault) if fault.never_writable() && made.is_none() && made_env.is_none() => {
+                for_this_run = true;
+                let (name, error) = (p.name.clone(), self.fault_text("config.save_failed", &fault));
+                let notice = Notice::new(Msg::ConfigForThisRun { name, error }, Level::Warning);
+                self.notices.push(notice.clone());
                 Some(notice)
+            }
+            Err(fault) => {
+                // Nothing changed, and the form stays open with what was typed. (The preset or the
+                // environment and the profile naming it go together, or not at all.)
+                (self.presets, self.policies, self.folders) = before;
+                self.pending_tunnel_secret = None;
+                let error = self.fault_text("config.save_failed", &fault);
+                return self.flash(Notice::new(Msg::ConfigSaveFailed { error }, Level::Error));
             }
         };
         let idx = self.put_profile(editing, p.clone());
+        self.keep();
+        // The passwords of a new one that is gone after quitting are not left behind in a store.
+        if for_this_run && editing.is_none() {
+            if !pw.is_empty() {
+                self.secrets.remember(&account, &pw);
+            }
+            if let Some(typed) = self.pending_tunnel_secret.take().and_then(|s| s.typed) {
+                self.secrets.remember(&datarig_core::profile::ssh::SshSettings::account(p.id), &typed);
+            }
+            (in_file, keychain) = (false, None);
+        }
         let mut warn = None;
         if in_file && pw.is_empty() {
             self.remove_secret(to, &account);
