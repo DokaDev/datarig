@@ -2,12 +2,13 @@
 //! it was built), shown once after an update and with `:whatsnew`. Nothing is fetched: the notes
 //! are those of the running version, offline too.
 //!
-//! At launch ([`App::whats_new_at_launch`]) the newest version that ran here (`seen` in
-//! `update.toml`) decides: a newer running version shows the notes of the versions since, then
+//! At launch ([`App::whats_new_at_launch`]) the newest version of this install that ran (`seen` in
+//! its entry of `update.toml`) decides: a newer running version shows the notes of the versions since, then
 //! becomes `seen`. A first start shows nothing (nothing is new to a new user), and someone who
 //! used a version from before What's new sees the running version's notes. `[updates]
-//! whats_new = "off"` shows nothing by itself; `seen` still moves on. A second instance, a file
-//! that cannot be read or a config with errors: nothing shown and nothing written, the next launch
+//! whats_new = "off"` shows nothing by itself; `seen` still moves on. An install that has no entry
+//! yet starts from the newest notes that any install has shown. Of two windows of one install, the
+//! first to write `seen` shows them. A file that cannot be read or written or a config with errors: nothing shown and nothing written, the next launch
 //! decides. While the first steps of the welcome panel show, notes wait for a later launch; a first
 //! start is kept all the same.
 
@@ -16,7 +17,7 @@ use super::overlay::{Buttons, Overlay, OverlayKind};
 use crate::text::{width, wrap};
 use datarig_core::config::WhatsNewSetting;
 use datarig_core::update::notes::{self, Block, Section, Span};
-use datarig_core::update::{self, Cache, Version};
+use datarig_core::update::{Cache, Version};
 use datarig_i18n::{Localized, Msg};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -198,35 +199,28 @@ impl App {
     }
 
     /// Launch: show What's new once after an update, and keep the running version as the
-    /// newest seen ([`update::whats_new`] decides).
+    /// newest seen ([`datarig_core::update::State::take_whats_new`] decides).
     pub(super) fn whats_new_at_launch(&mut self) {
         // The setting is not known with a config that has errors, nor whether this machine ran
         // datarig before with a usage file that cannot be read: the next launch decides.
         if self.whats_new_paused || self.config_broken || self.tips.unreadable {
             return;
         }
-        let cache = Cache::load(&self.paths);
+        // As the file is read first, one that cannot be read is not said to be an error of writing.
+        if !matches!(self.update_cache(), Cache::Known(..)) {
+            return;
+        }
         let running = Version::running();
         let existing = self.tips.existed || self.tips.usage.onboarding_done;
         let on = self.prefs.whats_new == WhatsNewSetting::On;
-        let plan = update::whats_new(&cache, &running, existing, on, !self.read_only);
         // The welcome panel's first steps come first: notes to show wait for a later launch
         // (nothing written). A first start is still kept, else the next launch would take this
         // install for one from before What's new.
-        if plan.show.is_some() && self.onboarding_shown() {
-            return;
-        }
-        if let (Some(seen), Cache::Known(path, state)) = (plan.seen, &cache) {
-            let mut state = (**state).clone();
-            state.ran(seen, existing);
-            if let Err(e) = update::save(path, &state) {
-                // Not kept: showing it would show it again at every launch.
-                datarig_core::fault::ErrorLog::new(self.paths.errors_log())
-                    .record("update.save", &datarig_core::fault::Fault::io(&e));
-                return;
-            }
-        }
-        let Some(after) = plan.show else { return };
+        let later = self.onboarding_shown();
+        let today = datarig_core::local_time::timestamp((self.wall)()).strftime("%Y-%m-%d").to_string();
+        // Not written: showing it would show it again at every launch.
+        let taken = self.change_update_state(|s| s.take_whats_new(running, existing, on, later, &today));
+        let Some(after) = taken.and_then(|(_, show)| show) else { return };
         let all = notes();
         let sections: Vec<Section> = match after {
             Some(seen) => all.between(&seen, &running).into_iter().cloned().collect(),

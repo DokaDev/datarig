@@ -6,7 +6,7 @@ use common::*;
 use datarig_core::config::{Config, UpdateCheck};
 use datarig_core::paths::Paths;
 use datarig_core::secret::{MemoryStore, SecretStore};
-use datarig_core::update::install::{CondaTool, Install, Tap};
+use datarig_core::update::install::{CondaTool, Found, Install, Tap};
 use datarig_core::update::{self, Answer, Outcome, Release, Version};
 use datarig_i18n::{Label, Lang, Msg};
 use datarig_tui::app::overlay::OverlayKind;
@@ -71,7 +71,10 @@ impl State {
         self.0.join(update::FILE)
     }
     fn state(&self) -> update::State {
-        update::load(&self.file()).unwrap()
+        update::load(&self.file(), Some(&Found::current(None).unwrap().home)).unwrap()
+    }
+    fn own(&self) -> update::Own {
+        self.state().own.unwrap()
     }
     fn config(&self) -> Config {
         // A profile, so launch does not open the new-connection form under the notice.
@@ -96,7 +99,21 @@ fn launch(
     env: &'static [(&'static str, &'static str)],
     fetch: Arc<FakeFetch>,
 ) -> (Harness, UnboundedReceiver<AppEvent>) {
+    launch_as(None, cfg, state, env, fetch)
+}
+
+/// [`launch`] of the install in the folder `home` (`None`: the test's own).
+fn launch_as(
+    home: Option<&str>,
+    cfg: &Config,
+    state: Option<&State>,
+    env: &'static [(&'static str, &'static str)],
+    fetch: Arc<FakeFetch>,
+) -> (Harness, UnboundedReceiver<AppEvent>) {
     let (mut app, clock) = new_app_with_clock(cfg, Lang::En);
+    if let Some(home) = home {
+        app.updates.installed.set(Some(Found { install: Install::Other, home: home.into() })).unwrap();
+    }
     app.set_secret_store(Arc::new(MemoryStore::new()) as Arc<dyn SecretStore>);
     app.set_env_lookup(Arc::new(move |k: &str| env.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())));
     app.set_paths(Paths { data: None, state: state.map(|s| s.0.clone()) });
@@ -208,7 +225,7 @@ fn each_switch_that_turns_it_off_makes_no_request() {
     quiet(&mut rx);
     assert_eq!(fetch.calls(), 0);
     assert_eq!(std::fs::read_to_string(s.file()).unwrap(), "latest = 9\n");
-    // A second instance reads and tells, never asks nor writes.
+    // A second instance tells and keeps the answer, and never asks.
     let s = State::new("off-second");
     std::fs::write(s.file(), "latest = \"99.0.0\"\n").unwrap();
     let _lock = datarig_core::workspace::acquire(&s.0).unwrap();
@@ -218,13 +235,82 @@ fn each_switch_that_turns_it_off_makes_no_request() {
     assert_eq!(h.overlay_kind(), Some(OverlayKind::UpdateNotice));
     h.seen();
     h.key(KeyCode::Char('s'));
-    // Not kept here, and said so (the other instance keeps the file).
     let t = h.status(200, 24);
-    assert!(t.contains("Not skipped: another datarig") && !t.contains("Not told about"), "{t}");
+    assert!(t.contains("Not told about datarig 99.0.0 again"), "{t}");
+    assert_eq!(s.own().skipped, Some(v("99.0.0")));
     h.app.first_frame_drawn();
     quiet(&mut rx);
     assert_eq!(fetch.calls(), 0);
-    assert_eq!(std::fs::read_to_string(s.file()).unwrap(), "latest = \"99.0.0\"\n");
+    assert!(s.state().last_attempt.is_none());
+}
+
+/// Two windows of one install: one of them shows the notice. Another install shows its own, and what
+/// is answered there is its own.
+#[test]
+fn each_install_has_its_own_notice_and_shows_it_in_one_window() {
+    let s = State::new("installs");
+    std::fs::write(s.file(), "latest = \"99.0.0\"\n").unwrap();
+    let start = |home: &str| launch_as(Some(home), &s.config(), Some(&s), &[], FakeFetch::new(newer())).0;
+    let mut first = start("/brew");
+    assert_eq!(first.overlay_kind(), Some(OverlayKind::UpdateNotice));
+    let second = start("/brew");
+    assert!(second.app.read_only && second.overlay_kind().is_none());
+    let mut other = start("/envs/x");
+    assert_eq!(other.overlay_kind(), Some(OverlayKind::UpdateNotice));
+    other.seen();
+    other.key(KeyCode::Char('s'));
+    first.seen();
+    first.key(KeyCode::Enter);
+    let own = |home: &str| update::load(&s.file(), Some(std::path::Path::new(home))).unwrap().own.unwrap();
+    let (brew, env) = (own("/brew"), own("/envs/x"));
+    assert_eq!((brew.skipped, brew.reminded.map(|r| r.0)), (None, Some(v("99.0.0"))));
+    assert_eq!(env.skipped, Some(v("99.0.0")));
+    // `:update` shows it at any time, in any window.
+    let mut second = second;
+    second.command("update");
+    assert_eq!(second.overlay_kind(), Some(OverlayKind::UpdateNotice));
+}
+
+/// A folder that cannot be written: datarig starts as before, the notice shows, and skipping says that
+/// it is not kept. What's new does not show, as it would at every start.
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_written_shows_the_notice_and_says_what_is_not_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = State::new("read-only");
+    let folder = |mode| std::fs::set_permissions(&s.0, std::fs::Permissions::from_mode(mode)).unwrap();
+    let text = "latest = \"99.0.0\"\nseen = \"0.1.0\"\n";
+    std::fs::write(s.file(), text).unwrap();
+    folder(0o500);
+    if std::fs::write(s.0.join("probe"), "").is_ok() {
+        return folder(0o700); // root
+    }
+    for _ in 0..2 {
+        let (mut h, _rx) = launch(&s.config(), Some(&s), &[], FakeFetch::new(newer()));
+        assert_eq!(h.overlay_kind(), Some(OverlayKind::UpdateNotice));
+        h.seen();
+        h.key(KeyCode::Char('s'));
+        let t = h.status(200, 24);
+        assert!(t.contains("Not skipped: update.toml could not be") && !t.contains("Not told about"), "{t}");
+    }
+    folder(0o700);
+    assert_eq!(std::fs::read_to_string(s.file()).unwrap(), text);
+}
+
+/// An entry that cannot be read: nothing by itself for this install, and it is not written over.
+#[test]
+fn an_entry_that_cannot_be_read_is_left_alone_and_said() {
+    let s = State::new("damaged-entry");
+    let text = "latest = \"99.0.0\"\n\n[[installs]]\npath = \"/brew\"\nseen = 1\n";
+    std::fs::write(s.file(), text).unwrap();
+    let (mut h, _rx) = launch_as(Some("/brew"), &s.config(), Some(&s), &[], FakeFetch::new(newer()));
+    assert_eq!(h.overlay_kind(), None, "it could not be closed for good");
+    h.command("update");
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::UpdateNotice));
+    h.key(KeyCode::Char('s'));
+    let t = h.status(200, 24);
+    assert!(t.contains("Not skipped: update.toml could not be") && !t.contains("Not told about"), "{t}");
+    assert_eq!(std::fs::read_to_string(s.file()).unwrap(), text);
 }
 
 #[test]
@@ -271,7 +357,7 @@ fn the_notice_closes_skips_or_turns_the_checks_off() {
     let mut h = with_notice(&s, "99.0.0");
     h.key(KeyCode::Enter);
     assert_eq!(h.overlay_kind(), None);
-    assert_eq!(s.state().reminded.map(|r| r.0), Some(v("99.0.0")));
+    assert_eq!(s.own().reminded.map(|r| r.0), Some(v("99.0.0")));
     drop(h);
     let (h, _rx) = relaunch(&s.0, || launch(&s.config(), Some(&s), &[], FakeFetch::new(newer())));
     assert_eq!(h.overlay_kind(), None, "not again within a week");
@@ -279,7 +365,7 @@ fn the_notice_closes_skips_or_turns_the_checks_off() {
     let s = State::new("skip");
     let mut h = with_notice(&s, "99.0.0");
     h.key(KeyCode::Char('s'));
-    assert_eq!(s.state().skipped, Some(v("99.0.0")));
+    assert_eq!(s.own().skipped, Some(v("99.0.0")));
     assert!(h.status(120, 24).contains("Not told about datarig 99.0.0 again"), "{}", h.status(120, 24));
     // Turn the checks off: saved in the config file, and said.
     let s = State::new("turn-off");
@@ -294,7 +380,7 @@ fn the_notice_closes_skips_or_turns_the_checks_off() {
     let mut h = with_notice(&s, "99.0.0");
     h.key(KeyCode::Tab);
     h.key(KeyCode::Enter);
-    assert_eq!(s.state().skipped, Some(v("99.0.0")));
+    assert_eq!(s.own().skipped, Some(v("99.0.0")));
 }
 
 #[test]

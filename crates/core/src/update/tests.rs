@@ -23,6 +23,32 @@ fn known(state: State) -> Cache {
     Cache::Known(PathBuf::from("update.toml"), Box::new(state))
 }
 
+/// The install of a test that has one.
+const ME: &str = "/opt/homebrew/Cellar/datarig";
+
+fn read_as(path: &Path, me: &str) -> State {
+    load(path, Some(Path::new(me))).unwrap()
+}
+
+fn read_me(path: &Path) -> State {
+    read_as(path, ME)
+}
+
+fn set(path: &Path, state: &State) -> std::io::Result<()> {
+    change(path, Some(Path::new(ME)), |s| *s = state.clone()).map(drop)
+}
+
+fn with(own: Own) -> State {
+    State { own: Some(own), ..State::default() }
+}
+
+/// What the file is after `text` was changed by `edit` for the install `me`.
+fn changed(path: &Path, text: &str, me: &str, edit: impl FnMut(&mut State)) -> String {
+    std::fs::write(path, text).unwrap();
+    change(path, Some(Path::new(me)), edit).unwrap();
+    std::fs::read_to_string(path).unwrap()
+}
+
 #[test]
 fn versions_parse_as_the_release_script_takes_them() {
     assert_eq!(v("0.39.0"), Version { major: 0, minor: 39, patch: 0, rc: None });
@@ -67,7 +93,8 @@ fn a_release_candidate_comes_before_its_release() {
 fn a_missing_file_knows_nothing_and_the_state_round_trips() {
     let d = dir("round");
     let path = d.join(FILE);
-    assert_eq!(load(&path), Ok(State::default()));
+    assert_eq!(load(&path, None), Ok(State::default()));
+    assert_eq!(read_me(&path), State { first: Some(None), ..with(Own::default()) });
     let state = State {
         last_attempt: Some(t("2026-11-06T09:12:00Z")),
         result: Some(Outcome::Ok),
@@ -75,24 +102,29 @@ fn a_missing_file_knows_nothing_and_the_state_round_trips() {
         latest: Some(v("0.39.1")),
         latest_date: Some("2026-11-10".into()),
         summary: Some("The grid \"sums\" a range.".into()),
-        seen: Some(v("0.39.0")),
-        skipped: Some(v("0.39.1")),
-        reminded: Some((v("0.39.1"), t("2026-11-06T09:13:00Z"))),
-        tell_sqlite_waits: true,
+        own: Some(Own {
+            seen: Some(v("0.39.0")),
+            skipped: Some(v("0.39.1")),
+            reminded: Some((v("0.39.1"), t("2026-11-06T09:13:00Z"))),
+            tell_sqlite_waits: true,
+            used: Some("2026-11-06".into()),
+        }),
+        first: None,
     };
-    save(&path, &state).unwrap();
+    set(&path, &state).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     for line in [
         "last_attempt = 2026-11-06T09:12:00Z",
         "result = \"ok\"",
         "latest = \"0.39.1\"",
         "latest_date = 2026-11-10",
-        "seen = \"0.39.0\"",
+        "[[installs]]\npath = \"/opt/homebrew/Cellar/datarig\"\nseen = \"0.39.0\"",
         "reminded = { version = \"0.39.1\", at = 2026-11-06T09:13:00Z }",
+        "used = 2026-11-06",
     ] {
         assert!(text.contains(line), "{line}\n{text}");
     }
-    assert_eq!(load(&path), Ok(state));
+    assert_eq!(read_me(&path), state);
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -102,24 +134,23 @@ fn times_are_written_in_utc_to_the_second_and_read_at_their_offset() {
     let path = d.join(FILE);
     let state = State {
         last_attempt: Some(t("2026-11-06T09:12:00.987654321Z")),
-        reminded: Some((v("0.39.1"), t("0999-01-02T03:04:05+09:00"))),
-        ..State::default()
+        ..with(Own { reminded: Some((v("0.39.1"), t("0999-01-02T03:04:05+09:00"))), ..Own::default() })
     };
-    save(&path, &state).unwrap();
+    set(&path, &state).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     for line in
         ["last_attempt = 2026-11-06T09:12:00Z", "reminded = { version = \"0.39.1\", at = 0999-01-01T18:04:05Z }"]
     {
         assert!(text.contains(line), "{line}\n{text}");
     }
-    let read = load(&path).unwrap();
+    let read = read_me(&path);
     assert_eq!(read.last_attempt, Some(t("2026-11-06T09:12:00Z")));
-    assert_eq!(read.reminded, Some((v("0.39.1"), t("0999-01-01T18:04:05Z"))));
+    assert_eq!(read.own.unwrap().reminded, Some((v("0.39.1"), t("0999-01-01T18:04:05Z"))));
     let other = "last_attempt = 2026-11-06T18:12:00.5+09:00\nreminded = { version = \"0.39.1\", at = 2026-11-06 09:13:00-01:30 }\n";
     std::fs::write(&path, other).unwrap();
-    let read = load(&path).unwrap();
+    let read = read_me(&path);
     assert_eq!(read.last_attempt, Some(t("2026-11-06T09:12:00.5Z")));
-    assert_eq!(read.reminded, Some((v("0.39.1"), t("2026-11-06T10:43:00Z"))));
+    assert_eq!(read.own.unwrap().reminded, Some((v("0.39.1"), t("2026-11-06T10:43:00Z"))));
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -129,14 +160,14 @@ fn every_outcome_round_trips_and_one_a_newer_version_wrote_is_kept() {
     let path = d.join(FILE);
     for (o, _) in Outcome::NAMES {
         let s = State { result: Some(o), ..State::default() };
-        save(&path, &s).unwrap();
-        assert_eq!(load(&path).unwrap().result, Some(o));
+        set(&path, &s).unwrap();
+        assert_eq!(read_me(&path).result, Some(o));
     }
     std::fs::write(&path, "result = \"captive_portal\"\nfuture = 1\n").unwrap();
-    let mut s = load(&path).unwrap();
+    let mut s = read_me(&path);
     assert_eq!(s.result, Some(Outcome::Other));
-    s.seen = Some(v("0.39.0"));
-    save(&path, &s).unwrap();
+    s.own.as_mut().unwrap().seen = Some(v("0.39.0"));
+    set(&path, &s).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("result = \"captive_portal\""), "{text}");
     assert!(text.contains("future = 1"), "{text}");
@@ -158,25 +189,27 @@ fn an_unreadable_file_is_unknown_and_never_written_over() {
         "reminded = { version = \"0.39.1\" }\n",
         "reminded = \"0.39.1\"\n",
         "etag = 5\n",
+        "installs = 5\n",
+        "[installs]\npath = \"/a\"\n",
     ] {
         std::fs::write(&path, damaged).unwrap();
-        assert_eq!(load(&path), Err(Unreadable), "{damaged}");
-        let e = save(&path, &State { seen: Some(v("0.39.0")), ..State::default() }).unwrap_err();
+        assert_eq!(load(&path, None), Err(Unreadable), "{damaged}");
+        let e = set(&path, &with(Own { seen: Some(v("0.39.0")), ..Own::default() })).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{damaged}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), damaged, "written over");
         let paths = crate::paths::Paths { data: None, state: Some(d.clone()) };
-        assert_eq!(Cache::load(&paths), Cache::Unreadable(path.clone()));
+        assert_eq!(Cache::load(&paths, None), Cache::Unreadable(path.clone()));
     }
     // A folder in the file's place cannot be read either.
     let folder = d.join("folder");
     std::fs::create_dir_all(&folder).unwrap();
-    assert_eq!(load(&folder), Err(Unreadable));
+    assert_eq!(load(&folder, None), Err(Unreadable));
     let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]
 fn no_state_directory_is_its_own_case() {
-    assert_eq!(Cache::load(&crate::paths::Paths::default()), Cache::NoStateDir);
+    assert_eq!(Cache::load(&crate::paths::Paths::default(), None), Cache::NoStateDir);
     let now = t("2026-11-06T09:00:00Z");
     assert_eq!(decide(now, &Cache::NoStateDir, &on()), Decision::Off(Off::NoStateDir));
 }
@@ -263,12 +296,15 @@ fn claim_and_record() {
 fn the_notice_tells_about_a_newer_release_until_skipped_and_again_a_week_after_closing() {
     let now = t("2026-11-06T09:00:00Z");
     let running = v("0.39.0");
-    let base = State { latest: Some(v("0.39.1")), ..State::default() };
+    let base = State { latest: Some(v("0.39.1")), ..with(Own::default()) };
+    let notice = |now, cache: &Cache, sw: &Switches, running: &Version| {
+        cache.state().filter(|_| tells(now, cache, sw)).and_then(|s| s.to_tell(now, running))
+    };
     let notice_for = |s: &State, sw: Switches| notice(now, &known(s.clone()), &sw, &running);
     assert_eq!(notice_for(&base, on()), Some(v("0.39.1")));
     // Not newer.
     for l in ["0.39.0", "0.38.3", "0.39.1-rc.1"] {
-        assert_eq!(notice_for(&State { latest: Some(v(l)), ..State::default() }, on()), None, "{l}");
+        assert_eq!(notice_for(&State { latest: Some(v(l)), ..with(Own::default()) }, on()), None, "{l}");
     }
     assert_eq!(notice_for(&State::default(), on()), None);
     // Skipped, but a newer one is told about.
@@ -306,52 +342,220 @@ fn the_notice_tells_about_a_newer_release_until_skipped_and_again_a_week_after_c
     assert_eq!(notice_for(&base, Switches { lock_holder: false, ..on() }), Some(v("0.39.1")));
     assert_eq!(notice(now, &Cache::Unreadable("x".into()), &on(), &running), None);
     assert_eq!(notice(now, &Cache::NoStateDir, &on(), &running), None);
+    assert_eq!(notice_for(&State { own: None, ..base.clone() }, on()), None, "it could not be closed");
+    // Taken by one window, it is not there for the next.
+    let mut s = base;
+    assert_eq!(s.take_notice(now, &running), Some(v("0.39.1")));
+    assert_eq!(s.take_notice(now, &running), None);
 }
 
 #[test]
 fn whats_new_shows_once_after_an_update() {
     let running = v("0.39.0");
-    let seen = |s: &str| known(State { seen: Some(v(s)), ..State::default() });
+    let day = "2026-11-10";
+    // What it shows, what is seen then, and that the next window gets nothing.
+    let take = |seen: Option<&str>, existing: bool, on: bool| {
+        let mut s = with(Own { seen: seen.map(v), ..Own::default() });
+        let show = s.take_whats_new(running, existing, on, false, day);
+        assert_eq!(s.clone().take_whats_new(running, existing, on, false, day), None);
+        let own = s.own.unwrap();
+        assert_eq!(own.used.as_deref(), Some(day));
+        (show, own.seen.unwrap())
+    };
     // An update: the versions after the last one seen.
-    assert_eq!(
-        whats_new(&seen("0.38.3"), &running, true, true, true),
-        WhatsNew { show: Some(Some(v("0.38.3"))), seen: Some(running) }
-    );
+    assert_eq!(take(Some("0.38.3"), true, true), (Some(Some(v("0.38.3"))), running));
     // The same version, or an older one (a downgrade): nothing, and the newest stays.
-    assert_eq!(whats_new(&seen("0.39.0"), &running, true, true, true), WhatsNew::default());
-    assert_eq!(whats_new(&seen("0.40.0"), &running, true, true, true), WhatsNew::default());
+    assert_eq!(take(Some("0.39.0"), true, true), (None, running));
+    assert_eq!(take(Some("0.40.0"), true, true), (None, v("0.40.0")));
     // A first start: nothing is new, but the version is kept.
-    assert_eq!(
-        whats_new(&known(State::default()), &running, false, true, true),
-        WhatsNew { show: None, seen: Some(running) }
-    );
+    assert_eq!(take(None, false, true), (None, running));
     // A user from before What's new: the running version's notes.
-    assert_eq!(
-        whats_new(&known(State::default()), &running, true, true, true),
-        WhatsNew { show: Some(None), seen: Some(running) }
-    );
+    assert_eq!(take(None, true, true), (Some(None), running));
     // Turned off: never by itself, but the version still advances.
-    assert_eq!(whats_new(&seen("0.38.3"), &running, true, false, true), WhatsNew { show: None, seen: Some(running) });
-    // A second instance, an unreadable file, no state directory: nothing shown, nothing written.
-    assert_eq!(whats_new(&seen("0.38.3"), &running, true, true, false), WhatsNew::default());
-    assert_eq!(whats_new(&Cache::Unreadable("x".into()), &running, true, true, true), WhatsNew::default());
-    assert_eq!(whats_new(&Cache::NoStateDir, &running, true, true, true), WhatsNew::default());
+    assert_eq!(take(Some("0.38.3"), true, false), (None, running));
+    // Not now: nothing is taken. A first start has nothing to wait for.
+    let mut s = with(Own { seen: Some(v("0.38.3")), ..Own::default() });
+    let before = s.clone();
+    assert_eq!(s.take_whats_new(running, true, true, true, day), None);
+    assert_eq!(s, before);
+    let mut s = with(Own::default());
+    s.take_whats_new(running, false, true, true, day);
+    assert_eq!(s.own.unwrap().seen, Some(running));
+    // Not known which install, or its entry cannot be read: nothing.
+    assert_eq!(State::default().take_whats_new(running, true, true, false, day), None);
 }
 
-/// Only somebody for whom writes to SQLite files used to commit by themselves is told that they
-/// wait now: not after a first start with 0.65.0 or later, and not again once it was said.
+/// Somebody for whom writes to SQLite files used to commit by themselves is told that they wait now,
+/// once in each install; nobody else is.
 #[test]
-fn what_changed_for_sqlite_is_told_only_where_an_older_version_ran() {
+fn what_changed_for_sqlite_is_told_where_an_older_version_ran() {
     let ran = |seen: Option<&str>, existing: bool| {
-        let mut s = State { seen: seen.map(v), ..State::default() };
+        let mut s = with(Own { seen: seen.map(v), ..Own::default() });
         s.ran(v("0.66.0"), existing);
-        assert_eq!(s.seen, Some(v("0.66.0")));
-        s.tell_sqlite_waits
+        assert_eq!(s.own.as_ref().unwrap().seen, Some(v("0.66.0")));
+        let told = s.take_sqlite_waits();
+        assert!(!s.take_sqlite_waits(), "once");
+        told
     };
     assert!(ran(Some("0.64.1"), true) && ran(None, true));
     assert!(!ran(Some("0.65.0"), true) && !ran(None, false));
     // Not told yet: a later update keeps it.
-    let mut s = State { seen: Some(v("0.65.0")), tell_sqlite_waits: true, ..State::default() };
+    let mut s = with(Own { seen: Some(v("0.65.0")), tell_sqlite_waits: true, ..Own::default() });
     s.ran(v("0.66.0"), true);
-    assert!(s.tell_sqlite_waits);
+    assert!(s.take_sqlite_waits());
+    // Another install has shown the notes and told it: this one tells it all the same.
+    let d = dir("sqlite");
+    let path = d.join(FILE);
+    std::fs::write(&path, "seen = \"0.64.1\"\n").unwrap();
+    for me in ["/a", "/b"] {
+        let (mut s, _) =
+            change(&path, Some(Path::new(me)), |s| s.take_whats_new(v("0.66.0"), true, true, false, "2026-12-28"))
+                .unwrap();
+        assert!(s.take_sqlite_waits(), "{me}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A file as 0.65.1 leaves it.
+const OLD: &str = "# mine\nlast_attempt = 2026-12-27T09:12:00Z\nresult = \"ok\"\nlatest = \"0.66.0\"\nseen = \"0.65.1\"\n\
+     skipped = \"0.66.0\"\nreminded = { version = \"0.65.1\", at = 2026-12-26T10:00:00Z }\nfuture = 1\n";
+
+#[test]
+fn an_install_starts_from_what_an_older_version_kept_for_all() {
+    let d = dir("carry");
+    let path = d.join(FILE);
+    let day = "2026-12-28";
+    std::fs::write(&path, OLD).unwrap();
+    let own = read_me(&path).own.unwrap();
+    assert_eq!((own.seen, own.skipped), (Some(v("0.65.1")), Some(v("0.66.0"))));
+    assert_eq!(own.reminded.unwrap().0, v("0.65.1"));
+    // The first start: the notes since then. What is at the top stays for the older version.
+    let mut show = None;
+    let text = changed(&path, OLD, ME, |s| show = s.take_whats_new(v("0.66.0"), true, true, false, day));
+    assert_eq!(show, Some(Some(v("0.65.1"))));
+    assert!(text.starts_with(OLD), "{text}");
+    let entry = "\n[[installs]]\npath = \"/opt/homebrew/Cellar/datarig\"\nseen = \"0.66.0\"\nskipped = \"0.66.0\"\n\
+                 reminded = { version = \"0.65.1\", at = 2026-12-26T10:00:00Z }\nused = 2026-12-28\n";
+    assert_eq!(&text[OLD.len()..], entry);
+    // Another install, first started later: what any install has shown is not shown again, but newer
+    // notes are.
+    let mut other = read_as(&path, "/envs/x");
+    assert_eq!(other.clone().take_whats_new(v("0.66.0"), true, true, false, day), None);
+    assert_eq!(other.take_whats_new(v("0.67.0"), true, true, false, day), Some(Some(v("0.66.0"))));
+    // From then on each has its own.
+    change(&path, Some(Path::new("/envs/x")), |s| {
+        s.take_whats_new(v("0.67.0"), true, true, false, day);
+        s.skip(v("0.68.0"));
+    })
+    .unwrap();
+    let mut me = read_me(&path);
+    assert_eq!(me.own.as_ref().unwrap().skipped, Some(v("0.66.0")));
+    assert_eq!(me.take_whats_new(v("0.67.0"), true, true, false, day), Some(Some(v("0.66.0"))));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// How 0.65.1 writes the file, copied from there: the keys it knows, at the top.
+fn saved_by_0_65_1(text: &str, seen: &str, skipped: Option<&str>) -> String {
+    let mut doc = text.parse::<DocumentMut>().unwrap();
+    let mut put = |key: &str, value: Option<Value>| match value {
+        Some(v) => doc[key] = Item::Value(v),
+        None => {
+            doc.remove(key);
+        }
+    };
+    put("last_attempt", Some(datetime(t("2026-12-29T09:00:00Z")).into()));
+    put("result", Some("not_modified".into()));
+    put("seen", Some(seen.into()));
+    put("skipped", skipped.map(Into::into));
+    put("tell_sqlite_waits", None);
+    doc.to_string()
+}
+
+#[test]
+fn an_older_version_beside_it_and_this_one_leave_each_other_alone() {
+    let d = dir("older");
+    let path = d.join(FILE);
+    let text = changed(&path, OLD, ME, |s| {
+        s.take_whats_new(v("0.66.0"), true, true, false, "2026-12-28");
+        s.skip(v("0.67.0"));
+    });
+    let mine = read_me(&path).own;
+    let after = saved_by_0_65_1(&text, "0.65.1", None);
+    std::fs::write(&path, &after).unwrap();
+    let now = read_me(&path);
+    assert_eq!(now.own, mine);
+    assert_eq!(now.last_attempt, Some(t("2026-12-29T09:00:00Z")), "one request a day, whoever makes it");
+    // And what this version writes then leaves the older one's.
+    let text = changed(&path, &after, ME, |s| s.remind(v("0.67.0"), t("2026-12-29T10:00:00Z")));
+    let top = &text[..text.find("[[installs]]").unwrap()];
+    assert_eq!(top, &after[..after.find("[[installs]]").unwrap()]);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_damaged_entry_is_its_install_s_alone_and_stays() {
+    let d = dir("entry");
+    let path = d.join(FILE);
+    let text = "latest = \"0.67.0\"\n\n[[installs]]\npath = \"/a\"\nseen = 66\nmore = true\n\n[[installs]]\nseen = \"0.60.0\"\n\n\
+                [[installs]]\npath = \"/b\"\nseen = \"0.65.1\"\nnew = [1]\n";
+    std::fs::write(&path, text).unwrap();
+    // Its own: nothing by itself, nothing written over; the check goes on.
+    let a = read_as(&path, "/a");
+    assert_eq!((a.own.as_ref(), a.latest), (None, Some(v("0.67.0"))));
+    let same = changed(&path, text, "/a", |s| {
+        assert_eq!(s.take_whats_new(v("0.66.0"), true, true, false, "2026-12-28"), None);
+        assert_eq!(s.take_notice(t("2026-12-28T00:00:00Z"), &v("0.66.0")), None);
+        s.skip(v("0.67.0"));
+    });
+    assert_eq!(same, text);
+    let claimed = changed(&path, text, "/a", |s| s.claim(t("2026-12-28T00:00:00Z")));
+    assert!(claimed.contains("last_attempt = 2026-12-28T00:00:00Z") && claimed.contains("seen = 66\nmore = true"));
+    // Another's: no matter, and kept with what this version does not know.
+    let after = changed(&path, text, "/b", |s| s.skip(v("0.67.0")));
+    assert_eq!(after, format!("{text}skipped = \"0.67.0\"\n"));
+    let after = changed(&path, text, "/c", |s| s.skip(v("0.67.0")));
+    assert_eq!(after, format!("{text}\n[[installs]]\npath = \"/c\"\nseen = \"0.65.1\"\nskipped = \"0.67.0\"\n"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn of_too_many_installs_the_one_not_used_for_longest_goes() {
+    let d = dir("many");
+    let path = d.join(FILE);
+    let run = |me: &str, day: &str| {
+        change(&path, Some(Path::new(me)), |s| s.take_whats_new(v("0.66.0"), true, true, false, day)).unwrap();
+    };
+    let kept = || -> Vec<String> {
+        let doc = std::fs::read_to_string(&path).unwrap().parse::<DocumentMut>().unwrap();
+        entries(&doc).unwrap().iter().map(|t| t["path"].as_str().unwrap().to_string()).collect()
+    };
+    for i in 0..INSTALLS {
+        run(&format!("/{i}"), &format!("2026-{:02}-{:02}", 1 + i / 28, 1 + i % 28));
+    }
+    assert_eq!(kept().len(), INSTALLS);
+    // The first is used again, so the second goes; that no such folder is there says nothing.
+    run("/0", "2026-12-01");
+    run("/new", "2026-12-02");
+    let now = kept();
+    assert_eq!(now.len(), INSTALLS);
+    assert!(now.contains(&"/0".into()) && now.contains(&"/new".into()) && !now.contains(&"/1".into()), "{now:?}");
+    // Never the running one, also with a clock that is years behind.
+    run("/late", "2001-01-01");
+    let now = kept();
+    assert!(now.len() == INSTALLS && now.contains(&"/late".into()) && !now.contains(&"/2".into()), "{now:?}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_change_that_changes_nothing_writes_nothing() {
+    let d = dir("nothing");
+    let path = d.join(FILE);
+    change(&path, Some(Path::new(ME)), |_| ()).unwrap();
+    assert!(!path.exists());
+    let run = |s: &mut State| s.take_whats_new(v("0.66.0"), true, true, false, "2026-12-28");
+    change(&path, Some(Path::new(ME)), run).unwrap();
+    let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+    change(&path, Some(Path::new(ME)), run).unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), written, "once a day");
+    let _ = std::fs::remove_dir_all(&d);
 }
