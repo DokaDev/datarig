@@ -3,6 +3,53 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.65.1 (2026-12-27)
+
+Fixed: datarig could drop connections, environments and settings that something else had written to `config.toml`. **Update every datarig on the machine and restart the ones that are open:** 0.65.0 and older still overwrite the file, also while a 0.65.1 runs beside them.
+
+**What happened.** datarig read `config.toml` when it started, and each save wrote all of it back. What you had added in a second datarig or in an editor since then was gone, without a word. Connecting to a profile was enough, as datarig remembers the last one used.
+
+**Now a save writes only what you changed in that window.** Messages says once that something else changed the file. You see those changes after a restart.
+
+**When the same thing was changed on both sides,** the file keeps what is there. datarig names it, and your form stays open: restart datarig, then make your change again. This also holds for a connection whose environment, tunnel or Startup SQL was changed elsewhere. For a setting, the value you choose last is saved.
+
+**Passwords.** datarig no longer saves a password for a connection that was changed or deleted elsewhere. Before, when you connected again to the one used last, the password you typed for its old server was saved for the new one, or stayed in the keychain after the connection was deleted.
+
+**If datarig cannot write your config file** (another tool manages it, or it is on a read-only file system):
+
+- New connections and what you set with `:set` hold until you quit, as before. The password of such a connection is no longer left in the keychain.
+- A connection cannot be deleted there. Before, it left the list and lost its password, and was back at the next start.
+
+**An editor can still overwrite.** Load the file again in the editor before you change it. See [When something else changes the file](https://dokadev.github.io/datarig/guide/connections.html#changed-elsewhere).
+
+**Saved queries keep their connections when two datarig windows are open.** Before, saving a query in one window could drop the connections of the queries that the other window had saved, and a window with a query open could put its old connection back after another window had chosen a different one. The queries themselves were not lost. Now a window saves only the connections you changed there. When both windows changed the same one, the one saved first stays and the other window says so. A connection that was lost earlier does not come back by itself: open the query, pick its connection and save it again. An older datarig that runs beside this one can still drop them.
+
+**A setting that this version does not know is named.** The error for the config file says which one it is and on which line, and that a newer datarig may have written it.
+
+### Fixed
+
+- Saving no longer drops what another datarig or an editor changed in `config.toml` while this one runs.
+  A save writes only what you changed in that window. Before, connecting to a profile was enough to lose
+  connections, environments, tunnels and settings that were added elsewhere, without a word.
+- When a connection, tunnel, environment or Startup SQL was changed on both sides, nothing is overwritten:
+  datarig names it, and the form stays open. So it does when the environment or tunnel that a connection
+  uses was changed elsewhere, and when only a password was typed for a connection that was.
+- A password typed while connecting is not saved when the connection was changed or deleted elsewhere: it
+  would have gone to the wrong server, or stayed in the keychain for good. It is kept until you quit.
+- A connection or folder that could not be saved is not changed in the window either. Before, it seemed to
+  be there until the next start. With a config file that cannot be written at all it still holds until you
+  quit, and datarig says so.
+- Deleting a profile removes its saved password only once the config file is saved. When the file cannot be
+  saved, the profile, its tabs and its password stay.
+- When the config file has a setting that this version does not know, the error names it and its line, and
+  says that a newer datarig may have written it. Before, it said only "a TOML error on line 20".
+- Saving a query no longer drops the connections of queries that another datarig saved since this one
+  started, and a query that is open here no longer takes back the connection that another datarig gave it.
+  When both windows changed it, the one saved first stays, and the other window says so.
+- When `scripts.toml` cannot be written, saving, renaming or deleting a query says that its connection was
+  not saved. It is written as soon as it can be. What a later version adds to `scripts.toml` or
+  `keychain.toml` stays there.
+
 ## 0.65.0 (2026-12-26)
 
 Manual commit works on SQLite files now. If your environment has `commit = "manual"`, what you write to a SQLite file waits for your commit from this version on.
