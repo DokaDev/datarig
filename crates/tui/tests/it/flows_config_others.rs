@@ -360,7 +360,7 @@ fn a_save_refused_for_an_earlier_change_names_that_one() {
     folder(0o700);
     s.edit("policy = \"prod\"", "policy = \"prod\"\ncolor = \"red\"");
     let before = s.text();
-    let says = "your earlier change of “dos” was not saved";
+    let says = "earlier changes here (“dos”) were not saved";
     h.explore("one");
     h.keys("c");
     save_form(&mut h);
@@ -368,8 +368,42 @@ fn a_save_refused_for_an_earlier_change_names_that_one() {
     h.key(KeyCode::Esc);
     set(&mut h, "theme=nord");
     assert!(flashed(&h).contains(says), "{}", flashed(&h));
+    // Also when it is refused before its password is moved.
+    h.explore("one");
+    h.keys("e");
+    h.settle();
+    h.app.overlays.form_mut().unwrap().source = datarig_core::secret::SourceKind::File;
+    save_form(&mut h);
+    h.key(KeyCode::Char('y'));
+    h.settle();
+    assert!(h.form_open() && flashed(&h).contains(says), "{}", flashed(&h));
     assert_eq!(s.text(), before);
     assert_eq!(h.app.profiles.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["one", "dos"]);
+}
+
+/// What was changed there is not what the earlier change was of: the user never touched it.
+#[cfg(unix)]
+#[test]
+fn an_earlier_change_is_named_and_not_what_is_in_its_way() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Scratch::new("earlier-env");
+    let folder = |mode| std::fs::set_permissions(&s.0, std::fs::Permissions::from_mode(mode)).unwrap();
+    let mut h = s.open();
+    folder(0o500);
+    if std::fs::write(s.0.join("probe"), "").is_ok() {
+        return folder(0o700); // root
+    }
+    for name in ["fresh", "other"] {
+        h.explore("two");
+        h.keys("c");
+        h.app.overlays.form_mut().unwrap().name.set(name);
+        save_form(&mut h);
+        assert!(!h.form_open(), "{}", flashed(&h));
+    }
+    folder(0o700);
+    s.edit("read_only = true", "read_only = false");
+    set(&mut h, "theme=nord");
+    assert!(flashed(&h).contains("earlier changes here (“fresh”, “other”) were not saved"), "{}", flashed(&h));
 }
 
 /// The steps of a break test: the environment's name is given to a looser one elsewhere, then a

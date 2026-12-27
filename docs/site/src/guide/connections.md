@@ -175,8 +175,9 @@ something.
 A connection or folder that could not be saved is not changed in the window either. There is one exception:
 when the file cannot be written at all, as you have no right to or it is on a read-only file system, what
 you change holds until you quit. datarig says so, and does not store the password of a connection you made
-or changed that way. If the file can be written again later, but the same connection was changed in it
-meanwhile, nothing more is saved until you restart datarig, and your earlier change is dropped then.
+or changed that way. If the file can be written again later, but that connection or its environment, tunnel
+or Startup SQL was changed in it meanwhile, nothing more is saved until you restart datarig. Your earlier
+changes are dropped then; datarig names the connections.
 
 An editor does not know about datarig: when it saves an older text of the file, what datarig wrote in the
 meantime is gone. Load the file again in the editor before you change it. **A datarig older than 0.65.1
