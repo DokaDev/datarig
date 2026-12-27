@@ -1,9 +1,12 @@
+#[cfg(unix)]
 use super::super::{CondaTool, Tap};
 use super::*;
 
 /// A folder for a test's files, removed when dropped.
+#[cfg(unix)]
 struct Scratch(PathBuf);
 
+#[cfg(unix)]
 impl Scratch {
     fn new(name: &str) -> Self {
         let d = std::env::temp_dir().join(format!("datarig-on-path-{name}-{}", std::process::id()));
@@ -13,6 +16,7 @@ impl Scratch {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
