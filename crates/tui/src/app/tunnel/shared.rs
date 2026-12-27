@@ -352,6 +352,9 @@ impl App {
         let Some((kind, text)) = self.shared_saves.remove(&serial) else { return };
         let Some(tunnel) = self.shared.get(serial).map(|e| e.tunnel) else { return };
         let Some(name) = self.preset_name(tunnel) else { return };
+        if let Err(notice) = self.may_store_secret(&tunnel.to_string(), &name) {
+            return self.flash(notice);
+        }
         let account = tunnel.account();
         if kind == SourceKind::Keychain {
             self.save_preset_secret_to_keychain(tunnel, name, account, text, true);

@@ -23,6 +23,7 @@
 use super::{
     ENV_ALIASES, Profiles, STARTUP_ALIASES, Settings, nested_setting, rename_in_place, render, setting, with_id_first,
 };
+use crate::engine::expected;
 use crate::fault::{ConfigConflict, ConfigItem, Fault, FaultKind};
 use crate::fsutil::{self, ChangeError};
 use crate::policy;
@@ -41,6 +42,8 @@ pub struct Base {
     ours: String,
     /// The file as last read or written: what is new since then is told once.
     seen: Option<String>,
+    /// See [`Base::secret_of`].
+    secret_of: Option<String>,
 }
 
 /// The text can hold passwords.
@@ -81,7 +84,7 @@ impl Base {
             last_used: cfg.last_used,
         };
         let ours = render(text, settings, Some(profiles)).unwrap_or_else(|_| text.to_string());
-        Self { known: Some(text.to_string()), ours, seen: Some(text.to_string()) }
+        Self { known: Some(text.to_string()), ours, seen: Some(text.to_string()), secret_of: None }
     }
 
     /// Write what changed here into the file at `path`: see the module's docs. Creates the file and
@@ -89,6 +92,30 @@ impl Base {
     /// write is atomic ([`crate::fsutil::atomic_write`]). On an error nothing was written.
     pub fn save(&mut self, path: &Path, settings: Settings, profiles: Profiles) -> Result<Saved, Fault> {
         self.write(path, |base, theirs| base.next(theirs, settings, profiles))
+    }
+
+    /// The next save goes with a password of the connection or tunnel `id`, which the file does not
+    /// hold: it is refused if that one was changed or deleted elsewhere, also when nothing else of it
+    /// changed here. The password was typed for the server this process knows.
+    pub fn secret_of(&mut self, id: String) {
+        self.secret_of = Some(id);
+    }
+
+    /// Whether the file has the connection or tunnel `id`, and a connection's tunnel, as this process
+    /// has them now: a password is stored only for the server it was typed for. Not if a change here
+    /// could not be saved, nor if somebody else changed them. (A file that is not there is written
+    /// again with all of them.)
+    pub fn shows(&self, path: &Path, id: &str, settings: Settings, profiles: Profiles) -> Result<(), Fault> {
+        let (saved, now) = (parse(&self.ours)?, parse(&render(&self.ours, settings, Some(profiles))?)?);
+        shown(id, &now, &saved, &now)?;
+        let Some(theirs) = read(path)? else { return Ok(()) };
+        let known = parse(self.known.as_deref().unwrap_or_default())?;
+        shown(id, &now, &known, &parse(&theirs)?)
+    }
+
+    /// Whether [`Base::save`] would be refused as the file is now. Writes nothing.
+    pub fn check(&self, path: &Path, settings: Settings, profiles: Profiles) -> Result<(), Fault> {
+        self.next(read(path)?.as_deref(), settings, profiles).map(drop)
     }
 
     /// [`Base::save`] for the launch-time migration, which writes the file as a whole: only while it
@@ -107,7 +134,7 @@ impl Base {
     }
 
     fn whole(text: String) -> Self {
-        Self { known: Some(text.clone()), ours: text.clone(), seen: Some(text) }
+        Self { known: Some(text.clone()), ours: text.clone(), seen: Some(text), secret_of: None }
     }
 
     /// Replaces the file by what `next` makes of its text (`None`: it is not there).
@@ -119,6 +146,7 @@ impl Base {
         let written = fsutil::change(path, self.known.is_some(), |theirs| {
             next(self, theirs).map(|(text, base, saved)| (Some(text), (base, saved)))
         });
+        self.secret_of = None;
         let busy = |what: &str| Err(Fault::new(FaultKind::FileBusy, format!("{}: {what}", path.display())));
         match written {
             Ok((base, saved)) => {
@@ -159,9 +187,21 @@ impl Base {
             return Err(Fault::other(format!("the merged config file would not load: {e:?}")));
         }
         // The same changes on the file as this process knows it.
-        let known = merge(&before, &after, &known, known.clone(), &mut Vec::new())?.to_string();
-        Ok((text.clone(), Self { known: Some(known), ours, seen: Some(text) }, Saved { foreign, replaced }))
+        let known = merge(&before, &after, &known, known.clone(), &mut Vec::new())?;
+        if let Some(id) = &self.secret_of {
+            shown(id, &after, &known, &merged)?;
+        }
+        let known = known.to_string();
+        Ok((
+            text.clone(),
+            Self { known: Some(known), ours, seen: Some(text), secret_of: None },
+            Saved { foreign, replaced },
+        ))
     }
+}
+
+fn read(path: &Path) -> Result<Option<String>, Fault> {
+    fsutil::read_if_there(path).map_err(|e| Fault::io_at(&e, path))
 }
 
 fn parse(text: &str) -> Result<DocumentMut, Fault> {
@@ -244,6 +284,16 @@ impl Entry {
         (&self.name, plain(&self.item))
     }
 
+    /// What it says but for what it is told apart by.
+    fn body(&self) -> toml::Value {
+        let mut all = plain(&self.item);
+        if let toml::Value::Table(t) = &mut all {
+            t.remove("id");
+            t.remove("name");
+        }
+        all
+    }
+
     /// What it is called in the message.
     fn of_kind(&self, kind: ConfigItem) -> (ConfigItem, String) {
         match kind {
@@ -305,6 +355,46 @@ fn find(all: &[Entry], e: &Entry) -> Option<usize> {
     by_id.or_else(|| all.iter().position(|x| x.name == e.name && (x.id.is_none() || e.id.is_none())))
 }
 
+/// The place in the file of `e`. One that has no id in the file this process has `known` may have got
+/// one from another datarig since, or another name: then it is the new one that says the same.
+fn place_of(known: &[Entry], theirs: &[Entry], e: &Entry) -> Option<usize> {
+    find(theirs, e).or_else(|| {
+        let k = find(known, e).map(|k| &known[k]).filter(|k| k.id.is_none())?;
+        let new = |t: &Entry| find(known, t).is_none() && t.body() == k.body();
+        theirs.iter().position(|t| t.name == k.name).or_else(|| theirs.iter().position(new))
+    })
+}
+
+/// Refuses unless `doc` has the connection or tunnel `id` of `ours` as it is in the file this process
+/// has `known`: a password is meant for that server. The tunnel of a connection decides on it too.
+fn shown(id: &str, ours: &DocumentMut, known: &DocumentMut, doc: &DocumentMut) -> Result<(), Fault> {
+    for kind in [ConfigItem::Connection, ConfigItem::Tunnel] {
+        let Some(e) = entries(ours, kind).into_iter().find(|e| e.id.as_deref() == Some(id)) else { continue };
+        let (all, there) = (entries(known, kind), entries(doc, kind));
+        let name = e.name.clone();
+        let Some(t) = place_of(&all, &there, &e) else {
+            return Err(conflict(ConfigConflict::Gone { item: kind, name }));
+        };
+        if find(&all, &e).is_none_or(|k| all[k].says() != there[t].says()) {
+            return Err(conflict(ConfigConflict::Changed { item: kind, name }));
+        }
+        let tunnel =
+            e.item.as_table_like().filter(|_| kind == ConfigItem::Connection).and_then(|t| text_of(t, "tunnel"));
+        if let Some(name) = tunnel
+            && named(known, ConfigItem::Tunnel, &name) != named(doc, ConfigItem::Tunnel, &name)
+        {
+            return Err(conflict(ConfigConflict::Changed { item: ConfigItem::Tunnel, name }));
+        }
+        return Ok(());
+    }
+    Err(Fault::other(format!("{id} is not in the config file")))
+}
+
+/// What the item called `name` says.
+fn named(doc: &DocumentMut, kind: ConfigItem, name: &str) -> Option<toml::Value> {
+    entries(doc, kind).into_iter().find(|e| e.name == name).map(|e| plain(&e.item))
+}
+
 fn merge_items(
     kind: ConfigItem,
     before: &DocumentMut,
@@ -335,7 +425,7 @@ fn merge_items(
     // The deleted ones first: another may take their name.
     for e in gone.iter().filter(|i| Some(**i) != renamed).map(|i| &old[*i]) {
         let theirs = entries(doc, kind);
-        let Some(i) = find(&theirs, e) else { continue };
+        let Some(i) = place_of(&known, &theirs, e) else { continue };
         if !untouched(Some(&theirs[i]), e) {
             return Err(both(e));
         }
@@ -350,7 +440,7 @@ fn merge_items(
         changed.add(kind, e);
         let theirs = entries(doc, kind);
         // As others know it: by the name it had.
-        let place = find(&theirs, was.unwrap_or(e));
+        let place = place_of(&known, &theirs, was.unwrap_or(e));
         let there = place.map(|i| &theirs[i]);
         // The same change was made there.
         let same_there = |t: &Entry| {
@@ -599,6 +689,29 @@ fn refs(doc: &DocumentMut) -> Vec<Ref> {
     out
 }
 
+/// [`refs`], and for a connection the startup SQL that it gets from its environment.
+fn reach(doc: &DocumentMut) -> Vec<Ref> {
+    let mut out = refs(doc);
+    let envs = entries(doc, ConfigItem::Environment);
+    for e in entries(doc, ConfigItem::Connection) {
+        let Some(t) = e.item.as_table_like().filter(|t| !t.contains_key("startup") && !t.contains_key("session"))
+        else {
+            continue;
+        };
+        let env = text_of(t, "policy").unwrap_or_else(|| policy::DEFAULT.into());
+        let env = envs.iter().find(|e| e.name == env).and_then(|e| e.item.as_table_like());
+        let map = env.and_then(|t| t.get("startup").or_else(|| t.get("session"))).and_then(Item::as_table_like);
+        let driver = text_of(t, "driver").unwrap_or_else(|| "postgres".into());
+        let dbms = expected(&driver).preset().map(|d| d.as_str());
+        let name = map.zip(dbms).and_then(|(map, dbms)| text_of(map, dbms));
+        if let Some(name) = name.filter(|n| !session::same_name(n, session::NONE)) {
+            let (owner, kind) = (owner(ConfigItem::Connection, &e), ConfigItem::Connection);
+            out.push(Ref { owner, kind, user: e.name, item: ConfigItem::Startup, name });
+        }
+    }
+    out
+}
+
 /// The ones that name what is not in `doc`. (The default rules are always there.)
 fn broken(doc: &DocumentMut) -> Vec<Ref> {
     let names = |kind| entries(doc, kind).into_iter().map(|e| e.name).collect::<BTreeSet<_>>();
@@ -653,18 +766,15 @@ fn check_names(
     {
         return Err(conflict(ConfigConflict::Missing { item: r.item, name: r.name, user: r.user }));
     }
-    let as_in = |doc: &DocumentMut, r: &Ref| {
-        entries(doc, r.item).into_iter().find(|e| e.name == r.name).map(|e| plain(&e.item))
-    };
-    for r in refs(after).iter().filter(|r| changed.owners.contains(&r.owner) && !changed.names(r)) {
-        if as_in(theirs, r) != as_in(known, r) {
+    for r in reach(after).iter().filter(|r| changed.owners.contains(&r.owner) && !changed.names(r)) {
+        if named(theirs, r.item, &r.name) != named(known, r.item, &r.name) {
             let default = r.item == ConfigItem::Environment && r.name == policy::DEFAULT;
             let item = if default { ConfigItem::DefaultRules } else { r.item };
             return Err(conflict(ConfigConflict::Changed { item, name: r.name.clone() }));
         }
     }
-    let known = refs(known);
-    match refs(theirs).into_iter().find(|r| changed.names(r) && !has(&known, r)) {
+    let known = reach(known);
+    match reach(theirs).into_iter().find(|r| changed.names(r) && !has(&known, r)) {
         Some(r) => Err(conflict(ConfigConflict::Changed { item: r.kind, name: r.user })),
         None => Ok(()),
     }

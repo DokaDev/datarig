@@ -5,7 +5,7 @@ use crate::common::*;
 use datarig_core::config::{Config, load};
 use datarig_core::driver::DbEvent;
 use datarig_core::profile::folder::FolderPath;
-use datarig_core::secret::{MemoryStore, SecretStore, Unavailable};
+use datarig_core::secret::{MemoryStore, SecretStore, Stores, Unavailable};
 use datarig_i18n::Lang;
 use datarig_tui::app::Startup;
 use datarig_tui::app::explorer::RowKind;
@@ -288,6 +288,22 @@ fn with_a_config_that_cannot_be_written_a_new_connection_holds_for_this_run() {
     assert_eq!(store.get(&account).unwrap(), None);
     assert_eq!(h.app.secrets.session(&account), Some("secret"));
     connect(&mut h, "two-copy");
+    // Another server for this run: its password is not kept for the one that the file has.
+    let two = h.account("two");
+    store.set(&two, "p2").unwrap();
+    for (host, pw, kept) in [("elsewhere", "for elsewhere", "p2"), ("db", "new", "new")] {
+        h.explore("two");
+        h.keys("e");
+        h.settle();
+        let f = h.app.overlays.form_mut().unwrap();
+        f.host.set(host);
+        f.password.set(pw);
+        save_form(&mut h);
+        h.settle();
+        assert!(!h.form_open(), "{}", flashed(&h));
+        assert_eq!(h.app.profiles[1].host, host);
+        assert_eq!(store.get(&two).unwrap().as_deref(), Some(kept), "{host}");
+    }
     // The tool puts another file there, and a change here is refused for it: only that one goes.
     folder(0o700);
     s.edit("name = \"one\"", "name = \"one\"\ncolor = \"red\"");
@@ -422,4 +438,141 @@ fn a_password_that_stays_behind_is_said() {
     h.settle();
     assert_eq!(s.read().connections.len(), 1);
     assert_eq!(said(&h, "the password is still in the OS keychain"), 1);
+}
+
+/// The password typed here is for the server this window shows, not for the one that the file has now.
+#[test]
+fn a_password_alone_is_not_saved_for_a_connection_changed_or_deleted_there() {
+    for (tag, to, says) in [
+        ("moved", "host = \"other\"", "connection “one” was changed in the file"),
+        ("gone", "", "“one” was deleted from the file"),
+    ] {
+        let s = Scratch::new(tag);
+        let store = Arc::new(MemoryStore::new());
+        let mut h = s.open_with(store.clone());
+        let account = h.account("one");
+        store.set(&account, "old").unwrap();
+        if to.is_empty() {
+            let text = s.text();
+            let at = |n| text.match_indices("[[connections]]").nth(n).unwrap().0;
+            std::fs::write(s.path(), format!("{}{}", &text[..at(0)], &text[at(1)..])).unwrap();
+        } else {
+            s.edit("host = \"db\"", to);
+        }
+        let before = s.text();
+        h.explore("one");
+        h.keys("e");
+        h.settle();
+        h.app.overlays.form_mut().unwrap().password.set("for the old server");
+        save_form(&mut h);
+        h.settle();
+        assert!(h.form_open() && flashed(&h).contains(says), "{tag}: {}", flashed(&h));
+        assert_eq!(store.get(&account).unwrap().as_deref(), Some("old"), "{tag}");
+        assert_eq!(s.text(), before);
+    }
+}
+
+#[test]
+fn a_password_is_not_copied_to_a_new_place_that_a_conflict_refuses() {
+    let s = Scratch::new("switch");
+    let store = Arc::new(MemoryStore::new());
+    let mut h = s.open_with(store.clone());
+    let account = h.account("one");
+    store.set(&account, "old").unwrap();
+    s.edit("host = \"db\"", "host = \"other\"");
+    let before = s.text();
+    h.explore("one");
+    h.keys("e");
+    h.settle();
+    h.app.overlays.form_mut().unwrap().source = datarig_core::secret::SourceKind::File;
+    save_form(&mut h);
+    h.key(KeyCode::Char('y'));
+    h.settle();
+    assert!(h.form_open(), "{}", flashed(&h));
+    assert!(flashed(&h).contains("Nothing changed: connection “one” was changed in the file"), "{}", flashed(&h));
+    assert_eq!(h.app.secrets.stores().file.get(&account).unwrap(), None);
+    assert_eq!(store.get(&account).unwrap().as_deref(), Some("old"));
+    assert_eq!(s.text(), before);
+}
+
+/// The prompt's password is stored once the connection works, but not for another server.
+#[test]
+fn a_password_typed_to_connect_is_not_stored_for_what_the_file_has_now() {
+    for (tag, there) in [("as-shown", 0), ("elsewhere", 1), ("deleted", 2)] {
+        let s = Scratch::new(tag);
+        let store = Arc::new(MemoryStore::new());
+        let mut h = s.open_with(store.clone());
+        let account = h.account("one");
+        h.explore("one");
+        h.key(KeyCode::Enter);
+        h.db(DbEvent::ConnectFailed { error: "password missing".into(), auth: true });
+        assert!(h.prompt().expect("asked").save);
+        h.seen();
+        h.type_text("typed");
+        h.key(KeyCode::Enter);
+        match there {
+            0 => {}
+            1 => s.edit("host = \"db\"", "host = \"other\""),
+            _ => {
+                let text = s.text();
+                let at = |n| text.match_indices("[[connections]]").nth(n).unwrap().0;
+                std::fs::write(s.path(), format!("{}{}", &text[..at(0)], &text[at(1)..])).unwrap();
+            }
+        }
+        h.db(DbEvent::Connected);
+        h.settle();
+        assert!(h.app.conns.is_connected(h.app.profiles[0].id), "{tag}");
+        let stored = store.get(&account).unwrap();
+        if there == 0 {
+            assert_eq!(stored.as_deref(), Some("typed"));
+            assert_eq!(said(&h, "Password not saved"), 0);
+        } else {
+            assert_eq!(stored, None, "{tag}");
+            assert_eq!(h.app.secrets.session(&account), Some("typed"), "for this run");
+            assert_eq!(said(&h, "Password not saved: the config file does not have “one”"), 1, "{tag}");
+        }
+    }
+}
+
+/// A store in which a password is read back just as another program changes the config file.
+struct ChangesThere(MemoryStore, PathBuf, std::sync::atomic::AtomicBool);
+
+impl SecretStore for ChangesThere {
+    fn get(&self, account: &str) -> Result<Option<String>, Unavailable> {
+        if self.2.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            let text = std::fs::read_to_string(&self.1).unwrap();
+            std::fs::write(&self.1, text.replacen("host = \"db\"", "host = \"other\"", 1)).unwrap();
+        }
+        self.0.get(account)
+    }
+    fn set(&self, account: &str, secret: &str) -> Result<(), Unavailable> {
+        self.0.set(account, secret)
+    }
+    fn delete(&self, account: &str) -> Result<bool, Unavailable> {
+        self.0.delete(account)
+    }
+}
+
+#[test]
+fn a_password_copied_as_the_file_changes_there_is_removed_again() {
+    let s = Scratch::new("copied");
+    let keychain = Arc::new(MemoryStore::new());
+    let mut h = s.open_with(keychain.clone());
+    let file = Arc::new(ChangesThere(MemoryStore::new(), s.path(), false.into()));
+    h.app.set_secret_stores(Stores { file: file.clone(), ..Stores::with_keychain(keychain.clone()) });
+    let account = h.account("one");
+    keychain.set(&account, "old").unwrap();
+    h.explore("one");
+    h.keys("e");
+    h.settle();
+    h.app.overlays.form_mut().unwrap().source = datarig_core::secret::SourceKind::File;
+    save_form(&mut h);
+    file.2.store(true, std::sync::atomic::Ordering::SeqCst);
+    h.key(KeyCode::Char('y'));
+    h.settle();
+    assert_eq!(s.read().connections[0].host, "other", "changed while it was copied");
+    assert!(h.form_open(), "{}", flashed(&h));
+    assert!(flashed(&h).contains("Nothing changed: connection “one” was changed in the file"), "{}", flashed(&h));
+    assert_eq!(file.get(&account).unwrap(), None);
+    assert_eq!(keychain.get(&account).unwrap().as_deref(), Some("old"));
 }

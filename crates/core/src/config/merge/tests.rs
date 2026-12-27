@@ -169,6 +169,89 @@ fn id(s: &str) -> Option<ProfileId> {
     ProfileId::parse(s)
 }
 
+fn conflict_of(r: Result<Saved, Fault>) -> ConfigConflict {
+    match r.map_err(|f| f.kind) {
+        Err(FaultKind::ConfigConflict(c)) => *c,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn what_got_another_name_there_is_not_said_to_be_deleted() {
+    let (_d, mut a, mut b) = two("renamed-there");
+    b.cfg.sessions[0].name = "zulu".into();
+    b.save().unwrap();
+    let text = std::fs::read_to_string(&a.path).unwrap();
+    a.cfg.sessions.clear();
+    assert_eq!(conflict_of(a.save()), changed(ConfigItem::Startup, "utc"));
+    assert_eq!(std::fs::read_to_string(&a.path).unwrap(), text);
+    // Really deleted there: then it is what was wanted here too.
+    std::fs::write(&a.path, text.replace("[startup.zulu]\ndbms = \"postgres\"\nsql = [\"SET TIME ZONE 'UTC'\"]\n", ""))
+        .unwrap();
+    a.save().unwrap();
+}
+
+/// Two datarigs start on a file without ids: each makes its own, and one of them is not saved.
+#[test]
+fn a_connection_that_got_its_id_there_is_found_by_its_name() {
+    let d = dir("ids");
+    let path = d.0.join("config.toml");
+    let none = file().replace(&format!("id = \"{ONE}\"\n"), "").replace(&format!("id = \"{TWO}\"\n"), "");
+    std::fs::write(&path, &none).unwrap();
+    let two = || ConfigConflict::Changed { item: ConfigItem::Connection, name: "two".into() };
+    for name in ["two", "renamed"] {
+        std::fs::write(&path, &none).unwrap();
+        let open = || Rig::open(&path);
+        let (mut renames, mut deletes, mut other) = (open(), open(), open());
+        let there = file().replace("name = \"two\"", &format!("name = \"{name}\""));
+        std::fs::write(&path, &there).unwrap();
+        renames.connection("two").name = "mine".into();
+        assert_eq!(conflict_of(renames.save()), two(), "{name}");
+        deletes.delete("two");
+        assert_eq!(conflict_of(deletes.save()), two(), "{name}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), there);
+        // What has nothing to do with it is saved.
+        other.cfg.theme = "dracula".into();
+        other.save().unwrap();
+    }
+}
+
+#[test]
+fn a_password_is_saved_only_for_what_this_window_knows() {
+    for (what, from, to, gone) in [
+        ("another server", "host = \"b\"".to_string(), "host = \"elsewhere\"", false),
+        ("another id", format!("id = \"{TWO}\""), "id = \"44444444-4444-4444-8444-444444444444\"", true),
+    ] {
+        let (_d, mut a, _) = two("password");
+        let text = file().replacen(&from, to, 1);
+        std::fs::write(&a.path, &text).unwrap();
+        a.cfg.base.secret_of(TWO.into());
+        let (item, name) = (ConfigItem::Connection, "two".to_string());
+        let want = if gone { ConfigConflict::Gone { item, name } } else { ConfigConflict::Changed { item, name } };
+        assert_eq!(conflict_of(a.save()), want, "{what}");
+        // Only that save: and one for the other connection goes.
+        a.save().unwrap();
+        a.cfg.base.secret_of(ONE.into());
+        a.save().unwrap();
+        assert_eq!(std::fs::read_to_string(&a.path).unwrap(), text);
+    }
+}
+
+#[test]
+fn a_check_says_what_a_save_would_and_writes_nothing() {
+    let (_d, mut a, _) = two("check");
+    let text = file().replacen("host = \"b\"", "host = \"elsewhere\"", 1);
+    std::fs::write(&a.path, &text).unwrap();
+    let check = |a: &Rig| {
+        let (settings, profiles) = state(&a.cfg);
+        a.cfg.base.check(&a.path, settings, profiles)
+    };
+    assert_eq!(check(&a), Ok(()));
+    a.connection("two").user = "me".into();
+    assert!(check(&a).unwrap_err().is_config_conflict());
+    assert_eq!(std::fs::read_to_string(&a.path).unwrap(), text);
+}
+
 #[test]
 fn a_connect_leaves_what_another_datarig_saved() {
     let (_d, mut a, mut b) = two("connect");
@@ -894,4 +977,74 @@ fn every_key_comes_back_as_it_was_left() {
     let never: Vec<_> = VALUES.iter().filter(|v| !tried.contains(&(v.0, v.1))).map(|v| (v.0, v.1)).collect();
     assert!(never.is_empty(), "changed nothing: {never:?}");
     assert!(saves > 1000, "{saves}");
+}
+
+/// The startup SQL that a connection gets from its environment is one step further away.
+#[test]
+fn startup_sql_behind_an_environment_is_looked_at_too() {
+    let with = |more: &str| file().replace("read_only = true # never write\n", &format!("read_only = true\n{more}"));
+    let there = with("startup = { postgres = \"utc\" }\n").replace("'UTC'", "'Asia/Seoul'");
+    for (tag, mine, is_refused) in [
+        ("behind", "startup = { postgres = \"utc\" }\n", true),
+        // For another database, it is not the connection's.
+        ("behind-other", "startup = { mysql = \"utc\" }\n", false),
+    ] {
+        let (_d, a, _) = two(tag);
+        std::fs::write(&a.path, with(mine)).unwrap();
+        let mut a = Rig::open(&a.path);
+        std::fs::write(&a.path, there.replace("startup = { postgres = \"utc\" }\n", mine)).unwrap();
+        a.connection("two").host = "x".into();
+        if is_refused {
+            refused(&mut a, changed(ConfigItem::Startup, "utc"));
+            // Its own choice comes first.
+            a.connection("two").session = crate::profile::session::SessionRef::Off;
+        }
+        a.save().unwrap();
+    }
+    // The other way round: put under the environment there, and the startup SQL changed here.
+    let (_d, a, _) = two("behind-back");
+    std::fs::write(&a.path, with("startup = { postgres = \"utc\" }\n")).unwrap();
+    let (mut a, mut b) = (Rig::open(&a.path), Rig::open(&a.path));
+    a.copy("two", "three");
+    a.save().unwrap();
+    b.cfg.sessions[0].sql = vec!["SET TIME ZONE 'Asia/Seoul'".into()];
+    refused(&mut b, changed(ConfigItem::Connection, "three"));
+}
+
+#[test]
+fn a_password_goes_with_the_connection_and_its_tunnel_as_shown() {
+    let text = file().replacen("host = \"a\"\n", "host = \"a\"\ntunnel = \"jump\"\n", 1);
+    let d = dir("shows");
+    let path = d.0.join("config.toml");
+    std::fs::write(&path, &text).unwrap();
+    let rig = Rig::open(&path);
+    let of = |cfg: &Config, id: &str| {
+        let (settings, profiles) = state(cfg);
+        rig.cfg.base.shows(&path, id, settings, profiles).is_ok()
+    };
+    let shows = |id: &str| of(&rig.cfg, id);
+    let all = || [ONE, TWO, T1].map(shows);
+    assert_eq!(all(), [true; 3]);
+    for (from, to, want) in [
+        ("host = \"a\"", "host = \"x\"", [false, true, true]),
+        ("host = \"jump\"", "host = \"x\"", [false, true, false]),
+        ("read_only = true", "read_only = false", [true; 3]),
+        ("theme = \"nord\"", "theme = \"dracula\"", [true; 3]),
+        (TWO, "44444444-4444-4444-8444-444444444444", [true, false, true]),
+        ("version = 2", "version = ", [false; 3]),
+    ] {
+        std::fs::write(&path, text.replacen(from, to, 1)).unwrap();
+        assert_eq!(all(), want, "{to}");
+    }
+    assert!(!shows("44444444-4444-4444-8444-444444444444"), "not one of this process");
+    // Changed or made here, and not saved.
+    std::fs::write(&path, &text).unwrap();
+    let mut here = rig.cfg.clone();
+    here.connections[1].host = "x".into();
+    here.tunnels[0].settings.host = "x".into();
+    here.connections.push(super::super::ConnectionConfig { id: ProfileId::new(), ..here.connections[0].clone() });
+    let new = here.connections[2].id.to_string();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!([ONE, TWO, T1, new.as_str()].map(|id| of(&here, id)), [false; 4]);
+    assert_eq!(all(), [true; 3], "it is written again with all of them");
 }

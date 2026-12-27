@@ -425,7 +425,9 @@ impl App {
             && let Some(pw) = self.secrets.session(&id.account()).map(str::to_string)
         {
             // The keychain is written on a worker; it says how it went.
-            if kind == SourceKind::Keychain {
+            if let Err(notice) = self.may_store_secret(&id.to_string(), &name) {
+                flash = Some(notice);
+            } else if kind == SourceKind::Keychain {
                 to_keychain = Some(pw);
             } else {
                 flash = Some(match self.secrets.save_in(kind, &id.account(), &pw) {

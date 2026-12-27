@@ -123,7 +123,20 @@ impl App {
         }
     }
 
-    /// The config says that a secret is gone, and it is still in its store.
+    /// A source change copied a password to the store of `to` and was not saved: the copy goes again
+    /// (or it is said that it is still there).
+    pub(super) fn undo_copy(&mut self, to: SourceKind, account: &str) {
+        match to {
+            SourceKind::Keychain => self.remove_from_keychain(vec![account.to_string()]),
+            to => {
+                if let Some(Err(Unavailable(e))) = self.secrets.stores().of(to).map(|s| s.delete(account)) {
+                    self.secret_not_removed(to, &SourceError::File(FileError::Io(e)));
+                }
+            }
+        }
+    }
+
+    /// A secret that has to go is still in its store.
     pub(super) fn secret_not_removed(&mut self, kind: SourceKind, e: &SourceError) {
         let error = self.source_error(e);
         let (from, error) = (self.source_text(kind), self.i18n.msg(&error).to_string());
@@ -621,6 +634,11 @@ impl App {
         } else if keep_unread && editing.is_some_and(|i| !self.profiles[i].password.is_empty()) {
             p.password = editing.map(|i| self.profiles[i].password.clone()).unwrap_or_default();
         }
+        // A password alone is saved for the connection as this window shows it, or not at all.
+        let bastion = self.pending_tunnel_secret.as_ref().is_some_and(|s| s.typed.is_some());
+        if editing.is_some() && (in_file || keychain.is_some() || bastion) {
+            self.config_base.secret_of(p.id.to_string());
+        }
         // The list first, and what follows from the change (its sessions end) once it is saved.
         let before = (self.presets.clone(), self.policies.clone(), self.folders.clone());
         if let Some(t) = made.clone() {
@@ -664,8 +682,9 @@ impl App {
         };
         let idx = self.put_profile(editing, p.clone());
         self.keep();
-        // The passwords of a new one that is gone after quitting are not left behind in a store.
-        if for_this_run && editing.is_none() {
+        // Its passwords are not left in a store for a new one that is gone after quitting, nor for the
+        // server that the file still has.
+        if for_this_run && self.config_shows(&p.id.to_string()).is_err() {
             if !pw.is_empty() {
                 self.secrets.remember(&account, &pw);
             }
@@ -717,6 +736,15 @@ impl App {
         pw: &str,
     ) {
         let Some(i) = editing else { return };
+        // A conflict shows before the password is copied to its new place, not after.
+        let old = std::mem::replace(&mut self.profiles[i], p.clone());
+        let checked = self.check_config();
+        self.profiles[i] = old;
+        if let Err(fault) = checked {
+            self.pending_tunnel_secret = None;
+            let error = self.fault_text("source.change.failed", &fault);
+            return self.flash(Notice::new(Msg::SourceChangeFailed { error }, Level::Error));
+        }
         if from == SourceKind::Keychain || to == SourceKind::Keychain {
             return self.switch_with_keychain(p, from, to, pw.to_string());
         }
@@ -745,7 +773,11 @@ impl App {
                     SwitchError::Mismatch(_) => {
                         return self.flash(Notice::new(Msg::SourceChangeMismatch { to: to_t }, Level::Error));
                     }
-                    SwitchError::Config(f) => self.fault_text("source.change.failed", &f),
+                    SwitchError::Config(f) => {
+                        let error = self.fault_text("source.change.failed", &f);
+                        self.flash(Notice::new(Msg::SourceChangeFailed { error }, Level::Error));
+                        return self.undo_copy(to, &p.id.account());
+                    }
                 };
                 return self.flash(Notice::new(Msg::SourceChangeFailed { error }, Level::Error));
             }

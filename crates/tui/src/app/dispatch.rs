@@ -896,16 +896,38 @@ impl App {
         }
     }
 
-    /// [`App::persist`], with the reason a write failed as a fault, and nothing undone.
-    pub(super) fn try_persist(&mut self) -> Result<Option<Notice>, datarig_core::fault::Fault> {
-        // The launch-time password move rewrites the file when it finishes; save then.
-        if self.migrating {
-            self.persist_deferred = true;
-            return Ok(None);
+    /// Whether a save would be refused as things and the file are now ([`config::Base::check`]).
+    pub(super) fn check_config(&mut self) -> Result<(), datarig_core::fault::Fault> {
+        match self.config_path.clone().filter(|_| !self.migrating) {
+            Some(path) => self.on_config(|base, settings, profiles| base.check(&path, settings, profiles)),
+            None => Ok(()),
         }
-        let Some(path) = self.config_path.clone() else {
-            return Ok(self.config_broken.then(|| Notice::new(Label::ConfigReadonly, Level::Warning)));
-        };
+    }
+
+    /// Whether the file has the connection or tunnel `id` as it is here ([`config::Base::shows`]).
+    pub(super) fn config_shows(&mut self, id: &str) -> Result<(), datarig_core::fault::Fault> {
+        match self.config_path.clone().filter(|_| !self.migrating) {
+            Some(path) => self.on_config(|base, settings, profiles| base.shows(&path, id, settings, profiles)),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether the password typed for the connection or tunnel `id` (called `name`) may be stored now
+    /// that it opened: only while the file has it as this window shows it. Else another server would
+    /// get it after a restart, or nobody would ever remove it. If not, it is kept for this run, and
+    /// this says so.
+    pub(super) fn may_store_secret(&mut self, id: &str, name: &str) -> Result<(), Notice> {
+        self.config_shows(id).map_err(|f| {
+            self.fault_text("secret.not_saved", &f);
+            let notice = Notice::new(Msg::SecretNotSaved { name: name.to_string() }, Level::Warning);
+            self.notices.push(notice.clone());
+            notice
+        })
+    }
+
+    /// `f` with the config file as this process knows it, and what it holds now.
+    fn on_config<T>(&mut self, f: impl FnOnce(&mut config::Base, Settings, Profiles) -> T) -> T {
+        let mut base = std::mem::take(&mut self.config_base);
         let profiles = Profiles {
             connections: &self.profiles,
             tunnels: &self.presets,
@@ -923,7 +945,22 @@ impl App {
             default_source: self.default_source,
             prefs: self.prefs,
         };
-        let saved = match self.config_base.save(&path, settings, profiles) {
+        let out = f(&mut base, settings, profiles);
+        self.config_base = base;
+        out
+    }
+
+    /// [`App::persist`], with the reason a write failed as a fault, and nothing undone.
+    pub(super) fn try_persist(&mut self) -> Result<Option<Notice>, datarig_core::fault::Fault> {
+        // The launch-time password move rewrites the file when it finishes; save then.
+        if self.migrating {
+            self.persist_deferred = true;
+            return Ok(None);
+        }
+        let Some(path) = self.config_path.clone() else {
+            return Ok(self.config_broken.then(|| Notice::new(Label::ConfigReadonly, Level::Warning)));
+        };
+        let saved = match self.on_config(|base, settings, profiles| base.save(&path, settings, profiles)) {
             Ok(s) => s,
             Err(f) => {
                 // In full in Messages: the status bar cuts it.

@@ -99,7 +99,8 @@ pub fn change<T, E>(
     Err(ChangeError::Changing)
 }
 
-fn read_if_there(path: &Path) -> io::Result<Option<String>> {
+/// The text of the file at `path` (`None`: there is none).
+pub(crate) fn read_if_there(path: &Path) -> io::Result<Option<String>> {
     match fs::read_to_string(path) {
         Ok(t) => Ok(Some(t)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
