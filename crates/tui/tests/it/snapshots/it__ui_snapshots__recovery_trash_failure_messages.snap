@@ -54,3 +54,4 @@ en error.config: Config error: profile “a” has password_source = "env" but n
 en error.config: Config error: version 9 is newer than this datarig reads (1 to 2)
 en error.config: Config error: page_size = 0 is not valid
 en error.config: Config error: a TOML error on line 1
+en error.config: Config error: this datarig does not know “stripes” on line 3. A newer datarig may have written it, or it is misspelt

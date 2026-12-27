@@ -29,3 +29,28 @@ fn the_log_keeps_the_raw_detail_on_one_line() {
     ErrorLog::default().record("nowhere", &Fault::other("x"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A key or a word that this version does not know is named, with its line: at the top, in a table
+/// and in a connection.
+#[test]
+fn a_name_that_is_not_known_is_told_from_other_errors() {
+    let of = |text: &str| match crate::config::parse(text).unwrap_err() {
+        crate::config::ConfigError::Syntax(f) => f.kind,
+        e => panic!("{text}: {e:?}"),
+    };
+    let unknown = |name: &str, line| FaultKind::Unknown { name: name.into(), line };
+    assert_eq!(of("version = 2\n\n[holograms]\non = true\n"), unknown("holograms", 3));
+    assert_eq!(of("[grid]\ncell_colors = \"on\"\nstripes = \"on\"\n"), unknown("stripes", 3));
+    let connection = "[[connections]]\nname = \"a\"\n";
+    assert_eq!(of(&format!("{connection}mask = true\n")), unknown("mask", 3));
+    assert_eq!(of(&format!("{connection}password_source = \"vault\"\n")), unknown("vault", 3));
+    assert_eq!(of(&format!("{connection}[connections.ssh]\nauth = \"token\"\n")), unknown("token", 4));
+    assert_eq!(of("[policy.prod]\nmask = true\n"), unknown("mask", 2));
+    // A name in a file can be anything: cut, on one line, its own quotes kept.
+    assert_eq!(of("\"a`b\\nc\" = 1\n"), unknown("a`bc", 1));
+    let long = "k".repeat(200);
+    assert_eq!(of(&format!("{long} = 1\n")), unknown(&format!("{}…", "k".repeat(40)), 1));
+    // Other errors stay what they were.
+    assert_eq!(of("[grid]\ncell_colors = 1\n"), FaultKind::Toml { line: Some(2) });
+    assert_eq!(of("a = [\n"), FaultKind::Toml { line: Some(1) });
+}

@@ -58,11 +58,8 @@ impl SourceKind {
 impl<'de> Deserialize<'de> for SourceKind {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let s = String::deserialize(d)?;
-        SourceKind::parse(&s).ok_or_else(|| {
-            serde::de::Error::custom(format!(
-                "password_source = {s:?}: expected keychain, file, command, env or prompt"
-            ))
-        })
+        SourceKind::parse(&s)
+            .ok_or_else(|| serde::de::Error::unknown_variant(&s, &["keychain", "file", "command", "env", "prompt"]))
     }
 }
 

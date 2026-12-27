@@ -34,6 +34,9 @@ pub enum FaultKind {
     FileBusy,
     /// The config file is empty, and was not.
     ConfigEmptied,
+    /// A TOML file has a key, or a word as a key's value, that this version does not know: a later
+    /// one may have written it.
+    Unknown { name: String, line: usize },
     /// Anything else; only the detail says what.
     Other,
 }
@@ -119,7 +122,11 @@ impl Fault {
     /// `text` does not parse as TOML (or has a value of the wrong type): the line of `span`.
     pub fn toml(text: &str, span: Option<std::ops::Range<usize>>, message: &str) -> Self {
         let line = span.map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
-        Self::new(FaultKind::Toml { line }, message.trim().to_string())
+        let kind = match (unknown(message), line) {
+            (Some(name), Some(line)) => FaultKind::Unknown { name, line },
+            _ => FaultKind::Toml { line },
+        };
+        Self::new(kind, message.trim().to_string())
     }
 
     /// A `toml` (serde) error of `text`.
@@ -149,6 +156,22 @@ impl Fault {
         Self::new(FaultKind::Other, detail)
     }
 }
+
+/// The key or the value that parser message `message` says is not known (serde's words for both),
+/// as it can stand in a line of text.
+fn unknown(message: &str) -> Option<String> {
+    let rest = ["unknown field `", "unknown variant `"].iter().find_map(|w| message.trim().strip_prefix(w))?;
+    // What it knows instead follows; the name may have a quote of its own.
+    let end = rest.find("`, expected").or_else(|| rest.find("`, there are no")).or_else(|| rest.rfind('`'))?;
+    let name: String = rest[..end].chars().filter(|c| !c.is_control()).collect();
+    Some(match name.char_indices().nth(NAME_MAX) {
+        Some((cut, _)) => format!("{}…", &name[..cut]),
+        None => name,
+    })
+}
+
+/// The most characters of an unknown name that are shown.
+const NAME_MAX: usize = 40;
 
 impl fmt::Display for Fault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
