@@ -81,6 +81,7 @@
 
 pub mod doc;
 mod merge;
+pub mod part;
 
 pub use merge::{Base, Saved};
 
@@ -106,6 +107,8 @@ pub const DEFAULT_LANGUAGE: &str = "en";
 /// The config format this build writes.
 pub const CONFIG_VERSION: u32 = 2;
 
+/// The file. **A new setting:** the head of [`part`] says where it goes, as an older version that reads
+/// the same file decides by its place what it still opens.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileConfig {
