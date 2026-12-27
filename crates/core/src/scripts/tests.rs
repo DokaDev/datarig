@@ -202,9 +202,9 @@ fn the_index_binds_by_profile_id_and_follows_renames() {
     let mut s = ScriptStore::open(&dir);
     assert_eq!((s.binding("r/daily.sql"), s.binding("r/weekly.sql")), (Some(a), Some(b)));
     // Rename a script, then move a whole folder: the bindings follow.
-    s.rename("top.sql", "r/top.sql").unwrap();
+    s.rename("top.sql", "r/top.sql").unwrap().unwrap();
     assert_eq!((s.binding("top.sql"), s.binding("r/top.sql")), (None, Some(a)));
-    s.rename("r", "reports").unwrap();
+    s.rename("r", "reports").unwrap().unwrap();
     assert_eq!(s.binding("reports/daily.sql"), Some(a));
     assert_eq!(s.binding("reports/weekly.sql"), Some(b));
     assert_eq!(s.binding("r/daily.sql"), None);
@@ -217,7 +217,7 @@ fn the_index_binds_by_profile_id_and_follows_renames() {
     assert_eq!(s2.binding("reports/top.sql"), Some(a));
     // Delete.
     let mut s = s2;
-    s.delete("reports/top.sql").unwrap();
+    s.delete("reports/top.sql").unwrap().unwrap();
     assert_eq!(s.binding("reports/top.sql"), None);
     assert!(!s.file("reports/top.sql").exists());
     let _ = fs::remove_dir_all(&dir);
@@ -282,7 +282,7 @@ fn empty_folders_can_be_deleted() {
     s.create("a/q.sql", "x").unwrap();
     assert!(!s.folder_empty("a").unwrap());
     assert!(s.delete_folder("a").is_err(), "not empty");
-    s.delete("a/q.sql").unwrap();
+    s.delete("a/q.sql").unwrap().unwrap();
     assert!(s.folder_empty("a").unwrap());
     s.delete_folder("a").unwrap();
     assert!(s.list().is_empty());
@@ -373,9 +373,9 @@ fn rename_and_create_never_replace_what_is_there() {
     assert_eq!(e.kind(), io::ErrorKind::AlreadyExists, "a folder onto a folder");
     assert!(s.file("f/x.sql").is_file() && s.file("g/y.sql").is_file());
     // The same file in another case is itself, not a collision.
-    s.rename("a.sql", "A.sql").unwrap();
+    s.rename("a.sql", "A.sql").unwrap().unwrap();
     assert_eq!(s.find("a.sql"), Ok(Some("A.sql".into())));
-    s.rename("A.sql", "c.sql").unwrap();
+    s.rename("A.sql", "c.sql").unwrap().unwrap();
     assert!(s.file("c.sql").is_file());
     assert!(matches!(s.create("B.SQL", "x"), Err(SaveError::Exists(_))));
     let leftovers: Vec<_> = fs::read_dir(s.root())
@@ -431,9 +431,9 @@ fn what_another_datarig_bound_stays_in_the_index() {
     assert_eq!(a.binding("b.sql"), None);
     a.bind("r/c.sql", Some(p)).unwrap();
     b.bind("d.sql", Some(p)).unwrap();
-    a.rename("a.sql", "a2.sql").unwrap();
-    b.rename("r", "s").unwrap();
-    a.delete("d.sql").unwrap();
+    a.rename("a.sql", "a2.sql").unwrap().unwrap();
+    b.rename("r", "s").unwrap().unwrap();
+    a.delete("d.sql").unwrap().unwrap();
     let read = |s: &ScriptStore| ["a.sql", "a2.sql", "b.sql", "r/c.sql", "s/c.sql", "d.sql"].map(|f| s.binding(f));
     let all = [None, Some(p), Some(q), None, Some(p), None];
     assert_eq!((read(&a), read(&ScriptStore::open(&dir))), (all, all));
@@ -468,7 +468,7 @@ fn keys_the_index_has_from_a_later_version_stay() {
     .unwrap();
     s.reload();
     s.bind("c.sql", Some(q)).unwrap();
-    s.rename("a.sql", "a2.sql").unwrap();
+    s.rename("a.sql", "a2.sql").unwrap().unwrap();
     s.bind("a2.sql", Some(q)).unwrap();
     s.bind("b.sql", Some(p)).unwrap();
     s.unbind_profile(p).unwrap();
@@ -485,22 +485,120 @@ fn keys_the_index_has_from_a_later_version_stay() {
 }
 
 /// An index that cannot be read at the moment of a change (somebody writes it, or broke it) is
-/// not written over, and what is known here stays.
+/// not written over. What was changed meanwhile holds here, and goes along once it can be read.
 #[test]
 fn an_index_that_broke_meanwhile_is_left_alone() {
     let dir = temp_dir("broke");
-    let p = ProfileId::new();
+    let (p, q) = (ProfileId::new(), ProfileId::new());
     let mut s = ScriptStore::open(&dir);
-    s.create("a.sql", "x").unwrap();
-    s.create("b.sql", "x").unwrap();
-    s.bind("a.sql", Some(p)).unwrap();
-    let index = dir.join("scripts.toml");
-    for broken in ["version = 1\n[bindings.\"a.s", "bindings = 3\n"] {
-        fs::write(&index, broken).unwrap();
-        assert!(s.bind("b.sql", Some(p)).unwrap_err().to_string().contains("not an index"), "{broken}");
-        s.reload();
-        assert_eq!(fs::read_to_string(&index).unwrap(), broken);
-        assert_eq!((s.binding("a.sql"), s.binding("b.sql")), (Some(p), None));
+    for f in ["a.sql", "b.sql", "c.sql", "d.sql", "e.sql"] {
+        s.create(f, "x").unwrap();
     }
+    for (f, id) in [("a.sql", p), ("c.sql", p), ("d.sql", q), ("e.sql", p)] {
+        s.bind(f, Some(id)).unwrap();
+    }
+    let index = dir.join("scripts.toml");
+    let good = fs::read_to_string(&index).unwrap();
+    let read = |s: &ScriptStore| ["a.sql", "b.sql", "c.sql", "c2.sql", "d.sql", "e.sql"].map(|f| s.binding(f));
+    let line = FaultKind::Toml { line: Some(2) };
+    let shape = FaultKind::Shape { key: "bindings".into() };
+    for (broken, why) in [("version = 1\n[bindings.\"a.s", line), ("bindings = 3\n", shape)] {
+        fs::write(&index, broken).unwrap();
+        assert_eq!(s.bind("b.sql", Some(p)).unwrap_err().kind, why, "{broken}");
+        s.reload();
+        assert!(s.save_unsaved().is_err());
+        assert_eq!(fs::read_to_string(&index).unwrap(), broken);
+        assert_eq!(s.binding("b.sql"), Some(p));
+    }
+    // The files are renamed and gone all the same.
+    assert!(s.rename("c.sql", "c2.sql").unwrap().is_err());
+    assert!(s.delete("e.sql").unwrap().is_err());
+    assert!(s.unbind_profile(q).is_err());
+    let now = [Some(p), Some(p), None, Some(p), None, None];
+    assert_eq!(read(&s), now);
+    // Mended, with what another datarig wrote.
+    s.create("other.sql", "x").unwrap();
+    fs::write(&index, format!("{good}[bindings.\"other.sql\"]\nprofile = \"{q}\"\n")).unwrap();
+    s.reload();
+    assert_eq!((read(&s), s.binding("other.sql")), (now, Some(q)));
+    s.save_unsaved().unwrap();
+    let again = ScriptStore::open(&dir);
+    assert_eq!((read(&again), again.binding("other.sql")), (now, Some(q)));
+    // Once saved, it is not written again over what others change.
+    let mut other = ScriptStore::open(&dir);
+    other.bind("b.sql", Some(q)).unwrap();
+    s.save_unsaved().unwrap();
+    s.bind("a.sql", Some(q)).unwrap();
+    assert_eq!(ScriptStore::open(&dir).binding("b.sql"), Some(q));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A query bound here and, to another profile, by another datarig: that one stays and is told, also
+/// when the change could not be written at first. What another datarig unbound is free.
+#[test]
+fn a_binding_that_both_changed_stays_as_the_index_has_it() {
+    let dir = temp_dir("both");
+    let [p, q, r] = [(); 3].map(|()| ProfileId::new());
+    let (mut a, mut b) = (ScriptStore::open(&dir), ScriptStore::open(&dir));
+    a.create("a.sql", "x").unwrap();
+    let index = dir.join("scripts.toml");
+    let refused = |has, to| vec![Refused { rel: "a.sql".into(), to: Some(to), has }];
+    a.bind("a.sql", Some(p)).unwrap();
+    b.bind("a.sql", Some(q)).unwrap();
+    a.rebind("a.sql", Some(p), Some(r)).unwrap();
+    assert_eq!((a.binding("a.sql"), a.take_refused()), (Some(q), refused(q, r)));
+    assert_eq!(ScriptStore::open(&dir).binding("a.sql"), Some(q));
+    // From what it is now, it goes; and to the same one on both sides.
+    a.rebind("a.sql", Some(q), Some(r)).unwrap();
+    b.rebind("a.sql", Some(q), Some(r)).unwrap();
+    assert_eq!((a.take_refused(), b.take_refused(), b.binding("a.sql")), (vec![], vec![], Some(r)));
+    b.bind("a.sql", None).unwrap();
+    a.rebind("a.sql", Some(r), Some(p)).unwrap();
+    assert_eq!((a.take_refused(), ScriptStore::open(&dir).binding("a.sql")), (vec![], Some(p)));
+    // Changed twice while the index was broken; mended, it has another one.
+    let good = fs::read_to_string(&index).unwrap();
+    fs::write(&index, "[").unwrap();
+    assert!(a.rebind("a.sql", Some(p), Some(q)).is_err());
+    assert!(a.rebind("a.sql", Some(q), Some(r)).is_err());
+    assert!(a.is_unsaved("a.sql") && a.take_refused().is_empty());
+    let s = ProfileId::new();
+    fs::write(&index, good.replace(&p.to_string(), &s.to_string())).unwrap();
+    a.save_unsaved().unwrap();
+    assert_eq!((a.binding("a.sql"), a.take_refused()), (Some(s), refused(s, r)));
+    assert!(!a.is_unsaved("a.sql"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// An index that another program emptied or removed while datarig runs: the next change writes all
+/// the bindings known here again, not only its own.
+#[test]
+fn an_index_that_was_emptied_or_removed_is_written_again() {
+    let dir = temp_dir("emptied");
+    let (p, q) = (ProfileId::new(), ProfileId::new());
+    let mut s = ScriptStore::open(&dir);
+    for f in ["a.sql", "b.sql", "c.sql"] {
+        s.create(f, "x").unwrap();
+    }
+    s.bind("a.sql", Some(p)).unwrap();
+    s.bind("b.sql", Some(q)).unwrap();
+    let index = dir.join("scripts.toml");
+    for text in [Some(""), Some(" \n"), None] {
+        match text {
+            Some(t) => fs::write(&index, t).unwrap(),
+            None => fs::remove_file(&index).unwrap(),
+        }
+        s.reload();
+        s.bind("c.sql", Some(p)).unwrap();
+        let again = ScriptStore::open(&dir);
+        let read = ["a.sql", "b.sql", "c.sql"].map(|f| again.binding(f));
+        assert_eq!(read, [Some(p), Some(q), Some(p)], "{text:?}");
+    }
+    // One that another datarig took every binding out of is not empty: that stays so.
+    let mut other = ScriptStore::open(&dir);
+    for f in ["a.sql", "b.sql", "c.sql"] {
+        other.bind(f, None).unwrap();
+    }
+    s.bind("c.sql", Some(q)).unwrap();
+    assert_eq!((s.binding("a.sql"), s.binding("c.sql")), (None, Some(q)));
     let _ = fs::remove_dir_all(&dir);
 }

@@ -60,9 +60,14 @@ impl App {
                 }
                 match self.save_tab(id) {
                     Saved::Ok => {
-                        self.sync_binding(id);
                         let name = display_name(&path, false).to_string();
                         self.flash(Notice::new(Msg::ScriptsSaved { name }, Level::Success));
+                        // What they say about its connection stands after that.
+                        self.sync_binding(id, true);
+                        if let Some(Err(e)) = self.scripts.as_mut().map(|s| s.save_unsaved()) {
+                            self.index_unsaved(&e, Some(&path));
+                        }
+                        self.say_kept_bindings();
                     }
                     // Asked for, a save that fails says why every time (an autosave only the
                     // first time).
@@ -112,9 +117,7 @@ impl App {
                 return Ok(());
             }
         };
-        if let Some(store) = self.scripts.as_mut() {
-            let _ = store.bind(&path, profile);
-        }
+        let bound = self.scripts.as_mut().map(|s| s.bind(&path, profile));
         let shared = self.tabs.iter().any(|o| o.id != tab && o.doc.console_id == console);
         if was_console
             && !shared
@@ -135,6 +138,7 @@ impl App {
             // given again if the query turns back into a console).
             t.doc.console_no = 0;
             t.doc.script = Some(path.clone());
+            t.doc.set_indexed(profile);
             t.doc.saved = text;
             t.doc.written = true;
             t.doc.seen = Some(seen);
@@ -145,6 +149,9 @@ impl App {
         self.reveal_script(&path);
         self.save_workspace();
         self.flash(Notice::new(Msg::ScriptsSaved { name: display_name(&path, false).to_string() }, Level::Success));
+        if let Some(Err(e)) = bound {
+            self.index_unsaved(&e, Some(&path));
+        }
         Ok(())
     }
 
@@ -181,6 +188,7 @@ impl App {
             t.doc.format = f.format;
             t.doc.lazy_connect = profile.is_some();
             t.doc.kept_profile = binding.filter(|_| profile.is_none());
+            t.doc.set_indexed(binding);
         }
         self.entered_tab();
         self.focus = Focus::Editor;
@@ -259,10 +267,16 @@ impl App {
                 let Some(path) = self.tabs.get(id).and_then(|t| t.script().map(str::to_string)) else { return };
                 let text = self.tabs.get(id).map(|t| t.editor.text()).unwrap_or_default();
                 let format = self.tabs.get(id).map(|t| t.doc.format).unwrap_or_default();
+                // The index drops the connection of a file that is gone: it is told again.
+                let gone = self.scripts.as_ref().is_some_and(|s| s.stamp(&path).is_none());
                 let r = self.scripts.as_ref().map(|s| s.save(&path, &text, format, None));
                 match r {
                     Some(Ok(seen)) => {
                         if let Some(t) = self.tabs.get_mut(id) {
+                            if gone {
+                                t.doc.indexed = None;
+                                t.doc.index_has = None;
+                            }
                             t.doc.conflict = false;
                             t.doc.seen = Some(seen);
                             t.doc.saved = text;
@@ -375,11 +389,14 @@ impl App {
             }
         }
         let Some(store) = self.scripts.as_mut() else { return Ok(()) };
-        if let Err(e) = store.rename(from, &to) {
-            let (name, error) = (from.to_string(), self.io_text(&e));
-            self.flash(Notice::new(Msg::ScriptsRenameFailed { name, error }, Level::Error));
-            return Ok(());
-        }
+        let bound = match store.rename(from, &to) {
+            Ok(bound) => bound,
+            Err(e) => {
+                let (name, error) = (from.to_string(), self.io_text(&e));
+                self.flash(Notice::new(Msg::ScriptsRenameFailed { name, error }, Level::Error));
+                return Ok(());
+            }
+        };
         for id in open {
             let Some(t) = self.tabs.get_mut(id) else { continue };
             if let Some(p) = t.doc.script.clone() {
@@ -404,6 +421,9 @@ impl App {
         self.save_workspace();
         let (from_t, to_t) = (from.to_string(), to.clone());
         self.flash(Notice::new(Msg::ScriptsRenamed { from: from_t, to: to_t }, Level::Success));
+        if let Err(e) = bound {
+            self.index_unsaved(&e, None);
+        }
         Ok(())
     }
 
@@ -540,7 +560,12 @@ impl App {
                 let error = self.io_text(&e);
                 self.flash(Notice::new(Msg::ScriptsDeleteFailed { name, error }, Level::Error))
             }
-            _ => self.flash(Notice::new(Msg::ScriptsDeleted { name }, Level::Success)),
+            r => {
+                self.flash(Notice::new(Msg::ScriptsDeleted { name }, Level::Success));
+                if let Some(Ok(Err(e))) = r {
+                    self.index_unsaved(&e, None);
+                }
+            }
         }
     }
 

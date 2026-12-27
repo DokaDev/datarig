@@ -23,7 +23,7 @@ fn child() {
         store.create(&name, "select 1").unwrap();
         store.bind(&name, profile).unwrap();
         if i % 2 == 0 {
-            store.rename(&name, &format!("done/{name}")).unwrap();
+            store.rename(&name, &format!("done/{name}")).unwrap().unwrap();
         }
     }
     std::process::exit(0);

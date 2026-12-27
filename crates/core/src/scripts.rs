@@ -14,7 +14,10 @@
 //!
 //! Another datarig may write the index at the same time. So a change is made in the index as the
 //! file is at that moment ([`crate::fsutil::change`]): the entries it is about, and those of files
-//! that are gone. What others wrote stays, and so do keys this version does not know.
+//! that are gone. What others wrote stays, and so do keys this version does not know. An index that
+//! was emptied or removed while datarig runs is written again from what is known here. One that
+//! cannot be read or written is left alone: the change holds in memory and goes along with the next
+//! one that works.
 //!
 //! Paths given to and returned by the store are relative to the scripts directory and use `/`
 //! on every OS.
@@ -110,6 +113,25 @@ pub fn parent(path: &str) -> Option<&str> {
     path.rfind('/').map(|i| &path[..i])
 }
 
+/// A script's binding changed here.
+#[derive(Clone, Copy, Debug)]
+struct Change {
+    /// What it was changed from (`None`: whatever the index has is replaced).
+    from: Option<Option<ProfileId>>,
+    to: Option<ProfileId>,
+}
+
+/// A binding that was changed here and, to another profile, by another datarig: the index keeps
+/// that one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub rel: String,
+    /// What it was to be bound to.
+    pub to: Option<ProfileId>,
+    /// What the index has.
+    pub has: ProfileId,
+}
+
 /// What happened to an index that could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IndexProblem {
@@ -126,8 +148,12 @@ pub struct IndexProblem {
 pub struct ScriptStore {
     root: PathBuf,
     index: PathBuf,
-    /// As last read or written here.
+    /// As last read or written here, with what is `unsaved`.
     bindings: BTreeMap<String, ProfileId>,
+    /// Changes that could not be written yet.
+    unsaved: BTreeMap<String, Change>,
+    /// See [`ScriptStore::take_refused`].
+    refused: Vec<Refused>,
     /// The index could not be read at open (see [`IndexProblem`]).
     pub index_problem: Option<IndexProblem>,
     /// The broken index could not be moved aside: never write over it.
@@ -143,6 +169,8 @@ impl ScriptStore {
             root: data.join("scripts"),
             index: data.join("scripts.toml"),
             bindings: BTreeMap::new(),
+            unsaved: BTreeMap::new(),
+            refused: Vec::new(),
             index_problem: None,
             index_frozen: false,
         };
@@ -160,15 +188,55 @@ impl ScriptStore {
         s
     }
 
-    /// Take over what another datarig wrote into the index since. One that cannot be read now
-    /// changes nothing here.
+    /// Take over what another datarig wrote into the index since. One that cannot be read now, or
+    /// was emptied, changes nothing here.
     pub fn reload(&mut self) {
         if !self.index_frozen
             && let Ok(text) = fs::read_to_string(&self.index)
+            && !text.trim().is_empty()
             && let Ok(b) = parse_index(&text)
         {
             self.bindings = b;
+            for (rel, change) in self.unsaved.clone() {
+                self.hold(&rel, change.to);
+            }
         }
+    }
+
+    /// Write what could not be written before, if anything.
+    pub fn save_unsaved(&mut self) -> Result<(), Fault> {
+        if self.unsaved.is_empty() { Ok(()) } else { self.change_index(|_| {}) }
+    }
+
+    /// The binding of `rel` could not be written yet.
+    pub fn is_unsaved(&self, rel: &str) -> bool {
+        self.unsaved.contains_key(rel)
+    }
+
+    /// The changes since the last call that the index did not take ([`ScriptStore::rebind`]).
+    pub fn take_refused(&mut self) -> Vec<Refused> {
+        std::mem::take(&mut self.refused)
+    }
+
+    /// Bind `rel` in memory only.
+    fn hold(&mut self, rel: &str, profile: Option<ProfileId>) {
+        match profile {
+            Some(p) => self.bindings.insert(rel.to_string(), p),
+            None => self.bindings.remove(rel),
+        };
+    }
+
+    /// `changes` could not be written: they hold in memory until they can.
+    fn keep_unsaved(&mut self, changes: impl IntoIterator<Item = (String, Change)>) {
+        for (rel, change) in changes {
+            self.hold(&rel, change.to);
+            self.unsaved.insert(rel, change);
+        }
+    }
+
+    fn change(&mut self, rel: &str, change: Change) -> Result<(), Fault> {
+        self.keep_unsaved([(rel.to_string(), change)]);
+        self.save_unsaved()
     }
 
     /// The index could not be read (`error`; `text` is what could be read of it): move it to a
@@ -392,8 +460,9 @@ impl ScriptStore {
 
     /// Rename or move script or folder `from` to `to` (checked already); the bindings follow.
     /// Whatever is at `to` is never replaced (`AlreadyExists`), except by the same file under
-    /// another case (renaming `a` to `A` on a file system that ignores case).
-    pub fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
+    /// another case (renaming `a` to `A` on a file system that ignores case). The inner result is
+    /// the index's: the file has its new name even when the bindings could not be saved.
+    pub fn rename(&mut self, from: &str, to: &str) -> io::Result<Result<(), Fault>> {
         let (src, dst) = (self.file(from), self.file(to));
         if let Some(p) = dst.parent() {
             fs::create_dir_all(p)?;
@@ -403,9 +472,12 @@ impl ScriptStore {
         } else {
             rename_new(&src, &dst)?;
         }
+        // What another datarig unbound is not bound again.
+        self.reload();
         let ours: Vec<(String, ProfileId)> =
             self.bindings.iter().filter(|(k, _)| is_within(k, from)).map(|(k, v)| (k.clone(), *v)).collect();
-        self.change_index(|t| {
+        let moved = |k: &str| format!("{to}{}", &k[from.len()..]);
+        let saved = self.change_index(|t| {
             // One that another datarig took for gone while the file was on its way here.
             for (k, p) in ours.iter().filter(|(k, _)| !t.contains_key(k)).collect::<Vec<_>>() {
                 set_profile(t, k, Some(*p));
@@ -413,18 +485,28 @@ impl ScriptStore {
             let within: Vec<String> = t.iter().map(|(k, _)| k.to_string()).filter(|k| is_within(k, from)).collect();
             for k in within {
                 if let Some(entry) = t.remove(&k) {
-                    t.insert(&format!("{to}{}", &k[from.len()..]), entry);
+                    t.insert(&moved(&k), entry);
                 }
             }
-        })
+        });
+        if saved.is_err() {
+            let to = |to| Change { from: None, to };
+            self.keep_unsaved(ours.into_iter().flat_map(|(k, p)| [(moved(&k), to(Some(p))), (k, to(None))]));
+        }
+        Ok(saved)
     }
 
-    /// Delete script `rel` and its binding.
-    pub fn delete(&mut self, rel: &str) -> io::Result<()> {
+    /// Delete script `rel` and its binding. The inner result is the index's: the file is gone even
+    /// when that could not be saved.
+    pub fn delete(&mut self, rel: &str) -> io::Result<Result<(), Fault>> {
         fs::remove_file(self.file(rel))?;
-        self.change_index(|t| {
+        let saved = self.change_index(|t| {
             t.remove(rel);
-        })
+        });
+        if saved.is_err() {
+            self.keep_unsaved([(rel.to_string(), Change { from: None, to: None })]);
+        }
+        Ok(saved)
     }
 
     /// Delete the empty folder `rel`.
@@ -448,43 +530,75 @@ impl ScriptStore {
         self.bindings.get(rel).copied()
     }
 
-    /// Bind script `rel` to `profile` (`None`: unbind) and save the index.
-    pub fn bind(&mut self, rel: &str, profile: Option<ProfileId>) -> io::Result<()> {
-        self.change_index(|t| set_profile(t, rel, profile))
+    /// Bind script `rel` to `profile` (`None`: unbind), whatever it is bound to, and save the index.
+    pub fn bind(&mut self, rel: &str, profile: Option<ProfileId>) -> Result<(), Fault> {
+        self.change(rel, Change { from: None, to: profile })
+    }
+
+    /// [`ScriptStore::bind`], for a script that was bound to `from`: when another datarig bound it to
+    /// yet another profile since, that one stays ([`ScriptStore::take_refused`]).
+    pub fn rebind(&mut self, rel: &str, from: Option<ProfileId>, to: Option<ProfileId>) -> Result<(), Fault> {
+        // Nothing of an earlier change that is not in the index yet was seen by anybody else.
+        let from = self.unsaved.get(rel).map_or(Some(from), |c| c.from);
+        self.change(rel, Change { from, to })
     }
 
     /// Profile `profile` was deleted: unbind every script bound to it (and save the index when
     /// one was).
-    pub fn unbind_profile(&mut self, profile: ProfileId) -> io::Result<()> {
-        self.change_index(|t| {
+    pub fn unbind_profile(&mut self, profile: ProfileId) -> Result<(), Fault> {
+        let saved = self.change_index(|t| {
             let of = |i: &Item| profile_of(i) == Some(profile);
             let bound: Vec<String> = t.iter().filter(|(_, i)| of(i)).map(|(k, _)| k.to_string()).collect();
             for k in bound {
                 set_profile(t, &k, None);
             }
-        })
+        });
+        if saved.is_err() {
+            let bound = self.bindings.iter().filter(|(_, p)| **p == profile);
+            let change = Change { from: Some(Some(profile)), to: None };
+            let bound: Vec<_> = bound.map(|(k, _)| (k.clone(), change)).collect();
+            self.keep_unsaved(bound);
+        }
+        saved
     }
 
-    /// Make change `edit` in the bindings of the index as the file is now, and take over what
-    /// others wrote there. Bindings of files that no longer exist are dropped. A file that cannot
-    /// be looked at (a directory without permission) keeps its binding: only a file known to
-    /// be gone loses it. An index that cannot be read now is not written over.
-    fn change_index(&mut self, edit: impl Fn(&mut dyn TableLike)) -> io::Result<()> {
+    /// Make change `edit` in the bindings of the index as the file is now, after those that could not
+    /// be saved before, and take over what others wrote there. Bindings of files that no longer exist
+    /// are dropped. A file that cannot be looked at (a directory without permission) keeps its binding: only a file known to
+    /// be gone loses it. An index that cannot be read now is not written over. No datarig empties
+    /// or removes one: when that happened, it starts from the bindings known here.
+    fn change_index(&mut self, edit: impl Fn(&mut dyn TableLike)) -> Result<(), Fault> {
         if self.index_frozen {
-            // Never written this run: kept in memory only.
+            // Never written this run: kept in memory only (`unsaved` is in there).
+            self.unsaved.clear();
             let mut doc = index_of(&self.bindings);
             edit(bindings_of(&mut doc).ok_or_else(not_an_index)?);
             self.bindings = read_bindings(&doc);
             return Ok(());
         }
-        let root = &self.root;
+        let (root, known, unsaved) = (&self.root, &self.bindings, &self.unsaved);
         let gone = |rel: &str| match fs::metadata(rel.split('/').fold(root.clone(), |p, part| p.join(part))) {
             Ok(m) => !m.is_file(),
             Err(e) => matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory),
         };
-        let changed = fsutil::change(&self.index, !self.bindings.is_empty(), |text| {
-            let mut doc: DocumentMut = text.unwrap_or_default().parse().map_err(|_| not_an_index())?;
+        let changed = fsutil::change(&self.index, !known.is_empty(), |text| {
+            let mut doc = match text {
+                Some(t) if !t.trim().is_empty() => {
+                    parse_index(t)?;
+                    t.parse().map_err(|e| Fault::toml_edit(t, &e))?
+                }
+                _ => index_of(known),
+            };
             let table = bindings_of(&mut doc).ok_or_else(not_an_index)?;
+            let mut refused = Vec::new();
+            for (rel, c) in unsaved {
+                match table.get(rel).and_then(profile_of) {
+                    Some(has) if c.from.is_some_and(|from| from != Some(has)) && c.to != Some(has) => {
+                        refused.push(Refused { rel: rel.clone(), to: c.to, has });
+                    }
+                    _ => set_profile(table, rel, c.to),
+                }
+            }
             edit(table);
             let left: Vec<String> = table.iter().map(|(k, _)| k.to_string()).filter(|k| gone(k)).collect();
             for k in left {
@@ -493,18 +607,24 @@ impl ScriptStore {
             let now = read_bindings(&doc);
             // Nothing to keep and no file yet: none is made.
             let new = (text.is_some() || !now.is_empty()).then(|| doc.to_string());
-            Ok((new, now))
+            Ok((new, (now, refused)))
         });
-        self.bindings = changed.map_err(|e| match e {
-            ChangeError::Io(e) | ChangeError::Refused(e) => e,
-            ChangeError::Locked | ChangeError::Changing => io::Error::from(io::ErrorKind::ResourceBusy),
+        let (now, refused) = changed.map_err(|e| match e {
+            ChangeError::Io(e) => Fault::io_at(&e, &self.index),
+            ChangeError::Refused(fault) => fault,
+            ChangeError::Locked | ChangeError::Changing => {
+                Fault::io_at(&io::ErrorKind::ResourceBusy.into(), &self.index)
+            }
         })?;
+        self.bindings = now;
+        self.refused.extend(refused);
+        self.unsaved.clear();
         Ok(())
     }
 }
 
-fn not_an_index() -> io::Error {
-    io::Error::other("scripts.toml is not an index of saved queries now: not written over")
+fn not_an_index() -> Fault {
+    Fault::new(FaultKind::Shape { key: "bindings".into() }, "bindings must be a table")
 }
 
 /// The `[bindings]` of index `doc`, made when there is none (with the file's `version`); `None` when
@@ -570,10 +690,7 @@ fn written(path: &Path, bytes: &[u8]) -> Result<Seen, SaveError> {
 fn parse_index(text: &str) -> Result<BTreeMap<String, ProfileId>, Fault> {
     let doc: toml::Table = text.parse().map_err(|e: toml::de::Error| Fault::toml_de(text, &e))?;
     let mut out = BTreeMap::new();
-    let bindings = doc.get("bindings").map(|b| {
-        let shape = || Fault::new(FaultKind::Shape { key: "bindings".into() }, "bindings must be a table");
-        b.as_table().ok_or_else(shape)
-    });
+    let bindings = doc.get("bindings").map(|b| b.as_table().ok_or_else(not_an_index));
     if let Some(b) = bindings.transpose()? {
         for (k, v) in b {
             if let Some(id) = v.get("profile").and_then(toml::Value::as_str).and_then(ProfileId::parse) {

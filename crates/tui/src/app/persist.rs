@@ -163,6 +163,7 @@ impl App {
             for t in restored {
                 let id = self.tabs.insert_tab(usize::MAX, t);
                 self.sync_tab_language(id);
+                self.sync_restored(id);
             }
             self.tabs.activate(active.min(n - 1));
             self.entered_tab();
@@ -465,8 +466,13 @@ impl App {
             if dirty {
                 self.save_tab(id);
             }
-            self.sync_binding(id);
+            self.sync_binding(id, false);
         }
+        // Said when it failed; written as soon as it can be.
+        if let Some(store) = self.scripts.as_mut().filter(|_| tabs) {
+            let _ = store.save_unsaved();
+        }
+        self.say_kept_bindings();
         let Some(state) = self.state_dir() else { return false };
         self.save_usage();
         if let Err(e) = workspace::save(&state, &self.workspace_state()) {
@@ -643,20 +649,76 @@ impl App {
             .map(|reason| Msg::ScriptsSaveFailed { error: self.reason_text(reason) })
     }
 
-    /// The index binds saved query tab `id` to its profile, or keeps the binding to a
-    /// profile that is unknown right now.
-    pub(super) fn sync_binding(&mut self, id: TabId) {
-        let Some((Some(path), profile)) = self.tabs.get(id).map(|t| (t.doc.script.clone(), t.saved_profile())) else {
+    /// The index binds saved query tab `id` to its profile when that changed in this tab. What
+    /// another datarig bound the query to meanwhile stays otherwise ([`super::tabs::Doc::indexed`]).
+    /// `saved_now`: the user just saved the query.
+    pub(super) fn sync_binding(&mut self, id: TabId, saved_now: bool) {
+        let Some(t) = self.tabs.get(id) else { return };
+        let (Some(path), profile) = (t.doc.script.clone(), t.saved_profile()) else { return };
+        if t.doc.indexed == Some(profile) {
             return;
-        };
-        if let Some(store) = self.scripts.as_mut()
-            && store.binding(&path) != profile
-            && store.stamp(&path).is_some()
-            && let Err(e) = store.bind(&path, profile)
-        {
-            let error = self.io_text(&e);
-            self.flash(Notice::new(Msg::ScriptsIndexSaveFailed { error }, Level::Error));
         }
+        let Some(store) = self.scripts.as_mut().filter(|s| s.stamp(&path).is_some()) else { return };
+        let saved = store.rebind(&path, t.doc.index_has, profile);
+        // One that failed is kept by the store, which writes it later.
+        if let Some(t) = self.tabs.get_mut(id) {
+            t.doc.set_indexed(profile);
+        }
+        if let Err(e) = saved {
+            self.index_unsaved(&e, saved_now.then_some(path.as_str()));
+        }
+        self.say_kept_bindings();
+    }
+
+    /// Connections chosen here that the index did not take, as another datarig chose others for
+    /// their queries: each is said by name. The tab stays on its own, and shows it.
+    pub(super) fn say_kept_bindings(&mut self) {
+        let refused = self.scripts.as_mut().map(ScriptStore::take_refused).unwrap_or_default();
+        for r in refused {
+            if let Some(t) = self.tabs.find_script(&r.rel).and_then(|id| self.tabs.get_mut(id)) {
+                t.doc.index_has = Some(r.has);
+            }
+            // None chosen here: its connection was deleted.
+            let Some(connection) = r.to.and_then(|p| self.profile(p)).map(|p| p.name.clone()) else { continue };
+            let name = datarig_core::scripts::display_name(&r.rel, false).to_string();
+            self.say_index(Notice::new(Msg::ScriptsBindingKept { connection, name }, Level::Warning));
+        }
+    }
+
+    /// Saved query tab `id` came back with the connection it had: the index is told only when it
+    /// has none for the query (it was not saved). A profile that is unknown now may have been
+    /// deleted elsewhere, so it is not told either.
+    pub(super) fn sync_restored(&mut self, id: TabId) {
+        let Some(t) = self.tabs.get(id) else { return };
+        let (Some(path), profile) = (t.doc.script.clone(), t.saved_profile()) else { return };
+        let has_one = self.scripts.as_ref().is_some_and(|s| s.binding(&path).is_some());
+        let told = has_one || t.profile.is_none();
+        if let Some(t) = self.tabs.get_mut(id) {
+            t.doc.set_indexed(profile);
+            if !told {
+                t.doc.indexed = None;
+                t.doc.index_has = None;
+            }
+        }
+    }
+
+    /// The index of saved queries could not be written, after query `saved` was: said in the status
+    /// bar and in Messages.
+    pub(super) fn index_unsaved(&mut self, e: &Fault, saved: Option<&str>) {
+        let error = self.fault_text("scripts.index", e);
+        let saved = saved.filter(|p| self.scripts.as_ref().is_some_and(|s| s.is_unsaved(p)));
+        let msg = match saved.map(|p| datarig_core::scripts::display_name(p, false).to_string()) {
+            Some(name) => Msg::ScriptsSavedUnbound { name, error },
+            None => Msg::ScriptsIndexSaveFailed { error },
+        };
+        self.say_index(Notice::new(msg, Level::Error));
+    }
+
+    fn say_index(&mut self, notice: Notice) {
+        if self.notices.iter().all(|n| n.msg != notice.msg) {
+            self.notices.push(notice.clone());
+        }
+        self.flash(notice);
     }
 
     /// Timers of autosave: tabs whose save is due, then the workspace state.

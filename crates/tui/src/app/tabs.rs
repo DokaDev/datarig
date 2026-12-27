@@ -780,6 +780,13 @@ pub struct Doc {
     /// binding is written back as it is, so it works again once the profile is back. Only
     /// binding the tab to a profile or deleting that profile in the app drops it.
     pub kept_profile: Option<ProfileId>,
+    /// A saved query's connection ([`Tab::saved_profile`]) as the index of saved queries was last
+    /// told, or as it was there when the tab opened (`None`: the index is to be told). Only a change
+    /// made in this tab goes into the index: another datarig may have bound the query since.
+    pub indexed: Option<Option<ProfileId>>,
+    /// What the index has for it as far as this tab knows: a change made here takes the place of
+    /// this one only.
+    pub index_has: Option<ProfileId>,
     /// A console's number in its name (`console 3`): the lowest one no other open tab had when
     /// it opened, kept in `workspace.toml` (0: not numbered yet).
     pub console_no: u32,
@@ -853,6 +860,8 @@ impl Doc {
             lazy_connect: false,
             recovered: false,
             kept_profile: None,
+            indexed: None,
+            index_has: None,
             console_no: 0,
             table: None,
             table_query: None,
@@ -862,6 +871,14 @@ impl Doc {
             relations: None,
             file: None,
         }
+    }
+}
+
+impl Doc {
+    /// The index of saved queries has `profile` for this one, or was told to.
+    pub fn set_indexed(&mut self, profile: Option<ProfileId>) {
+        self.indexed = Some(profile);
+        self.index_has = profile;
     }
 }
 
