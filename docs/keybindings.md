@@ -100,6 +100,7 @@ Every pane that is not text input (explorer, results, vim Normal/Visual). Inside
 | `Space s s` | `script.save` | Save query |  |
 | `Space s a` | `script.save_as` | Save query as… |  |
 | `Space s r` | `script.rename` | Rename this saved query |  |
+| `Space s c` | `script.save_connection` | Save this tab's connection for its saved query |  |
 | `Space s o` | `script.open` | Open a saved query |  |
 | `Space s d` | `script.delete` | Delete this saved query |  |
 | `Space f o` | `file.open` | Open a file… |  |

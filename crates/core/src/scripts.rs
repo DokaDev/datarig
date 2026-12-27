@@ -586,8 +586,7 @@ impl ScriptStore {
         });
         if saved.is_err() {
             let bound = self.bindings.iter().filter(|(_, p)| **p == profile);
-            let change = Change { from: Some(Some(profile)), to: None };
-            let bound: Vec<_> = bound.map(|(k, _)| (k.clone(), change)).collect();
+            let bound: Vec<_> = bound.map(|(k, _)| (k.clone(), self.later(k, None))).collect();
             self.keep_unsaved(bound);
         }
         saved

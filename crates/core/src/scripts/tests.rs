@@ -603,6 +603,25 @@ fn an_index_that_was_emptied_or_removed_is_written_again() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A connection chosen while the index was broken and deleted before it was mended leaves no binding,
+/// not the one from before.
+#[test]
+fn a_profile_deleted_before_its_binding_was_written_leaves_none() {
+    let dir = temp_dir("later-deleted");
+    let [p, r] = [(); 2].map(|()| ProfileId::new());
+    let index = dir.join("scripts.toml");
+    let mut a = ScriptStore::open(&dir);
+    a.create("a.sql", "x").unwrap();
+    a.bind("a.sql", Some(p)).unwrap();
+    let good = fs::read_to_string(&index).unwrap();
+    fs::write(&index, "[").unwrap();
+    assert!(a.rebind("a.sql", Some(p), Some(r)).is_err() && a.unbind_profile(r).is_err());
+    fs::write(&index, &good).unwrap();
+    a.save_unsaved().unwrap();
+    assert_eq!((ScriptStore::open(&dir).binding("a.sql"), a.take_refused()), (None, vec![]));
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// Changes that could not be written at first are compared with the index when they are: what another
 /// datarig chose meanwhile stays, and is told.
 #[test]

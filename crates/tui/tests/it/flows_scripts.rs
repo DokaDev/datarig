@@ -1188,6 +1188,55 @@ fn a_connection_that_two_windows_changed_is_not_saved_over() {
     assert_eq!(kept(&h), 1);
 }
 
+/// The key that the message names saves the connection of the tab at once, without another one first.
+#[test]
+fn the_connection_of_a_tab_is_saved_over_another_windows_choice_when_asked() {
+    let dirs = Dirs::new("index-ask");
+    let mut h = launch(&config(), &dirs);
+    let (other, third) = (id(&h, "other"), ProfileId::new());
+    connect(&mut h, "local-pg");
+    save_as(&mut h, "one");
+    ScriptStore::open(&dirs.root.join("data")).bind("one.sql", Some(third)).unwrap();
+    let tab = h.app.tabs.find_script("one.sql").unwrap();
+    h.app.tabs.bind(tab, Some(other));
+    h.ctrl('s');
+    assert_eq!(saved_binding(&dirs, "one.sql"), Some(third));
+    assert!(h.screen(140, 30).contains("Space s c saves it"), "{}", h.screen(140, 30));
+    h.keys(" sc");
+    assert_eq!(saved_binding(&dirs, "one.sql"), Some(other));
+    assert!(h.screen(140, 30).contains("Saved other as the connection of one"), "{}", h.screen(140, 30));
+    // The file of the query is gone: nothing is saved for it.
+    std::fs::remove_file(dirs.root.join("data").join("scripts").join("one.sql")).unwrap();
+    h.keys(" sc");
+    assert!(h.screen(140, 30).contains("No saved query named one"), "{}", h.screen(140, 30));
+}
+
+/// A tab that comes back on another connection than the one saved for its query since says both, and
+/// neither changes until asked.
+#[test]
+fn a_restored_tab_says_that_another_connection_is_saved_for_its_query() {
+    let dirs = Dirs::new("index-differs");
+    let cfg = config();
+    let mut h = launch(&cfg, &dirs);
+    let (local, other) = (id(&h, "local-pg"), id(&h, "other"));
+    connect(&mut h, "local-pg");
+    save_as(&mut h, "one");
+    h.app.dispatch(datarig_tui::app::action::Action::Quit);
+    drop(h);
+    let differs =
+        |h: &Harness| notice_texts(h, Lang::En).iter().filter(|t| t.contains("the connection saved for it")).count();
+    let h = relaunch(&dirs.state(), || launch(&cfg, &dirs));
+    assert_eq!(differs(&h), 0, "the same one");
+    drop(h);
+    ScriptStore::open(&dirs.root.join("data")).bind("one.sql", Some(other)).unwrap();
+    let mut h = relaunch(&dirs.state(), || launch(&cfg, &dirs));
+    let said = "one is on local-pg, but the connection saved for it is other · Space s c saves local-pg";
+    assert!(notice_texts(&h, Lang::En).iter().any(|t| t == said), "{:?}", notice_texts(&h, Lang::En));
+    assert_eq!((h.app.tab().profile, saved_binding(&dirs, "one.sql")), (Some(local), Some(other)));
+    h.keys(" sc");
+    assert_eq!((h.app.tab().profile, saved_binding(&dirs, "one.sql")), (Some(local), Some(local)));
+}
+
 #[test]
 fn wq_on_the_last_tab_quits_like_q_and_asks_the_same() {
     let dirs = Dirs::new("wq-last");

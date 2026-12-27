@@ -331,6 +331,7 @@ const ACTIONS: &[(Ctx, &str, &str)] = &[
     (Nav, "space s s", "script.save"),
     (Nav, "space s a", "script.save_as"),
     (Nav, "space s r", "script.rename"),
+    (Nav, "space s c", "script.save_connection"),
     (Nav, "space s o", "script.open"),
     (Nav, "space s d", "script.delete"),
     (Nav, "space f o", "file.open"),

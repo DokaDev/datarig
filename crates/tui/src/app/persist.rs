@@ -684,25 +684,59 @@ impl App {
             // None chosen here: its connection was deleted.
             let Some(connection) = r.to.and_then(|p| self.profile(p)).map(|p| p.name.clone()) else { continue };
             let name = datarig_core::scripts::display_name(&r.rel, false).to_string();
-            self.say_index(Notice::new(Msg::ScriptsBindingKept { connection, name }, Level::Warning));
+            let key = self.key_for(Action::ScriptSaveConnection, Ctx::Nav);
+            self.say_index(Notice::new(Msg::ScriptsBindingKept { connection, name, key }, Level::Warning));
         }
     }
 
     /// Saved query tab `id` came back with the connection it had: the index is told only when it
     /// has none for the query (it was not saved). A profile that is unknown now may have been
-    /// deleted elsewhere, so it is not told either.
+    /// deleted elsewhere, so it is not told either. When the index has another connection, that one
+    /// stays, and both are said.
     pub(super) fn sync_restored(&mut self, id: TabId) {
         let Some(t) = self.tabs.get(id) else { return };
         let (Some(path), profile) = (t.doc.script.clone(), t.saved_profile()) else { return };
-        let has_one = self.scripts.as_ref().is_some_and(|s| s.binding(&path).is_some());
-        let told = has_one || t.profile.is_none();
+        let has = self.scripts.as_ref().and_then(|s| s.binding(&path));
+        let told = has.is_some() || t.profile.is_none();
+        let named = |p: Option<ProfileId>| p.and_then(|p| self.profile(p)).map(|p| p.name.clone());
+        let differ = (has != t.profile).then(|| named(t.profile).zip(named(has))).flatten();
         if let Some(t) = self.tabs.get_mut(id) {
             t.doc.set_indexed(profile);
             if !told {
                 t.doc.indexed = None;
                 t.doc.index_has = None;
             }
+            if differ.is_some() {
+                t.doc.index_has = has;
+            }
         }
+        if let Some((connection, saved)) = differ {
+            let name = datarig_core::scripts::display_name(&path, false).to_string();
+            let key = self.key_for(Action::ScriptSaveConnection, Ctx::Nav);
+            self.say_index(Notice::new(Msg::ScriptsBindingDiffers { name, connection, saved, key }, Level::Warning));
+        }
+    }
+
+    /// Save the active tab's connection as its saved query's, whatever the index has.
+    pub(super) fn save_script_connection(&mut self) {
+        let t = self.tab();
+        let (id, Some(path), Some(profile)) = (t.id, t.doc.script.clone(), t.profile) else { return };
+        let Some(connection) = self.profile(profile).map(|p| p.name.clone()) else { return };
+        let name = datarig_core::scripts::display_name(&path, false).to_string();
+        let Some(store) = self.scripts.as_mut().filter(|s| s.stamp(&path).is_some()) else {
+            self.flash(Notice::new(Msg::ScriptsUnknown { name }, Level::Error));
+            return;
+        };
+        let saved = store.bind(&path, Some(profile));
+        // One that failed is kept by the store, which writes it later.
+        if let Some(t) = self.tabs.get_mut(id) {
+            t.doc.set_indexed(Some(profile));
+        }
+        match saved {
+            Ok(()) => self.flash(Notice::new(Msg::ScriptsConnectionSaved { connection, name }, Level::Success)),
+            Err(e) => self.index_unsaved(&e, None),
+        }
+        self.say_kept_bindings();
     }
 
     /// The index of saved queries could not be written, after query `saved` was: said in the status
