@@ -27,8 +27,41 @@ pub enum FaultKind {
     /// not private to this user: another user owns it, or others may open it and it could not
     /// be restricted. Nothing is written into it.
     NotPrivate,
+    /// Another program changed the config file, and this change does not go with it.
+    ConfigConflict(Box<ConfigConflict>),
+    /// Another program holds the lock of a file that is to be changed, or keeps changing it
+    /// ([`crate::fsutil::change`]).
+    FileBusy,
+    /// The config file is empty, and was not.
+    ConfigEmptied,
     /// Anything else; only the detail says what.
     Other,
+}
+
+/// What of the config file a conflict is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfigItem {
+    Connection,
+    Tunnel,
+    Environment,
+    Startup,
+    /// The default rules (`[policy.default]`).
+    DefaultRules,
+    /// A setting that protects the user, by its key.
+    Setting,
+}
+
+/// Why a change made here does not go into a config file that others changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConfigConflict {
+    /// Changed on both sides (or deleted here and changed there).
+    Changed { item: ConfigItem, name: String },
+    /// Changed here, deleted there.
+    Gone { item: ConfigItem, name: String },
+    /// Another one has this new name there.
+    Taken { item: ConfigItem, name: String },
+    /// `user` would name an item that is not in the file (any more).
+    Missing { item: ConfigItem, name: String, user: String },
 }
 
 /// How the OS keychain failed.
@@ -94,6 +127,11 @@ impl Fault {
     /// A `toml_edit` error of `text`.
     pub fn toml_edit(text: &str, e: &toml_edit::TomlError) -> Self {
         Self::toml(text, e.span(), e.message())
+    }
+
+    /// The change was not saved because of what another program wrote to the config file.
+    pub fn is_config_conflict(&self) -> bool {
+        matches!(self.kind, FaultKind::ConfigConflict(_))
     }
 
     /// Anything else.

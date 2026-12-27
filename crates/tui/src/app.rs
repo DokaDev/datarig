@@ -547,6 +547,10 @@ pub struct App {
     pub lang_setting: LangSetting,
     /// `[secrets] default_source`: the password source a new profile starts with.
     pub default_source: DefaultSource,
+    /// The config file as this datarig knows it: a save writes only what changed since.
+    config_base: datarig_core::config::Base,
+    /// What the last save wrote, to go back to when the file has another one's change.
+    kept: dispatch::Kept,
     /// Step 2's settings: the command line's position, the result inspector's form, the
     /// clipboard and the header row of copies.
     pub prefs: datarig_core::config::Prefs,
@@ -882,6 +886,8 @@ impl App {
             clip_reads: Default::default(),
             lang_setting: LangSetting::parse(&cfg.language),
             default_source: cfg.default_source,
+            config_base: cfg.base.clone(),
+            kept: dispatch::Kept::default(),
             prefs: cfg.prefs,
             detail: Detail::default(),
             clipboard_opener: crate::clipboard::none(),
@@ -998,6 +1004,7 @@ impl App {
             pending_use: None,
             last_save_folder: None,
         };
+        app.keep();
         app.load_theme();
         app
     }

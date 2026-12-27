@@ -439,8 +439,14 @@ impl App {
         }
         if self.last_used != Some(id) {
             self.last_used = Some(id);
-            if let Some(m) = self.persist() {
-                flash = Some(m);
+            match self.try_persist() {
+                Ok(m) => flash = m.or(flash),
+                // Of no weight next to what others write: tried again at the next save.
+                Err(f) if f.is_config_conflict() || f.kind == datarig_core::fault::FaultKind::FileBusy => {}
+                Err(f) => {
+                    let error = self.fault_text("config.save_failed", &f);
+                    flash = Some(Notice::new(Msg::ConfigSaveFailed { error }, Level::Error));
+                }
             }
         }
         match console {
@@ -752,6 +758,20 @@ impl App {
     /// close, its stored password is removed from its own store. The notice says what was lost.
     pub(super) fn delete_profile(&mut self, id: ProfileId) {
         let Some(i) = self.profiles.iter().position(|p| p.id == id) else { return };
+        // First the file: when it cannot be saved nothing is closed, and no password removed.
+        let last_used = self.last_used;
+        let p = self.profiles.remove(i);
+        self.last_used = last_used.filter(|l| *l != id);
+        let saved = self.try_persist();
+        self.profiles.insert(i, p);
+        let saved = match saved {
+            Ok(m) => m,
+            Err(f) => {
+                self.last_used = last_used;
+                let error = self.fault_text("config.save_failed", &f);
+                return self.flash(Notice::new(Msg::ConfigSaveFailed { error }, Level::Error));
+            }
+        };
         // The cursor goes to the row above.
         let rows = self.explorer_rows();
         let at = rows.iter().position(|r| r.kind == explorer::RowKind::Profile(id)).unwrap_or(0);
@@ -794,7 +814,7 @@ impl App {
             if kind == SourceKind::Keychain {
                 keychain.push(account.clone());
             } else if kind.stores_secret() {
-                let _ = self.secrets.remove_in(kind, &account);
+                self.remove_secret(kind, &account);
             }
             self.secrets.forget(&account);
         }
@@ -806,10 +826,6 @@ impl App {
             }
             self.remove_from_keychain(keychain);
         }
-        if self.last_used == Some(p.id) {
-            self.last_used = None;
-        }
-        let saved = self.persist();
         let rows = self.explorer_rows();
         self.explorer.select(&rows, at.saturating_sub(1).max(usize::from(rows.len() > 1)));
         let (name, count) = (p.name, tabs.len() as u64);

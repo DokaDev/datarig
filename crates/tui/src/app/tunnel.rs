@@ -1081,7 +1081,7 @@ impl App {
             if kind == SourceKind::Keychain {
                 self.remove_from_keychain(vec![account.clone()]);
             } else {
-                let _ = self.secrets.remove_in(kind, &account);
+                self.remove_secret(kind, &account);
             }
             self.secrets.forget(&account);
         }

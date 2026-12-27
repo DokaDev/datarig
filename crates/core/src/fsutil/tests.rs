@@ -168,7 +168,7 @@ fn a_taken_temporary_name_is_passed_over_never_opened() {
     plant(&dir.join(".tmp-b"), &dir.join("nowhere"));
     fs::write(dir.join(".tmp-c"), "theirs").unwrap();
     let mut names = ["a", "b", "c", "d"].map(String::from).into_iter();
-    write_atomically_named(&dir.join("a.toml"), b"new", false, &mut names).unwrap();
+    write_atomically_named(&dir.join("a.toml"), b"new", false, &mut || Ok(true), &mut names).unwrap();
     assert_eq!(fs::read_to_string(dir.join("a.toml")).unwrap(), "new");
     assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
     assert!(!dir.join("nowhere").exists(), "a dangling link is not created through");
@@ -355,4 +355,127 @@ fn opening_a_link_never_gives_what_it_points_to() {
     }
     assert!(is_plain_file(&open_no_follow(&real).unwrap().metadata().unwrap()));
     let _ = fs::remove_dir_all(&dir);
+}
+
+fn change_dir(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("datarig-change-{}-{tag}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// Ends in `text`.
+fn write(text: &str) -> Result<(Option<String>, ()), ()> {
+    Ok((Some(text.to_string()), ()))
+}
+
+#[test]
+fn a_change_gets_the_text_as_it_is_and_again_when_that_changed_under_it() {
+    let d = change_dir("again");
+    let path = d.join("new").join("f");
+    change(&path, false, |now| {
+        assert_eq!(now, None);
+        write("1")
+    })
+    .unwrap();
+    let mut seen = Vec::new();
+    change(&path, true, |now| {
+        seen.push(now.unwrap().to_string());
+        if seen.len() == 1 {
+            fs::write(&path, "an editor").unwrap();
+        }
+        write(&format!("{} and me", now.unwrap()))
+    })
+    .unwrap();
+    assert_eq!(seen, ["1", "an editor"]);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "an editor and me");
+    // One that never stops changing is left alone, as is one that `edit` does not want changed.
+    let mut n = 0;
+    let r = change(&path, true, |_| {
+        n += 1;
+        fs::write(&path, n.to_string()).unwrap();
+        write("mine")
+    });
+    assert!(matches!(r, Err(ChangeError::Changing)));
+    assert!(matches!(change(&path, true, |_| Err::<(Option<String>, ()), _>("no")), Err(ChangeError::Refused("no"))));
+    assert_eq!(change(&path, true, |_| Ok::<_, ()>((None, 7))).unwrap(), 7);
+    assert_eq!(fs::read_to_string(&path).unwrap(), n.to_string());
+    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1, "nothing is left beside it");
+    fs::remove_dir_all(d).unwrap();
+}
+
+/// Whatever leads to the folder: a detour, on Windows other letters, a link. On Windows these are
+/// two installs of one user, that meet in one temporary file.
+#[test]
+fn every_way_to_a_folder_takes_the_same_lock() {
+    let d = change_dir("lock");
+    let path = d.join("f");
+    let mut ways = vec![path.clone(), d.join("..").join(d.file_name().unwrap()).join("other")];
+    if cfg!(windows) {
+        ways.push(PathBuf::from(path.to_string_lossy().to_uppercase()));
+    }
+    for way in &ways {
+        let held = lock_folder_of(way, Duration::ZERO).unwrap();
+        assert!(held.is_some(), "no locks here");
+        for other in &ways {
+            let refused = lock_folder_of(other, Duration::ZERO).unwrap_err();
+            assert_eq!(refused.kind(), io::ErrorKind::WouldBlock, "{way:?} {other:?}");
+        }
+        let started = Instant::now();
+        assert!(matches!(change(&path, false, |_| write("1")), Err(ChangeError::Locked)));
+        assert!(started.elapsed() >= LOCK_WAIT && !path.exists());
+        drop(held);
+    }
+    change(&path, false, |_| write("1")).unwrap();
+    fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn a_file_system_without_locks_is_no_reason_not_to_save() {
+    let none = || Err(fs::TryLockError::Error(io::ErrorKind::Unsupported.into()));
+    assert!(!wait_for_lock(LOCK_WAIT, none).unwrap());
+    let mut n = 0;
+    let soon = || {
+        n += 1;
+        if n < 3 { Err(fs::TryLockError::WouldBlock) } else { Ok(()) }
+    };
+    assert!(wait_for_lock(LOCK_WAIT, soon).unwrap());
+}
+
+/// Other programs' folders: a link, a file only its owner reads, a folder nobody may write to or
+/// list.
+#[cfg(unix)]
+#[test]
+fn a_change_through_a_link_and_in_folders_with_few_rights() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |p: &Path, m| fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap();
+    let d = change_dir("rights");
+    let (path, link) = (d.join("real").join("f"), d.join("link"));
+    fs::create_dir(d.join("real")).unwrap();
+    fs::write(&path, "1").unwrap();
+    mode(&path, 0o440);
+    std::os::unix::fs::symlink("real/f", &link).unwrap();
+    let held = lock_folder_of(&path, Duration::ZERO).unwrap();
+    assert!(matches!(change(&link, true, |_| write("2")), Err(ChangeError::Locked)), "the real folder's lock");
+    drop(held);
+    change(&link, true, |_| write("2")).unwrap();
+    assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+    assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o440);
+    // A folder that cannot be listed cannot be locked, and is written to all the same.
+    mode(&d.join("real"), 0o300);
+    let r = change(&path, true, |_| write("3"));
+    mode(&d.join("real"), 0o700);
+    r.unwrap();
+    // One that cannot be written to: the file stays, also when it could be written itself.
+    mode(&path, 0o600);
+    mode(&d.join("real"), 0o500);
+    let r = change(&path, true, |_| write("4"));
+    mode(&d.join("real"), 0o700);
+    // (Root may.)
+    if let Err(e) = r {
+        assert!(matches!(e, ChangeError::Io(e) if e.kind() == io::ErrorKind::PermissionDenied));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "3");
+    }
+    assert_eq!(fs::read_dir(d.join("real")).unwrap().count(), 1);
+    fs::remove_dir_all(d).unwrap();
 }

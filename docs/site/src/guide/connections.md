@@ -151,5 +151,24 @@ sslmode = "verify-full"        # see TLS
 The `driver` name may be written in any case: `MySQL` and `PG` are `mysql` and `pg`, for the
 connection, the form, the session presets and the profile's default icon alike.
 
+<a id="changed-elsewhere"></a>**When something else changes the file.** You can edit the file while datarig runs, and have more
+than one datarig open. A save writes only what you changed in that window; everything else stays as it
+is in the file. What was changed elsewhere shows after a restart, and Messages says once that there is
+something.
+
+- **The same thing changed on both sides:** a connection, a tunnel, an environment, a Startup SQL, or the
+  default rules. The file keeps what is there, your change is not saved, and datarig names it. The form
+  stays open, so you can copy what you typed. Restart datarig, then make the change again. The same goes
+  for something you delete that was changed elsewhere, for a new name that is taken there, and for a
+  connection that needs an environment, tunnel or Startup SQL which is not in the file any more.
+- **The same setting:** the value you choose last is saved, and datarig names the other one. Only
+  `secrets.default_source` is not overwritten.
+- **A file that is empty or half written** at that moment is left alone, and datarig says that it did not
+  save.
+
+An editor does not know about datarig: when it saves an older text of the file, what datarig wrote in the
+meantime is gone. Load the file again in the editor before you change it. **A datarig older than 0.65.1
+still overwrites** what others changed. Quit it before you change anything elsewhere.
+
 Related pages: [SSH tunnels](ssh-tunnels.md), [TLS](tls.md), [Poolers](poolers.md),
 [Environments and safety](environments.md), [Startup SQL](startup-sql.md).

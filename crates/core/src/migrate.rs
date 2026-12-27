@@ -88,6 +88,8 @@ pub struct Report {
     pub version: u32,
     /// Saving the final file failed.
     pub final_save_failed: Option<Fault>,
+    /// The file as it is now, for the saves that follow.
+    pub base: config::Base,
 }
 
 /// Run the migration against the keychain `store` and the secrets `file`. See the module docs.
@@ -104,13 +106,14 @@ pub fn run(store: &dyn SecretStore, file: &dyn SecretStore, input: Input) -> Rep
         failures: Vec::new(),
         version: old_version,
         final_save_failed: None,
+        base: config.base.clone(),
     };
     let Some(path) = config.path.clone() else { return report };
-    let save = |config: &Config, version: u32| {
-        config::save(
+    let save = |base: &mut config::Base, config: &Config, version: u32| {
+        base.save_whole(
             &path,
             Settings { version, language: &language, icons, theme: &theme, default_source, prefs },
-            Some(Profiles {
+            Profiles {
                 connections: &config.connections,
                 tunnels: &config.tunnels,
                 sessions: None,
@@ -118,7 +121,7 @@ pub fn run(store: &dyn SecretStore, file: &dyn SecretStore, input: Input) -> Rep
                 default_rules: None,
                 folders: &config.folders,
                 last_used: config.last_used,
-            }),
+            },
         )
     };
     // 1. Backup of a version 1 file (never overwritten).
@@ -142,7 +145,7 @@ pub fn run(store: &dyn SecretStore, file: &dyn SecretStore, input: Input) -> Rep
         }
     }
     // 3. The ids first.
-    if let Err(e) = save(&config, old_version) {
+    if let Err(e) = save(&mut report.base, &config, old_version) {
         report.save_failed = Some(e);
         return report;
     }
@@ -198,7 +201,7 @@ pub fn run(store: &dyn SecretStore, file: &dyn SecretStore, input: Input) -> Rep
     let version = if report.keychain == Keychain::Partial { old_version } else { CONFIG_VERSION };
     let changed = version != old_version || !report.moved.is_empty();
     if changed {
-        match save(&config, version) {
+        match save(&mut report.base, &config, version) {
             Ok(()) => report.version = version,
             Err(e) => report.final_save_failed = Some(e),
         }

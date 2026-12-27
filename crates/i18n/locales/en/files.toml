@@ -112,6 +112,7 @@
 "fault.keychain.failure" = "the keychain reported an error (details in errors.log)"
 "fault.keychain.no_answer" = "the keychain did not answer in time"
 "fault.not_private" = "its folder is not private to you and could not be made private (details in errors.log)"
+"fault.file_busy" = "another program is writing to the file; nothing was saved, try again"
 "fault.other" = "an unexpected error (details in errors.log)"
 "scripts.index_kept" = "The index of saved queries could not be read ({error}) and was left as it is; the connections of saved queries are not remembered this time"
 "scripts.conflict.title" = "Changed outside datarig"

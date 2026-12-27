@@ -116,6 +116,22 @@ impl App {
         source_error_msg(&self.i18n, e)
     }
 
+    /// Remove `account`'s secret from the store of `kind`, and say so when it could not be.
+    pub(super) fn remove_secret(&mut self, kind: SourceKind, account: &str) {
+        if let Err(e) = self.secrets.remove_in(kind, account) {
+            self.secret_not_removed(kind, &e);
+        }
+    }
+
+    /// The config says that a secret is gone, and it is still in its store.
+    pub(super) fn secret_not_removed(&mut self, kind: SourceKind, e: &SourceError) {
+        let error = self.source_error(e);
+        let (from, error) = (self.source_text(kind), self.i18n.msg(&error).to_string());
+        let notice = Notice::new(Msg::SecretNotRemoved { from, error }, Level::Warning);
+        self.notices.push(notice.clone());
+        self.flash(notice);
+    }
+
     /// The source name in the current language ("OS keychain", …) for messages.
     pub(super) fn source_text(&self, kind: SourceKind) -> String {
         self.i18n.label(source_name(kind)).to_string()
@@ -582,8 +598,8 @@ impl App {
             }
             return self.apply_source_change(editing, p, from, to, &pw);
         }
-        let mut warn = None;
-        // The keychain's part runs on a worker once the profile is saved.
+        // The passwords are written once the profile is saved, the keychain's on a worker.
+        let mut in_file = false;
         let mut keychain: Option<Option<(String, bool)>> = None;
         if to == SourceKind::Keychain && !keep_unread {
             let plaintext = editing.map(|i| self.profiles[i].password.clone()).filter(|p| !p.is_empty());
@@ -597,24 +613,16 @@ impl App {
                 keychain = Some(Some((pw.clone(), plaintext.is_some())));
             }
         } else if to.stores_secret() && !keep_unread {
-            let had_plaintext = editing.is_some_and(|i| !self.profiles[i].password.is_empty());
-            if pw.is_empty() {
-                if to != SourceKind::Keychain || self.keychain_ok() {
-                    let _ = self.secrets.remove_in(to, &account);
-                }
-            } else if let Err(e) = self.secrets.save_in(to, &account, &pw) {
-                let e = self.source_error(&e);
-                // Not stored: remembered for this session only. A password that was already
-                // plaintext in the file stays there rather than being lost.
-                if had_plaintext {
-                    p.password = pw.clone();
-                }
-                warn = Some(e);
+            in_file = true;
+            // A plaintext password in the file stays there until the store has this one.
+            if !pw.is_empty() {
+                p.password = editing.map(|i| self.profiles[i].password.clone()).unwrap_or_default();
             }
         } else if keep_unread && editing.is_some_and(|i| !self.profiles[i].password.is_empty()) {
             p.password = editing.map(|i| self.profiles[i].password.clone()).unwrap_or_default();
         }
-        let before = editing.map(|i| self.profiles[i].clone());
+        // The list first, and what follows from the change (its sessions end) once it is saved.
+        let before = (self.presets.clone(), self.policies.clone(), self.folders.clone());
         if let Some(t) = made.clone() {
             self.presets.push(t);
             self.presets.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
@@ -622,36 +630,50 @@ impl App {
         if let Some(e) = made_env.clone() {
             self.policies.environments_mut().push(e);
         }
-        let idx = self.put_profile(editing, p.clone());
-        let saved = match (&made, &made_env) {
-            (None, None) => self.persist(),
-            // The preset (or environment) and the profile naming it go together, or not at all:
-            // the file keeps the profile's own tunnel (and its secret stays where it is) and its
-            // environment; the form stays open.
-            _ => match self.try_persist() {
-                Ok(n) => n,
-                Err(fault) => {
-                    if let Some(t) = &made {
-                        self.presets.retain(|q| q.id != t.id);
-                    }
-                    if let Some(e) = &made_env {
-                        self.policies.environments_mut().retain(|q| q.id != e.id);
-                    }
-                    match before {
-                        Some(b) => {
-                            let id = b.id;
-                            self.profiles[idx] = b;
-                            self.sync_profile_tabs(id);
-                        }
-                        None => {
-                            self.profiles.remove(idx);
-                        }
-                    }
-                    let error = self.fault_text("config.save_failed", &fault);
-                    return self.flash(Notice::new(Msg::ConfigSaveFailed { error }, Level::Error));
-                }
-            },
+        let old = editing.map(|i| std::mem::replace(&mut self.profiles[i], p.clone()));
+        if old.is_none() {
+            self.profiles.push(p.clone());
+        }
+        if let Some(f) = p.folder_path() {
+            self.folders.insert(&f);
+        }
+        let saved = self.try_persist();
+        let mut p = match (editing, old) {
+            (Some(i), Some(old)) => std::mem::replace(&mut self.profiles[i], old),
+            _ => self.profiles.pop().unwrap_or(p),
         };
+        let saved = match saved {
+            Ok(n) => n,
+            Err(fault) => {
+                let conflict = fault.is_config_conflict();
+                let error = self.fault_text("config.save_failed", &fault);
+                let notice = Notice::new(Msg::ConfigSaveFailed { error }, Level::Error);
+                // The preset (or environment) and the profile naming it go together, or not at all:
+                // the file keeps the profile's own tunnel (and its secret stays where it is) and its
+                // environment; the form stays open. So it does when others changed this profile.
+                if made.is_some() || made_env.is_some() || conflict {
+                    (self.presets, self.policies, self.folders) = before;
+                    self.pending_tunnel_secret = None;
+                    return self.flash(notice);
+                }
+                Some(notice)
+            }
+        };
+        let idx = self.put_profile(editing, p.clone());
+        let mut warn = None;
+        if in_file && pw.is_empty() {
+            self.remove_secret(to, &account);
+        } else if in_file {
+            let stored = self.secrets.save_in(to, &account, &pw);
+            // Not stored: remembered for this session only. A password that was already plaintext in
+            // the file is replaced there rather than being lost.
+            if !p.password.is_empty() {
+                p.password = if stored.is_ok() { String::new() } else { pw.clone() };
+                self.profiles[idx].password = p.password.clone();
+                let _ = self.persist();
+            }
+            warn = stored.err().map(|e| self.source_error(&e));
+        }
         self.form_saved(idx);
         let msg = match (warn, saved) {
             (Some(e), _) => Notice::new(e, Level::Warning),

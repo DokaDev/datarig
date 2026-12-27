@@ -844,18 +844,48 @@ impl App {
 
     /// Save the settings, profiles, folders and `last_used` to the config file. Plaintext passwords that
     /// could not be moved to the keychain at launch are written back unchanged. Returns a
-    /// message worth showing, if any.
+    /// message worth showing, if any. A change that somebody else's in the file does not go with is
+    /// undone here.
     pub(super) fn persist(&mut self) -> Option<Notice> {
         match self.try_persist() {
             Ok(notice) => notice,
             Err(f) => {
+                if f.is_config_conflict() {
+                    self.go_back();
+                }
                 let error = self.fault_text("config.save_failed", &f);
                 Some(Notice::new(Msg::ConfigSaveFailed { error }, Level::Error))
             }
         }
     }
 
-    /// [`App::persist`], with the reason a write failed as a fault.
+    /// Remember what is in the file now, for [`App::go_back`].
+    pub(super) fn keep(&mut self) {
+        self.kept = Kept {
+            profiles: self.profiles.clone(),
+            folders: self.folders.clone(),
+            default_source: self.default_source,
+            prefs: self.prefs,
+        };
+    }
+
+    fn go_back(&mut self) {
+        let Kept { profiles, mut folders, default_source, prefs } = self.kept.clone();
+        // What was opened and closed since stays so.
+        for f in folders.iter().cloned().collect::<Vec<_>>() {
+            if folders.is_expanded(&f) != self.folders.is_expanded(&f) {
+                folders.toggle(&f);
+            }
+        }
+        (self.profiles, self.folders) = (profiles, folders);
+        (self.default_source, self.prefs) = (default_source, prefs);
+        self.secrets.stores().access.set(prefs.keychain_access);
+        for id in self.profiles.iter().map(|p| p.id).collect::<Vec<_>>() {
+            self.sync_profile_tabs(id);
+        }
+    }
+
+    /// [`App::persist`], with the reason a write failed as a fault, and nothing undone.
     pub(super) fn try_persist(&mut self) -> Result<Option<Notice>, datarig_core::fault::Fault> {
         // The launch-time password move rewrites the file when it finishes; save then.
         if self.migrating {
@@ -882,7 +912,17 @@ impl App {
             default_source: self.default_source,
             prefs: self.prefs,
         };
-        config::save(&path, settings, Some(profiles))?;
+        let saved = match self.config_base.save(&path, settings, profiles) {
+            Ok(s) => s,
+            Err(f) => {
+                // In full in Messages: the status bar cuts it.
+                if f.is_config_conflict() {
+                    let error = self.fault_words(&f);
+                    self.notices.push(Notice::new(Msg::ConfigSaveFailed { error }, Level::Error));
+                }
+                return Err(f);
+            }
+        };
         for p in &mut self.profiles {
             p.origin = Some(p.name.clone());
         }
@@ -892,6 +932,25 @@ impl App {
         for p in &mut self.session_presets {
             p.origin = Some(p.name.clone());
         }
-        Ok(None)
+        self.keep();
+        if saved.foreign {
+            self.notices.push(Notice::new(Label::ConfigForeign, Level::Info));
+        }
+        let replaced = saved.replaced.into_iter().map(|(key, value)| match value {
+            Some(value) => Notice::new(Msg::ConfigReplaced { key, value }, Level::Warning),
+            None => Notice::new(Msg::ConfigReplacedDefault { key }, Level::Warning),
+        });
+        let replaced: Vec<Notice> = replaced.collect();
+        self.notices.extend(replaced.iter().cloned());
+        Ok(replaced.into_iter().next())
     }
+}
+
+/// What a save can be undone to ([`App::persist`]).
+#[derive(Clone, Default)]
+pub(super) struct Kept {
+    profiles: Vec<ConnectionConfig>,
+    folders: Folders,
+    default_source: datarig_core::secret::DefaultSource,
+    prefs: config::Prefs,
 }
