@@ -39,3 +39,4 @@
 "update_notice.skip" = "이 버전 건너뛰기"
 "update_notice.turn_off" = "업데이트 확인 끄기"
 "update.not_skipped" = "건너뛰지 못함: update.toml에 쓸 수 없습니다({path})"
+"update.not_skipped_unread" = "건너뛰지 못함: update.toml에서 이 설치의 내용을 읽을 수 없습니다({path})"

@@ -2522,6 +2522,48 @@ async fn writes_wait_for_the_commit_and_the_first_one_says_so_once() {
     }
 }
 
+/// The message that writes wait comes wherever an older version may have run, also where it cannot be
+/// kept that it was said; not to somebody who began with a version whose writes wait.
+#[cfg(unix)]
+#[tokio::test]
+async fn that_writes_wait_is_said_when_in_doubt() {
+    use datarig_tui::app::action::Action;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Scratch::new("doubt");
+    let path = dir.db("CREATE TABLE t(a);");
+    let state = dir.0.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let other = "[[installs]]\npath = \"/brew\"\nseen = \"0.66.0\"\n";
+    // What `update.toml` says, whether it can be written, and what two starts say.
+    for (kept, writable, want) in [
+        ("seen = \"0.65.1\"\n", true, [true, false]),
+        ("seen = \"0.64.1\"\n", false, [true, true]),
+        ("seen = 64\n", true, [true, true]),
+        (other, true, [false, false]),
+    ] {
+        std::fs::write(state.join("update.toml"), kept).unwrap();
+        let folder = |mode| std::fs::set_permissions(&state, std::fs::Permissions::from_mode(mode)).unwrap();
+        if !writable {
+            folder(0o500);
+            if std::fs::write(state.join("probe"), "").is_ok() {
+                folder(0o700); // root
+                continue;
+            }
+        }
+        for want in want {
+            let (mut app, mut rx) = manual_app(&state, &[&path]);
+            let id = first(&app);
+            key(&mut app, KeyCode::Enter);
+            pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+            let wrote = told(&mut app, &mut rx, &["INSERT INTO t VALUES (1)"]).await;
+            assert_eq!(wrote.contains("New in 0.65.0"), want, "{kept} {writable}: {wrote}");
+            app.dispatch(Action::TxRollback);
+            pump(&mut app, &mut rx, 10, |a| !a.tab_busy(a.tab().id) && a.tx_status().is_none()).await;
+        }
+        folder(0o700);
+    }
+}
+
 /// The time a statement waited for a lock is named only while it is the one the profile set.
 #[tokio::test]
 async fn a_lock_wait_the_user_changed_is_not_said_as_the_profiles() {

@@ -41,3 +41,4 @@
 "update_notice.skip" = "Skip this version"
 "update_notice.turn_off" = "Turn off checks"
 "update.not_skipped" = "Not skipped: update.toml could not be written ({path})"
+"update.not_skipped_unread" = "Not skipped: update.toml could not be read for this install ({path})"

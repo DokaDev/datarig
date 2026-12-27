@@ -100,8 +100,9 @@ Each has its own notice and What's new, so skipping a version in one says nothin
 you have several windows of the same install open, one of them shows them.
 
 For each install `update.toml` keeps the folder it is in, the newest version that ran, a version you
-skipped, when its notice last showed, the day it last ran, and, after an update from a version before
-0.65.0, that it still has to tell you that writes to SQLite files [wait for a commit](manual-commit.md).
+skipped, when its notice last showed, the day it last ran, and that it has told you that writes to SQLite files
+[wait for a commit](manual-commit.md) since 0.65.0. It tells you so once in each install where a version before
+0.66.0 has run on the machine.
 The folder can have your user name in it; the file is never sent anywhere. The 64 installs used last are
 kept.
 

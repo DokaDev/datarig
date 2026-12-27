@@ -42,11 +42,27 @@ fn with(own: Own) -> State {
     State { own: Some(own), ..State::default() }
 }
 
+/// A start of `running` on the day `today`, by somebody who used datarig before.
+fn at<'a>(running: &str, today: &'a str) -> Start<'a> {
+    Start { running: v(running), existing: true, on: true, later: false, today }
+}
+
+/// The file as it is written where paths have `/`: on Windows an entry's path is kept with `\\`, which
+/// TOML writes between single quotes.
+fn written(path: &Path) -> String {
+    let text = std::fs::read_to_string(path).unwrap();
+    let line = |l: &str| match l.strip_prefix("path = '").and_then(|p| p.strip_suffix("'\n")) {
+        Some(p) => format!("path = \"{}\"\n", p.replace('\\', "/")),
+        None => l.to_string(),
+    };
+    text.split_inclusive('\n').map(line).collect()
+}
+
 /// What the file is after `text` was changed by `edit` for the install `me`.
 fn changed(path: &Path, text: &str, me: &str, edit: impl FnMut(&mut State)) -> String {
     std::fs::write(path, text).unwrap();
     change(path, Some(Path::new(me)), edit).unwrap();
-    std::fs::read_to_string(path).unwrap()
+    written(path)
 }
 
 #[test]
@@ -93,8 +109,8 @@ fn a_release_candidate_comes_before_its_release() {
 fn a_missing_file_knows_nothing_and_the_state_round_trips() {
     let d = dir("round");
     let path = d.join(FILE);
-    assert_eq!(load(&path, None), Ok(State::default()));
-    assert_eq!(read_me(&path), State { first: Some(None), ..with(Own::default()) });
+    assert_eq!(load(&path, None), Ok(State { empty: true, ..State::default() }));
+    assert_eq!(read_me(&path), State { first: true, empty: true, ..with(Own::default()) });
     let state = State {
         last_attempt: Some(t("2026-11-06T09:12:00Z")),
         result: Some(Outcome::Ok),
@@ -106,18 +122,23 @@ fn a_missing_file_knows_nothing_and_the_state_round_trips() {
             seen: Some(v("0.39.0")),
             skipped: Some(v("0.39.1")),
             reminded: Some((v("0.39.1"), t("2026-11-06T09:13:00Z"))),
-            tell_sqlite_waits: true,
+            sqlite_waits_told: true,
             used: Some("2026-11-06".into()),
         }),
-        first: None,
+        first: false,
+        older_ran: true,
+        no_entries: false,
+        empty: false,
     };
     set(&path, &state).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
+    let text = written(&path);
     for line in [
         "last_attempt = 2026-11-06T09:12:00Z",
         "result = \"ok\"",
         "latest = \"0.39.1\"",
         "latest_date = 2026-11-10",
+        "older_ran = true",
+        "sqlite_waits_told = true",
         "[[installs]]\npath = \"/opt/homebrew/Cellar/datarig\"\nseen = \"0.39.0\"",
         "reminded = { version = \"0.39.1\", at = 2026-11-06T09:13:00Z }",
         "used = 2026-11-06",
@@ -189,6 +210,7 @@ fn an_unreadable_file_is_unknown_and_never_written_over() {
         "reminded = { version = \"0.39.1\" }\n",
         "reminded = \"0.39.1\"\n",
         "etag = 5\n",
+        "older_ran = 1\n",
         "installs = 5\n",
         "[installs]\npath = \"/a\"\n",
     ] {
@@ -356,8 +378,9 @@ fn whats_new_shows_once_after_an_update() {
     // What it shows, what is seen then, and that the next window gets nothing.
     let take = |seen: Option<&str>, existing: bool, on: bool| {
         let mut s = with(Own { seen: seen.map(v), ..Own::default() });
-        let show = s.take_whats_new(running, existing, on, false, day);
-        assert_eq!(s.clone().take_whats_new(running, existing, on, false, day), None);
+        let start = Start { existing, on, ..at("0.39.0", day) };
+        let show = s.take_whats_new(&start);
+        assert_eq!(s.clone().take_whats_new(&start), None);
         let own = s.own.unwrap();
         assert_eq!(own.used.as_deref(), Some(day));
         (show, own.seen.unwrap())
@@ -376,43 +399,158 @@ fn whats_new_shows_once_after_an_update() {
     // Not now: nothing is taken. A first start has nothing to wait for.
     let mut s = with(Own { seen: Some(v("0.38.3")), ..Own::default() });
     let before = s.clone();
-    assert_eq!(s.take_whats_new(running, true, true, true, day), None);
+    assert_eq!(s.take_whats_new(&Start { later: true, ..at("0.39.0", day) }), None);
     assert_eq!(s, before);
     let mut s = with(Own::default());
-    s.take_whats_new(running, false, true, true, day);
+    s.take_whats_new(&Start { existing: false, later: true, ..at("0.39.0", day) });
     assert_eq!(s.own.unwrap().seen, Some(running));
     // Not known which install, or its entry cannot be read: nothing.
-    assert_eq!(State::default().take_whats_new(running, true, true, false, day), None);
+    assert_eq!(State::default().take_whats_new(&at("0.39.0", day)), None);
 }
 
-/// Somebody for whom writes to SQLite files used to commit by themselves is told that they wait now,
-/// once in each install; nobody else is.
+/// What happens to a file, one after another.
+enum Step {
+    /// The file is this now.
+    File(&'static str),
+    /// The install in a folder starts with a version, and a write to a SQLite file waits: whether its
+    /// user is told.
+    Waits(&'static str, &'static str, bool),
+    /// It starts, and nothing waits.
+    Starts(&'static str, &'static str),
+    /// 0.65.1 or an older version starts, which leaves this `seen` at the top.
+    Older(&'static str),
+}
+
+/// When the user is told that writes to SQLite files wait for a commit ([`State::sqlite_waits_to_tell`]), as
+/// a table. Each case: what it is, whether datarig was used before its first start, and what happens.
 #[test]
-fn what_changed_for_sqlite_is_told_where_an_older_version_ran() {
-    let ran = |seen: Option<&str>, existing: bool| {
-        let mut s = with(Own { seen: seen.map(v), ..Own::default() });
-        s.ran(v("0.66.0"), existing);
-        assert_eq!(s.own.as_ref().unwrap().seen, Some(v("0.66.0")));
-        let told = s.take_sqlite_waits();
-        assert!(!s.take_sqlite_waits(), "once");
-        told
-    };
-    assert!(ran(Some("0.64.1"), true) && ran(None, true));
-    assert!(!ran(Some("0.65.0"), true) && !ran(None, false));
-    // Not told yet: a later update keeps it.
-    let mut s = with(Own { seen: Some(v("0.65.0")), tell_sqlite_waits: true, ..Own::default() });
-    s.ran(v("0.66.0"), true);
-    assert!(s.take_sqlite_waits());
-    // Another install has shown the notes and told it: this one tells it all the same.
+fn that_writes_to_sqlite_files_wait_is_never_missing_and_never_told_to_who_began_later() {
+    use Step::*;
+    const NEW: &str = "[[installs]]\npath = \"/brew\"\nseen = \"0.66.0\"\n";
+    let cases: &[(&str, bool, &[Step])] = &[
+        ("a first start of datarig", false, &[Waits("/brew", "0.66.0", false), Waits("/brew", "0.67.0", false)]),
+        ("used before, nothing kept", true, &[Waits("/brew", "0.66.0", true), Waits("/brew", "0.67.0", false)]),
+        (
+            "0.64.1 ran",
+            true,
+            &[File("seen = \"0.64.1\"\n"), Waits("/brew", "0.66.0", true), Waits("/brew", "0.66.0", false)],
+        ),
+        (
+            "0.65.1 ran",
+            true,
+            &[File("seen = \"0.65.1\"\n"), Waits("/brew", "0.66.0", true), Waits("/brew", "0.67.0", false)],
+        ),
+        (
+            "0.65.1 ran and had not told it yet",
+            true,
+            &[
+                File("seen = \"0.65.1\"\ntell_sqlite_waits = true\n"),
+                Waits("/brew", "0.66.0", true),
+                Waits("/brew", "0.66.0", false),
+            ],
+        ),
+        ("began with 0.66.0, another install comes later", true, &[File(NEW), Waits("/envs/x", "0.66.0", false)]),
+        (
+            "Homebrew at 0.65.1 first, conda from 0.64.1 later",
+            true,
+            &[File("seen = \"0.65.1\"\n"), Waits("/brew", "0.66.0", true), Waits("/envs/x", "0.66.0", true)],
+        ),
+        (
+            "two conda environments, one updated later",
+            true,
+            &[
+                File("seen = \"0.64.1\"\n"),
+                Waits("/envs/x", "0.66.0", true),
+                Waits("/envs/y", "0.67.0", true),
+                Waits("/envs/x", "0.67.0", false),
+                Waits("/envs/y", "0.67.0", false),
+            ],
+        ),
+        ("only the check's answer is kept", true, &[File("latest = \"0.66.0\"\n"), Waits("/brew", "0.66.0", true)]),
+        (
+            "from before What's new: the first install has an entry, the other comes later",
+            true,
+            &[Waits("/brew", "0.66.0", true), Waits("/envs/x", "0.66.0", true)],
+        ),
+        (
+            "the same, and nothing waited in the first",
+            true,
+            &[Starts("/brew", "0.66.0"), Waits("/envs/x", "0.66.0", true), Waits("/brew", "0.66.0", true)],
+        ),
+        (
+            "the version is in the folder's name: at each update, as it could be any install",
+            true,
+            &[File("seen = \"0.64.1\"\n"), Waits("/d-0.66.0/d", "0.66.0", true), Waits("/d-0.67.0/d", "0.67.0", true)],
+        ),
+        (
+            "the same, began with 0.66.0",
+            false,
+            &[Waits("/d-0.66.0/d", "0.66.0", false), Waits("/d-0.67.0/d", "0.67.0", false)],
+        ),
+        (
+            "nothing waited before the next update",
+            true,
+            &[File("seen = \"0.64.1\"\n"), Starts("/brew", "0.66.0"), Waits("/brew", "0.67.0", true)],
+        ),
+        (
+            "began with 0.66.0, put back to 0.64.1, and updated again",
+            false,
+            &[Waits("/brew", "0.66.0", false), Older("0.64.1"), Waits("/brew", "0.66.0", true)],
+        ),
+        (
+            "0.65.1 beside it tells its own and goes on",
+            true,
+            &[
+                File("seen = \"0.65.0\"\ntell_sqlite_waits = true\n"),
+                Starts("/brew", "0.66.0"),
+                Older("0.65.1"),
+                Waits("/brew", "0.66.0", true),
+                Waits("/envs/x", "0.66.0", true),
+            ],
+        ),
+    ];
     let d = dir("sqlite");
     let path = d.join(FILE);
-    std::fs::write(&path, "seen = \"0.64.1\"\n").unwrap();
-    for me in ["/a", "/b"] {
-        let (mut s, _) =
-            change(&path, Some(Path::new(me)), |s| s.take_whats_new(v("0.66.0"), true, true, false, "2026-12-28"))
-                .unwrap();
-        assert!(s.take_sqlite_waits(), "{me}");
+    for (what, used, steps) in cases {
+        let _ = std::fs::remove_file(&path);
+        // After its first start datarig was used.
+        let mut used = *used;
+        for (i, step) in steps.iter().enumerate() {
+            let mut start = |me: &str, running: &str| {
+                let start = Start { existing: used, ..at(running, "2026-12-28") };
+                change(&path, Some(Path::new(me)), |s| s.take_whats_new(&start)).unwrap();
+                used = true;
+                Start { existing: true, ..start }
+            };
+            match step {
+                File(text) => std::fs::write(&path, text).unwrap(),
+                Older(seen) => {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    std::fs::write(&path, saved_by_0_65_1(&text, seen, None)).unwrap();
+                }
+                Starts(me, running) => drop(start(me, running)),
+                Waits(me, running, want) => {
+                    let start = start(me, running);
+                    let take = || change(&path, Some(Path::new(me)), |s| s.take_sqlite_waits(&start)).unwrap().1;
+                    assert_eq!(take(), *want, "{what}, step {i}: {}", std::fs::read_to_string(&path).unwrap());
+                    assert!(!take(), "{what}, step {i}: not twice, nor in a second window");
+                }
+            }
+        }
     }
+    // The first entry made by an answer to the notice, at a start that could not take What's new.
+    let text = changed(&path, "latest = \"0.67.0\"\n", "/brew", |s| s.skip(v("0.67.0")));
+    assert!(text.contains("older_ran = true"), "{text}");
+    assert!(read_as(&path, "/envs/x").sqlite_waits_to_tell(&at("0.66.0", "2026-12-28")));
+    // An entry that cannot be read keeps nothing: told in each run rather than never.
+    std::fs::write(&path, "seen = \"0.64.1\"\n\n[[installs]]\npath = \"/brew\"\nseen = 1\n").unwrap();
+    let broken = read_as(&path, "/brew");
+    assert!(broken.own.is_none() && broken.sqlite_waits_to_tell(&at("0.66.0", "2026-12-28")));
+    // Said while the first steps are up, before What's new could show: the notes still come.
+    std::fs::write(&path, "seen = \"0.64.1\"\n").unwrap();
+    let say = |s: &mut State| s.take_sqlite_waits(&Start { later: true, ..at("0.66.0", "2026-12-28") });
+    assert!(change(&path, Some(Path::new("/envs/x")), say).unwrap().1);
+    assert_eq!(read_as(&path, "/envs/x").take_whats_new(&at("0.66.0", "2026-12-28")), Some(Some(v("0.64.1"))));
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -431,7 +569,7 @@ fn an_install_starts_from_what_an_older_version_kept_for_all() {
     assert_eq!(own.reminded.unwrap().0, v("0.65.1"));
     // The first start: the notes since then. What is at the top stays for the older version.
     let mut show = None;
-    let text = changed(&path, OLD, ME, |s| show = s.take_whats_new(v("0.66.0"), true, true, false, day));
+    let text = changed(&path, OLD, ME, |s| show = s.take_whats_new(&at("0.66.0", day)));
     assert_eq!(show, Some(Some(v("0.65.1"))));
     assert!(text.starts_with(OLD), "{text}");
     let entry = "\n[[installs]]\npath = \"/opt/homebrew/Cellar/datarig\"\nseen = \"0.66.0\"\nskipped = \"0.66.0\"\n\
@@ -440,17 +578,17 @@ fn an_install_starts_from_what_an_older_version_kept_for_all() {
     // Another install, first started later: what any install has shown is not shown again, but newer
     // notes are.
     let mut other = read_as(&path, "/envs/x");
-    assert_eq!(other.clone().take_whats_new(v("0.66.0"), true, true, false, day), None);
-    assert_eq!(other.take_whats_new(v("0.67.0"), true, true, false, day), Some(Some(v("0.66.0"))));
+    assert_eq!(other.clone().take_whats_new(&at("0.66.0", day)), None);
+    assert_eq!(other.take_whats_new(&at("0.67.0", day)), Some(Some(v("0.66.0"))));
     // From then on each has its own.
     change(&path, Some(Path::new("/envs/x")), |s| {
-        s.take_whats_new(v("0.67.0"), true, true, false, day);
+        s.take_whats_new(&at("0.67.0", day));
         s.skip(v("0.68.0"));
     })
     .unwrap();
     let mut me = read_me(&path);
     assert_eq!(me.own.as_ref().unwrap().skipped, Some(v("0.66.0")));
-    assert_eq!(me.take_whats_new(v("0.67.0"), true, true, false, day), Some(Some(v("0.66.0"))));
+    assert_eq!(me.take_whats_new(&at("0.67.0", day)), Some(Some(v("0.66.0"))));
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -476,7 +614,7 @@ fn an_older_version_beside_it_and_this_one_leave_each_other_alone() {
     let d = dir("older");
     let path = d.join(FILE);
     let text = changed(&path, OLD, ME, |s| {
-        s.take_whats_new(v("0.66.0"), true, true, false, "2026-12-28");
+        s.take_whats_new(&at("0.66.0", "2026-12-28"));
         s.skip(v("0.67.0"));
     });
     let mine = read_me(&path).own;
@@ -503,7 +641,7 @@ fn a_damaged_entry_is_its_install_s_alone_and_stays() {
     let a = read_as(&path, "/a");
     assert_eq!((a.own.as_ref(), a.latest), (None, Some(v("0.67.0"))));
     let same = changed(&path, text, "/a", |s| {
-        assert_eq!(s.take_whats_new(v("0.66.0"), true, true, false, "2026-12-28"), None);
+        assert_eq!(s.take_whats_new(&at("0.66.0", "2026-12-28")), None);
         assert_eq!(s.take_notice(t("2026-12-28T00:00:00Z"), &v("0.66.0")), None);
         s.skip(v("0.67.0"));
     });
@@ -523,10 +661,10 @@ fn of_too_many_installs_the_one_not_used_for_longest_goes() {
     let d = dir("many");
     let path = d.join(FILE);
     let run = |me: &str, day: &str| {
-        change(&path, Some(Path::new(me)), |s| s.take_whats_new(v("0.66.0"), true, true, false, day)).unwrap();
+        change(&path, Some(Path::new(me)), |s| s.take_whats_new(&at("0.66.0", day))).unwrap();
     };
     let kept = || -> Vec<String> {
-        let doc = std::fs::read_to_string(&path).unwrap().parse::<DocumentMut>().unwrap();
+        let doc = written(&path).parse::<DocumentMut>().unwrap();
         entries(&doc).unwrap().iter().map(|t| t["path"].as_str().unwrap().to_string()).collect()
     };
     for i in 0..INSTALLS {
@@ -539,10 +677,18 @@ fn of_too_many_installs_the_one_not_used_for_longest_goes() {
     let now = kept();
     assert_eq!(now.len(), INSTALLS);
     assert!(now.contains(&"/0".into()) && now.contains(&"/new".into()) && !now.contains(&"/1".into()), "{now:?}");
+    // A file with far too many is made short at once.
+    let many: String = (0..5000).map(|i| format!("[[installs]]\npath = \"/many/{i}\"\n")).collect();
+    std::fs::write(&path, many).unwrap();
+    run("/one", "2026-12-03");
+    assert!(kept().len() == INSTALLS && kept().contains(&"/one".into()));
+    for i in 0..INSTALLS {
+        run(&format!("/{i}"), &format!("2026-{:02}-{:02}", 1 + i / 28, 1 + i % 28));
+    }
     // Never the running one, also with a clock that is years behind.
     run("/late", "2001-01-01");
     let now = kept();
-    assert!(now.len() == INSTALLS && now.contains(&"/late".into()) && !now.contains(&"/2".into()), "{now:?}");
+    assert!(now.len() == INSTALLS && now.contains(&"/late".into()) && !now.contains(&"/0".into()), "{now:?}");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -552,7 +698,7 @@ fn a_change_that_changes_nothing_writes_nothing() {
     let path = d.join(FILE);
     change(&path, Some(Path::new(ME)), |_| ()).unwrap();
     assert!(!path.exists());
-    let run = |s: &mut State| s.take_whats_new(v("0.66.0"), true, true, false, "2026-12-28");
+    let run = |s: &mut State| s.take_whats_new(&at("0.66.0", "2026-12-28"));
     change(&path, Some(Path::new(ME)), run).unwrap();
     let written = std::fs::metadata(&path).unwrap().modified().unwrap();
     change(&path, Some(Path::new(ME)), run).unwrap();

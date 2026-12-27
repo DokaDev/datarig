@@ -15,7 +15,6 @@
 use super::App;
 use super::overlay::{Buttons, Overlay, OverlayKind};
 use crate::text::{width, wrap};
-use datarig_core::config::WhatsNewSetting;
 use datarig_core::update::notes::{self, Block, Section, Span};
 use datarig_core::update::{Cache, Version};
 use datarig_i18n::{Localized, Msg};
@@ -211,15 +210,13 @@ impl App {
             return;
         }
         let running = Version::running();
-        let existing = self.tips.existed || self.tips.usage.onboarding_done;
-        let on = self.prefs.whats_new == WhatsNewSetting::On;
         // The welcome panel's first steps come first: notes to show wait for a later launch
         // (nothing written). A first start is still kept, else the next launch would take this
         // install for one from before What's new.
-        let later = self.onboarding_shown();
-        let today = datarig_core::local_time::timestamp((self.wall)()).strftime("%Y-%m-%d").to_string();
+        let today = self.today();
+        let start = self.this_start(&today);
         // Not written: showing it would show it again at every launch.
-        let taken = self.change_update_state(|s| s.take_whats_new(running, existing, on, later, &today));
+        let taken = self.change_update_state(|s| s.take_whats_new(&start));
         let Some(after) = taken.and_then(|(_, show)| show) else { return };
         let all = notes();
         let sections: Vec<Section> = match after {

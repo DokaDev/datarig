@@ -1,7 +1,7 @@
 //! Several datarigs that write `update.toml` at the same time. This test runs itself again as those
 //! processes.
 
-use datarig_core::update::{Outcome, Version, change, load};
+use datarig_core::update::{Outcome, Start, Version, change, load};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -30,7 +30,8 @@ fn child() {
     if job == "show" {
         // The parent counts the ones that show the notes.
         let mut take = |s: &mut datarig_core::update::State| {
-            s.take_whats_new(v("0.66.0"), true, true, false, "2026-12-28").is_some()
+            let start = Start { running: v("0.66.0"), existing: true, on: true, later: false, today: "2026-12-28" };
+            s.take_whats_new(&start).is_some()
         };
         std::process::exit(if again(&mut take) { 7 } else { 0 });
     }

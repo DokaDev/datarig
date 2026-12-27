@@ -29,6 +29,9 @@
 //! over. So is, for its install alone, an entry with such a value. Keys this version does not know
 //! are kept as they are when the file is written.
 //!
+//! `older_ran` at the top: a version from before 0.66.0 ran on this machine that left no `seen` there
+//! ([`State::sqlite_waits_to_tell`]).
+//!
 //! Versions before 0.66.0 have `seen`, `skipped`, `reminded` and `tell_sqlite_waits` for all
 //! installs together, at the top of the file. An install without an entry starts from them
 //! ([`State::first`]); they are never written any more, and stay for such a version beside this one.
@@ -42,6 +45,7 @@ pub mod proxy;
 pub mod release;
 mod version;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::fsutil::ChangeError;
@@ -134,9 +138,8 @@ pub struct Own {
     pub skipped: Option<Version>,
     /// The version whose notice was last shown or closed, and when.
     pub reminded: Option<(Version, Timestamp)>,
-    /// The user is still to be told that writes to SQLite files wait for a commit: a version
-    /// before 0.65.0, where they did not, ran before ([`State::ran`]).
-    pub tell_sqlite_waits: bool,
+    /// The user was told in this install that writes to SQLite files wait for a commit.
+    pub sqlite_waits_told: bool,
     /// The day it last ran, `YYYY-MM-DD`.
     pub used: Option<String>,
 }
@@ -159,9 +162,29 @@ pub struct State {
     /// What is kept for this install; `None`: its entry cannot be read, or it is not known which
     /// install it is. Then nothing is shown by itself, and nothing is kept.
     pub own: Option<Own>,
-    /// This install has no entry yet: the `seen` that a version before 0.66.0 left at the top of the
-    /// file (`own` starts from what is there and in the other entries).
-    pub first: Option<Option<Version>>,
+    /// This install has no entry yet: `own` starts from what the rest of the file says.
+    pub first: bool,
+    /// A version before 0.66.0 ran on this machine.
+    pub older_ran: bool,
+    /// The file has something in it, but no install has an entry.
+    pub no_entries: bool,
+    /// There was nothing in the file.
+    pub empty: bool,
+}
+
+/// A start of datarig, for [`State::take_whats_new`].
+#[derive(Clone, Copy, Debug)]
+pub struct Start<'a> {
+    pub running: Version,
+    /// This machine used datarig before (the first steps are done or a workspace is kept), so nothing
+    /// kept is an update from a version before What's new, not a first start.
+    pub existing: bool,
+    /// `[updates] whats_new`.
+    pub on: bool,
+    /// Notes cannot show now; then nothing is taken.
+    pub later: bool,
+    /// `YYYY-MM-DD`.
+    pub today: &'a str,
 }
 
 /// What an attempt learnt.
@@ -176,48 +199,50 @@ pub enum Answer {
 }
 
 impl State {
-    /// `seen` is the newest version of this install that ran from now on (`existing`: datarig ran on
-    /// this machine before, also when no version was kept).
+    /// Whether this install's user is still to be told that writes to SQLite files wait for a commit,
+    /// which they do since 0.65.0.
     ///
-    /// What changed for SQLite files is about the user's data: rather told once too often than never.
-    /// So it is told in each install whose first start finds that a version before 0.65.0 ran on the
-    /// machine, also when another install has told it.
-    pub fn ran(&mut self, seen: Version, existing: bool) {
-        let Some(own) = &mut self.own else { return };
-        let old = |s: Option<Version>| Version::parse("0.65.0").is_some_and(|v| s.map_or(existing, |s| s < v));
-        own.tell_sqlite_waits |= old(self.first.unwrap_or(own.seen));
-        own.seen = own.seen.max(Some(seen));
+    /// It is about the user's data, so it is never missing in an install that may come from an earlier
+    /// version. The file does not say which version an install had before it got an entry. So it is told
+    /// in each install once, wherever a version before 0.66.0 ran on the machine, also if that was 0.65
+    /// and has told it. It is never told on a machine that only had 0.66.0 or later.
+    pub fn sqlite_waits_to_tell(&self, start: &Start) -> bool {
+        !self.own.as_ref().is_some_and(|o| o.sqlite_waits_told) && self.may_be_older(start)
+    }
+
+    /// Whether a version before 0.66.0 may have run on this machine: one left what it kept, or datarig
+    /// was used and no install has an entry.
+    fn may_be_older(&self, start: &Start) -> bool {
+        self.older_ran || self.no_entries || (self.empty && start.existing)
+    }
+
+    /// The version of `start` is the newest of this install that ran from now on.
+    fn ran(&mut self, start: &Start) {
+        // Once there is an entry the file would not say it any more.
+        self.older_ran = self.may_be_older(start);
+        if let Some(own) = &mut self.own {
+            own.seen = own.seen.max(Some(start.running));
+        }
     }
 
     /// What's new at this install's start, taken: the next one to ask gets nothing. Shows the notes of
-    /// the versions after the one given up to `running`; `Some(None)`: the running version's only (it
-    /// is not known which version ran before).
-    ///
-    /// `existing`: this machine used datarig before (the first steps are done or a workspace is kept),
-    /// so nothing kept is an update from a version before What's new, not a first start. `on`:
-    /// `[updates] whats_new`. `later`: notes cannot show now; then nothing is taken. `today`:
-    /// `YYYY-MM-DD`.
-    pub fn take_whats_new(
-        &mut self,
-        running: Version,
-        existing: bool,
-        on: bool,
-        later: bool,
-        today: &str,
-    ) -> Option<Option<Version>> {
+    /// the versions after the one given up to the running one; `Some(None)`: the running version's
+    /// only (it is not known which version ran before).
+    pub fn take_whats_new(&mut self, start: &Start) -> Option<Option<Version>> {
+        let running = start.running;
         let own = self.own.as_mut()?;
         let show = match own.seen {
             Some(seen) if running > seen => Some(Some(seen)),
             Some(_) => None,
-            None => existing.then_some(None),
+            None => start.existing.then_some(None),
         };
-        let show = show.filter(|_| on);
-        if show.is_some() && later {
+        let show = show.filter(|_| start.on);
+        if show.is_some() && start.later {
             return None;
         }
-        own.used = Some(today.to_string());
-        if self.first.is_some() || own.seen.is_none_or(|s| running > s) {
-            self.ran(running, existing);
+        own.used = Some(start.today.to_string());
+        if self.first || own.seen.is_none_or(|s| running > s) {
+            self.ran(start);
         }
         show
     }
@@ -241,9 +266,14 @@ impl State {
         Some(version)
     }
 
-    /// Whether to say now that writes to SQLite files wait for a commit, taken: once.
-    pub fn take_sqlite_waits(&mut self) -> bool {
-        self.own.as_mut().is_some_and(|o| std::mem::take(&mut o.tell_sqlite_waits))
+    /// [`State::sqlite_waits_to_tell`], taken: it is said now, and not again.
+    pub fn take_sqlite_waits(&mut self, start: &Start) -> bool {
+        let tell = self.sqlite_waits_to_tell(start);
+        if let Some(own) = self.own.as_mut().filter(|_| tell) {
+            own.sqlite_waits_told = true;
+            self.older_ran = true;
+        }
+        tell
     }
 
     /// An attempt starts now: it counts as the day's even if it never ends.
@@ -354,7 +384,7 @@ fn read_own(t: &dyn TableLike) -> Result<Own, Unreadable> {
         seen: value(t, "seen", version)?,
         skipped: value(t, "skipped", version)?,
         reminded: value(t, "reminded", reminded)?,
-        tell_sqlite_waits: value(t, "tell_sqlite_waits", Item::as_bool)?.unwrap_or_default(),
+        sqlite_waits_told: value(t, "sqlite_waits_told", Item::as_bool)?.unwrap_or_default(),
         used: t.get("used").and_then(date),
     })
 }
@@ -381,14 +411,13 @@ fn read_state(doc: &DocumentMut, me: Option<&Path>) -> Result<State, Unreadable>
     let entries = entries(doc)?;
     let mine = me.map(|me| place(&entries, me));
     let (own, first) = match mine {
-        None => (None, None),
+        None => (None, false),
         // An entry that cannot be read is this install's alone: the others go on.
-        Some(Some(i)) => (read_own(entries[i]).ok(), None),
+        Some(Some(i)) => (read_own(entries[i]).ok(), false),
         // The notes that any install has shown are not shown again.
         Some(None) => {
-            let first = old.seen;
-            let seen = entries.iter().filter_map(|t| t.get("seen").and_then(version)).chain(first).max();
-            (Some(Own { seen, used: None, ..old }), Some(first))
+            let seen = entries.iter().filter_map(|t| t.get("seen").and_then(version)).chain(old.seen).max();
+            (Some(Own { seen, used: None, ..old.clone() }), true)
         }
     };
     Ok(State {
@@ -400,6 +429,9 @@ fn read_state(doc: &DocumentMut, me: Option<&Path>) -> Result<State, Unreadable>
         summary: value(top, "summary", text)?,
         own,
         first,
+        older_ran: old.seen.is_some() || value(top, "older_ran", Item::as_bool)?.unwrap_or_default(),
+        no_entries: entries.is_empty() && !top.is_empty(),
+        empty: top.is_empty(),
     })
 }
 
@@ -415,6 +447,8 @@ pub fn change<T>(path: &Path, me: Option<&Path>, mut edit: impl FnMut(&mut State
         let before = read_state(&doc, me)?;
         let mut state = before.clone();
         let answer = edit(&mut state);
+        // The first entry, by whatever makes it: without one the file said that an older one ran.
+        state.older_ran |= before.no_entries && state.own != before.own;
         if state == before {
             return Ok((None, (state, answer)));
         }
@@ -456,6 +490,7 @@ fn write_state(doc: &mut DocumentMut, was: &State, is: &State, me: Option<&Path>
     put(t, "latest", &was.latest, &is.latest, version(&is.latest));
     put(t, "latest_date", &was.latest_date, &is.latest_date, day(&is.latest_date));
     put(t, "summary", &was.summary, &is.summary, text(&is.summary));
+    put(t, "older_ran", &was.older_ran, &is.older_ran, is.older_ran.then(|| true.into()));
     let (Some(me), Some(own)) = (me, is.own.as_ref().filter(|_| is.own != was.own)) else { return };
     let mine = entries(doc).ok().and_then(|e| place(&e, me));
     let all = doc.entry("installs").or_insert_with(|| Item::ArrayOfTables(Default::default()));
@@ -480,17 +515,17 @@ fn write_state(doc: &mut DocumentMut, was: &State, is: &State, me: Option<&Path>
         t.into()
     });
     put(t, "reminded", &was.reminded, &own.reminded, reminded);
-    let tell = own.tell_sqlite_waits;
-    put(t, "tell_sqlite_waits", &was.tell_sqlite_waits, &tell, tell.then(|| true.into()));
+    let told = own.sqlite_waits_told;
+    put(t, "sqlite_waits_told", &was.sqlite_waits_told, &told, told.then(|| true.into()));
     put(t, "used", &was.used, &own.used, day(&own.used));
-    // The one not used for longest goes, never this one, and one whose day cannot be read last.
-    let mut at = at;
-    while all.len() > INSTALLS {
-        let used = |i: &usize| all.get(*i).and_then(|t| t.get("used").map_or(Some(String::new()), date));
-        let oldest = (0..all.len()).filter(|i| *i != at).min_by_key(|i| (used(i).is_none(), used(i)));
-        let Some(oldest) = oldest else { break };
-        all.remove(oldest);
-        at -= usize::from(oldest < at);
+    // The ones not used for longest go, never this one, and one whose day cannot be read last.
+    if all.len() > INSTALLS {
+        let used = |t: &Table| t.get("used").map_or(Some(String::new()), date);
+        let mut order: Vec<_> = all.iter().enumerate().map(|(i, t)| (i == at, used(t).is_none(), used(t), i)).collect();
+        order.sort();
+        let gone: BTreeSet<usize> = order[..all.len() - INSTALLS].iter().map(|o| o.3).collect();
+        let kept = std::mem::take(all).into_iter().enumerate().filter(|(i, _)| !gone.contains(i));
+        *all = kept.map(|(_, t)| t).collect();
     }
 }
 

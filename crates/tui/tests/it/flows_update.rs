@@ -254,7 +254,13 @@ fn each_install_has_its_own_notice_and_shows_it_in_one_window() {
     let mut first = start("/brew");
     assert_eq!(first.overlay_kind(), Some(OverlayKind::UpdateNotice));
     let second = start("/brew");
-    assert!(second.app.read_only && second.overlay_kind().is_none());
+    // It has opened, as nobody has seen the first one yet. The first to be drawn shows it.
+    let (mut second, title) = (second, "Update available");
+    assert!(second.app.read_only && second.overlay_kind() == Some(OverlayKind::UpdateNotice));
+    assert!(first.screen(80, 24).contains(title));
+    assert!(!second.screen(80, 24).contains(title) && second.overlay_kind().is_none());
+    assert!(first.screen(80, 24).contains(title), "it stays");
+    assert_eq!(start("/brew").overlay_kind(), None);
     let mut other = start("/envs/x");
     assert_eq!(other.overlay_kind(), Some(OverlayKind::UpdateNotice));
     other.seen();
@@ -266,9 +272,27 @@ fn each_install_has_its_own_notice_and_shows_it_in_one_window() {
     assert_eq!((brew.skipped, brew.reminded.map(|r| r.0)), (None, Some(v("99.0.0"))));
     assert_eq!(env.skipped, Some(v("99.0.0")));
     // `:update` shows it at any time, in any window.
-    let mut second = second;
     second.command("update");
     assert_eq!(second.overlay_kind(), Some(OverlayKind::UpdateNotice));
+}
+
+/// A window that is too small shows no notice, so it is not taken for shown.
+#[test]
+fn a_notice_that_nobody_saw_comes_again() {
+    let s = State::new("small");
+    std::fs::write(s.file(), "latest = \"99.0.0\"\n").unwrap();
+    let start = || launch(&s.config(), Some(&s), &[], FakeFetch::new(newer())).0;
+    let mut h = start();
+    assert!(!h.screen(60, 20).contains("Update available"));
+    assert_eq!(s.own().reminded, None);
+    drop(h);
+    // The same window made larger, and the next start.
+    let mut h = relaunch(&s.0, start);
+    h.screen(60, 20);
+    assert!(h.screen(80, 24).contains("Update available"));
+    assert_eq!(s.own().reminded.map(|r| r.0), Some(v("99.0.0")));
+    drop(h);
+    assert_eq!(relaunch(&s.0, start).overlay_kind(), None);
 }
 
 /// A folder that cannot be written: datarig starts as before, the notice shows, and skipping says that
@@ -309,7 +333,7 @@ fn an_entry_that_cannot_be_read_is_left_alone_and_said() {
     assert_eq!(h.overlay_kind(), Some(OverlayKind::UpdateNotice));
     h.key(KeyCode::Char('s'));
     let t = h.status(200, 24);
-    assert!(t.contains("Not skipped: update.toml could not be") && !t.contains("Not told about"), "{t}");
+    assert!(t.contains("Not skipped: update.toml could not be read for this install"), "{t}");
     assert_eq!(std::fs::read_to_string(s.file()).unwrap(), text);
 }
 

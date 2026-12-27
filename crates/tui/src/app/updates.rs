@@ -16,15 +16,16 @@
 //! `update.toml` that cannot be read, or in a second instance.
 //!
 //! What this install showed and what the user answered is kept for it alone ([`update::Own`]), also
-//! by a second instance, which may be another install. The notice and What's new are taken in the
-//! file before they show, so two windows of one install do not both show them.
+//! by a second instance, which may be another install. What's new and the notice are taken in the
+//! file, so two windows of one install do not both show them: the notice right before it is drawn for
+//! the first time ([`App::notice_shows`]), so one that nobody saw is not taken.
 
 use super::overlay::{Buttons, Overlay, OverlayKind};
 use super::{App, AppEvent, Level, Notice};
-use datarig_core::config::UpdateCheck;
+use datarig_core::config::{UpdateCheck, WhatsNewSetting};
 use datarig_core::update::install::{Found, Install, cargo_home};
 use datarig_core::update::proxy::{self, Proxy, Vars};
-use datarig_core::update::{self, Answer, Cache, Decision, Off, Outcome, State, Switches, Version};
+use datarig_core::update::{self, Answer, Cache, Decision, Off, Outcome, Start, State, Switches, Version};
 use datarig_i18n::{Label, Msg};
 use datarig_update::{Fetch, Https};
 use jiff::Timestamp;
@@ -61,6 +62,8 @@ pub struct UpdateNotice {
     /// The release's one line, when known.
     pub summary: Option<String>,
     pub install: Install,
+    /// It opened by itself and was not drawn yet: it is still to be taken.
+    pub untaken: bool,
     /// The button `Enter` presses: Close, Skip this version, Turn off checks.
     pub focus: usize,
     pub buttons: Buttons,
@@ -111,6 +114,22 @@ impl App {
         self.installed().map(|f| f.home.as_path())
     }
 
+    /// Today in UTC, `YYYY-MM-DD`.
+    pub(super) fn today(&self) -> String {
+        self.utc_now().strftime("%Y-%m-%d").to_string()
+    }
+
+    /// This start of this install, on the day `today`.
+    pub(super) fn this_start<'a>(&self, today: &'a str) -> Start<'a> {
+        Start {
+            running: Version::running(),
+            existing: self.tips.existed || self.tips.usage.onboarding_done,
+            on: self.prefs.whats_new == WhatsNewSetting::On,
+            later: self.onboarding_shown(),
+            today,
+        }
+    }
+
     /// `update.toml`, as this install sees it.
     pub(super) fn update_cache(&self) -> Cache {
         Cache::load(&self.paths, self.install_home())
@@ -145,23 +164,33 @@ impl App {
             if self.overlays.is_open(OverlayKind::WhatsNew) {
                 self.updates.pending = true;
             } else {
-                self.take_update_notice();
+                self.open_notice_by_itself();
             }
         }
     }
 
-    /// The notice opens by itself, unless another window of this install has taken it. Where that
-    /// cannot be written it opens all the same.
-    fn take_update_notice(&mut self) {
-        let (now, running) = (self.utc_now(), Version::running());
-        let version = match self.change_update_state(|s| s.take_notice(now, &running)) {
-            Some((_, taken)) => taken,
-            None => self.update_cache().state().and_then(|s| s.to_tell(now, &running)),
-        };
-        if let Some(v) = version {
-            let cache = self.update_cache();
-            self.open_update_notice(v, &cache);
+    /// The notice opens by itself, if it is still to be told.
+    fn open_notice_by_itself(&mut self) {
+        let (now, cache) = (self.utc_now(), self.update_cache());
+        if let Some(v) = cache.state().and_then(|s| s.to_tell(now, &Version::running())) {
+            self.open_update_notice(v, &cache, true);
         }
+    }
+
+    /// The notice is about to be drawn, on a screen that is large enough: whether it shows. Before the
+    /// first time it is taken in the file; if another window of this install has taken it since it
+    /// opened here, it closes. Where the file cannot be written it shows all the same.
+    pub fn notice_shows(&mut self) -> bool {
+        let Some(n) = self.overlays.update_notice_mut() else { return false };
+        if !std::mem::take(&mut n.untaken) {
+            return true;
+        }
+        let (now, running) = (self.utc_now(), Version::running());
+        let shows = self.change_update_state(|s| s.take_notice(now, &running)).is_none_or(|(_, taken)| taken.is_some());
+        if !shows {
+            self.overlays.close(OverlayKind::UpdateNotice);
+        }
+        shows
     }
 
     /// The first frame is drawn: a due check starts.
@@ -232,18 +261,25 @@ impl App {
     }
 
     /// Whether the user is still to be told that writes to SQLite files wait for a commit: once in
-    /// each install, where a version before 0.65.0 ran, as `update.toml` says (once per run where that
-    /// cannot be written).
+    /// each install, where an older version may have run ([`State::sqlite_waits_to_tell`]; once per run
+    /// where `update.toml` cannot be written).
     fn sqlite_waits_to_tell(&mut self) -> bool {
         if std::mem::replace(&mut self.sqlite_waits_told, true) {
             return false;
         }
-        let kept = |s: &State| s.own.as_ref().is_some_and(|o| o.tell_sqlite_waits);
-        if !self.update_cache().state().is_some_and(kept) {
+        let today = self.today();
+        let start = self.this_start(&today);
+        let tell = match self.update_cache() {
+            Cache::Known(_, s) => s.sqlite_waits_to_tell(&start),
+            // Nothing says that no older version ran.
+            Cache::Unreadable(_) => true,
+            Cache::NoStateDir => start.existing,
+        };
+        if !tell {
             return false;
         }
         // Another window of this install may have said it just now.
-        self.change_update_state(State::take_sqlite_waits).is_none_or(|(_, told)| told)
+        self.change_update_state(|s| s.take_sqlite_waits(&start)).is_none_or(|(_, told)| told)
     }
 
     /// Says in tab `id`'s Messages, once, that writes to SQLite files wait for a commit: when what
@@ -264,13 +300,14 @@ impl App {
         }
     }
 
-    fn open_update_notice(&mut self, version: Version, cache: &Cache) {
+    fn open_update_notice(&mut self, version: Version, cache: &Cache, untaken: bool) {
         let summary = cache.state().filter(|s| s.latest == Some(version)).and_then(|s| s.summary.clone());
         let notice = UpdateNotice {
             version,
             running: Version::running(),
             summary,
             install: self.installed().map_or(Install::Other, |f| f.install.clone()),
+            untaken,
             focus: 0,
             buttons: Buttons::default(),
         };
@@ -286,7 +323,7 @@ impl App {
     /// What's new closed: the notice that waited for it, which opens by itself.
     pub(super) fn whats_new_closed(&mut self) {
         if std::mem::take(&mut self.updates.pending) {
-            self.by_itself(Self::take_update_notice);
+            self.by_itself(Self::open_notice_by_itself);
         }
     }
 
@@ -327,7 +364,10 @@ impl App {
                     true => Notice::new(Msg::UpdateSkipped { version: version.to_string() }, Level::Info),
                     false => {
                         let path = self.paths.update_file().map(|p| p.display().to_string()).unwrap_or_default();
-                        Notice::new(Msg::UpdateNotSkipped { path }, Level::Warning)
+                        let read = self.update_cache().state().is_some_and(|s| s.own.is_some());
+                        let why =
+                            if read { Msg::UpdateNotSkipped { path } } else { Msg::UpdateNotSkippedUnread { path } };
+                        Notice::new(why, Level::Warning)
                     }
                 };
                 self.flash(msg);
@@ -347,7 +387,7 @@ impl App {
         let cache = self.update_cache();
         let running = Version::running();
         if let Some(latest) = cache.state().and_then(|s| s.latest).filter(|l| *l > running && !l.is_rc()) {
-            return self.open_update_notice(latest, &cache);
+            return self.open_update_notice(latest, &cache, false);
         }
         let msg = self.update_status(&cache, &running);
         self.flash(Notice::new(msg, Level::Info));

@@ -95,6 +95,7 @@ pub fn draw_overlays(f: &mut Frame, app: &mut App, screen_cursor: Option<(u16, u
     let area = f.area();
     let content = Rect::new(area.x, area.y, area.width, area.height - 1);
     let mut hw_cursor = screen_cursor;
+    app.notice_shows();
     let kinds: Vec<OverlayKind> = app.overlays.iter().map(Overlay::kind).collect();
     for (i, &kind) in kinds.iter().enumerate() {
         if i + 1 == kinds.len() {
