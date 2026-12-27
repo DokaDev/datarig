@@ -201,13 +201,13 @@ pub fn read(text: &str) -> Result<InPart, ConfigError> {
     }
     let mut unread = Vec::new();
     for mut piece in pieces(&all) {
-        // Something was taken out of it that is more than display.
+        // A setting that is known here was taken out of it for its value.
         let mut lacks = false;
         while let Err((e, answer)) = alone(&piece) {
             // Not a word that is not known, but something that is missing, or there twice. That is
             // the file's own mistake, told as ever, unless it comes of what was taken out: then the
             // piece is told already, and only has to be read.
-            let unknown = matches!(e, ConfigError::Syntax(_) | ConfigError::Value { .. });
+            let unknown = not_understood(&e);
             if !unknown && !lacks {
                 return Err(refused);
             }
@@ -225,7 +225,8 @@ pub fn read(text: &str) -> Result<InPart, ConfigError> {
                 let effect = if shown { Effect::Default } else { piece.effect.clone() };
                 unread.push(Unread { key: named(&full), line: line_of(text, spans.as_table(), &full), effect });
             }
-            lacks |= !shown;
+            // A key that is not known here is not missed by anything.
+            lacks |= !shown && !is_unknown_key(&e);
             if path.is_empty() {
                 break;
             }
@@ -289,13 +290,29 @@ fn alone(piece: &Piece) -> Result<Config, (ConfigError, String)> {
     })
 }
 
+/// The error is about a key or a value that the parser does not take, and not about one that is missing
+/// or there twice.
+fn not_understood(e: &ConfigError) -> bool {
+    matches!(e, ConfigError::Syntax(_) | ConfigError::Value { .. })
+}
+
+/// The error is about a key that the parser does not know, whatever its value.
+fn is_unknown_key(e: &ConfigError) -> bool {
+    matches!(e, ConfigError::Syntax(f) if f.detail.starts_with("unknown field"))
+}
+
 /// An error without the number of its line, as what stands before it may be taken out, but with what
 /// the line says: two values can be wrong in the same words. An unknown key is named by the error, and
 /// its line can be the head of a table, which changes with what is in it.
 fn says(e: &ConfigError, text: &str) -> String {
-    let ConfigError::Syntax(f) = e else { return format!("{e:?}") };
+    let f = match e {
+        ConfigError::Syntax(f) => f,
+        // Not the connection's name, which is another one without its key.
+        ConfigError::Value { key, value, .. } => return format!("{key} = {value}"),
+        e => return format!("{e:?}"),
+    };
     let line = match &f.kind {
-        _ if f.detail.starts_with("unknown field") => None,
+        _ if is_unknown_key(e) => None,
         FaultKind::Toml { line } => *line,
         FaultKind::Unknown { line, .. } => Some(*line),
         _ => None,
@@ -304,18 +321,24 @@ fn says(e: &ConfigError, text: &str) -> String {
     format!("{}\n{line}", f.detail)
 }
 
-/// The key of `piece` that the parser's answer `says` is about: the first one without which it gives
-/// another answer, as deep as possible. `None`: it is none of its keys.
+/// The key of `piece` that the parser's `answer` is about: the first one without which it gives
+/// another answer, as deep as possible. `None`: it is none of its keys. That something is missing
+/// without a key is another answer too, but says little: any key that is needed does that. So it
+/// counts only when no other key is found.
 fn blame(piece: &Piece, answer: &str) -> Option<Vec<Step>> {
     let mut paths = Vec::new();
     keys(&piece.value, &mut Vec::new(), &mut paths);
-    // Other errors name the connection, so without its name each of them is another one.
-    paths.sort_by_key(|p| matches!(p.as_slice(), [Step::Key(k)] if k == "name" || k == "id"));
-    paths.into_iter().find(|path| {
+    let mut needed = None;
+    for path in paths {
         let mut without = Piece { path: piece.path.clone(), value: piece.value.clone(), effect: piece.effect.clone() };
-        take(&mut without.value, path);
-        alone(&without).map_or_else(|(_, says)| says != answer, |_| true)
-    })
+        take(&mut without.value, &path);
+        match alone(&without) {
+            Err((_, says)) if says == answer => {}
+            Err((e, _)) if !not_understood(&e) => needed = needed.or(Some(path)),
+            _ => return Some(path),
+        }
+    }
+    needed
 }
 
 /// The paths of every key in `value`, each table's own keys before its name.

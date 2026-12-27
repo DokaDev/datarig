@@ -192,6 +192,11 @@ fn each_of_several_mistakes_of_a_piece_is_told() {
     let mut keys: Vec<&str> = p.unread.iter().map(|u| u.key.as_str()).collect();
     keys.sort_unstable();
     assert_eq!(keys, ["connections.password_source", "connections.ssh.secret_source"]);
+    // A value that is wrong, in a table where other keys are needed: they are not what is told, and the
+    // rest of the preset is kept.
+    let p = read(&with("host = \"h\"", "port = 0")).unwrap();
+    assert_eq!((p.unread.len(), p.unread[0].key.as_str(), closed(&p)), (1, "tunnels.hop.port", vec!["far"]));
+    assert_eq!(p.config.tunnels[0].settings.host, "h");
     // An environment that is no table: its connections are closed, also as they name one that is not
     // there.
     let text =
@@ -214,11 +219,13 @@ fn a_file_is_still_refused_as_a_whole() {
         (format!("{}\n[[connections]]\nname = \"new\"\nodd = 1\n", file()), "no id"),
         (with("page_size = 100", "odd = 1").replace(TWO, ONE), "an id that two have"),
         (with("page_size = 100", "odd = 1").replace("host = \"h\"\n", ""), "a tunnel without a host"),
+        (file().replace("host = \"h\"", "verify = \"ca\""), "a tunnel without a host, and something unknown"),
         (with("name = \"plain\"", "color = \"plaid\"\npassword_source = \"env\""), "a source without its variable"),
         (with("page_size = 100", "odd = 1\n[sessions.old]\ndbms = \"postgres\""), "a table and its old name"),
     ] {
         let whole = parse(&text).unwrap_err();
-        assert_eq!(read(&text).unwrap_err(), whole, "{why}");
+        let part = read(&text).map(|p| p.unread);
+        assert_eq!(part, Err(whole), "{why}");
     }
 }
 
