@@ -527,15 +527,11 @@ fn update_names_the_installs_on_the_path() {
             let text = h.screen(80, 24);
             assert!(text.contains(&*h.app.i18n.label(Label::DialogButtonClose)), "{text}");
             if tag == "unanswered" {
-                let restart = ko_or_en(lang, &Msg::UpdateNoticeUpdated { version: "0.67.0".into() });
+                let restart = h.app.i18n.msg(&Msg::UpdateNoticeUpdated { version: "0.67.0".into() }).to_string();
                 assert!(text.contains(&restart[..20.min(restart.floor_char_boundary(20))]), "{text}");
             }
         }
     }
-}
-
-fn ko_or_en(lang: Lang, m: &Msg) -> String {
-    datarig_i18n::I18n::new(lang).msg(m).to_string()
 }
 
 /// The dialog opens at once; the installs on the `PATH` come later, or never.
