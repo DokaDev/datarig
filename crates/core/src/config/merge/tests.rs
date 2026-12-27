@@ -1246,3 +1246,64 @@ fn passwords_are_not_moved_out_of_a_file_read_in_part() {
     std::fs::write(&path, plain.replace("[ui]\n", "[holograms]\non = true\n\n[ui]\n")).unwrap();
     assert!(!in_part(&path).cfg.needs_migration());
 }
+
+/// The default rules have no table once all of them are the built-in ones again; it stays for what is
+/// not known in it, and takes a new rule.
+#[test]
+fn the_default_rules_keep_what_was_not_read() {
+    for (tag, rules, one, bare) in [
+        (
+            "table",
+            "[policy.default]\nread_only = true\nmask = [\"mail\"] # new\n\n[policy.prod]\n",
+            "read_only = true\n",
+            false,
+        ),
+        (
+            "inline",
+            "[policy]\ndefault = { mask = [\"mail\"], read_only = true }\n\n[policy.prod]\n",
+            ", read_only = true",
+            false,
+        ),
+        ("bare", "[policy.default]\nmask = [\"mail\"] # new\n\n[policy.prod]\n", "", true),
+    ] {
+        let d = dir(&format!("in-part-default-{tag}"));
+        let path = d.0.join("config.toml");
+        let was = file().replace("[policy.prod]\n", rules);
+        std::fs::write(&path, &was).unwrap();
+        let mut r = in_part(&path);
+        let set = |r: &mut Rig, to: bool| {
+            let mut p = r.cfg.policies.default_rules().clone();
+            p.read_only = to;
+            r.cfg.policies.insert(policy::DEFAULT, p);
+            r.save().unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+            assert_eq!(keys(r), [("policy.default.mask", &part::Effect::All)], "{tag}: {}", text(r));
+            assert!(text(r).contains("mask = [\"mail\"]"), "{tag}: {}", text(r));
+        };
+        if !bare {
+            set(&mut r, false);
+            assert_eq!(text(&r).replace(' ', ""), was.replace(one, "").replace(' ', ""), "{tag}");
+        }
+        set(&mut r, true);
+        assert!(now_in_part(&r).cfg.policies.default_rules().read_only, "{tag}: {}", text(&r));
+        assert!(!bare || lines(&was, &text(&r)).0.is_empty(), "{tag}: {}", text(&r));
+    }
+}
+
+fn now_in_part(r: &Rig) -> Rig {
+    in_part(&r.path)
+}
+
+/// Nor does any other table go that has nothing known left.
+#[test]
+fn a_table_with_nothing_known_left_keeps_what_was_not_read() {
+    let (_d, mut r) = newer_rig("in-part-emptied");
+    let known = keys(&r).len();
+    r.cfg.policies.environments_mut()[0].policy.read_only = false;
+    r.cfg.policies.environments_mut()[0].policy.session.set(session::Dbms::Postgres, None);
+    r.cfg.prefs.tips = Default::default();
+    r.save().unwrap();
+    let (gone, new) = lines(&newer(), &text(&r));
+    assert_eq!(gone.iter().filter(|l| !l.is_empty()).count(), 3, "{gone:?}");
+    assert!(new.iter().all(|l| l.trim().is_empty() || l.starts_with('#')), "{new:?}");
+    assert_eq!(keys(&r).len(), known);
+}

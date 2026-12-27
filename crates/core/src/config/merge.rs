@@ -481,7 +481,13 @@ fn merge_items(
             return Err(both(e));
         }
         changed.add(kind, e);
-        remove(doc, kind, i, &theirs[i].name);
+        let places = strange(e);
+        if e.of_kind(kind).0 == ConfigItem::DefaultRules && !places.is_empty() {
+            // Not deleted: all the rules that are known are the built-in ones again, which need no table.
+            change(doc, kind, (i, &theirs[i].name), e, &empty(e), places)?;
+        } else {
+            remove(doc, kind, i, &theirs[i].name);
+        }
     }
     for (n, e) in new.iter().enumerate() {
         let was = if Some(n) == renamed { Some(&old[n]) } else { find(&old, e).map(|i| &old[i]) };
@@ -534,10 +540,17 @@ fn merge_items(
         }
         match (was, place) {
             (Some(was), Some(i)) => change(doc, kind, (i, &theirs[i].name), was, e, was_strange)?,
+            // The default rules, in a table that has nothing known yet.
+            (None, Some(i)) => change(doc, kind, (i, &theirs[i].name), &empty(e), e, strange(e))?,
             _ => add(doc, kind, e)?,
         }
     }
     Ok(())
+}
+
+/// `e` with nothing in it.
+fn empty(e: &Entry) -> Entry {
+    Entry { id: e.id.clone(), name: e.name.clone(), item: Item::Table(Table::new()) }
 }
 
 fn shape(key: &str) -> Fault {
