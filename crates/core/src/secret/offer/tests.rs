@@ -104,6 +104,17 @@ fn the_state_file_round_trips_and_an_unreadable_one_is_not_empty() {
     assert_eq!(load(&file), Ok(state));
     save(&file, &OfferState { answer: Some(Answer::Accepted), binary: None }).unwrap();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "answer = \"accepted\"\n");
+    // Keys of a later version stay.
+    std::fs::write(
+        &file,
+        "asked = 3\n[binary]\nversion = \"9\"\nexe = \"/x\"\nsize = 1\nmtime_ns = 1\n[later]\nx = 1\n",
+    )
+    .unwrap();
+    save(&file, &OfferState { answer: Some(Answer::Accepted), binary: None }).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("asked = 3\n") && text.contains("[later]\nx = 1\n") && !text.contains("[binary]"), "{text}");
+    assert_eq!(load(&file), Ok(OfferState { answer: Some(Answer::Accepted), binary: None }));
+    save(&file, &OfferState::default()).unwrap();
     // Not TOML, or not this shape: unreadable.
     std::fs::write(&file, "answer = [").unwrap();
     assert_eq!(load(&file), Err(Unreadable));

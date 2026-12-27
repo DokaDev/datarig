@@ -84,6 +84,9 @@ impl App {
 
     /// Rescan the saved queries (the explorer's section).
     pub(super) fn refresh_scripts(&mut self) {
+        if let Some(store) = self.scripts.as_mut() {
+            store.reload();
+        }
         self.script_list = self.scripts.as_ref().map(ScriptStore::list).unwrap_or_default();
     }
 

@@ -106,11 +106,31 @@ pub fn load(path: &Path) -> Result<OfferState, Unreadable> {
     }
 }
 
-/// Write the state file atomically (a temporary file renamed over it). Only the fields of
-/// [`OfferState`] are written: keys it does not know are not kept.
+/// Write `state` into the state file as it is now, atomically: keys this version does not know stay
+/// in it. A file that is not TOML is not written over.
 pub fn save(path: &Path, state: &OfferState) -> std::io::Result<()> {
-    let text = toml::to_string(state).map_err(std::io::Error::other)?;
-    crate::fsutil::atomic_write(path, text.as_bytes())
+    use crate::fsutil::{ChangeError, change};
+    let ours: toml_edit::DocumentMut = toml::to_string(state)
+        .map_err(std::io::Error::other)?
+        .parse()
+        .map_err(|e: toml_edit::TomlError| std::io::Error::other(e))?;
+    let changed = change(path, false, |text| {
+        let mut doc: toml_edit::DocumentMut =
+            text.unwrap_or_default().parse().map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
+        for key in ["answer", "binary"] {
+            match ours.get(key) {
+                Some(item) => doc[key] = item.clone(),
+                None => {
+                    doc.remove(key);
+                }
+            }
+        }
+        Ok((Some(doc.to_string()), ()))
+    });
+    changed.map_err(|e| match e {
+        ChangeError::Io(e) | ChangeError::Refused(e) => e,
+        ChangeError::Locked | ChangeError::Changing => std::io::ErrorKind::ResourceBusy.into(),
+    })
 }
 
 /// The session runs over SSH (`env` is the process environment, or a test's).

@@ -413,3 +413,94 @@ fn folders_are_made_exclusively_and_unreadable_ones_are_marked() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Two datarig windows with one index: each keeps what the other one wrote, whatever it changes
+/// itself, and takes it over.
+#[test]
+fn what_another_datarig_bound_stays_in_the_index() {
+    let dir = temp_dir("two");
+    let (p, q) = (ProfileId::new(), ProfileId::new());
+    let (mut a, mut b) = (ScriptStore::open(&dir), ScriptStore::open(&dir));
+    for f in ["a.sql", "b.sql", "r/c.sql", "d.sql"] {
+        a.create(f, "x").unwrap();
+    }
+    a.bind("a.sql", Some(p)).unwrap();
+    b.bind("b.sql", Some(q)).unwrap();
+    assert_eq!((b.binding("a.sql"), b.binding("b.sql")), (Some(p), Some(q)));
+    // A does not know of it yet; what it changes leaves it.
+    assert_eq!(a.binding("b.sql"), None);
+    a.bind("r/c.sql", Some(p)).unwrap();
+    b.bind("d.sql", Some(p)).unwrap();
+    a.rename("a.sql", "a2.sql").unwrap();
+    b.rename("r", "s").unwrap();
+    a.delete("d.sql").unwrap();
+    let read = |s: &ScriptStore| ["a.sql", "a2.sql", "b.sql", "r/c.sql", "s/c.sql", "d.sql"].map(|f| s.binding(f));
+    let all = [None, Some(p), Some(q), None, Some(p), None];
+    assert_eq!((read(&a), read(&ScriptStore::open(&dir))), (all, all));
+    // Deleting a profile unbinds what others bound to it too.
+    a.unbind_profile(q).unwrap();
+    assert_eq!(ScriptStore::open(&dir).binding("b.sql"), None);
+    // Read again without a change of its own.
+    assert_eq!(b.binding("b.sql"), Some(q));
+    b.reload();
+    assert_eq!((b.binding("b.sql"), b.binding("a2.sql")), (None, Some(p)));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// What a later version may write into the index stays, through every kind of change; so do its
+/// version and the comments.
+#[test]
+fn keys_the_index_has_from_a_later_version_stay() {
+    let dir = temp_dir("later");
+    let (p, q) = (ProfileId::new(), ProfileId::new());
+    let mut s = ScriptStore::open(&dir);
+    for f in ["a.sql", "b.sql", "c.sql"] {
+        s.create(f, "x").unwrap();
+    }
+    let index = dir.join("scripts.toml");
+    fs::write(
+        &index,
+        format!(
+            "# mine\nversion = 2\nsort = \"name\"\n[bindings.\"a.sql\"]\nprofile = \"{p}\"\npinned = true\n\
+             [bindings.\"b.sql\"]\nstarred = 1\n[later]\nx = 1\n"
+        ),
+    )
+    .unwrap();
+    s.reload();
+    s.bind("c.sql", Some(q)).unwrap();
+    s.rename("a.sql", "a2.sql").unwrap();
+    s.bind("a2.sql", Some(q)).unwrap();
+    s.bind("b.sql", Some(p)).unwrap();
+    s.unbind_profile(p).unwrap();
+    let doc: toml::Table = fs::read_to_string(&index).unwrap().parse().unwrap();
+    assert_eq!((doc["version"].as_integer(), doc["sort"].as_str()), (Some(2), Some("name")));
+    assert_eq!(doc["later"]["x"].as_integer(), Some(1));
+    let of = |f: &str| doc["bindings"][f].as_table().unwrap().clone();
+    assert_eq!(of("a2.sql")["pinned"].as_bool(), Some(true));
+    assert_eq!(of("a2.sql")["profile"].as_str(), Some(q.to_string().as_str()));
+    assert_eq!((of("b.sql")["starred"].as_integer(), of("b.sql").get("profile")), (Some(1), None));
+    assert!(doc["bindings"].get("a.sql").is_none());
+    assert!(fs::read_to_string(&index).unwrap().starts_with("# mine\n"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// An index that cannot be read at the moment of a change (somebody writes it, or broke it) is
+/// not written over, and what is known here stays.
+#[test]
+fn an_index_that_broke_meanwhile_is_left_alone() {
+    let dir = temp_dir("broke");
+    let p = ProfileId::new();
+    let mut s = ScriptStore::open(&dir);
+    s.create("a.sql", "x").unwrap();
+    s.create("b.sql", "x").unwrap();
+    s.bind("a.sql", Some(p)).unwrap();
+    let index = dir.join("scripts.toml");
+    for broken in ["version = 1\n[bindings.\"a.s", "bindings = 3\n"] {
+        fs::write(&index, broken).unwrap();
+        assert!(s.bind("b.sql", Some(p)).unwrap_err().to_string().contains("not an index"), "{broken}");
+        s.reload();
+        assert_eq!(fs::read_to_string(&index).unwrap(), broken);
+        assert_eq!((s.binding("a.sql"), s.binding("b.sql")), (Some(p), None));
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
