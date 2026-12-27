@@ -311,6 +311,7 @@ impl App {
                     self.open_rename_script(p, false);
                 }
             }
+            Action::ScriptSaveConnection => self.save_script_connection(),
             Action::ScriptOpen => self.open_script_chooser(),
             Action::FileOpen => self.open_file_pick(super::key_picker::SqlPick::Open),
             Action::FileSaveAs => {

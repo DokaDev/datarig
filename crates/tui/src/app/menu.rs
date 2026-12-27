@@ -236,7 +236,7 @@ const DDL_MENU: &[&[Action]] =
 const DDL_PANE_MENU: &[&[Action]] = &[&[Action::ExternalEdit]];
 
 /// The tab's connection and its transaction: groups of the query pane's and a tab's menus.
-const TAB_CONNECTION: &[Action] = &[Action::SetTabConnection, Action::SetTabContext];
+const TAB_CONNECTION: &[Action] = &[Action::SetTabConnection, Action::SetTabContext, Action::ScriptSaveConnection];
 const TAB_TX: &[Action] = &[Action::TxCommit, Action::TxRollback, Action::TxSummary];
 
 /// The query pane's own actions.

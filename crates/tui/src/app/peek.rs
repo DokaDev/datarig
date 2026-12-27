@@ -837,6 +837,7 @@ impl App {
             | Action::ScriptSave
             | Action::ScriptSaveAs
             | Action::ScriptRename
+            | Action::ScriptSaveConnection
             | Action::ScriptOpen
             | Action::FileOpen
             | Action::FileSaveAs

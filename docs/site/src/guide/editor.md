@@ -210,7 +210,9 @@ End the statement from another connection then, for example in the [Monitor](mon
   as another query. Once the file may be written again, the next autosave writes it.
 - A saved query opens on the connection it was last used with. With two datarig windows, only the
   window where you change that connection saves it. When both changed it, the one saved first stays
-  and the other window says so. An open tab keeps the connection it shows.
+  and the other window says so. An open tab keeps the connection it shows. When it comes back after a
+  restart and another connection is saved for its query, datarig says both. `Space s c` saves the
+  connection of this tab.
 
 ## Your own editor, and suspending
 

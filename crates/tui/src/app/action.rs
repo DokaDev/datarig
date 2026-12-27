@@ -142,6 +142,8 @@ pub enum Action {
     ScriptSaveAs,
     /// Rename the active tab's saved query.
     ScriptRename,
+    /// Save the tab's connection as its saved query's, whatever another window chose.
+    ScriptSaveConnection,
     /// Pick a saved query to open.
     ScriptOpen,
     /// Open a `.sql` file from anywhere on disk (the file browser).
@@ -573,6 +575,11 @@ fn tab_script(a: &App) -> bool {
     scripts(a) && a.tab().script().is_some()
 }
 
+/// The active tab is a saved query on a connection.
+fn tab_script_profile(a: &App) -> bool {
+    tab_script(a) && a.tab().profile.is_some()
+}
+
 fn grid_focused(a: &App) -> bool {
     in_workspace(a) && a.focus == Focus::Results
 }
@@ -930,6 +937,8 @@ pub const REGISTRY: &[ActionSpec] = &[
     act(Action::ScriptSaveAs, "script.save_as", Label::ActionScriptSaveAs, query_tab),
     act(Action::ScriptRename, "script.rename", Label::ActionScriptRename, tab_script)
         .short(Label::MenuShortScriptRename),
+    act(Action::ScriptSaveConnection, "script.save_connection", Label::ActionScriptSaveConnection, tab_script_profile)
+        .short(Label::MenuShortScriptSaveConnection),
     act(Action::ScriptOpen, "script.open", Label::ActionScriptOpen, scripts),
     act(Action::FileOpen, "file.open", Label::ActionFileOpen, anywhere),
     act(Action::FileSaveAs, "file.save_as", Label::ActionFileSaveAs, query_tab),
