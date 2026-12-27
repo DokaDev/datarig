@@ -20,6 +20,7 @@
 "scripts.saved" = "Saved {name}"
 "scripts.saved_unbound" = "Saved {name}, but not its connection in scripts.toml: {error}"
 "scripts.binding_kept" = "{connection} not saved as the connection of {name}: another window chose a different one · {key} saves it"
+"scripts.binding_unclear" = "{name} has no saved connection now: another window changed the one under its old name · {key} saves {connection}"
 "scripts.binding_differs" = "{name} is on {connection}, but the connection saved for it is {saved} · {key} saves {connection}"
 "scripts.connection_saved" = "Saved {connection} as the connection of {name}"
 "scripts.index_rewritten" = "scripts.toml was empty or gone and was written again: the connections of saved queries are the ones this window knew"

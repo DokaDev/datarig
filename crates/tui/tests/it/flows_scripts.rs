@@ -1237,6 +1237,78 @@ fn a_restored_tab_says_that_another_connection_is_saved_for_its_query() {
     assert_eq!((h.app.tab().profile, saved_binding(&dirs, "one.sql")), (Some(local), Some(local)));
 }
 
+/// The same for a closed tab that is brought back.
+#[test]
+fn a_reopened_tab_says_that_another_connection_is_saved_for_its_query() {
+    let dirs = Dirs::new("index-reopened");
+    let mut h = launch(&config(), &dirs);
+    let (local, other) = (id(&h, "local-pg"), id(&h, "other"));
+    connect(&mut h, "local-pg");
+    save_as(&mut h, "one");
+    h.ctrl('t');
+    h.app.dispatch(datarig_tui::app::action::Action::PrevTab);
+    h.ctrl('w');
+    ScriptStore::open(&dirs.root.join("data")).bind("one.sql", Some(other)).unwrap();
+    h.keys(" tu");
+    assert_eq!((h.app.tab().script(), h.app.tab().profile), (Some("one.sql"), Some(local)));
+    let said = "one is on local-pg, but the connection saved for it is other · Space s c saves local-pg";
+    assert!(notice_texts(&h, Lang::En).iter().any(|t| t == said), "{:?}", notice_texts(&h, Lang::En));
+    assert_eq!(saved_binding(&dirs, "one.sql"), Some(other), "left as it is");
+}
+
+/// A plain save writes an index that something emptied again, and says so.
+#[test]
+fn a_plain_save_writes_an_emptied_index_again() {
+    let dirs = Dirs::new("index-emptied-save");
+    let mut h = launch(&config(), &dirs);
+    let local = id(&h, "local-pg");
+    connect(&mut h, "local-pg");
+    save_as(&mut h, "one");
+    std::fs::write(dirs.root.join("data").join("scripts.toml"), "").unwrap();
+    h.command("w");
+    assert_eq!(saved_binding(&dirs, "one.sql"), Some(local));
+    let said = "scripts.toml was empty or gone and was written again";
+    assert!(h.screen(140, 30).contains(said), "{}", h.screen(140, 30));
+}
+
+/// A query renamed while the index was broken, after another window gave it another connection: that
+/// one goes with it. With a new query of the old name, it has none, and that is said.
+#[test]
+fn a_query_renamed_later_does_not_get_an_old_connection() {
+    let dirs = Dirs::new("index-renamed");
+    let mut h = launch(&config(), &dirs);
+    let third = ProfileId::new();
+    connect(&mut h, "local-pg");
+    save_as(&mut h, "qa");
+    h.ctrl('t');
+    save_as(&mut h, "qb");
+    let index = dirs.root.join("data").join("scripts.toml");
+    for q in ["qa.sql", "qb.sql"] {
+        ScriptStore::open(&dirs.root.join("data")).bind(q, Some(third)).unwrap();
+    }
+    let good = std::fs::read_to_string(&index).unwrap();
+    std::fs::write(&index, "version = 1\n[bindings.\"x").unwrap();
+    for (old, new) in [("qa", "qz"), ("qb", "qy")] {
+        select_row(&mut h, old);
+        h.keys("R");
+        h.app.overlays.name_input_mut().unwrap().input.set(new);
+        h.key(KeyCode::Enter);
+    }
+    std::fs::write(dirs.script("qb.sql"), "select 1;").unwrap();
+    std::fs::write(&index, good).unwrap();
+    h.ctrl('t');
+    save_as(&mut h, "more");
+    let now = ["qz.sql", "qy.sql", "qb.sql"].map(|q| saved_binding(&dirs, q));
+    assert_eq!(now, [Some(third), None, Some(third)]);
+    let texts = notice_texts(&h, Lang::En);
+    for said in [
+        "local-pg not saved as the connection of qz: another window chose a different one · Space s c saves it",
+        "qy has no saved connection now: another window changed the one under its old name · Space s c saves local-pg",
+    ] {
+        assert!(texts.iter().any(|t| t == said), "{texts:?}");
+    }
+}
+
 #[test]
 fn wq_on_the_last_tab_quits_like_q_and_asks_the_same() {
     let dirs = Dirs::new("wq-last");
