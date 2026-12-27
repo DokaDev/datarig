@@ -103,6 +103,13 @@ pub fn source_error_msg(i18n: &I18n, e: &SourceError) -> Msg {
     }
 }
 
+/// Whether a change in a store may have been made although it ended with `e`: the keychain failed on the
+/// way, or did not answer in time and may still do it.
+fn outcome_unknown(e: &SourceError) -> bool {
+    let SourceError::Keychain(f) = e else { return false };
+    matches!(f.kind, FaultKind::Keychain(KeychainFault::Failure | KeychainFault::NoAnswer))
+}
+
 impl App {
     /// [`source_error_msg`] in the UI language; the raw detail of a fault inside goes to the
     /// error log.
@@ -136,11 +143,16 @@ impl App {
         }
     }
 
-    /// A password (`ssh`: a tunnel's secret) of `name` that could not be saved: it is remembered until
-    /// datarig quits.
+    /// A password (`ssh`: a tunnel's secret) of `name` that could not be saved, or may not be
+    /// ([`outcome_unknown`]): it is remembered until datarig quits.
     pub(super) fn not_stored(&self, name: &str, ssh: bool, e: &SourceError) -> Notice {
         let (name, error) = (name.to_string(), self.i18n.msg(&self.source_error(e)).to_string());
-        let msg = if ssh { Msg::SshSecretNotStored { name, error } } else { Msg::SecretNotStored { name, error } };
+        let msg = match (ssh, outcome_unknown(e)) {
+            (false, false) => Msg::SecretNotStored { name, error },
+            (false, true) => Msg::SecretMaybeNotStored { name, error },
+            (true, false) => Msg::SshSecretNotStored { name, error },
+            (true, true) => Msg::SshSecretMaybeNotStored { name, error },
+        };
         Notice::new(msg, Level::Warning)
     }
 
@@ -150,19 +162,11 @@ impl App {
         Notice::new(Msg::SecretLeftInConfig { name, error }, Level::Warning)
     }
 
-    /// A secret that has to go is still in its store, or may be: a keychain that failed on the way or
-    /// did not answer may have removed it.
+    /// A secret that has to go is still in its store, or may be ([`outcome_unknown`]).
     pub(super) fn secret_not_removed(&mut self, kind: SourceKind, account: &str, e: &SourceError) {
         let error = self.source_error(e);
         let (from, error, account) = (self.source_text(kind), self.i18n.msg(&error).to_string(), account.to_string());
-        let unknown = matches!(
-            e,
-            SourceError::Keychain(Fault {
-                kind: FaultKind::Keychain(KeychainFault::Failure | KeychainFault::NoAnswer),
-                ..
-            })
-        );
-        let msg = match unknown {
+        let msg = match outcome_unknown(e) {
             true => Msg::SecretMaybeNotRemoved { from, account, error },
             false => Msg::SecretNotRemoved { from, account, error },
         };

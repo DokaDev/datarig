@@ -404,6 +404,8 @@ async fn saving_the_form_never_waits_for_the_keychain() {
     assert!(!h.form_open(), "saved at once");
     assert!(!flashed(&h).contains("did not answer"), "the save did not wait for the keychain write");
     pump(&mut h, &mut rx, |h| flashed(h).contains("did not answer in time")).await;
+    // The keychain may still write it.
+    assert!(flashed(&h).contains("The password of local-pg may not be saved. It is kept until you quit"));
     assert_eq!(h.app.secrets.session(&first_account(&cfg)), Some("new-pw"), "kept for this session");
     assert_eq!(store.inner.get(&first_account(&cfg)).unwrap().as_deref(), Some("stored-pw"));
 }

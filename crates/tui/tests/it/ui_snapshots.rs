@@ -1602,6 +1602,8 @@ fn recovery_trash_and_failure_messages_en_ko() {
             Msg::SecretErrorKeychain { error: reason(&faults[5]) },
             Msg::SecretNotStored { name: "prod".into(), error: format!("OS keychain: {}", reason(&faults[5])) },
             Msg::SshSecretNotStored { name: "prod".into(), error: format!("OS keychain: {}", reason(&faults[5])) },
+            Msg::SecretMaybeNotStored { name: "prod".into(), error: format!("OS keychain: {}", reason(&faults[5])) },
+            Msg::SshSecretMaybeNotStored { name: "prod".into(), error: format!("OS keychain: {}", reason(&faults[5])) },
             Msg::SecretLeftInConfig { name: "prod".into(), error: format!("OS keychain: {}", reason(&faults[5])) },
             Msg::SecretMaybeNotRemoved {
                 from: "OS keychain".into(),

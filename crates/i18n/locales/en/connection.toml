@@ -273,6 +273,7 @@
 "ssh.secret_saved" = "Saved the SSH secret of {name} in the OS keychain"
 "ssh.secret_saved_file" = "Saved the SSH secret of {name} in the secrets file"
 "ssh.secret_not_stored" = "The SSH secret of {name} is not saved, only kept until you quit: {error}"
+"ssh.secret_maybe_not_stored" = "The SSH secret of {name} may not be saved. It is kept until you quit: {error}"
 "ssh.stage_connecting" = "connecting"
 "ssh.stage_handshake" = "handshake"
 "ssh.stage_host_key" = "host key check"
