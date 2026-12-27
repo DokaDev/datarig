@@ -471,7 +471,8 @@ impl App {
             // Not stored: remembered for this session only.
             Err(fault) => {
                 self.keychain_failed(&fault);
-                self.flash(Notice::new(self.source_error(&SourceError::Keychain(fault)), Level::Warning));
+                let m = self.not_stored(&name, true, &SourceError::Keychain(fault));
+                self.flash(m);
             }
         }
     }
@@ -619,7 +620,11 @@ impl App {
                     p.password = secret.0.clone();
                     let _ = self.persist();
                 }
-                Some(Notice::new(self.source_error(&SourceError::Keychain(fault)), Level::Warning))
+                let e = SourceError::Keychain(fault);
+                Some(match plaintext {
+                    true => self.left_in_config(&name, &e),
+                    false => self.not_stored(&name, account != id.account(), &e),
+                })
             }
         };
         if let Some(m) = msg {

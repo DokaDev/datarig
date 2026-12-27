@@ -13,7 +13,7 @@ use super::keychain::AfterSave;
 use super::persist::fault_reason;
 use super::*;
 use crate::app::profiles::source_name;
-use datarig_core::fault::{ErrorLog, Fault};
+use datarig_core::fault::{ErrorLog, Fault, FaultKind, KeychainFault};
 use datarig_core::secret::command::{self, CommandError};
 use datarig_core::secret::file::FileError;
 use datarig_core::secret::source::{self, SwitchError, Switched};
@@ -136,11 +136,37 @@ impl App {
         }
     }
 
-    /// A secret that has to go is still in its store.
+    /// A password (`ssh`: a tunnel's secret) of `name` that could not be saved: it is remembered until
+    /// datarig quits.
+    pub(super) fn not_stored(&self, name: &str, ssh: bool, e: &SourceError) -> Notice {
+        let (name, error) = (name.to_string(), self.i18n.msg(&self.source_error(e)).to_string());
+        let msg = if ssh { Msg::SshSecretNotStored { name, error } } else { Msg::SecretNotStored { name, error } };
+        Notice::new(msg, Level::Warning)
+    }
+
+    /// [`App::not_stored`] for a password that was plaintext in the config file: it stays there.
+    pub(super) fn left_in_config(&self, name: &str, e: &SourceError) -> Notice {
+        let (name, error) = (name.to_string(), self.i18n.msg(&self.source_error(e)).to_string());
+        Notice::new(Msg::SecretLeftInConfig { name, error }, Level::Warning)
+    }
+
+    /// A secret that has to go is still in its store, or may be: a keychain that failed on the way or
+    /// did not answer may have removed it.
     pub(super) fn secret_not_removed(&mut self, kind: SourceKind, account: &str, e: &SourceError) {
         let error = self.source_error(e);
-        let (from, error) = (self.source_text(kind), self.i18n.msg(&error).to_string());
-        let notice = Notice::new(Msg::SecretNotRemoved { from, account: account.to_string(), error }, Level::Warning);
+        let (from, error, account) = (self.source_text(kind), self.i18n.msg(&error).to_string(), account.to_string());
+        let unknown = matches!(
+            e,
+            SourceError::Keychain(Fault {
+                kind: FaultKind::Keychain(KeychainFault::Failure | KeychainFault::NoAnswer),
+                ..
+            })
+        );
+        let msg = match unknown {
+            true => Msg::SecretMaybeNotRemoved { from, account, error },
+            false => Msg::SecretNotRemoved { from, account, error },
+        };
+        let notice = Notice::new(msg, Level::Warning);
         self.notices.push(notice.clone());
         self.flash(notice);
     }
@@ -703,16 +729,20 @@ impl App {
             let stored = self.secrets.save_in(to, &account, &pw);
             // Not stored: remembered for this session only. A password that was already plaintext in
             // the file is replaced there rather than being lost.
-            if !p.password.is_empty() {
+            let plaintext = !p.password.is_empty();
+            if plaintext {
                 p.password = if stored.is_ok() { String::new() } else { pw.clone() };
                 self.profiles[idx].password = p.password.clone();
                 let _ = self.persist();
             }
-            warn = stored.err().map(|e| self.source_error(&e));
+            warn = stored.err().map(|e| match plaintext {
+                true => self.left_in_config(&p.name, &e),
+                false => self.not_stored(&p.name, false, &e),
+            });
         }
         self.form_saved(idx);
         let msg = match (warn, saved) {
-            (Some(e), _) => Notice::new(e, Level::Warning),
+            (Some(m), _) => m,
             (None, Some(m)) => m,
             (None, None) => Notice::new(Msg::ProfilesSaved { name: p.name.clone() }, Level::Success),
         };

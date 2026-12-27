@@ -252,7 +252,7 @@ impl App {
         if kind == SourceKind::Keychain {
             self.save_preset_secret_to_keychain(p.id, p.name.clone(), account, text, false);
         } else if let Err(e) = self.secrets.save_in(kind, &account, &text) {
-            let m = Notice::new(self.source_error(&e), Level::Warning);
+            let m = self.not_stored(&p.name, true, &e);
             self.flash(m);
         }
     }

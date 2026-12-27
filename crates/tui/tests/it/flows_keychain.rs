@@ -270,9 +270,29 @@ fn a_locked_keychain_falls_back_to_the_prompt() {
     h.key(KeyCode::Enter);
     h.meta_db("local-pg", DbEvent::Connected);
     let status = h.status(160, 45);
-    assert!(status.contains("OS keychain: the keychain is locked"), "{status}");
+    let said = "The password of local-pg is not saved, only kept until you quit: OS keychain: the keychain is locked";
+    assert!(status.contains(said), "{status}");
     let account = h.account("local-pg");
     assert_eq!(h.app.secrets.session(&account), Some("typed-pw"));
+}
+
+/// A password that has to go with its profile, and a keychain that fails: it is still there when the
+/// keychain refused, and may be when it failed on the way or did not answer. The entry is named.
+#[test]
+fn a_removal_that_failed_says_only_what_is_known() {
+    for (fault, says) in [
+        (KeychainFault::Locked, "The password is still in the OS keychain: it could not be removed"),
+        (KeychainFault::Failure, "The password may still be in the OS keychain: its removal is not confirmed"),
+        (KeychainFault::NoAnswer, "The password may still be in the OS keychain: its removal is not confirmed"),
+    ] {
+        let store = Arc::new(MemoryStore::failing(Fault::new(FaultKind::Keychain(fault), "x")));
+        let mut h = Harness::launched(&sample_config(None), Lang::En, store, Startup::Normal).with_fake_driver();
+        let account = h.account("local-pg");
+        h.explore("local-pg");
+        h.keys("dy");
+        let all: Vec<String> = h.app.notices.iter().map(|n| n.render(&h.app.i18n).to_string()).collect();
+        assert!(all.iter().any(|t| t.contains(says) && t.contains(&account)), "{fault:?}: {all:?}");
+    }
 }
 
 /// Over SSH (macOS, where `security unlock-keychain` is the fix) a locked keychain's prompt
