@@ -101,8 +101,15 @@ export DBUS_SESSION_BUS_ADDRESS=$address
 daemon
 
 mkfifo "$KEYCHAIN_TEST_HOME/ask" "$KEYCHAIN_TEST_HOME/answer"
-"$new" - <"$KEYCHAIN_TEST_HOME/ask" >"$KEYCHAIN_TEST_HOME/answer" &
-exec 3>"$KEYCHAIN_TEST_HOME/ask" 4<"$KEYCHAIN_TEST_HOME/answer"
+# start <keychain_entry>: one run that takes a line for each call, until `finish`.
+start() {
+  "$1" - <"$KEYCHAIN_TEST_HOME/ask" >"$KEYCHAIN_TEST_HOME/answer" &
+  exec 3>"$KEYCHAIN_TEST_HOME/ask" 4<"$KEYCHAIN_TEST_HOME/answer"
+}
+finish() {
+  exec 3>&- 4<&-
+  wait
+}
 # ask <command>: one line for the run, and its answer.
 ask() {
   local answer
@@ -110,7 +117,33 @@ ask() {
   read -r -t 20 answer <&4 || answer="no answer"
   echo "$answer"
 }
+# fails <what> <command>: the run says that the keychain failed.
+fails() {
+  local got
+  got=$(ask "$2")
+  case $got in
+    failed*Failure*) echo "ok    $1" ;;
+    *) echo "FAIL  $1: got '$got'" && failed=1 ;;
+  esac
+}
 
+# The older version does not connect again. That it fails here shows that the connection is really
+# lost each time, and that what works below is this version's doing.
+start "$old"
+check "one run of the older version saves" "saved" ask "set control first"
+stop "$(keyring_pid)"
+daemon
+fails "it fails after the daemon was restarted" "get control"
+finish
+start "$old"
+check "a new run of it reads" "first" ask "get control"
+stop_bus
+bus
+daemon
+fails "it fails after the bus was restarted" "get control"
+finish
+
+start "$new"
 check "one run saves" "saved" ask "set run first"
 stop "$(keyring_pid)"
 daemon
@@ -120,11 +153,7 @@ daemon
 check "it saves after the daemon was restarted" "saved" ask "set run second"
 
 stop_bus
-got=$(ask "get run")
-case $got in
-  failed*Failure*) echo "ok    without a bus it says that the keychain failed" ;;
-  *) echo "FAIL  without a bus: got '$got'" && failed=1 ;;
-esac
+fails "without a bus it says that the keychain failed" "get run"
 bus
 daemon
 check "it reads once the bus is back" "second" ask "get run"
@@ -133,5 +162,6 @@ bus
 daemon
 check "it deletes after the bus was restarted" "deleted" ask "delete run"
 check "it is gone" "(none)" ask "get run"
+finish
 
 exit "$failed"
