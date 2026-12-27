@@ -1081,7 +1081,7 @@ impl App {
             if kind == SourceKind::Keychain {
                 self.remove_from_keychain(vec![account.clone()]);
             } else {
-                let _ = self.secrets.remove_in(kind, &account);
+                self.remove_secret(kind, &account);
             }
             self.secrets.forget(&account);
         }
@@ -1103,6 +1103,9 @@ impl App {
             return;
         }
         let Some(p) = self.profile(id).cloned() else { return };
+        if let Err(notice) = self.may_store_secret(&id.to_string(), &p.name) {
+            return self.flash(notice);
+        }
         let account = SshSettings::account(id);
         if kind == SourceKind::Keychain {
             self.save_account_to_keychain(&p, account, text, keychain::AfterSave::Tunnel);

@@ -2,7 +2,8 @@
 //! else `~/.config/datarig/config.toml`. A missing default file means zero profiles; it is
 //! created (as `version = 2`) on the first save.
 //!
-//! The file is also *written* (settings changed in the app, connection profiles). [`save`]
+//! The file is also *written* (settings changed in the app, connection profiles). [`Base::save`]
+//! writes only what changed here, next to what others wrote meanwhile; it
 //! edits the existing document with `toml_edit`, so comments and key order survive, and never
 //! writes passwords (they live in the OS keychain or the secrets file, or come from a command,
 //! an environment variable or a prompt; see `secret.rs`). A legacy plaintext `password` is kept
@@ -79,6 +80,9 @@
 //! place that has a name and its old one is an error.
 
 pub mod doc;
+mod merge;
+
+pub use merge::{Base, Saved};
 
 use crate::fault::{Fault, FaultKind};
 use crate::policy::{self, AllowedFunction, Policies, Policy};
@@ -1368,6 +1372,8 @@ pub struct Config {
     pub exists: bool,
     /// Some profiles or tunnel presets had no `id` in the file and got a new one in memory.
     pub ids_assigned: bool,
+    /// The file as it was read, for the saves to tell what changed here from what changed there.
+    pub base: Base,
 }
 
 impl Default for Config {
@@ -1392,6 +1398,7 @@ impl Default for Config {
             path: None,
             exists: false,
             ids_assigned: false,
+            base: Base::default(),
         }
     }
 }
@@ -1507,6 +1514,7 @@ pub fn load(cli_path: Option<PathBuf>) -> (Config, Option<ConfigError>) {
         Ok(mut cfg) => {
             cfg.path = Some(path);
             cfg.exists = true;
+            cfg.base = Base::of(&text, &cfg);
             (cfg, None)
         }
         Err(e) => (Config::default(), Some(e)),
@@ -1853,6 +1861,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         path: None,
         exists: false,
         ids_assigned,
+        base: Base::default(),
     })
 }
 
@@ -2045,11 +2054,10 @@ pub struct Profiles<'a> {
     pub last_used: Option<ProfileId>,
 }
 
-/// Write the settings and (when `profiles` is `Some`) the connection profiles, tunnel presets,
-/// folders and `last_used` into the file at `path`, preserving everything else in it (comments, key order,
-/// `[keymap.*]`). Creates the file and its directory if needed. Symlinked config files
-/// (dotfiles) are written through to their target. The write is atomic
-/// ([`crate::fsutil::atomic_write`]).
+/// `text` (a config file) with the settings and (when `profiles` is `Some`) the connection profiles,
+/// tunnel presets, folders and `last_used` written into it, everything else in it preserved
+/// (comments, key order, `[keymap.*]`). It makes all of them what they are here, also those that
+/// `text` got from somebody else: a save goes through [`Base::save`].
 ///
 /// A profile's table is found by its `id`, else by its name when it was read
 /// ([`ConnectionConfig::origin`]; a table without `id` right after the migration), so its
@@ -2057,15 +2065,9 @@ pub struct Profiles<'a> {
 /// the same way ([`TunnelPreset::origin`]), and moves to its new name when it was renamed. An
 /// environment's table is found by the name it was read with ([`policy::Environment::origin`]),
 /// moves the same way, and only its items whose value changed are written.
-pub fn save(path: &Path, settings: Settings, profiles: Option<Profiles>) -> Result<(), Fault> {
+fn render(text: &str, settings: Settings, profiles: Option<Profiles>) -> Result<String, Fault> {
     let Settings { version, language, icons, theme, default_source, prefs } = settings;
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let text = match std::fs::read_to_string(&target) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(Fault::io_at(&e, &target)),
-    };
-    let mut doc: DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| Fault::toml_edit(&text, &e))?;
+    let mut doc: DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| Fault::toml_edit(text, &e))?;
     if version >= CONFIG_VERSION || doc.contains_key("version") {
         set(doc.as_table_mut(), "version", i64::from(version));
     }
@@ -2257,7 +2259,19 @@ pub fn save(path: &Path, settings: Settings, profiles: Option<Profiles>) -> Resu
             }
         }
     }
-    crate::fsutil::atomic_write(&target, doc.to_string().as_bytes()).map_err(|e| Fault::io_at(&e, &target))
+    Ok(doc.to_string())
+}
+
+/// Write the settings and profiles over the file as it is now, for tests that make one.
+#[cfg(any(test, feature = "test-util"))]
+pub fn save(path: &Path, settings: Settings, profiles: Option<Profiles>) -> Result<(), Fault> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(Fault::io_at(&e, path)),
+    };
+    let text = render(&text, settings, profiles)?;
+    crate::fsutil::atomic_write(path, text.as_bytes()).map_err(|e| Fault::io_at(&e, path))
 }
 
 /// The profile's `[connections.ssh]` table: the keys it has are updated in place (comments

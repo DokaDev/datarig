@@ -249,7 +249,7 @@ pub enum SwitchError {
     Write(SourceError),
     /// The new store gave back something else than what was written.
     Mismatch(SourceKind),
-    /// Saving the config failed; both copies (if any) are kept.
+    /// Saving the config failed; both copies (if any) are kept: the caller removes the new one.
     Config(crate::fault::Fault),
 }
 

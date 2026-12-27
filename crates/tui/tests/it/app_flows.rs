@@ -1450,6 +1450,7 @@ async fn launch_move_keeps_the_password_when_the_keychain_disagrees() {
     assert!(screen.contains("local-pg: the keychain gave back a different password"), "{screen}");
     // A keychain that fails outright: the file stays too, and passwords are asked for later.
     let down = Arc::new(MemoryStore::unavailable("no secret service"));
+    let (cfg, _) = config::load(Some(path.clone()));
     let (mut h, mut rx) = Harness::started(&cfg, Lang::En, down as Arc<dyn SecretStore>, Startup::Normal);
     let ev = next_event(&mut rx).await;
     h.app.on_app_event(ev);

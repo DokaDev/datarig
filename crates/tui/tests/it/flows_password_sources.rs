@@ -599,7 +599,7 @@ fn a_failed_source_change_keeps_everything() {
     assert_eq!(keychain.get(&account).unwrap().as_deref(), Some("pw"), "not removed");
     assert_eq!(h.app.profiles[0].source(), PasswordSource::Keychain);
     assert!(!std::fs::read_to_string(&path).unwrap().contains("password_source"));
-    // The config cannot be saved: both copies stay, the profile keeps its old source.
+    // The config cannot be saved: the profile keeps its old source, and no copy stays in the new one.
     h.key(KeyCode::Esc);
     h.app.set_secret_stores(Stores::with_keychain(keychain.clone()));
     std::fs::remove_file(&path).unwrap();
@@ -609,6 +609,7 @@ fn a_failed_source_change_keeps_everything() {
     h.ctrl('s');
     h.key(KeyCode::Char('y'));
     assert!(h.status(160, 24).contains("Nothing changed:"));
+    assert_eq!(h.app.secrets.stores().file.get(&account).unwrap(), None);
     assert_eq!(keychain.get(&account).unwrap().as_deref(), Some("pw"));
     assert_eq!(h.app.profiles[0].source(), PasswordSource::Keychain);
     cleanup(&path);

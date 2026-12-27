@@ -8,7 +8,7 @@
 //! to their file (with the stamp check of [`ScriptStore::save`]); every write is atomic.
 
 use super::*;
-use datarig_core::fault::{ErrorLog, Fault, FaultKind, KeychainFault};
+use datarig_core::fault::{ConfigConflict, ConfigItem, ErrorLog, Fault, FaultKind, KeychainFault};
 use datarig_core::query::{Filter, KeyOrigin, Query, TableName};
 use datarig_core::scripts::{SaveError, ScriptStore};
 use datarig_core::workspace::{self, Acquired, ExplorerState, TabState, WorkspaceState};
@@ -747,6 +747,33 @@ pub fn fault_reason(f: &Fault) -> Msg {
         }
         .into(),
         FaultKind::NotPrivate => Label::FaultNotPrivate.into(),
+        FaultKind::FileBusy => Label::FaultFileBusy.into(),
+        FaultKind::ConfigEmptied => Label::ConfigEmptied.into(),
+        FaultKind::ConfigConflict(c) => conflict_reason(c),
         FaultKind::Other => Label::FaultOther.into(),
+    }
+}
+
+/// Why a change does not go into a config file that others changed: a message for each kind of
+/// item, as its word cannot be put into a sentence of every language.
+fn conflict_reason(c: &ConfigConflict) -> Msg {
+    use ConfigItem::*;
+    match c.clone() {
+        ConfigConflict::Changed { item, name } => match item {
+            Connection => Msg::ConfigChangedConnection { name },
+            Tunnel => Msg::ConfigChangedTunnel { name },
+            Environment => Msg::ConfigChangedEnvironment { name },
+            Startup => Msg::ConfigChangedStartup { name },
+            DefaultRules => Label::ConfigChangedDefaultRules.into(),
+            Setting => Msg::ConfigChangedSetting { name },
+        },
+        ConfigConflict::Gone { name, .. } => Msg::ConfigGone { name },
+        ConfigConflict::Taken { name, .. } => Msg::ConfigTaken { name },
+        ConfigConflict::Earlier { name } => Msg::ConfigEarlier { name },
+        ConfigConflict::Missing { item, name, user } => match item {
+            Tunnel => Msg::ConfigMissingTunnel { name, user },
+            Startup => Msg::ConfigMissingStartup { name, user },
+            _ => Msg::ConfigMissingEnvironment { name, user },
+        },
     }
 }

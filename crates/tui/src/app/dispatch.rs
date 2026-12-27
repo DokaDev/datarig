@@ -845,26 +845,123 @@ impl App {
     /// Save the settings, profiles, folders and `last_used` to the config file. Plaintext passwords that
     /// could not be moved to the keychain at launch are written back unchanged. Returns a
     /// message worth showing, if any.
+    ///
+    /// A change of a profile or a folder that is not saved is undone: left here it would stand in the
+    /// way of later saves. Where the file can never be written ([`Fault::never_writable`]) it holds
+    /// for this run, and nothing takes it back later: [`App::go_back`] undoes the last change only. A
+    /// setting holds for this run too, unless somebody else changed the one that protects.
     pub(super) fn persist(&mut self) -> Option<Notice> {
         match self.try_persist() {
             Ok(notice) => notice,
             Err(f) => {
+                if f.is_config_conflict() {
+                    self.go_back();
+                } else if !f.never_writable() {
+                    self.go_back_to_items();
+                }
+                self.keep();
                 let error = self.fault_text("config.save_failed", &f);
                 Some(Notice::new(Msg::ConfigSaveFailed { error }, Level::Error))
             }
         }
     }
 
-    /// [`App::persist`], with the reason a write failed as a fault.
-    pub(super) fn try_persist(&mut self) -> Result<Option<Notice>, datarig_core::fault::Fault> {
-        // The launch-time password move rewrites the file when it finishes; save then.
-        if self.migrating {
-            self.persist_deferred = true;
-            return Ok(None);
-        }
-        let Some(path) = self.config_path.clone() else {
-            return Ok(self.config_broken.then(|| Notice::new(Label::ConfigReadonly, Level::Warning)));
+    /// Remember how things are after a save (or a try), for [`App::go_back`] of the next one.
+    pub(super) fn keep(&mut self) {
+        self.kept = Kept {
+            profiles: self.profiles.clone(),
+            folders: self.folders.clone(),
+            presets: self.presets.clone(),
+            policies: self.policies.clone(),
+            session_presets: self.session_presets.clone(),
+            default_source: self.default_source,
+            prefs: self.prefs,
         };
+    }
+
+    /// Why a save was refused: `f`, or a change from before that is here and could not be saved
+    /// ([`Fault::never_writable`]). That one stands in the way if a save is refused without the change
+    /// it is for, too.
+    fn or_earlier(&mut self, f: datarig_core::fault::Fault) -> datarig_core::fault::Fault {
+        use datarig_core::fault::{ConfigConflict, Fault, FaultKind};
+        self.swap_kept();
+        let earlier = self.check_config();
+        self.swap_kept();
+        let Err(Fault { kind: FaultKind::ConfigConflict(c), detail }) = earlier else { return f };
+        let name = match *c {
+            ConfigConflict::Changed { name, .. } | ConfigConflict::Gone { name, .. } => name,
+            ConfigConflict::Taken { name, .. } | ConfigConflict::Earlier { name } => name,
+            ConfigConflict::Missing { user, .. } => user,
+        };
+        // What it is called here: the file has it by the name it had.
+        let here = self.kept.profiles.iter().find(|p| p.origin.as_ref() == Some(&name));
+        let name = here.map_or(name, |p| p.name.clone());
+        Fault { kind: FaultKind::ConfigConflict(Box::new(ConfigConflict::Earlier { name })), detail }
+    }
+
+    fn swap_kept(&mut self) {
+        use std::mem::swap;
+        swap(&mut self.profiles, &mut self.kept.profiles);
+        swap(&mut self.folders, &mut self.kept.folders);
+        swap(&mut self.presets, &mut self.kept.presets);
+        swap(&mut self.policies, &mut self.kept.policies);
+        swap(&mut self.session_presets, &mut self.kept.session_presets);
+        swap(&mut self.default_source, &mut self.kept.default_source);
+        swap(&mut self.prefs, &mut self.kept.prefs);
+    }
+
+    fn go_back(&mut self) {
+        (self.default_source, self.prefs) = (self.kept.default_source, self.kept.prefs);
+        self.secrets.stores().access.set(self.prefs.keychain_access);
+        self.go_back_to_items();
+    }
+
+    fn go_back_to_items(&mut self) {
+        let Kept { profiles, mut folders, .. } = self.kept.clone();
+        // What was opened and closed since stays so.
+        for f in folders.iter().cloned().collect::<Vec<_>>() {
+            if folders.is_expanded(&f) != self.folders.is_expanded(&f) {
+                folders.toggle(&f);
+            }
+        }
+        (self.profiles, self.folders) = (profiles, folders);
+        for id in self.profiles.iter().map(|p| p.id).collect::<Vec<_>>() {
+            self.sync_profile_tabs(id);
+        }
+    }
+
+    /// Whether a save would be refused as things and the file are now ([`config::Base::check`]).
+    pub(super) fn check_config(&mut self) -> Result<(), datarig_core::fault::Fault> {
+        match self.config_path.clone().filter(|_| !self.migrating) {
+            Some(path) => self.on_config(|base, settings, profiles| base.check(&path, settings, profiles)),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether the file has the connection or tunnel `id` as it is here ([`config::Base::shows`]).
+    pub(super) fn config_shows(&mut self, id: &str) -> Result<(), datarig_core::fault::Fault> {
+        match self.config_path.clone().filter(|_| !self.migrating) {
+            Some(path) => self.on_config(|base, settings, profiles| base.shows(&path, id, settings, profiles)),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether the password typed for the connection or tunnel `id` (called `name`) may be stored now
+    /// that it opened: only while the file has it as this window shows it. Else another server would
+    /// get it after a restart, or nobody would ever remove it. If not, it is kept for this run, and
+    /// this says so.
+    pub(super) fn may_store_secret(&mut self, id: &str, name: &str) -> Result<(), Notice> {
+        self.config_shows(id).map_err(|f| {
+            self.fault_text("secret.not_saved", &f);
+            let notice = Notice::new(Msg::SecretNotSaved { name: name.to_string() }, Level::Warning);
+            self.notices.push(notice.clone());
+            notice
+        })
+    }
+
+    /// `f` with the config file as this process knows it, and what it holds now.
+    fn on_config<T>(&mut self, f: impl FnOnce(&mut config::Base, Settings, Profiles) -> T) -> T {
+        let mut base = std::mem::take(&mut self.config_base);
         let profiles = Profiles {
             connections: &self.profiles,
             tunnels: &self.presets,
@@ -882,7 +979,33 @@ impl App {
             default_source: self.default_source,
             prefs: self.prefs,
         };
-        config::save(&path, settings, Some(profiles))?;
+        let out = f(&mut base, settings, profiles);
+        self.config_base = base;
+        out
+    }
+
+    /// [`App::persist`], with the reason a write failed as a fault, and nothing undone.
+    pub(super) fn try_persist(&mut self) -> Result<Option<Notice>, datarig_core::fault::Fault> {
+        // The launch-time password move rewrites the file when it finishes; save then.
+        if self.migrating {
+            self.persist_deferred = true;
+            return Ok(None);
+        }
+        let Some(path) = self.config_path.clone() else {
+            return Ok(self.config_broken.then(|| Notice::new(Label::ConfigReadonly, Level::Warning)));
+        };
+        let saved = match self.on_config(|base, settings, profiles| base.save(&path, settings, profiles)) {
+            Ok(s) => s,
+            Err(f) => {
+                // In full in Messages: the status bar cuts it.
+                let f = if f.is_config_conflict() { self.or_earlier(f) } else { f };
+                if f.is_config_conflict() {
+                    let error = self.fault_words(&f);
+                    self.notices.push(Notice::new(Msg::ConfigSaveFailed { error }, Level::Error));
+                }
+                return Err(f);
+            }
+        };
         for p in &mut self.profiles {
             p.origin = Some(p.name.clone());
         }
@@ -892,6 +1015,28 @@ impl App {
         for p in &mut self.session_presets {
             p.origin = Some(p.name.clone());
         }
-        Ok(None)
+        self.keep();
+        if saved.foreign {
+            self.notices.push(Notice::new(Label::ConfigForeign, Level::Info));
+        }
+        let replaced = saved.replaced.into_iter().map(|(key, value)| match value {
+            Some(value) => Notice::new(Msg::ConfigReplaced { key, value }, Level::Warning),
+            None => Notice::new(Msg::ConfigReplacedDefault { key }, Level::Warning),
+        });
+        let replaced: Vec<Notice> = replaced.collect();
+        self.notices.extend(replaced.iter().cloned());
+        Ok(replaced.into_iter().next())
     }
+}
+
+/// What a change can be undone to ([`App::persist`]): how it was right before it.
+#[derive(Clone, Default)]
+pub(super) struct Kept {
+    profiles: Vec<ConnectionConfig>,
+    folders: Folders,
+    presets: Vec<datarig_core::profile::tunnel::TunnelPreset>,
+    policies: Policies,
+    session_presets: Vec<datarig_core::profile::session::SessionPreset>,
+    default_source: datarig_core::secret::DefaultSource,
+    prefs: config::Prefs,
 }

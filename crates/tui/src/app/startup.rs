@@ -160,6 +160,8 @@ impl App {
             p.password.clear();
         }
         self.config_version = r.version;
+        self.config_base = r.base;
+        self.keep();
         if let Some(e) = r.save_failed {
             let error = self.fault_text("migrate.save_failed", &e);
             out.push(Notice::new(Msg::MigrateSaveFailed { error }, Level::Warning));

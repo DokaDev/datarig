@@ -3,6 +3,7 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// Replace the file at `path` with `bytes` so that a crash or a full disk never leaves a
 /// half-written file:
@@ -29,16 +30,132 @@ pub fn atomic_write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 fn write_atomically(path: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
     let mut names = random_names();
-    write_atomically_named(path, bytes, private, &mut names)
+    write_atomically_named(path, bytes, private, &mut || Ok(true), &mut names).map(drop)
 }
 
-/// [`write_atomically`], its temporary file named from `names`.
+/// [`atomic_write`], unless the file no longer holds `expected` (`None`: it is not there) right
+/// before it is replaced: then nothing is written and the answer is `false`.
+fn atomic_write_over(path: &Path, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<bool> {
+    let mut still = || match fs::read(path) {
+        Ok(now) => Ok(expected == Some(now.as_slice())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(expected.is_none()),
+        Err(e) => Err(e),
+    };
+    write_atomically_named(path, bytes, false, &mut still, &mut random_names())
+}
+
+/// How long [`change`] waits for another process that changes a file of the same folder.
+pub const LOCK_WAIT: Duration = Duration::from_secs(2);
+/// How often [`change`] starts again because the file changed under it.
+const CHANGE_TRIES: usize = 5;
+/// An editor may move the file away before it puts the new one there.
+const GONE_WAIT: Duration = Duration::from_millis(100);
+
+/// Why [`change`] wrote nothing.
+#[derive(Debug)]
+pub enum ChangeError<E> {
+    /// Another process held the lock for all of [`LOCK_WAIT`].
+    Locked,
+    /// The file changed each time between the read and the write.
+    Changing,
+    /// It could not be read (or is not UTF-8) or written.
+    Io(io::Error),
+    /// `edit` refused.
+    Refused(E),
+}
+
+/// Change a file that other processes change too: `edit` gets the text it has now (`None`: there is
+/// no file) and answers the new one (`None`: nothing to write), and something for the caller.
+///
+/// From the read to the write the file's folder is locked ([`lock_folder_of`]), so everybody who
+/// changes it this way takes turns. For those who do not (an editor, an older datarig), and where
+/// there are no locks, the file is looked at once more right before it is replaced: if it changed,
+/// `edit` is called again with the new text. It may so be called several times.
+///
+/// The write is [`atomic_write`]'s: whole or not at all, through a symbolic link, the file's
+/// permissions kept, missing folders made. `known`: there was a file before, so when there is none
+/// it is looked for again a moment later.
+pub fn change<T, E>(
+    path: &Path,
+    known: bool,
+    mut edit: impl FnMut(Option<&str>) -> Result<(Option<String>, T), E>,
+) -> Result<T, ChangeError<E>> {
+    let io = ChangeError::Io;
+    let target = write_target(path).map_err(io)?;
+    fs::create_dir_all(parent_of(&target)).map_err(io)?;
+    let _lock = lock_folder_of(&target, LOCK_WAIT).map_err(|_| ChangeError::Locked)?;
+    for _ in 0..CHANGE_TRIES {
+        let mut now = read_if_there(&target).map_err(io)?;
+        if now.is_none() && known {
+            std::thread::sleep(GONE_WAIT);
+            now = read_if_there(&target).map_err(io)?;
+        }
+        let (text, answer) = edit(now.as_deref()).map_err(ChangeError::Refused)?;
+        let Some(text) = text.filter(|t| now.as_ref() != Some(t)) else { return Ok(answer) };
+        if atomic_write_over(&target, now.as_deref().map(str::as_bytes), text.as_bytes()).map_err(io)? {
+            return Ok(answer);
+        }
+    }
+    Err(ChangeError::Changing)
+}
+
+/// The text of the file at `path` (`None`: there is none).
+pub(crate) fn read_if_there(path: &Path) -> io::Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Waits until no other process holds the lock of the folder of `path` (links resolved), for `wait`
+/// at most; held until the answer is dropped, or the process ends, however it does. `Err`: it is
+/// still held. `Ok(None)`: there are no locks here (a network folder may have none).
+///
+/// The folder itself is locked, not a file: whatever leads to it (another spelling, a link,
+/// another state folder) it is the same lock, and nothing is left behind.
+#[cfg(unix)]
+fn lock_folder_of(path: &Path, wait: Duration) -> io::Result<Option<fs::File>> {
+    let Ok(f) = fs::File::open(parent_of(path)) else { return Ok(None) };
+    Ok(wait_for_lock(wait, || f.try_lock())?.then_some(f))
+}
+
+/// A folder cannot be locked here: a file named after it in the user's temporary folder is.
+#[cfg(not(unix))]
+fn lock_folder_of(path: &Path, wait: Duration) -> io::Result<Option<fs::File>> {
+    use std::hash::Hasher;
+    let Ok(dir) = fs::canonicalize(parent_of(path)) else { return Ok(None) };
+    let mut h = fnv::FnvHasher::default();
+    h.write(dir.to_string_lossy().to_lowercase().as_bytes());
+    let file = std::env::temp_dir().join(format!("datarig-{:016x}.lock", h.finish()));
+    let Ok(f) = fs::OpenOptions::new().create(true).truncate(false).write(true).open(file) else { return Ok(None) };
+    Ok(wait_for_lock(wait, || f.try_lock())?.then_some(f))
+}
+
+/// Whether there is a lock at all: `false` when the file system has none.
+fn wait_for_lock(wait: Duration, mut lock: impl FnMut() -> Result<(), fs::TryLockError>) -> io::Result<bool> {
+    let until = Instant::now() + wait;
+    loop {
+        match lock() {
+            Ok(()) => return Ok(true),
+            Err(fs::TryLockError::Error(_)) => return Ok(false),
+            Err(fs::TryLockError::WouldBlock) if Instant::now() >= until => {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            Err(fs::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
+/// [`write_atomically`], its temporary file named from `names`, and only if `still` says so right
+/// before the rename: whether it was written.
 fn write_atomically_named(
     path: &Path,
     bytes: &[u8],
     private: bool,
+    still: &mut dyn FnMut() -> io::Result<bool>,
     names: &mut dyn Iterator<Item = String>,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     let target = write_target(path)?;
     // Replaced, an open database would go on without a name.
     crate::held::check_replace(&target).map_err(io::Error::other)?;
@@ -46,13 +163,15 @@ fn write_atomically_named(
     fs::create_dir_all(&dir)?;
     let (access, mode) = temp_access(&target, private)?;
     let (tmp, f) = create_temp_named(&dir, access, names)?;
-    let result = write_then_rename(f, &tmp, &target, bytes, mode);
-    if result.is_err() {
+    let result = write_then_rename(f, &tmp, &target, bytes, mode, still);
+    if !matches!(result, Ok(true)) {
         let _ = fs::remove_file(&tmp);
     }
-    result?;
-    sync_dir(&dir);
-    Ok(())
+    if result? {
+        sync_dir(&dir);
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// How the temporary file for `target` is created, and the permissions it gets just before it
@@ -84,14 +203,18 @@ fn write_then_rename(
     target: &Path,
     bytes: &[u8],
     mode: Option<fs::Permissions>,
-) -> io::Result<()> {
+    still: &mut dyn FnMut() -> io::Result<bool>,
+) -> io::Result<bool> {
     if let Some(mode) = mode {
         f.set_permissions(mode)?;
     }
     f.write_all(bytes)?;
     f.sync_all()?;
     drop(f);
-    fs::rename(tmp, target)
+    if !still()? {
+        return Ok(false);
+    }
+    fs::rename(tmp, target).map(|()| true)
 }
 
 /// Who may read a file made by [`create_temp`].

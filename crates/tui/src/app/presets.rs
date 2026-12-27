@@ -151,6 +151,10 @@ impl App {
                 c.tunnel = Some(p.name.clone());
             }
         }
+        // A secret alone is saved for the tunnel as this window shows it, or not at all.
+        if editing && typed.is_some() {
+            self.config_base.secret_of(p.id.to_string());
+        }
         if let Err(fault) = self.try_persist() {
             // Nothing changed: the form stays open.
             self.presets = presets;

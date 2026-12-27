@@ -116,6 +116,35 @@ impl App {
         source_error_msg(&self.i18n, e)
     }
 
+    /// Remove `account`'s secret from the store of `kind`, and say so when it could not be.
+    pub(super) fn remove_secret(&mut self, kind: SourceKind, account: &str) {
+        if let Err(e) = self.secrets.remove_in(kind, account) {
+            self.secret_not_removed(kind, account, &e);
+        }
+    }
+
+    /// A source change copied a password to the store of `to` and was not saved: the copy goes again
+    /// (or it is said that it is still there).
+    pub(super) fn undo_copy(&mut self, to: SourceKind, account: &str) {
+        match to {
+            SourceKind::Keychain => self.remove_from_keychain(vec![account.to_string()]),
+            to => {
+                if let Some(Err(Unavailable(e))) = self.secrets.stores().of(to).map(|s| s.delete(account)) {
+                    self.secret_not_removed(to, account, &SourceError::File(FileError::Io(e)));
+                }
+            }
+        }
+    }
+
+    /// A secret that has to go is still in its store.
+    pub(super) fn secret_not_removed(&mut self, kind: SourceKind, account: &str, e: &SourceError) {
+        let error = self.source_error(e);
+        let (from, error) = (self.source_text(kind), self.i18n.msg(&error).to_string());
+        let notice = Notice::new(Msg::SecretNotRemoved { from, account: account.to_string(), error }, Level::Warning);
+        self.notices.push(notice.clone());
+        self.flash(notice);
+    }
+
     /// The source name in the current language ("OS keychain", …) for messages.
     pub(super) fn source_text(&self, kind: SourceKind) -> String {
         self.i18n.label(source_name(kind)).to_string()
@@ -582,8 +611,8 @@ impl App {
             }
             return self.apply_source_change(editing, p, from, to, &pw);
         }
-        let mut warn = None;
-        // The keychain's part runs on a worker once the profile is saved.
+        // The passwords are written once the profile is saved, the keychain's on a worker.
+        let mut in_file = false;
         let mut keychain: Option<Option<(String, bool)>> = None;
         if to == SourceKind::Keychain && !keep_unread {
             let plaintext = editing.map(|i| self.profiles[i].password.clone()).filter(|p| !p.is_empty());
@@ -597,24 +626,21 @@ impl App {
                 keychain = Some(Some((pw.clone(), plaintext.is_some())));
             }
         } else if to.stores_secret() && !keep_unread {
-            let had_plaintext = editing.is_some_and(|i| !self.profiles[i].password.is_empty());
-            if pw.is_empty() {
-                if to != SourceKind::Keychain || self.keychain_ok() {
-                    let _ = self.secrets.remove_in(to, &account);
-                }
-            } else if let Err(e) = self.secrets.save_in(to, &account, &pw) {
-                let e = self.source_error(&e);
-                // Not stored: remembered for this session only. A password that was already
-                // plaintext in the file stays there rather than being lost.
-                if had_plaintext {
-                    p.password = pw.clone();
-                }
-                warn = Some(e);
+            in_file = true;
+            // A plaintext password in the file stays there until the store has this one.
+            if !pw.is_empty() {
+                p.password = editing.map(|i| self.profiles[i].password.clone()).unwrap_or_default();
             }
         } else if keep_unread && editing.is_some_and(|i| !self.profiles[i].password.is_empty()) {
             p.password = editing.map(|i| self.profiles[i].password.clone()).unwrap_or_default();
         }
-        let before = editing.map(|i| self.profiles[i].clone());
+        // A password alone is saved for the connection as this window shows it, or not at all.
+        let bastion = self.pending_tunnel_secret.as_ref().is_some_and(|s| s.typed.is_some());
+        if editing.is_some() && (in_file || keychain.is_some() || bastion) {
+            self.config_base.secret_of(p.id.to_string());
+        }
+        // The list first, and what follows from the change (its sessions end) once it is saved.
+        let before = (self.presets.clone(), self.policies.clone(), self.folders.clone());
         if let Some(t) = made.clone() {
             self.presets.push(t);
             self.presets.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
@@ -622,36 +648,68 @@ impl App {
         if let Some(e) = made_env.clone() {
             self.policies.environments_mut().push(e);
         }
-        let idx = self.put_profile(editing, p.clone());
-        let saved = match (&made, &made_env) {
-            (None, None) => self.persist(),
-            // The preset (or environment) and the profile naming it go together, or not at all:
-            // the file keeps the profile's own tunnel (and its secret stays where it is) and its
-            // environment; the form stays open.
-            _ => match self.try_persist() {
-                Ok(n) => n,
-                Err(fault) => {
-                    if let Some(t) = &made {
-                        self.presets.retain(|q| q.id != t.id);
-                    }
-                    if let Some(e) = &made_env {
-                        self.policies.environments_mut().retain(|q| q.id != e.id);
-                    }
-                    match before {
-                        Some(b) => {
-                            let id = b.id;
-                            self.profiles[idx] = b;
-                            self.sync_profile_tabs(id);
-                        }
-                        None => {
-                            self.profiles.remove(idx);
-                        }
-                    }
-                    let error = self.fault_text("config.save_failed", &fault);
-                    return self.flash(Notice::new(Msg::ConfigSaveFailed { error }, Level::Error));
-                }
-            },
+        let old = editing.map(|i| std::mem::replace(&mut self.profiles[i], p.clone()));
+        if old.is_none() {
+            self.profiles.push(p.clone());
+        }
+        if let Some(f) = p.folder_path() {
+            self.folders.insert(&f);
+        }
+        let saved = self.try_persist();
+        let mut p = match (editing, old) {
+            (Some(i), Some(old)) => std::mem::replace(&mut self.profiles[i], old),
+            _ => self.profiles.pop().unwrap_or(p),
         };
+        let mut not_written = None;
+        let mut saved = match saved {
+            Ok(n) => n,
+            // A config file that is not to be written (its folder read-only): for this run.
+            Err(fault) if fault.never_writable() && made.is_none() && made_env.is_none() => {
+                not_written = Some(self.fault_text("config.save_failed", &fault));
+                None
+            }
+            Err(fault) => {
+                // Nothing changed, and the form stays open with what was typed. (The preset or the
+                // environment and the profile naming it go together, or not at all.)
+                (self.presets, self.policies, self.folders) = before;
+                self.pending_tunnel_secret = None;
+                let error = self.fault_text("config.save_failed", &fault);
+                return self.flash(Notice::new(Msg::ConfigSaveFailed { error }, Level::Error));
+            }
+        };
+        let idx = self.put_profile(editing, p.clone());
+        self.keep();
+        // Its passwords are not left in a store for a new one that is gone after quitting, nor for the
+        // server that the file still has. (If the file has it as it is here, it was another change that
+        // could not be written.)
+        if let Some(error) = not_written
+            && self.config_shows(&p.id.to_string()).is_err()
+        {
+            let notice = Notice::new(Msg::ConfigForThisRun { name: p.name.clone(), error }, Level::Warning);
+            self.notices.push(notice.clone());
+            saved = Some(notice);
+            if !pw.is_empty() {
+                self.secrets.remember(&account, &pw);
+            }
+            if let Some(typed) = self.pending_tunnel_secret.take().and_then(|s| s.typed) {
+                self.secrets.remember(&datarig_core::profile::ssh::SshSettings::account(p.id), &typed);
+            }
+            (in_file, keychain) = (false, None);
+        }
+        let mut warn = None;
+        if in_file && pw.is_empty() {
+            self.remove_secret(to, &account);
+        } else if in_file {
+            let stored = self.secrets.save_in(to, &account, &pw);
+            // Not stored: remembered for this session only. A password that was already plaintext in
+            // the file is replaced there rather than being lost.
+            if !p.password.is_empty() {
+                p.password = if stored.is_ok() { String::new() } else { pw.clone() };
+                self.profiles[idx].password = p.password.clone();
+                let _ = self.persist();
+            }
+            warn = stored.err().map(|e| self.source_error(&e));
+        }
         self.form_saved(idx);
         let msg = match (warn, saved) {
             (Some(e), _) => Notice::new(e, Level::Warning),
@@ -681,6 +739,15 @@ impl App {
         pw: &str,
     ) {
         let Some(i) = editing else { return };
+        // A conflict shows before the password is copied to its new place, not after.
+        let old = std::mem::replace(&mut self.profiles[i], p.clone());
+        let checked = self.check_config();
+        self.profiles[i] = old;
+        if let Err(fault) = checked {
+            self.pending_tunnel_secret = None;
+            let error = self.fault_text("source.change.failed", &fault);
+            return self.flash(Notice::new(Msg::SourceChangeFailed { error }, Level::Error));
+        }
         if from == SourceKind::Keychain || to == SourceKind::Keychain {
             return self.switch_with_keychain(p, from, to, pw.to_string());
         }
@@ -709,7 +776,11 @@ impl App {
                     SwitchError::Mismatch(_) => {
                         return self.flash(Notice::new(Msg::SourceChangeMismatch { to: to_t }, Level::Error));
                     }
-                    SwitchError::Config(f) => self.fault_text("source.change.failed", &f),
+                    SwitchError::Config(f) => {
+                        let error = self.fault_text("source.change.failed", &f);
+                        self.flash(Notice::new(Msg::SourceChangeFailed { error }, Level::Error));
+                        return self.undo_copy(to, &p.id.account());
+                    }
                 };
                 return self.flash(Notice::new(Msg::SourceChangeFailed { error }, Level::Error));
             }

@@ -270,7 +270,7 @@ impl App {
         }
     }
 
-    fn fault_words(&self, fault: &Fault) -> String {
+    pub(super) fn fault_words(&self, fault: &Fault) -> String {
         self.i18n.msg(&super::persist::fault_reason(fault)).to_string()
     }
 
@@ -631,6 +631,14 @@ impl App {
         match result {
             Ok(_) => self.keychain_answered(),
             Err(f) => {
+                // Without a keychain there was nothing in it.
+                if f.kind != FaultKind::Keychain(KeychainFault::NoStore) {
+                    self.secret_not_removed(
+                        SourceKind::Keychain,
+                        &accounts.join(", "),
+                        &SourceError::Keychain(f.clone()),
+                    );
+                }
                 // Refused while an earlier call still hangs: asked again when it returns.
                 if f.kind == FaultKind::Keychain(KeychainFault::NoAnswer) {
                     for a in accounts {
@@ -694,16 +702,22 @@ impl App {
             }
         };
         // Step 2: the config says `to` (the profile may have moved in the list meanwhile).
-        let Some(i) = self.profiles.iter().position(|q| q.id == p.id) else { return };
+        let undo = |app: &mut Self| {
+            if copied {
+                app.undo_copy(to, &p.id.account());
+            }
+        };
+        let Some(i) = self.profiles.iter().position(|q| q.id == p.id) else { return undo(self) };
         if self.connect_change_refused(Some(i), &p) {
-            return;
+            return undo(self);
         }
         let old = self.profiles[i].clone();
         self.put_profile(Some(i), p.clone());
         if let Err(fault) = self.try_persist() {
             self.put_profile(Some(i), old);
             let error = self.fault_text("source.change.failed", &fault);
-            return self.flash(Notice::new(Msg::SourceChangeFailed { error }, Level::Error));
+            self.flash(Notice::new(Msg::SourceChangeFailed { error }, Level::Error));
+            return undo(self);
         }
         self.secrets.forget(&p.id.account());
         if self.overlays.form().is_some_and(|f| f.profile_id() == p.id) {
