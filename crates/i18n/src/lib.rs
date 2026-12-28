@@ -48,6 +48,8 @@ use std::time::Duration;
 pub enum Lang {
     En,
     Ko,
+    /// Staged under `Policy::Optional`; not exposed in config, `:set`, detection, or actions yet.
+    Ja,
 }
 
 include!(concat!(env!("OUT_DIR"), "/messages.rs"));

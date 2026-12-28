@@ -410,9 +410,12 @@ fn a_missing_key_names_the_file_it_belongs_in() {
 
 #[test]
 fn shipped_catalogs_pass() {
-    let (en, ko) = (shipped("en", Policy::Source), shipped("ko", Policy::Required));
+    let (en, ko, ja) =
+        (shipped("en", Policy::Source), shipped("ko", Policy::Required), shipped("ja", Policy::Optional));
     assert!(en.areas.len() > 10 && en.entries.len() > 3000, "{:?}", en.areas);
-    assert_eq!(catalog::check(&[en, ko]), (vec![], vec![]));
+    assert_eq!(catalog::check(&[en.clone(), ko]), (vec![], vec![]));
+    let (ja_errors, _ja_warnings) = catalog::check(&[en, ja]);
+    assert!(ja_errors.is_empty(), "errors in optional ja catalog: {ja_errors:?}");
 }
 
 /// Hangul in the ranges of its jamo, compatibility jamo and syllables.
@@ -425,7 +428,7 @@ fn hangul(c: char) -> bool {
 #[test]
 fn shipped_catalogs_have_hangul_only_in_korean_values() {
     let mut wrong = vec![];
-    for code in ["en", "ko"] {
+    for code in ["en", "ko", "ja"] {
         for (area, text) in shipped_files(code) {
             for (n, line) in text.lines().enumerate() {
                 // In a Korean entry, what follows the first `=` is the value.
