@@ -716,3 +716,100 @@ fn a_password_copied_as_the_file_changes_there_is_removed_again() {
     assert_eq!(file.get(&account).unwrap(), None);
     assert_eq!(keychain.get(&account).unwrap().as_deref(), Some("old"));
 }
+
+/// A store that is asked to keep a password just as another program changes the config file (once). It
+/// keeps it, or refuses until the file is as before.
+struct ChangesAtWrite {
+    kept: Arc<MemoryStore>,
+    path: PathBuf,
+    refuses: bool,
+    changed: std::sync::atomic::AtomicBool,
+}
+
+impl SecretStore for ChangesAtWrite {
+    fn get(&self, account: &str) -> Result<Option<String>, Unavailable> {
+        self.kept.get(account)
+    }
+    fn set(&self, account: &str, secret: &str) -> Result<(), Unavailable> {
+        if !self.changed.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            let text = std::fs::read_to_string(&self.path).unwrap();
+            std::fs::write(&self.path, text.replacen("host = \"db\"", "host = \"other\"", 1)).unwrap();
+            if self.refuses {
+                return Err(Unavailable("no".into()));
+            }
+        }
+        self.kept.set(account, secret)
+    }
+    fn delete(&self, account: &str) -> Result<bool, Unavailable> {
+        self.kept.delete(account)
+    }
+}
+
+/// Connection "one" has a password in plain text, and gets a new one in its form. The new one is stored
+/// (or not), and then the plain one cannot be taken out of the file (or replaced there).
+#[test]
+fn a_new_password_is_said_to_be_only_where_it_is() {
+    use datarig_core::secret::SourceKind;
+    for (source, refuses) in [
+        (SourceKind::File, false),
+        (SourceKind::File, true),
+        (SourceKind::Keychain, false),
+        (SourceKind::Keychain, true),
+    ] {
+        let tag = format!("plain-{source:?}-{refuses}");
+        let s = Scratch::new(&tag);
+        let named = if source == SourceKind::File { "password_source = \"file\"\n" } else { "" };
+        s.edit("host = \"db\"", &format!("host = \"db\"\n{named}password = \"hunter-old\""));
+        // Not launched, so the password is not moved out of the file.
+        let mut h = Harness::with_config(&s.read(), Lang::En);
+        let account = h.account("one");
+        let kept = Arc::new(MemoryStore::new());
+        let store =
+            Arc::new(ChangesAtWrite { kept: kept.clone(), path: s.path(), refuses, changed: Default::default() });
+        h.app.set_secret_stores(match source {
+            SourceKind::File => Stores { file: store, ..Stores::with_keychain(Arc::new(MemoryStore::new())) },
+            _ => Stores::with_keychain(store),
+        });
+        let edit = |h: &mut Harness| {
+            h.explore("one");
+            h.keys("e");
+            h.settle();
+        };
+        edit(&mut h);
+        h.app.overlays.form_mut().unwrap().password.set("hunter-new");
+        save_form(&mut h);
+        h.settle();
+        let text = s.text();
+        assert!(text.contains("host = \"other\"") && text.contains("hunter-old"), "{tag}: {text}");
+        assert!(!text.contains("hunter-new"), "{tag}");
+        let says = flashed(&h);
+        assert!(!says.contains("hunter"), "{tag}: {says}");
+        assert_eq!(kept.get(&account).unwrap().as_deref(), (!refuses).then_some("hunter-new"), "{tag}");
+        let expected = match (refuses, source) {
+            (true, _) => "The password of one is not saved, only kept until you quit",
+            (_, SourceKind::File) => {
+                "The new password of one is in the secrets file, but the config file still has one"
+            }
+            _ => "The new password of one is in the OS keychain, but the config file still has one",
+        };
+        assert!(says.contains(expected), "{tag}: {says}");
+        // This run uses the one that was typed.
+        assert_eq!(h.app.secrets.session(&account), Some("hunter-new"), "{tag}: {says}");
+        // The next start would use the old one, as it says.
+        if !refuses && source == SourceKind::Keychain {
+            let copy = Scratch::new(&format!("{tag}-next"));
+            std::fs::write(copy.path(), s.text()).unwrap();
+            let mut next = copy.open_with(kept.clone());
+            edit(&mut next);
+            assert_eq!(next.app.overlays.form_mut().unwrap().password.text(), "hunter-old", "{tag}");
+        }
+        // Nobody is in the way any more: saved once more, only the new one is left, where it belongs.
+        s.edit("host = \"other\"", "host = \"db\"");
+        edit(&mut h);
+        assert_eq!(h.app.overlays.form_mut().unwrap().password.text(), "hunter-new", "{tag}");
+        save_form(&mut h);
+        h.settle();
+        assert!(!s.text().contains("hunter"), "{tag}: {}", s.text());
+        assert_eq!(kept.get(&account).unwrap().as_deref(), Some("hunter-new"), "{tag}");
+    }
+}

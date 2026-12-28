@@ -853,19 +853,20 @@ impl App {
     /// for this run, and nothing takes it back later: [`App::go_back`] undoes the last change only. A
     /// setting holds for this run too, unless somebody else changed the one that protects.
     pub(super) fn persist(&mut self) -> Option<Notice> {
-        match self.try_persist() {
-            Ok(notice) => notice,
-            Err(f) => {
-                if f.is_config_conflict() {
-                    self.go_back();
-                } else if !f.never_writable() {
-                    self.go_back_to_items();
-                }
-                self.keep();
-                let error = self.fault_text("config.save_failed", &f);
-                Some(Notice::new(Msg::ConfigSaveFailed { error }, Level::Error))
+        self.persist_or_why().unwrap_or_else(|error| Some(Notice::new(Msg::ConfigSaveFailed { error }, Level::Error)))
+    }
+
+    /// [`App::persist`], with why nothing was saved in the UI language, for a caller that says more.
+    pub(super) fn persist_or_why(&mut self) -> Result<Option<Notice>, String> {
+        self.try_persist().map_err(|f| {
+            if f.is_config_conflict() {
+                self.go_back();
+            } else if !f.never_writable() {
+                self.go_back_to_items();
             }
-        }
+            self.keep();
+            self.fault_text("config.save_failed", &f)
+        })
     }
 
     /// Remember how things are after a save (or a try), for [`App::go_back`] of the next one.

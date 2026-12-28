@@ -637,11 +637,10 @@ impl App {
                 if self.secrets.session(&account) == Some(secret.0.as_str()) {
                     self.secrets.forget(&account);
                 }
-                if plaintext && let Some(p) = self.profiles.iter_mut().find(|p| p.id == id) {
-                    p.password.clear();
-                    if let Some(m) = self.persist() {
-                        return self.flash(m);
-                    }
+                if plaintext
+                    && let Some(m) = self.plaintext_replaced(id, &name, &secret.0, SourceKind::Keychain, Ok(()))
+                {
+                    return self.flash(m);
                 }
                 match after {
                     AfterSave::Connected => Some(Notice::new(Msg::SecretSaved { name }, Level::Success)),
@@ -649,19 +648,14 @@ impl App {
                     AfterSave::Form { .. } => None,
                 }
             }
-            // Not stored: remembered for this session only. A password that was already
-            // plaintext in the file is replaced there rather than being lost.
+            // Not stored: remembered for this session only.
             Err(fault) => {
                 self.keychain_failed(&fault);
-                if plaintext && let Some(p) = self.profiles.iter_mut().find(|p| p.id == id) {
-                    p.password = secret.0.clone();
-                    let _ = self.persist();
-                }
                 let e = SourceError::Keychain(fault);
-                Some(match plaintext {
-                    true => self.left_in_config(&name, &e),
-                    false => self.not_stored(&name, account != id.account(), &e),
-                })
+                match plaintext && self.profile(id).is_some() {
+                    true => self.plaintext_replaced(id, &name, &secret.0, SourceKind::Keychain, Err(e)),
+                    false => Some(self.not_stored(&name, account != id.account(), &e)),
+                }
             }
         };
         if let Some(m) = msg {
