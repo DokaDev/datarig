@@ -106,4 +106,13 @@ impl SecretStore for Logged {
         }
         Ok(removed)
     }
+
+    /// By the store itself, which may do it at once.
+    fn replace_if(&self, account: &str, expected: &str, new: Option<&str>) -> Result<bool, Unavailable> {
+        let replaced = self.inner.replace_if(account, expected, new)?;
+        if replaced && new.is_none() {
+            self.log.record(&self.source, account);
+        }
+        Ok(replaced)
+    }
 }

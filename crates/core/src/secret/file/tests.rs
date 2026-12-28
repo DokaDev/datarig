@@ -131,9 +131,13 @@ fn an_entry_is_only_replaced_while_it_is_the_expected_one() {
     assert!(!path.exists());
     store.set("profile:n", "0").unwrap();
     store.set("profile:other", "stays").unwrap();
+    let deleted = path.with_file_name("secrets.log");
+    let log = std::sync::Arc::new(crate::secret::DeletionLog::new(Some(deleted.clone())));
     std::thread::scope(|s| {
         for _ in 0..3 {
-            let store = Kept::new(std::sync::Arc::new(FileStore::new(path.clone())), NoNew::default());
+            // Through all that the app has around it.
+            let app = crate::secret::file_store(Some(&path), &log);
+            let store = Kept::new(app, NoNew::default());
             s.spawn(move || {
                 let mut done = 0;
                 while done < 20 {
@@ -153,6 +157,13 @@ fn an_entry_is_only_replaced_while_it_is_the_expected_one() {
         (Ok(false), Ok(true))
     );
     assert_eq!((store.get("profile:n"), store.get("profile:other")), (Ok(None), Ok(Some("stays".into()))));
+    // Only what went is in the log of deletions.
+    assert!(!deleted.exists());
+    let app = crate::secret::file_store(Some(&path), &log);
+    assert_eq!(app.replace_if("profile:other", "gone", None), Ok(false));
+    assert!(!deleted.exists());
+    assert_eq!(app.replace_if("profile:other", "stays", None), Ok(true));
+    assert!(std::fs::read_to_string(&deleted).unwrap().ends_with("deleted source=file account=profile:other\n"));
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
