@@ -119,3 +119,76 @@ fn a_folder_that_stays_locked_refuses_the_change_and_keeps_the_file() {
     store.set("profile:a", "new").unwrap();
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
+
+/// Several datarigs count up one entry, each from what it read, as the app calls the store: none is lost,
+/// so nobody wrote over what another one had put there.
+#[test]
+fn an_entry_is_only_replaced_while_it_is_the_expected_one() {
+    use crate::secret::{Kept, NoNew};
+    let path = temp("replace");
+    let store = FileStore::new(path.clone());
+    assert_eq!(store.replace_if("profile:n", "0", Some("1")), Ok(false), "there is none");
+    assert!(!path.exists());
+    store.set("profile:n", "0").unwrap();
+    store.set("profile:other", "stays").unwrap();
+    std::thread::scope(|s| {
+        for _ in 0..3 {
+            let store = Kept::new(std::sync::Arc::new(FileStore::new(path.clone())), NoNew::default());
+            s.spawn(move || {
+                let mut done = 0;
+                while done < 20 {
+                    let now = store.get("profile:n").unwrap().unwrap();
+                    let next = (now.parse::<u32>().unwrap() + 1).to_string();
+                    match store.replace_if("profile:n", &now, Some(&next)) {
+                        Ok(replaced) => done += u32::from(replaced),
+                        Err(e) => assert_eq!(e.0.kind, FaultKind::FileBusy, "{e:?}"),
+                    }
+                }
+            });
+        }
+    });
+    assert_eq!(store.get("profile:n").unwrap().as_deref(), Some("60"));
+    assert_eq!(
+        (store.replace_if("profile:n", "1", None), store.replace_if("profile:n", "60", None)),
+        (Ok(false), Ok(true))
+    );
+    assert_eq!((store.get("profile:n"), store.get("profile:other")), (Ok(None), Ok(Some("stays".into()))));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// A password goes from the keychain to the file, and the config is not saved then. Undone, what another
+/// datarig saved in the file meanwhile stays. In a folder that stays locked neither step changes anything,
+/// and each says so.
+#[cfg(unix)]
+#[test]
+fn a_change_of_the_store_is_undone_without_taking_anothers_password() {
+    use crate::secret::source::{switch_copy, switch_undo};
+    use crate::secret::{MemoryStore, SourceKind, Stores};
+    use std::sync::Arc;
+    let path = temp("undo");
+    let (file, keychain) = (Arc::new(FileStore::new(path.clone())), Arc::new(MemoryStore::new()));
+    keychain.set("profile:a", "old").unwrap();
+    file.set("profile:a", "before").unwrap();
+    let stores = Stores { file: file.clone(), ..Stores::with_keychain(keychain.clone()) };
+    let there = |store: &dyn SecretStore| store.get("profile:a").unwrap();
+    let copy = || switch_copy(&stores, SourceKind::Keychain, SourceKind::File, "profile:a", None);
+    let copied = copy().unwrap();
+    assert_eq!(there(&*file).as_deref(), Some("old"));
+    switch_undo(&stores, SourceKind::File, "profile:a", copied).unwrap();
+    assert_eq!(there(&*file).as_deref(), Some("before"));
+    let copied = copy().unwrap();
+    FileStore::new(path.clone()).set("profile:a", "theirs").unwrap();
+    switch_undo(&stores, SourceKind::File, "profile:a", copied).unwrap();
+    assert_eq!(there(&*file).as_deref(), Some("theirs"));
+    let copied = copy().unwrap();
+    let folder = std::fs::File::open(path.parent().unwrap()).unwrap();
+    folder.lock().unwrap();
+    let said = switch_undo(&stores, SourceKind::File, "profile:a", copied).unwrap_err();
+    assert!(format!("{said:?}").contains("FileBusy"), "{said:?}");
+    assert_eq!(there(&*file).as_deref(), Some("old"));
+    let said = copy().err().map(|e| format!("{e:?}")).unwrap_or_default();
+    assert!(said.contains("FileBusy"), "{said}");
+    drop(folder);
+    assert_eq!(there(&*keychain).as_deref(), Some("old"), "never touched");
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}

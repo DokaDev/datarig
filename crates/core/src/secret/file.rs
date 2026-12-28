@@ -179,6 +179,28 @@ impl SecretStore for FileStore {
         };
         self.change(remove).map_err(unavailable)
     }
+
+    /// Looked at and changed under one lock: nothing that another datarig saved is written over.
+    fn replace_if(&self, account: &str, expected: &str, new: Option<&str>) -> Result<bool, Unavailable> {
+        let is = |doc: &DocumentMut| {
+            Self::passwords(doc).and_then(|t| t.get(key(account))).and_then(Item::as_str) == Some(expected)
+        };
+        // Nothing is made, and no lock waited for, when it is another one already.
+        if !is(&self.read().map_err(unavailable)?) {
+            return Ok(false);
+        }
+        let replace = |doc: &mut DocumentMut| {
+            let same = is(doc);
+            if let Some(table) = doc.get_mut("passwords").and_then(Item::as_table_mut).filter(|_| same) {
+                match new {
+                    Some(new) => table.insert(key(account), toml_edit::value(new)),
+                    None => table.remove(key(account)),
+                };
+            }
+            Ok(same)
+        };
+        self.change(replace).map_err(unavailable)
+    }
 }
 
 #[cfg(test)]
