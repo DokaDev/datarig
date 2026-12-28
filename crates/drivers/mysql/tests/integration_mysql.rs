@@ -5313,6 +5313,7 @@ async fn constraints_are_read_with_a_privilege_on_the_table_alone() {
             _ => unreachable!(),
         }
     };
+    let _alone = WHOLE_SERVER_CATALOG.lock().await;
     let mut m = Conn::start(&admin, SessionRole::Meta, false, test);
     // Whether `doc` is known to be JSON, and whether it is said to be unsure.
     let doc_of = |k: &datarig_core::driver::KeyCatalog| {
@@ -5862,6 +5863,7 @@ async fn routines_and_the_definition_of_each_kind() {
             a.query_drop(&sql).await.unwrap_or_else(|e| panic!("{sql}: {e}"));
         }
     }
+    let _alone = WHOLE_SERVER_CATALOG.lock().await;
     let mut m = Conn::start(&admin, SessionRole::Meta, false, test);
     m.wait(|e| matches!(e, DbEvent::Catalog(_)), 30).await;
     let names = |r: &[datarig_core::driver::Routine]| r.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
