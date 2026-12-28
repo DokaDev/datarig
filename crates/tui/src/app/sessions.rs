@@ -19,6 +19,7 @@
 
 use super::profiles::{FormKind, ProfileForm};
 use super::*;
+use datarig_core::config::part::Effect;
 use datarig_core::driver::SessionStatement;
 use datarig_core::profile::session::{
     self, Dbms, Defaults, PickedBy, SessionError, SessionPlan, SessionPreset, SessionPresetId, SessionRef, Source,
@@ -643,6 +644,9 @@ impl App {
             return;
         }
         let p = id.and_then(|id| self.session_preset(id)).cloned();
+        if let Some(m) = p.as_ref().filter(|_| duplicate).and_then(|p| self.copy_refused(&p.name, Effect::Startup)) {
+            return self.flash(m);
+        }
         let taken = |n: &str| self.session_presets.iter().any(|q| session::same_name(&q.name, n));
         let copy = p.as_ref().filter(|_| duplicate).map(|p| profiles::copy_name(&p.name, taken));
         let f = ProfileForm::for_session(p.as_ref(), copy);

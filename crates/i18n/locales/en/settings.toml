@@ -256,4 +256,7 @@
 "config.missing.startup" = "“{user}” needs the Startup SQL “{name}”, and another program changed the file so that one would be there without the other. Restart datarig to see it"
 "config.for_this_run" = "Not saved: what you entered for “{name}” holds only until you quit, as the config file cannot be written ({error})"
 "config.closed" = "{name} stays closed: this datarig does not know “{key}” on line {line} of the config file. A newer datarig may have written it, or it is misspelt"
+"config.closed.edit" = "{name} cannot be edited or copied here: this datarig does not know “{key}” on line {line} of the config file. You can move or delete it, or edit the file"
+"config.closed.save" = "Not saved: {name} would stay closed, as this datarig does not know “{key}” on line {line} of the config file"
+"config.closed.copy" = "{name} cannot be copied here: this datarig does not know “{key}” on line {line} of the config file, so the copy would lack it"
 "config.not_deleted" = "“{name}” was not deleted: the config file cannot be written ({error}). Make it writable, then delete it again"

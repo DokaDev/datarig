@@ -917,7 +917,7 @@ impl App {
             grid_summary: Default::default(),
             config_problem: status.clone(),
             policies: cfg.policies.clone(),
-            unread: Vec::new(),
+            unread: cfg.base.unread().to_vec(),
             clock: Arc::new(Instant::now),
             time_of_day: Arc::new(local_time_of_day),
             wall: Arc::new(std::time::SystemTime::now),

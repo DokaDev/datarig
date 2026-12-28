@@ -17,9 +17,13 @@
 //! port or the environment of the other could reach a server nobody meant. Of any other setting the
 //! value picked here is written, and the other one is told ([`Saved::replaced`]).
 //!
+//! **What this version does not know** ([`super::part`]) stays as it is, below an item that is changed
+//! or gets another name here too. It goes only with the item it is in, when the user deletes that.
+//!
 //! **Two saves at a time** take turns, and a change by a program that does not is noticed
 //! ([`crate::fsutil::change`]).
 
+use super::part::{self, Left, Step, Unread};
 use super::{
     ENV_ALIASES, Profiles, STARTUP_ALIASES, Settings, nested_setting, rename_in_place, render, setting, with_id_first,
 };
@@ -44,6 +48,9 @@ pub struct Base {
     seen: Option<String>,
     /// See [`Base::secret_of`].
     secret_of: Option<String>,
+    /// What of [`Self::known`] this version does not know. It is not in [`Self::ours`], so nothing
+    /// that is done here is a change of it.
+    left: Left,
 }
 
 /// The text can hold passwords.
@@ -66,6 +73,11 @@ pub struct Saved {
 impl Base {
     /// The file that reads `text`, which `cfg` was read from.
     pub(super) fn of(text: &str, cfg: &super::Config) -> Self {
+        Self::in_part(text, text, cfg, Left::default())
+    }
+
+    /// The file that reads `text`, of which `cfg` was read from `kept`: it is without what is `left`.
+    pub(super) fn in_part(text: &str, kept: &str, cfg: &super::Config, left: Left) -> Self {
         let settings = Settings {
             version: cfg.version,
             language: &cfg.language,
@@ -83,8 +95,14 @@ impl Base {
             folders: &cfg.folders,
             last_used: cfg.last_used,
         };
-        let ours = render(text, settings, Some(profiles)).unwrap_or_else(|_| text.to_string());
-        Self { known: Some(text.to_string()), ours, seen: Some(text.to_string()), secret_of: None }
+        let ours = render(kept, settings, Some(profiles)).unwrap_or_else(|_| kept.to_string());
+        Self { known: Some(text.to_string()), ours, seen: Some(text.to_string()), secret_of: None, left }
+    }
+
+    /// What of the file this version does not know, by the names and on the lines that it has after the
+    /// last save.
+    pub fn unread(&self) -> &[Unread] {
+        &self.left.unread
     }
 
     /// Write what changed here into the file at `path`: see the module's docs. Creates the file and
@@ -143,7 +161,7 @@ impl Base {
     }
 
     fn whole(text: String) -> Self {
-        Self { known: Some(text.clone()), ours: text.clone(), seen: Some(text), secret_of: None }
+        Self { known: Some(text.clone()), ours: text.clone(), seen: Some(text), ..Self::default() }
     }
 
     /// Replaces the file by what `next` makes of its text (`None`: it is not there).
@@ -172,8 +190,9 @@ impl Base {
     /// The file's new text, and the base and the answer once it is written.
     fn next(&self, theirs: Option<&str>, s: Settings, p: Profiles) -> Result<(String, Self, Saved), Fault> {
         let known = self.known.as_deref().unwrap_or_default();
-        let Some(theirs) = theirs else {
-            // Deleted by somebody (or never there): all this process knows is written.
+        let Some(theirs) = theirs.or_else(|| Some(known).filter(|_| !self.left.unread.is_empty())) else {
+            // Deleted by somebody (or never there): all this process knows is written. (With what it
+            // does not understand, as the file had it: the changes go into the text that was read.)
             let text = render(&self.ours, s, Some(p))?;
             return Ok((text.clone(), Self::whole(text), Saved::default()));
         };
@@ -187,23 +206,30 @@ impl Base {
         let seen = parse(self.seen.as_deref().unwrap_or_default())?;
         let foreign = rest(&seen) != rest(&theirs_doc);
         let mut replaced = Vec::new();
-        let merged = merge(&before, &after, &known, theirs_doc, &mut replaced)?;
+        let paths = &self.left.paths;
+        let merged = merge(&before, &after, &known, theirs_doc, paths, &mut replaced)?;
         let text = merged.to_string();
         // It loaded before: it must still.
-        if super::parse(theirs).is_ok()
-            && let Err(e) = super::parse(&text)
-        {
-            return Err(Fault::other(format!("the merged config file would not load: {e:?}")));
+        let unloadable = |e| Fault::other(format!("the merged config file would not load: {e:?}"));
+        if super::parse(theirs).is_ok() {
+            super::parse(&text).map_err(unloadable)?;
+        } else if part::look(theirs).is_ok() {
+            part::look(&text).map_err(unloadable)?;
         }
         // The same changes on the file as this process knows it.
-        let known = merge(&before, &after, &known, known.clone(), &mut Vec::new())?;
+        let known = merge(&before, &after, &known, known.clone(), paths, &mut Vec::new())?;
         if let Some(id) = &self.secret_of {
             shown(id, &after, &known, &merged)?;
         }
         let known = known.to_string();
+        // By the names that the items have now: a connection stays closed for them.
+        let left = match self.left.unread.is_empty() {
+            true => Left::default(),
+            false => part::look(&known).map_err(unloadable)?.left,
+        };
         Ok((
             text.clone(),
-            Self { known: Some(known), ours, seen: Some(text), secret_of: None },
+            Self { known: Some(known), ours, seen: Some(text), secret_of: None, left },
             Saved { foreign, replaced },
         ))
     }
@@ -258,23 +284,24 @@ fn conflict(c: ConfigConflict) -> Fault {
 }
 
 /// Puts the changes from `before` to `after` into `doc`, where others may have changed what was
-/// `known`.
+/// `known`. `unread`: the places in there of what is not known here.
 fn merge(
     before: &DocumentMut,
     after: &DocumentMut,
     known: &DocumentMut,
     mut doc: DocumentMut,
+    unread: &[Vec<Step>],
     replaced: &mut Vec<(String, Option<String>)>,
 ) -> Result<DocumentMut, Fault> {
     let theirs = doc.clone();
     let mut changed = Changed::default();
     for kind in [ConfigItem::Tunnel, ConfigItem::Startup, ConfigItem::Environment, ConfigItem::Connection] {
-        merge_items(kind, before, after, known, &mut doc, &mut changed)?;
+        merge_items(kind, before, after, known, &mut doc, unread, &mut changed)?;
     }
     merge_settings(before, after, known, &mut doc, replaced)?;
-    merge_folders(before, after, &mut doc);
+    merge_folders(before, after, &mut doc, unread);
     merge_last_used(before, after, &mut doc);
-    check_names(after, known, &theirs, &doc, &changed)?;
+    check_names((before, after), known, &theirs, &doc, &changed)?;
     Ok(doc)
 }
 
@@ -410,10 +437,25 @@ fn merge_items(
     after: &DocumentMut,
     known: &DocumentMut,
     doc: &mut DocumentMut,
+    unread: &[Vec<Step>],
     changed: &mut Changed,
 ) -> Result<(), Fault> {
     let (old, new) = (entries(before, kind), entries(after, kind));
+    let table = container(known, kind);
     let known = entries(known, kind);
+    // The places in `e`, as this process knows it, of what is not known here.
+    let strange = |e: &Entry| -> Vec<Vec<Step>> {
+        let Some(k) = find(&known, e) else { return Vec::new() };
+        let here = |step: &Step| match step {
+            Step::Key(name) => *name == known[k].name,
+            Step::Nth(i) => *i == k,
+        };
+        let below = |path: &Vec<Step>| match path.as_slice() {
+            [Step::Key(t), step, rest @ ..] if t == table && here(step) => Some(rest.to_vec()),
+            _ => None,
+        };
+        unread.iter().filter_map(below).collect()
+    };
     // Whether the file still has `e` as this process knows it.
     let untouched = |theirs: Option<&Entry>, e: &Entry| match (theirs, find(&known, e)) {
         (Some(t), Some(k)) => t.says() == known[k].says(),
@@ -439,7 +481,13 @@ fn merge_items(
             return Err(both(e));
         }
         changed.add(kind, e);
-        remove(doc, kind, i, &theirs[i].name);
+        let places = strange(e);
+        if e.of_kind(kind).0 == ConfigItem::DefaultRules && !places.is_empty() {
+            // Not deleted: all the rules that are known are the built-in ones again, which need no table.
+            change(doc, kind, (i, &theirs[i].name), e, &empty(e), places)?;
+        } else {
+            remove(doc, kind, i, &theirs[i].name);
+        }
     }
     for (n, e) in new.iter().enumerate() {
         let was = if Some(n) == renamed { Some(&old[n]) } else { find(&old, e).map(|i| &old[i]) };
@@ -451,6 +499,7 @@ fn merge_items(
         // As others know it: by the name it had.
         let place = place_of(&known, &theirs, was.unwrap_or(e));
         let there = place.map(|i| &theirs[i]);
+        let was_strange = was.map(&strange).unwrap_or_default();
         // The same change was made there.
         let same_there = |t: &Entry| {
             let mut mine = was.and_then(|w| find(&known, w)).map(|k| known[k].item.clone());
@@ -459,7 +508,7 @@ fn merge_items(
                 was.and_then(|w| w.item.as_table_like()),
                 e.item.as_table_like(),
             ) {
-                apply(mine, was, is);
+                apply(mine, was, is, &was_strange);
             }
             t.name == e.name && mine.is_some_and(|m| plain(&m) == plain(&t.item))
         };
@@ -476,10 +525,12 @@ fn merge_items(
         if !untouched(there, was.unwrap_or(e)) {
             return Err(both(was.unwrap_or(e)));
         }
-        // A new name here that somebody else gave to another one meanwhile.
+        // A new name here that somebody else gave to another one meanwhile, or that one has of which
+        // nothing could be read.
         let same = |a: &str| a.trim().to_lowercase() == e.name.trim().to_lowercase();
         let took = |(i, t): (usize, &Entry)| {
-            Some(i) != place && same(&t.name) && !find(&known, t).is_some_and(|k| same(&known[k].name))
+            let read = || find(&old, t).is_some();
+            Some(i) != place && same(&t.name) && !(find(&known, t).is_some_and(|k| same(&known[k].name)) && read())
         };
         if was.is_none_or(|w| w.name != e.name) && theirs.iter().enumerate().any(took) {
             return Err(conflict(ConfigConflict::Taken { item, name }));
@@ -490,11 +541,18 @@ fn merge_items(
             rename_in_place(doc.as_table_mut(), &[(key, alias)]);
         }
         match (was, place) {
-            (Some(was), Some(i)) => change(doc, kind, i, &theirs[i].name, was, e)?,
+            (Some(was), Some(i)) => change(doc, kind, (i, &theirs[i].name), was, e, was_strange)?,
+            // The default rules, in a table that has nothing known yet.
+            (None, Some(i)) => change(doc, kind, (i, &theirs[i].name), &empty(e), e, strange(e))?,
             _ => add(doc, kind, e)?,
         }
     }
     Ok(())
+}
+
+/// `e` with nothing in it.
+fn empty(e: &Entry) -> Entry {
+    Entry { id: e.id.clone(), name: e.name.clone(), item: Item::Table(Table::new()) }
 }
 
 fn shape(key: &str) -> Fault {
@@ -550,17 +608,17 @@ fn add(doc: &mut DocumentMut, kind: ConfigItem, e: &Entry) -> Result<(), Fault> 
 fn change(
     doc: &mut DocumentMut,
     kind: ConfigItem,
-    place: usize,
-    name: &str,
+    (place, name): (usize, &str),
     was: &Entry,
     e: &Entry,
+    mut strange: Vec<Vec<Step>>,
 ) -> Result<(), Fault> {
     let key = container(doc, kind);
     let (Some(old), Some(new)) = (was.item.as_table_like(), e.item.as_table_like()) else { return Err(shape(key)) };
     if kind == ConfigItem::Connection {
         let table = connections(doc)?.get_mut(place).ok_or_else(|| shape(key))?;
         old_names(table, new, &STARTUP_ALIASES[1..]);
-        apply(table, old, new);
+        apply(table, old, new, &strange);
         with_id(table, e);
         return Ok(());
     }
@@ -568,8 +626,13 @@ fn change(
     let mut item = all.get(name).cloned().ok_or_else(|| shape(key))?;
     if let (ConfigItem::Environment, Item::Table(t)) = (kind, &mut item) {
         old_names(t, new, &ENV_ALIASES);
+        for step in strange.iter_mut().filter_map(|p| p.first_mut()) {
+            if let Some((key, _)) = ENV_ALIASES.iter().find(|(_, a)| is_key(step, a) && !t.contains_key(a)) {
+                *step = Step::Key(key.to_string());
+            }
+        }
     }
-    apply(item.as_table_like_mut().ok_or_else(|| shape(key))?, old, new);
+    apply(item.as_table_like_mut().ok_or_else(|| shape(key))?, old, new, &strange);
     if let (ConfigItem::Tunnel, Item::Table(t)) = (kind, &mut item) {
         with_id(t, e);
     }
@@ -599,21 +662,60 @@ fn old_names(t: &mut Table, new: &dyn TableLike, names: &[(&str, &str)]) {
     }
 }
 
-/// Makes the changes from `old` to `new` in `t`, its other keys and its comments left as they are.
-fn apply(t: &mut dyn TableLike, old: &dyn TableLike, new: &dyn TableLike) {
-    for (k, was) in old.iter() {
-        if !new.contains_key(k) && !was.is_none() {
-            t.remove(k);
+fn is_key(step: &Step, k: &str) -> bool {
+    matches!(step, Step::Key(s) if s == k)
+}
+
+/// The places in the table `k` of those in the table it is in.
+fn below(strange: &[Vec<Step>], k: &str) -> Vec<Vec<Step>> {
+    let of = |path: &Vec<Step>| match path.as_slice() {
+        [first, rest @ ..] if is_key(first, k) && !rest.is_empty() => Some(rest.to_vec()),
+        _ => None,
+    };
+    strange.iter().filter_map(of).collect()
+}
+
+/// Removes all of `t` but what is at the places `strange`.
+fn clear(t: &mut dyn TableLike, strange: &[Vec<Step>]) {
+    for k in t.iter().map(|(k, _)| k.to_string()).collect::<Vec<_>>() {
+        if strange.iter().any(|p| matches!(p.as_slice(), [step] if is_key(step, &k))) {
+            continue;
+        }
+        let strange = below(strange, &k);
+        match t.get_mut(&k).and_then(Item::as_table_like_mut).filter(|_| !strange.is_empty()) {
+            Some(t) => clear(t, &strange),
+            None => {
+                t.remove(&k);
+            }
         }
     }
+}
+
+/// Makes the changes from `old` to `new` in `t`, its other keys and its comments left as they are. A
+/// table in it that goes stays with what is at the places `strange`, which is not known here.
+fn apply(t: &mut dyn TableLike, old: &dyn TableLike, new: &dyn TableLike, strange: &[Vec<Step>]) {
+    for (k, was) in old.iter() {
+        if new.contains_key(k) || was.is_none() {
+            continue;
+        }
+        let strange = below(strange, k);
+        match t.get_mut(k).and_then(Item::as_table_like_mut).filter(|_| !strange.is_empty()) {
+            Some(there) => clear(there, &strange),
+            None => {
+                t.remove(k);
+            }
+        }
+    }
+    let nothing = Item::Table(Table::new());
     for (k, item) in new.iter() {
-        let was = old.get(k);
+        let strange = below(strange, k);
+        let was = old.get(k).or_else(|| Some(&nothing).filter(|_| !strange.is_empty()));
         if was.is_some_and(|w| plain(w) == plain(item)) {
             continue;
         }
         let nested = was.and_then(Item::as_table_like).zip(item.as_table_like());
         if let (Some((was, item)), Some(there)) = (nested, t.get_mut(k).and_then(Item::as_table_like_mut)) {
-            apply(there, was, item);
+            apply(there, was, item, &strange);
             continue;
         }
         match (t.get_mut(k).and_then(Item::as_value_mut), item.as_value()) {
@@ -756,13 +858,14 @@ impl Changed {
 ///
 /// * an item that names one the two sides together took away: without its environment a connection
 ///   has lost its rules. What names nothing already, here (the user was told as it was deleted) or
-///   there, does not keep others from being saved;
+///   there, does not keep others from being saved. Nor does a name in what is not known here, which
+///   may be one that comes with a newer version;
 /// * one changed here that names one changed there: what the user sees of it here (read-only, say) is
 ///   not what it is in the file;
 /// * one changed here that an item is under which was put there elsewhere: the user here was not
 ///   told whom it is for.
 fn check_names(
-    after: &DocumentMut,
+    (before, after): (&DocumentMut, &DocumentMut),
     known: &DocumentMut,
     theirs: &DocumentMut,
     doc: &DocumentMut,
@@ -770,8 +873,13 @@ fn check_names(
 ) -> Result<(), Fault> {
     let (here, there) = (broken(after), broken(theirs));
     let has = |all: &[Ref], r: &Ref| all.iter().any(|x| x.is(r));
-    if let Some(r) =
-        broken(doc).into_iter().find(|r| !has(&here, r) && (changed.owners.contains(&r.owner) || !has(&there, r)))
+    let read = broken(before);
+    let unread: Vec<Ref> = broken(known).into_iter().filter(|r| !has(&read, r)).collect();
+    // Its owner may have another name now.
+    let strange = |r: &Ref| unread.iter().any(|x| (x.kind, x.item, &x.name) == (r.kind, r.item, &r.name));
+    if let Some(r) = broken(doc)
+        .into_iter()
+        .find(|r| !has(&here, r) && !strange(r) && (changed.owners.contains(&r.owner) || !has(&there, r)))
     {
         return Err(conflict(ConfigConflict::Missing { item: r.item, name: r.name, user: r.user }));
     }
@@ -855,8 +963,17 @@ fn folders(doc: &DocumentMut) -> Vec<String> {
     all.into_iter().flat_map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string))).collect()
 }
 
-fn merge_folders(before: &DocumentMut, after: &DocumentMut, doc: &mut DocumentMut) {
+fn merge_folders(before: &DocumentMut, after: &DocumentMut, doc: &mut DocumentMut, unread: &[Vec<Step>]) {
     let (old, new) = (folders(before), folders(after));
+    if unread.iter().any(|p| p.first().is_some_and(|s| is_key(s, "folders"))) {
+        // In a form that is not known here: the names that are changed here go in and out, if it is a list.
+        let theirs = folders(doc);
+        let Some(all) = doc.get_mut("folders").and_then(Item::as_array_mut) else { return };
+        let gone = |f: &str| old.iter().any(|o| o == f) && !new.iter().any(|n| n == f);
+        all.retain(|v| !v.as_str().is_some_and(gone));
+        new.iter().filter(|f| !old.contains(f) && !theirs.contains(f)).for_each(|f| all.push(f.as_str()));
+        return;
+    }
     let theirs = folders(doc);
     let mut all: Vec<&String> = theirs.iter().filter(|f| new.contains(f) || !old.contains(f)).collect();
     all.extend(new.iter().filter(|f| !old.contains(f) && !theirs.contains(f)));
@@ -865,12 +982,16 @@ fn merge_folders(before: &DocumentMut, after: &DocumentMut, doc: &mut DocumentMu
     }
 }
 
-/// The profile connected to last, if it is (still) in the file.
+/// The profile connected to last, if it is (still) in the file. One in a form that is not known here
+/// stays.
 fn merge_last_used(before: &DocumentMut, after: &DocumentMut, doc: &mut DocumentMut) {
     let has = |doc: &DocumentMut, id: &str| {
         entries(doc, ConfigItem::Connection).iter().any(|e| e.id.as_deref() == Some(id) || e.name == id)
     };
     let last = |d: &DocumentMut| text_of(d.as_table(), "last_used");
+    if last(doc).is_none() && doc.contains_key("last_used") {
+        return;
+    }
     match last(after) {
         Some(id) if last(before).as_ref() != Some(&id) && has(doc, &id) => {
             super::set(doc.as_table_mut(), "last_used", id);
