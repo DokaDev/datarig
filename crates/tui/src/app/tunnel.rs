@@ -1142,7 +1142,7 @@ impl App {
             }
             Err(e) => {
                 self.pending_tunnel_secret = None;
-                let m = self.switch_failed(from, e);
+                let m = self.switch_failed(from, &account, e);
                 self.flash(m);
             }
         }

@@ -772,8 +772,12 @@ impl App {
         let mut not_written = None;
         let mut saved = match saved {
             Ok(n) => n,
-            // A config file that is not to be written (its folder read-only): for this run.
-            Err(fault) if fault.never_writable() && made.is_none() && made_env.is_none() => {
+            // A config file that is not to be written (its folder read-only): for this run. Not when a
+            // secret changes its store with it: the next start looks for it where the file says, and this
+            // run where it would not be.
+            Err(fault)
+                if fault.never_writable() && made.is_none() && made_env.is_none() && self.tunnel_copy.is_none() =>
+            {
                 not_written = Some(self.fault_text("config.save_failed", &fault));
                 None
             }

@@ -728,11 +728,14 @@ impl App {
     }
 
     /// What a change of a connection's or a tunnel's store away from `from` failed with. Nothing was
-    /// removed: what `from` has stays there.
-    pub(super) fn switch_failed(&mut self, from: SourceKind, e: SwitchError) -> Notice {
+    /// removed: what `from` has stays there. A keychain that gave no answer in time may still write the new
+    /// one under `account`, so it is not said then that nothing changed.
+    pub(super) fn switch_failed(&mut self, from: SourceKind, account: &str, e: SwitchError) -> Notice {
         if let SwitchError::Read(SourceError::Keychain(f)) | SwitchError::Write(SourceError::Keychain(f)) = &e {
             self.keychain_failed(f);
         }
+        let late = matches!(&e, SwitchError::Write(SourceError::Keychain(f))
+            if f.kind == FaultKind::Keychain(KeychainFault::NoAnswer));
         let error = match e {
             SwitchError::Read(e) | SwitchError::Write(e) => {
                 let m = self.source_error(&e);
@@ -742,6 +745,13 @@ impl App {
                 return Notice::new(Msg::SourceChangeMismatch { to: self.source_text(to) }, Level::Error);
             }
         };
+        if late {
+            let to = self.source_text(SourceKind::Keychain);
+            let notice = Notice::new(Msg::SourceChangeLate { error, to, account: account.to_string() }, Level::Error);
+            // It holds longer than the status bar shows it.
+            self.notices.push(notice.clone());
+            return notice;
+        }
         let msg = match from.stores_secret() {
             true => Msg::SourceChangeKept { error, from: self.source_text(from) },
             false => Msg::SourceChangeFailed { error },
@@ -760,7 +770,7 @@ impl App {
             Ok(copied) => copied,
             // The form stays open.
             Err(e) => {
-                let m = self.switch_failed(from, e);
+                let m = self.switch_failed(from, &p.id.account(), e);
                 return self.flash(m);
             }
         };

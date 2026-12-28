@@ -980,9 +980,14 @@ fn a_busy_secrets_file_loses_nothing_at_any_step() {
             f.ssh_source = if step == "remove" { SourceKind::Keychain } else { SourceKind::File };
             if step.starts_with("undo") {
                 f.ssh_secret.set("hunter-undo");
-                let path = dir.0.join("config.toml");
-                std::fs::remove_file(&path).unwrap();
-                std::fs::create_dir_all(path.join("blocked")).unwrap();
+                // Somebody else changes the same one: the save is refused, on every system in the same way.
+                let (from, to) = match what {
+                    "tunnel" => ("host = \"plain\"", "host = \"elsewhere\""),
+                    _ => ("host = \"f\"", "host = \"elsewhere\""),
+                };
+                let there = dir.text();
+                assert!(there.contains(from));
+                std::fs::write(dir.0.join("config.toml"), there.replace(from, to)).unwrap();
             } else {
                 file.1.store(true, std::sync::atomic::Ordering::SeqCst);
             }
@@ -1008,6 +1013,136 @@ fn a_busy_secrets_file_loses_nothing_at_any_step() {
                 assert!(messages.iter().any(|m| m.contains("Could not save config")), "{tag}: {messages:#?}");
             }
             assert!(!format!("{messages:?} {flashed}").contains("hunter"), "{tag}: no value");
+        }
+    }
+}
+
+/// The config file cannot be written at all, where other changes hold until datarig quits. A change of the
+/// store does not: it would leave the secret where this run or the next start does not look for it.
+#[cfg(unix)]
+#[test]
+fn a_store_does_not_change_for_this_run_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let writable = |dir: &Scratch, on: bool| {
+        let mode = std::fs::Permissions::from_mode(if on { 0o755 } else { 0o555 });
+        std::fs::set_permissions(&dir.0, mode).unwrap();
+    };
+    for (what, name) in [("tunnel", "plain"), ("tunnel of", "far"), ("password of", "far"), ("host of", "far")] {
+        for typed in ["", "hunter2"] {
+            let tag = format!("run-{}-{}-{}", what.len(), &what[..1], typed.len());
+            let (dir, mut h) = app(&tag, &with_secrets(""));
+            let before = dir.text();
+            let account = match what {
+                "tunnel" => h.app.presets.iter().find(|p| p.name == name).unwrap().id.account(),
+                "password of" => account_of(&h, name),
+                _ => tunnel_account(&h, name),
+            };
+            h.store.set(&account, "old").unwrap();
+            on(&mut h, if what == "tunnel" { "tunnel" } else { "connection" }, name);
+            h.keys("e");
+            h.settle();
+            let f = h.app.overlays.form_mut().unwrap();
+            match what {
+                "password of" => {
+                    f.source = SourceKind::File;
+                    if !typed.is_empty() {
+                        f.password.set(typed);
+                    }
+                }
+                // Another change of the same form, its store as it was.
+                "host of" => {
+                    f.host.set("elsewhere");
+                    f.ssh_secret.set(typed);
+                }
+                _ => {
+                    f.ssh_source = SourceKind::File;
+                    f.ssh_secret.set(typed);
+                }
+            }
+            writable(&dir, false);
+            if std::fs::write(dir.0.join("probe"), "").is_ok() {
+                return writable(&dir, true); // root
+            }
+            h.ctrl('s');
+            h.keys("y");
+            h.settle();
+            writable(&dir, true);
+            let flashed = h.app.transient.as_ref().map(|(n, _)| n.render(&h.app.i18n).to_string()).unwrap_or_default();
+            let tag = format!("{tag}: {flashed}");
+            // This run looks for it in the keychain, where it is, and so does the next start.
+            assert_eq!(dir.text(), before, "{tag}");
+            assert_eq!(h.store.get(&account).unwrap().as_deref(), Some("old"), "{tag}");
+            assert_eq!(h.app.secrets.stores().file.get(&account).unwrap(), None, "{tag}: nothing is left there");
+            let far = h.app.profiles.iter().find(|p| p.name == "far").unwrap();
+            assert_eq!(far.source().kind(), SourceKind::Keychain, "{tag}");
+            assert_eq!(far.ssh.as_ref().unwrap().source().kind(), SourceKind::Keychain, "{tag}");
+            let plain = h.app.presets.iter().find(|p| p.name == "plain").unwrap();
+            assert_eq!(plain.settings.source().kind(), SourceKind::Keychain, "{tag}");
+            let holds = what == "host of";
+            assert_eq!((h.form_open(), far.host == "elsewhere"), (!holds, holds), "{tag}");
+            assert_eq!(flashed.contains("holds only until you quit"), holds, "{tag}");
+            assert!(holds || flashed.contains("Could not save config") || flashed.contains("Nothing changed"), "{tag}");
+            let session = h.app.secrets.session(&account);
+            assert_eq!(session, Some(typed).filter(|t| holds && !t.is_empty()), "{tag}: a new one is used in this run");
+        }
+    }
+}
+
+/// The keychain gives no answer in time: it may still write the new secret, so it is not said that nothing
+/// changed. What is in use stays.
+#[test]
+fn a_keychain_that_is_late_is_not_told_as_nothing_changed() {
+    struct Late(MemoryStore);
+    impl SecretStore for Late {
+        fn get(&self, a: &str) -> Result<Option<String>, datarig_core::secret::Unavailable> {
+            self.0.get(a)
+        }
+        fn set(&self, _: &str, _: &str) -> Result<(), datarig_core::secret::Unavailable> {
+            let silent = datarig_core::fault::FaultKind::Keychain(datarig_core::fault::KeychainFault::NoAnswer);
+            Err(datarig_core::secret::Unavailable(datarig_core::fault::Fault::new(silent, "no answer")))
+        }
+        fn delete(&self, a: &str) -> Result<bool, datarig_core::secret::Unavailable> {
+            self.0.delete(a)
+        }
+    }
+    for (what, name) in [("tunnel", "plain"), ("tunnel of", "far"), ("password of", "far")] {
+        let line = "auth = \"password\"\n";
+        let text = with_secrets("")
+            .replace(line, &format!("{line}secret_source = \"file\"\n"))
+            .replace("name = \"far\"\n", "name = \"far\"\npassword_source = \"file\"\n");
+        let (dir, mut h) = app(&format!("late-{}", what.len()), &text);
+        h.app.set_secret_stores(datarig_core::secret::Stores::with_keychain(Arc::new(Late(MemoryStore::new()))));
+        let before = dir.text();
+        let account = match what {
+            "tunnel" => h.app.presets.iter().find(|p| p.name == name).unwrap().id.account(),
+            "tunnel of" => tunnel_account(&h, name),
+            _ => account_of(&h, name),
+        };
+        h.app.secrets.stores().file.set(&account, "old").unwrap();
+        on(&mut h, if what == "tunnel" { "tunnel" } else { "connection" }, name);
+        h.keys("e");
+        h.settle();
+        let f = h.app.overlays.form_mut().unwrap();
+        match what {
+            "password of" => {
+                f.source = SourceKind::Keychain;
+                f.password.set("hunter2");
+            }
+            _ => {
+                f.ssh_source = SourceKind::Keychain;
+                f.ssh_secret.set("hunter2");
+            }
+        }
+        h.ctrl('s');
+        h.keys("y");
+        h.settle();
+        assert!(h.form_open(), "{what}");
+        assert_eq!(dir.text(), before, "{what}");
+        assert_eq!(h.app.secrets.stores().file.get(&account).unwrap().as_deref(), Some("old"), "{what}");
+        let flashed = h.app.transient.as_ref().map(|(n, _)| n.render(&h.app.i18n).to_string()).unwrap_or_default();
+        for said in [flashed, notices(&h).join("\n")] {
+            assert!(said.contains("may still store the new secret later") && said.contains(&account), "{what}: {said}");
+            assert!(!said.contains("Nothing changed") && !said.contains("hunter"), "{what}: {said}");
         }
     }
 }
