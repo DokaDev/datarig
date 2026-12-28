@@ -8,8 +8,9 @@
 //! "3f0b8f5e-6a57-4f7e-9a53-0c1c2b8f9d11" = "…"
 //! ```
 //!
-//! * The file is created with mode 0600 and every write is atomic
-//!   ([`crate::fsutil::atomic_write_private`]).
+//! * The file is created with mode 0600 and every write is atomic. Its folder is locked meanwhile,
+//!   so several datarigs do not undo each other's changes ([`crate::fsutil::change_private`]). The lock
+//!   is the one of `config.toml`: never call this while that is being changed.
 //! * On Unix a file that the group or others may read or write (any of the 0o077 bits) is
 //!   **refused**: nothing is read from it or written to it until `chmod 600` fixes it
 //!   ([`FileError::Insecure`]).
@@ -19,6 +20,7 @@
 
 use super::{SecretStore, Unavailable};
 use crate::fault::{Fault, FaultKind};
+use crate::fsutil::ChangeError;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, Item, Table};
@@ -101,17 +103,37 @@ impl FileStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!("{HEADER}[passwords]\n"),
             Err(e) => return Err(FileError::Io(Fault::io_at(&e, &self.path))),
         };
-        text.parse::<DocumentMut>().map_err(|e| FileError::Io(Fault::toml_edit(&text, &e)))
+        parse(&text)
     }
 
-    fn write(&self, doc: &DocumentMut) -> Result<(), FileError> {
-        crate::fsutil::atomic_write_private(&self.path, doc.to_string().as_bytes())
-            .map_err(|e| FileError::Io(Fault::io_at(&e, &self.path)))
+    /// Change the file as it is now; `edit` answers whether there is something to write.
+    fn change(&self, edit: impl Fn(&mut DocumentMut) -> Result<bool, FileError>) -> Result<bool, FileError> {
+        crate::fsutil::change_private(&self.path, |now| {
+            check_permissions(&self.path)?;
+            let mut doc = match now {
+                Some(text) => parse(text)?,
+                None => parse(&format!("{HEADER}[passwords]\n"))?,
+            };
+            let changed = edit(&mut doc)?;
+            Ok((changed.then(|| doc.to_string()), changed))
+        })
+        .map_err(|e| match e {
+            ChangeError::Refused(e) => e,
+            ChangeError::Io(e) => FileError::Io(Fault::io_at(&e, &self.path)),
+            ChangeError::Locked | ChangeError::Changing => {
+                let detail = format!("{}: another program writes it", self.path.display());
+                FileError::Io(Fault::new(FaultKind::FileBusy, detail))
+            }
+        })
     }
 
     fn passwords(doc: &DocumentMut) -> Option<&Table> {
         doc.get("passwords").and_then(Item::as_table)
     }
+}
+
+fn parse(text: &str) -> Result<DocumentMut, FileError> {
+    text.parse().map_err(|e| FileError::Io(Fault::toml_edit(text, &e)))
 }
 
 fn unavailable(e: FileError) -> Unavailable {
@@ -131,24 +153,53 @@ impl SecretStore for FileStore {
     }
 
     fn set(&self, account: &str, secret: &str) -> Result<(), Unavailable> {
-        let mut doc = self.read().map_err(unavailable)?;
-        let table = doc.entry("passwords").or_insert_with(|| Item::Table(Table::new()));
-        let Some(table) = table.as_table_mut() else {
-            let detail = format!("{}: `passwords` must be a table", self.path.display());
-            return Err(Unavailable(Fault::new(FaultKind::Shape { key: "passwords".into() }, detail)));
+        // Said before anything is made or waited for.
+        check_permissions(&self.path).map_err(unavailable)?;
+        let set = |doc: &mut DocumentMut| {
+            let table = doc.entry("passwords").or_insert_with(|| Item::Table(Table::new()));
+            let Some(table) = table.as_table_mut() else {
+                let detail = format!("{}: `passwords` must be a table", self.path.display());
+                return Err(FileError::Io(Fault::new(FaultKind::Shape { key: "passwords".into() }, detail)));
+            };
+            table.insert(key(account), toml_edit::value(secret));
+            Ok(true)
         };
-        table.insert(key(account), toml_edit::value(secret));
-        self.write(&doc).map_err(unavailable)
+        self.change(set).map(drop).map_err(unavailable)
     }
 
     fn delete(&self, account: &str) -> Result<bool, Unavailable> {
-        let mut doc = self.read().map_err(unavailable)?;
-        let removed = doc.get_mut("passwords").and_then(Item::as_table_mut).and_then(|t| t.remove(key(account)));
-        if removed.is_none() {
+        // Nothing is made, and no lock waited for, when it is not there.
+        let doc = self.read().map_err(unavailable)?;
+        if Self::passwords(&doc).is_none_or(|t| !t.contains_key(key(account))) {
             return Ok(false);
         }
-        self.write(&doc).map_err(unavailable)?;
-        Ok(true)
+        let remove = |doc: &mut DocumentMut| {
+            let table = doc.get_mut("passwords").and_then(Item::as_table_mut);
+            Ok(table.is_some_and(|t| t.remove(key(account)).is_some()))
+        };
+        self.change(remove).map_err(unavailable)
+    }
+
+    /// Looked at and changed under one lock: nothing that another datarig saved is written over.
+    fn replace_if(&self, account: &str, expected: &str, new: Option<&str>) -> Result<bool, Unavailable> {
+        let is = |doc: &DocumentMut| {
+            Self::passwords(doc).and_then(|t| t.get(key(account))).and_then(Item::as_str) == Some(expected)
+        };
+        // Nothing is made, and no lock waited for, when it is another one already.
+        if !is(&self.read().map_err(unavailable)?) {
+            return Ok(false);
+        }
+        let replace = |doc: &mut DocumentMut| {
+            let same = is(doc);
+            if let Some(table) = doc.get_mut("passwords").and_then(Item::as_table_mut).filter(|_| same) {
+                match new {
+                    Some(new) => table.insert(key(account), toml_edit::value(new)),
+                    None => table.remove(key(account)),
+                };
+            }
+            Ok(same)
+        };
+        self.change(replace).map_err(unavailable)
     }
 }
 

@@ -109,6 +109,11 @@ impl Paths {
         self.state.as_ref().map(|s| s.join(crate::update::FILE))
     }
 
+    /// `<data>/scripts.toml`: the connections of the saved queries ([`crate::scripts`]).
+    pub fn scripts_index(&self) -> Option<PathBuf> {
+        self.data.as_ref().map(|d| d.join("scripts.toml"))
+    }
+
     /// `<state>/errors.log`: the raw detail of failures the UI reported in words
     /// ([`crate::fault::ErrorLog`]).
     pub fn errors_log(&self) -> Option<PathBuf> {

@@ -103,22 +103,13 @@ impl StoreKind {
             Arc::new(Logged::new(store, source, log.clone()))
         };
         match self {
-            StoreKind::Keychain => {
-                let file: Arc<dyn SecretStore> = match &secrets_file {
-                    Some(p) => Arc::new(FileStore::new(p.clone())),
-                    None => Arc::new(MemoryStore::failing(Fault::new(
-                        crate::fault::FaultKind::Io(std::io::ErrorKind::NotFound),
-                        "no config directory for secrets.toml",
-                    ))),
-                };
-                Stores {
-                    keychain: logged(os_keychain(&switch), "keychain"),
-                    file: logged(file, "file"),
-                    file_path: secrets_file,
-                    access: switch,
-                    os_keychain: true,
-                }
-            }
+            StoreKind::Keychain => Stores {
+                keychain: logged(os_keychain(&switch), "keychain"),
+                file: file_store(secrets_file.as_deref(), &log),
+                file_path: secrets_file,
+                access: switch,
+                os_keychain: true,
+            },
             StoreKind::Memory => Stores {
                 keychain: logged(Arc::new(MemoryStore::new()), "keychain (memory)"),
                 file: logged(Arc::new(MemoryStore::new()), "file (memory)"),
@@ -135,6 +126,18 @@ impl StoreKind {
             },
         }
     }
+}
+
+/// The secrets file as the app uses it.
+fn file_store(path: Option<&std::path::Path>, log: &Arc<DeletionLog>) -> Arc<dyn SecretStore> {
+    let file: Arc<dyn SecretStore> = match path {
+        Some(p) => Arc::new(FileStore::new(p.to_path_buf())),
+        None => Arc::new(MemoryStore::failing(Fault::new(
+            crate::fault::FaultKind::Io(std::io::ErrorKind::NotFound),
+            "no config directory for secrets.toml",
+        ))),
+    };
+    Arc::new(Logged::new(file, "file", log.clone()))
 }
 
 #[cfg(test)]

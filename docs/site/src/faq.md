@@ -146,6 +146,20 @@ ended, and the latest release. For [each install](guide/updates.md#several-insta
 folder the install is in, the newest version that ran, so [What's new](getting-started.md#whats-new) shows
 once after an update, a version you skipped and when the notice last showed. It is never sent anywhere.
 
+## What are the `.datarig-….tmp` and `.tmp-…` files beside my config file?
+
+datarig writes a new copy of a file beside it, then puts the copy in its place, so the file is always
+whole. When datarig is killed or the power fails at that moment, the copy stays. It can hold what the
+file holds, a password in plain text too if your config file has one. Nobody can read it who cannot
+read the file itself.
+
+- `.datarig-<32 letters and digits>.tmp`, made by 0.67.0 and later for the config file, `secrets.toml`,
+  `scripts.toml` and `update.toml`: datarig removes it at a later start, once it is 10 minutes old and no
+  datarig is writing in that folder.
+- `.tmp-<32 letters and digits>`, made by 0.66.0 and earlier, and for other files still: datarig does not
+  remove it, as other programs use such names too. Quit every datarig, look whether it is a copy of your
+  config file or of another file of datarig's, and delete it yourself.
+
 ## "This datarig does not know …" in the config file
 
 The config file has a setting, or a value of one, that your version of datarig does not have. datarig then

@@ -30,18 +30,25 @@ pub fn atomic_write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 fn write_atomically(path: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
     let mut names = random_names();
-    write_atomically_named(path, bytes, private, &mut || Ok(true), &mut names).map(drop)
+    write_atomically_named(path, bytes, private, false, &mut || Ok(true), &mut names).map(drop)
 }
 
 /// [`atomic_write`], unless the file no longer holds `expected` (`None`: it is not there) right
-/// before it is replaced: then nothing is written and the answer is `false`.
-fn atomic_write_over(path: &Path, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<bool> {
+/// before it is replaced: then nothing is written and the answer is `false`. `locked`: the caller
+/// holds the lock of the folder ([`LOCKED_NAME`]). `private`: as [`atomic_write_private`].
+fn atomic_write_over(
+    path: &Path,
+    expected: Option<&[u8]>,
+    bytes: &[u8],
+    private: bool,
+    locked: bool,
+) -> io::Result<bool> {
     let mut still = || match fs::read(path) {
         Ok(now) => Ok(expected == Some(now.as_slice())),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(expected.is_none()),
         Err(e) => Err(e),
     };
-    write_atomically_named(path, bytes, false, &mut still, &mut random_names())
+    write_atomically_named(path, bytes, private, locked, &mut still, &mut random_names())
 }
 
 /// How long [`change`] waits for another process that changes a file of the same folder.
@@ -50,6 +57,65 @@ pub const LOCK_WAIT: Duration = Duration::from_secs(2);
 const CHANGE_TRIES: usize = 5;
 /// An editor may move the file away before it puts the new one there.
 const GONE_WAIT: Duration = Duration::from_millis(100);
+
+/// How long the tries to read a file that is refused for now, and then those to replace it, wait
+/// together ([`Patience`]). Less than a second for both, as the interface waits meanwhile.
+const REFUSED_WAIT: Duration = Duration::from_millis(450);
+
+/// On Windows a file cannot be read or replaced for as long as another program (a virus scanner, an
+/// indexer) has it open without sharing it, usually for some milliseconds. What is refused for that is
+/// tried again, for as long as is `left`.
+struct Patience {
+    left: Duration,
+    /// Whether an error may be of that kind.
+    for_now: fn(&io::Error) -> bool,
+}
+
+impl Patience {
+    fn new() -> Self {
+        Self { left: REFUSED_WAIT, for_now: refused_for_now }
+    }
+
+    fn run<T>(&mut self, mut step: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+        let mut wait = Duration::from_millis(10);
+        loop {
+            match step() {
+                Err(e) if !self.left.is_zero() && (self.for_now)(&e) => {
+                    let now = wait.min(self.left);
+                    std::thread::sleep(now);
+                    self.left -= now;
+                    wait *= 2;
+                }
+                done => return done,
+            }
+        }
+    }
+}
+
+/// Access denied (also when the rights are missing for good), a sharing violation, a lock violation.
+fn refused_for_now(e: &io::Error) -> bool {
+    cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33))
+}
+
+/// A failed file operation with the step it was: the system's words alone do not tell it.
+#[derive(Debug)]
+struct AtStep {
+    step: &'static str,
+    error: io::Error,
+}
+
+impl std::fmt::Display for AtStep {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "could not {}: {}", self.step, self.error)
+    }
+}
+
+impl std::error::Error for AtStep {}
+
+/// The error of `step`, of the same kind.
+fn at(step: &'static str) -> impl Fn(io::Error) -> io::Error {
+    move |error| io::Error::new(error.kind(), AtStep { step, error })
+}
 
 /// Why [`change`] wrote nothing.
 #[derive(Debug)]
@@ -78,25 +144,97 @@ pub enum ChangeError<E> {
 pub fn change<T, E>(
     path: &Path,
     known: bool,
+    edit: impl FnMut(Option<&str>) -> Result<(Option<String>, T), E>,
+) -> Result<T, ChangeError<E>> {
+    change_as(path, known, false, edit)
+}
+
+/// [`change`] for a file that holds secrets: written with mode 0600, as by [`atomic_write_private`].
+pub fn change_private<T, E>(
+    path: &Path,
+    edit: impl FnMut(Option<&str>) -> Result<(Option<String>, T), E>,
+) -> Result<T, ChangeError<E>> {
+    change_as(path, false, true, edit)
+}
+
+fn change_as<T, E>(
+    path: &Path,
+    known: bool,
+    private: bool,
     mut edit: impl FnMut(Option<&str>) -> Result<(Option<String>, T), E>,
 ) -> Result<T, ChangeError<E>> {
     let io = ChangeError::Io;
-    let target = write_target(path).map_err(io)?;
-    fs::create_dir_all(parent_of(&target)).map_err(io)?;
-    let _lock = lock_folder_of(&target, LOCK_WAIT).map_err(|_| ChangeError::Locked)?;
+    let target = write_target(path).map_err(at("follow the link")).map_err(io)?;
+    fs::create_dir_all(parent_of(&target)).map_err(at("make the folder")).map_err(io)?;
+    let mut patience = Patience::new();
+    let mut read = || patience.run(|| read_if_there(&target)).map_err(at("read the file"));
+    let lock = lock_folder_of(&target, LOCK_WAIT).map_err(|_| ChangeError::Locked)?;
     for _ in 0..CHANGE_TRIES {
-        let mut now = read_if_there(&target).map_err(io)?;
+        let mut now = read().map_err(io)?;
         if now.is_none() && known {
             std::thread::sleep(GONE_WAIT);
-            now = read_if_there(&target).map_err(io)?;
+            now = read().map_err(io)?;
         }
         let (text, answer) = edit(now.as_deref()).map_err(ChangeError::Refused)?;
         let Some(text) = text.filter(|t| now.as_ref() != Some(t)) else { return Ok(answer) };
-        if atomic_write_over(&target, now.as_deref().map(str::as_bytes), text.as_bytes()).map_err(io)? {
+        let expected = now.as_deref().map(str::as_bytes);
+        if atomic_write_over(&target, expected, text.as_bytes(), private, lock.is_some()).map_err(io)? {
             return Ok(answer);
         }
     }
     Err(ChangeError::Changing)
+}
+
+/// The name of a new file that is written while its folder is locked, before and after its random
+/// part. Only who holds the lock makes one, so who has the lock knows that nobody is writing it.
+/// Never give this name to a file that is written without the lock.
+const LOCKED_NAME: (&str, &str) = (".datarig-", ".tmp");
+
+/// How old a file must be to be removed by [`remove_leftovers`]: in case it is on a network folder
+/// whose locks do not reach the other machine.
+const LEFT_FOR: Duration = Duration::from_secs(10 * 60);
+
+/// Remove what a datarig that was killed while it changed `path` ([`change`]) left beside it: a copy
+/// of the file. Only what is certainly that goes, and what nobody is writing:
+///
+/// 1. the folder's lock is free, and held here meanwhile; it is not waited for;
+/// 2. the name is one that only a holder of that lock gives ([`LOCKED_NAME`]);
+/// 3. it is a plain file of this user, and nothing was written to it for [`LEFT_FOR`].
+///
+/// Anything that cannot be told leaves the file. The names of older versions (`.tmp-…`) are not
+/// removed: other programs use such names too, and those versions wrote some without the lock.
+pub fn remove_leftovers(path: &Path) {
+    remove_left_for(path, LEFT_FOR);
+}
+
+/// [`remove_leftovers`], of what nothing was written to for `age`.
+fn remove_left_for(path: &Path, age: Duration) {
+    // The folder that the file is really in, as for a write.
+    let Ok(target) = write_target(path) else { return };
+    let Ok(Some(_lock)) = lock_folder_of(&target, Duration::ZERO) else { return };
+    let Ok(all) = fs::read_dir(parent_of(&target)) else { return };
+    for e in all.flatten().filter(|e| e.file_name().to_str().is_some_and(is_locked_name)) {
+        // Of the name itself, never of what a link there leads to.
+        if fs::symlink_metadata(e.path()).is_ok_and(|m| is_left(&m, age)) {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+
+fn is_locked_name(name: &str) -> bool {
+    let random = name.strip_prefix(LOCKED_NAME.0).and_then(|n| n.strip_suffix(LOCKED_NAME.1));
+    random.is_some_and(|n| n.len() == 32 && n.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
+
+/// `m` is of a plain file of this user that nothing was written to for `age`. A time in the future, or
+/// none, says nothing.
+fn is_left(m: &fs::Metadata, age: Duration) -> bool {
+    #[cfg(unix)]
+    let mine = std::os::unix::fs::MetadataExt::uid(m) == rustix::process::geteuid().as_raw();
+    #[cfg(not(unix))]
+    let mine = true;
+    let since = m.modified().ok().and_then(|t| std::time::SystemTime::now().duration_since(t).ok());
+    is_plain_file(m) && mine && since.is_some_and(|since| since >= age)
 }
 
 /// The text of the file at `path` (`None`: there is none).
@@ -148,11 +286,12 @@ fn wait_for_lock(wait: Duration, mut lock: impl FnMut() -> Result<(), fs::TryLoc
 }
 
 /// [`write_atomically`], its temporary file named from `names`, and only if `still` says so right
-/// before the rename: whether it was written.
+/// before the rename: whether it was written. `locked`: see [`atomic_write_over`].
 fn write_atomically_named(
     path: &Path,
     bytes: &[u8],
     private: bool,
+    locked: bool,
     still: &mut dyn FnMut() -> io::Result<bool>,
     names: &mut dyn Iterator<Item = String>,
 ) -> io::Result<bool> {
@@ -160,9 +299,9 @@ fn write_atomically_named(
     // Replaced, an open database would go on without a name.
     crate::held::check_replace(&target).map_err(io::Error::other)?;
     let dir = parent_of(&target);
-    fs::create_dir_all(&dir)?;
-    let (access, mode) = temp_access(&target, private)?;
-    let (tmp, f) = create_temp_named(&dir, access, names)?;
+    fs::create_dir_all(&dir).map_err(at("make the folder"))?;
+    let (access, mode) = temp_access(&target, private).map_err(at("look at the file"))?;
+    let (tmp, f) = create_temp_named(&dir, access, locked, names).map_err(at("make a new file beside it"))?;
     let result = write_then_rename(f, &tmp, &target, bytes, mode, still);
     if !matches!(result, Ok(true)) {
         let _ = fs::remove_file(&tmp);
@@ -208,13 +347,12 @@ fn write_then_rename(
     if let Some(mode) = mode {
         f.set_permissions(mode)?;
     }
-    f.write_all(bytes)?;
-    f.sync_all()?;
+    f.write_all(bytes).and_then(|()| f.sync_all()).map_err(at("write the new file"))?;
     drop(f);
-    if !still()? {
-        return Ok(false);
-    }
-    fs::rename(tmp, target).map(|()| true)
+    // Looked at again before each try: somebody may have changed it while it was waited for.
+    let mut patience = Patience::new();
+    let replace = || Ok(still()? && fs::rename(tmp, target).map(|()| true)?);
+    patience.run(replace).map_err(at("replace the file"))
 }
 
 /// Who may read a file made by [`create_temp`].
@@ -235,7 +373,7 @@ const TEMP_NAME_TRIES: usize = 16;
 /// link at the name even when it points nowhere. The name is short and does not include the
 /// name of the file it is for, so that a long file name still fits.
 pub fn create_temp(dir: &Path, access: TempAccess) -> io::Result<(PathBuf, fs::File)> {
-    create_temp_named(dir, access, &mut random_names())
+    create_temp_named(dir, access, false, &mut random_names())
 }
 
 /// Random parts of temporary file names.
@@ -243,14 +381,17 @@ fn random_names() -> impl Iterator<Item = String> {
     std::iter::repeat_with(|| uuid::Uuid::new_v4().simple().to_string())
 }
 
-/// [`create_temp`], the file named `.tmp-<n>` with `n` from `names`.
+/// [`create_temp`], the file named `.tmp-<n>` with `n` from `names`, or by [`LOCKED_NAME`] when the
+/// folder is `locked` by the caller.
 fn create_temp_named(
     dir: &Path,
     access: TempAccess,
+    locked: bool,
     names: &mut dyn Iterator<Item = String>,
 ) -> io::Result<(PathBuf, fs::File)> {
     for n in names.take(TEMP_NAME_TRIES) {
-        let tmp = dir.join(format!(".tmp-{n}"));
+        let (before, after) = if locked { LOCKED_NAME } else { (".tmp-", "") };
+        let tmp = dir.join(format!("{before}{n}{after}"));
         let mut opts = fs::OpenOptions::new();
         opts.write(true).create_new(true);
         #[cfg(unix)]
@@ -326,9 +467,9 @@ fn replace_private_named(path: &Path, bytes: &[u8], names: &mut dyn Iterator<Ite
         }
     }
     let Some((tmp, mut f)) = created else { return Err(io::Error::from(io::ErrorKind::AlreadyExists)) };
-    let result = f.write_all(bytes).and_then(|()| f.sync_all()).and_then(|()| {
+    let result = f.write_all(bytes).and_then(|()| f.sync_all()).map_err(at("write the new file")).and_then(|()| {
         drop(f);
-        fs::rename(&tmp, path)
+        Patience::new().run(|| fs::rename(&tmp, path)).map_err(at("replace the file"))
     });
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
@@ -443,7 +584,7 @@ pub fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 fn create_new_named(path: &Path, bytes: &[u8], names: &mut dyn Iterator<Item = String>) -> io::Result<()> {
     let dir = parent_of(path);
     fs::create_dir_all(&dir)?;
-    let (tmp, mut f) = create_temp_named(&dir, TempAccess::Usual, names)?;
+    let (tmp, mut f) = create_temp_named(&dir, TempAccess::Usual, false, names)?;
     let result = (|| {
         f.write_all(bytes)?;
         f.sync_all()?;
@@ -559,24 +700,28 @@ pub fn is_not_private(e: &io::Error) -> bool {
 /// The file a write of `path` goes to: `path` itself, or the file a symbolic link at `path`
 /// points to (a dotfiles link is written through, never replaced by a plain file). A link that
 /// cannot be resolved for another reason than a missing target is an error.
+///
+/// The file itself is not opened for it, as `canonicalize` does: when it is replaced at that moment,
+/// Windows gives the path of the old, deleted file, and nothing can be written there.
 pub(crate) fn write_target(path: &Path) -> io::Result<PathBuf> {
-    match fs::canonicalize(path) {
-        Ok(t) => Ok(t),
-        Err(e) => match fs::symlink_metadata(path) {
-            // A link to a file that does not exist yet: create that file.
-            Ok(m) if m.file_type().is_symlink() && e.kind() == io::ErrorKind::NotFound => {
-                let to = fs::read_link(path)?;
-                Ok(match path.parent() {
-                    Some(dir) if to.is_relative() => dir.join(to),
-                    _ => to,
-                })
+    let mut at = path.to_path_buf();
+    for _ in 0..LINKS {
+        match fs::symlink_metadata(&at) {
+            Ok(m) if m.file_type().is_symlink() => {
+                let to = fs::read_link(&at)?;
+                at = if to.is_relative() { parent_of(&at).join(to) } else { to };
             }
-            Ok(m) if m.file_type().is_symlink() => Err(e),
-            // Not there yet (or not a link): write the path itself.
-            _ => Ok(path.to_path_buf()),
-        },
+            // Not there yet, or not a link: write the path itself.
+            Ok(_) => return Ok(at),
+            Err(e) if e.kind() == io::ErrorKind::NotFound || at == path => return Ok(at),
+            Err(e) => return Err(e),
+        }
     }
+    Err(io::Error::new(io::ErrorKind::InvalidInput, "too many links"))
 }
+
+/// How many links [`write_target`] follows, as Linux does.
+const LINKS: usize = 40;
 
 /// Where to move a file aside as a backup: `path` when nothing is there, else the first free
 /// `<path>.<n>` (n = 2, 3, …), so an older backup is never replaced. A name that cannot be

@@ -84,6 +84,11 @@ fn main() -> ExitCode {
         let paths = datarig_core::paths::Paths::from_env();
         let log = Arc::new(DeletionLog::new(paths.secrets_log()));
         let secrets_file = cfg.path.as_deref().map(FileStore::next_to);
+        // What a datarig killed while it saved left beside these files. On its own: a folder may be on a
+        // network that does not answer, and the start does not wait for it.
+        let written = [cfg.path.clone(), secrets_file.clone(), paths.update_file(), paths.scripts_index()];
+        let clean = move || written.iter().flatten().for_each(|f| datarig_core::fsutil::remove_leftovers(f));
+        let _ = std::thread::Builder::new().name("leftovers".into()).spawn(clean);
         // The offer to stop the keychain prompts after updates times the OS keychain's calls.
         app.set_keychain_host(datarig_core::secret::offer::Host::current(env!("CARGO_PKG_VERSION")));
         app.set_secret_stores(store.open_stores(secrets_file, log, cfg.prefs.keychain_access));

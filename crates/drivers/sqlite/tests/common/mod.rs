@@ -8,6 +8,7 @@ use datarig_core::driver::{ConnectOptions, DbCommand, DbEvent, Driver, PagingMod
 use datarig_core::profile::ConnectionConfig;
 use datarig_driver_sqlite::SqliteDriver;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use std::{fs, process};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -16,8 +17,12 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 pub struct Scratch(PathBuf);
 
 impl Scratch {
+    /// A new one each time, also for the same `tag`: on Windows one cannot be removed as long as a session
+    /// that is about to end has a file in it open.
     pub fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("datarig-sqlite-{}-{tag}", process::id()));
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("datarig-sqlite-{}-{n}-{tag}", process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         Self(dir)
