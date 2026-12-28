@@ -142,6 +142,61 @@ fn what_a_killed_process_left_goes_later() {
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
+/// Set in a child on Windows: for how many milliseconds it has the file open so that nobody can replace it.
+#[cfg(windows)]
+const HOLD: &str = "DATARIG_TEST_CONFIG_HOLD";
+
+/// Another program has the file open without sharing it, as a virus scanner may. For a moment: the save
+/// waits for it. For long: the file stays, the error names the step, and no copy is left.
+#[cfg(windows)]
+#[test]
+fn a_file_that_another_program_has_open_is_saved_a_moment_later() {
+    use std::os::windows::fs::OpenOptionsExt;
+    if let (Ok(file), Ok(ms)) = (std::env::var(FILE), std::env::var(HOLD)) {
+        // Others may read and write it, not delete or replace it.
+        let _held = std::fs::OpenOptions::new().read(true).share_mode(1 | 2).open(&file).unwrap();
+        std::fs::write(format!("{file}.held"), "").unwrap();
+        std::thread::sleep(Duration::from_millis(ms.parse().unwrap()));
+        std::process::exit(0);
+    }
+    for (tag, ms, saved) in [("moment", "150", true), ("long", "20000", false)] {
+        let path = file(tag);
+        let mut cfg = load(Some(path.clone())).0;
+        let before = std::fs::read_to_string(&path).unwrap();
+        let mut holder = Command::new(std::env::current_exe().unwrap())
+            .args(["a_file_that_another_program_has_open_is_saved_a_moment_later", "--exact", "--nocapture"])
+            .envs([(FILE, path.to_str().unwrap()), (HOLD, ms)])
+            .spawn()
+            .unwrap();
+        let sign = path.with_file_name("config.toml.held");
+        while !sign.exists() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let started = std::time::Instant::now();
+        let done = add(&mut cfg, "new".into());
+        let took = started.elapsed();
+        if saved {
+            done.unwrap();
+            assert_eq!(names(&path), ["new"]);
+        } else {
+            let e = done.unwrap_err();
+            assert!(matches!(e.kind, FaultKind::Io(_)), "{e:?}");
+            assert!(e.detail.contains("could not replace the file: "), "{e:?}");
+            // (Less than a second of waiting, on a slow machine.)
+            assert!(took < Duration::from_secs(5), "{took:?}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        }
+        assert!(copies(&path).is_empty());
+        let _ = holder.kill();
+        holder.wait().unwrap();
+        if !saved {
+            save(&mut cfg).unwrap();
+            assert_eq!(names(&path), ["new"]);
+        }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+}
+
 #[test]
 fn a_process_killed_while_it_saves_leaves_a_whole_file_and_no_lock() {
     child();

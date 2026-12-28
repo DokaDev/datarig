@@ -640,3 +640,99 @@ fn a_private_change_is_never_open_to_others() {
     assert_eq!((mode(), fs::read_to_string(&path).unwrap().as_str()), (0o600, "2"));
     fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn what_is_refused_for_now_is_tried_again_and_not_for_long() {
+    let busy = |e: &io::Error| e.kind() == io::ErrorKind::WouldBlock;
+    let tries = |left: u64, soon: u32, kind| {
+        let mut patience = Patience { left: Duration::from_millis(left), for_now: busy };
+        let mut n = 0;
+        let done = patience.run(|| {
+            n += 1;
+            if n > soon { Ok(()) } else { Err(io::Error::from(kind)) }
+        });
+        (done.map_err(|e| e.kind()), n, patience.left)
+    };
+    let ms = Duration::from_millis;
+    assert_eq!(tries(100, 2, io::ErrorKind::WouldBlock), (Ok(()), 3, ms(70)));
+    // 10, 20, and the 5 that are left.
+    assert_eq!(tries(35, 9, io::ErrorKind::WouldBlock), (Err(io::ErrorKind::WouldBlock), 4, ms(0)));
+    let other = io::ErrorKind::StorageFull;
+    assert_eq!(tries(100, 9, other), (Err(other), 1, ms(100)), "of another kind: said at once");
+    let denied = io::Error::from_raw_os_error(5);
+    assert_eq!(refused_for_now(&denied), cfg!(windows));
+}
+
+/// Links are followed without opening the file: one to a link, relative from its own folder, to nothing,
+/// and in a circle.
+#[cfg(unix)]
+#[test]
+fn a_write_goes_where_the_links_lead() {
+    use std::os::unix::fs::symlink;
+    let d = change_dir("links");
+    fs::create_dir_all(d.join("a/b")).unwrap();
+    fs::create_dir(d.join("real")).unwrap();
+    symlink("a/b/two", d.join("one")).unwrap();
+    symlink("../../real/f", d.join("a/b/two")).unwrap();
+    for text in ["1", "2"] {
+        change(&d.join("one"), false, |_| write(text)).unwrap();
+        assert_eq!(fs::read_to_string(d.join("real/f")).unwrap(), text);
+        assert_eq!(
+            fs::canonicalize(write_target(&d.join("one")).unwrap()).unwrap(),
+            fs::canonicalize(d.join("real/f")).unwrap()
+        );
+    }
+    assert!(fs::symlink_metadata(d.join("a/b/two")).unwrap().file_type().is_symlink());
+    symlink("y", d.join("x")).unwrap();
+    symlink("x", d.join("y")).unwrap();
+    assert!(write_target(&d.join("x")).is_err());
+    assert_eq!(write_target(&d.join("none")).unwrap(), d.join("none"));
+    fs::remove_dir_all(d).unwrap();
+}
+
+/// Files that are read and looked at all the time by others are replaced all the same, and whoever looks
+/// always sees a whole one.
+#[test]
+fn a_file_that_others_look_at_is_changed() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let d = change_dir("looked-at");
+    let (path, over) = (d.join("f"), AtomicBool::new(false));
+    fs::write(&path, "0").unwrap();
+    std::thread::scope(|s| {
+        for _ in 0..2 {
+            s.spawn(|| {
+                while !over.load(Ordering::SeqCst) {
+                    let _ = fs::canonicalize(&path);
+                    let _ = fs::read(&path);
+                }
+            });
+        }
+        let done: Result<Vec<()>, _> = (1..=200).map(|i| change(&path, true, |_| write(&i.to_string()))).collect();
+        over.store(true, Ordering::SeqCst);
+        done.unwrap();
+    });
+    assert_eq!(fs::read_to_string(&path).unwrap(), "200");
+    fs::remove_dir_all(d).unwrap();
+}
+
+/// The step that failed is in the error, and its kind stays.
+#[cfg(unix)]
+#[test]
+fn an_error_says_which_step_it_was() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = change_dir("step");
+    let path = d.join("f");
+    fs::write(&path, "1").unwrap();
+    fs::set_permissions(&d, fs::Permissions::from_mode(0o500)).unwrap();
+    let r = change(&path, true, |_| write("2"));
+    fs::set_permissions(&d, fs::Permissions::from_mode(0o700)).unwrap();
+    // (Root may.)
+    if let Err(ChangeError::Io(e)) = r {
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+        assert!(e.to_string().starts_with("could not make a new file beside it: "), "{e}");
+    }
+    fs::write(&path, [0xff]).unwrap();
+    let Err(ChangeError::Io(e)) = change(&path, true, |_| write("2")) else { panic!("not UTF-8") };
+    assert_eq!((e.kind(), e.to_string().starts_with("could not read the file: ")), (io::ErrorKind::InvalidData, true));
+    fs::remove_dir_all(d).unwrap();
+}
