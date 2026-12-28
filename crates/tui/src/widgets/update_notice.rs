@@ -157,7 +157,14 @@ pub(crate) fn draw_update_notice(app: &mut App, area: Rect, buf: &mut Buffer) {
                     text(&i18n.msg(&silent).to_string(), plain, &mut rows);
                 }
                 if let Some(version) = updated {
-                    let updated = Msg::UpdateNoticeUpdated { version: version.to_string() };
+                    let version = version.to_string();
+                    let updated = match &found.start {
+                        // Whether a restart brings it depends on what this one was started by.
+                        Some(path) => {
+                            Msg::UpdateNoticeUpdatedBrew { version, path: path_text(path, home.as_deref(), iw) }
+                        }
+                        None => Msg::UpdateNoticeUpdated { version },
+                    };
                     text(&i18n.msg(&updated).to_string(), plain, &mut rows);
                 }
             }

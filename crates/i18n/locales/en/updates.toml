@@ -57,5 +57,6 @@
 "update_notice.unanswered" = "This folder of your PATH could not be checked: {path}"
 "update_notice.unanswered_more" = "Folders of your PATH that could not be checked: {path} and {number} more"
 "update_notice.updated" = "This one is {version} on the disk now. Restart it to use that."
+"update_notice.updated_brew" = "Homebrew has {version} now. Quit this one, and start that one with {path}"
 "update.not_skipped" = "Not skipped: update.toml could not be written ({path})"
 "update.not_skipped_unread" = "Not skipped: update.toml could not be read for this install ({path})"
