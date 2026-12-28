@@ -222,6 +222,7 @@ fn sections() -> Harness {
         line: Some(3),
         value: false,
         said: None,
+        connection: None,
         effect: datarig_core::config::part::Effect::Default,
     }];
     h

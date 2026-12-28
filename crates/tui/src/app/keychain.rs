@@ -25,7 +25,7 @@ use super::*;
 use datarig_core::fault::{ErrorLog, Fault, FaultKind, KeychainFault};
 use datarig_core::profile::ssh::SshSettings;
 use datarig_core::profile::tunnel::TunnelId;
-use datarig_core::secret::source::{self, SwitchError, Switched};
+use datarig_core::secret::source::{self, Copied, SwitchError, Switched};
 use datarig_core::secret::{Call, Guarded, Unavailable};
 use std::collections::HashMap;
 use std::sync::{Condvar, Mutex};
@@ -112,13 +112,25 @@ pub enum KeychainDone {
     },
     /// The passwords of `accounts` were removed (only a failure matters: the keychain is then
     /// known not to work).
-    Removed { accounts: Vec<String>, result: Result<bool, Fault> },
+    /// `said`: what is said when there was one.
+    Removed { accounts: Vec<String>, said: Option<Msg>, result: Result<bool, Fault> },
+    /// The keychain is as it was before a change that was not saved, or not (`replaced`: it had another
+    /// secret under `account`).
+    Undone { account: String, replaced: bool, result: Result<(), Fault> },
     /// A `call` on `account` given up on at the limit returned after all (`ok`: it did what it
     /// was asked).
     Late { call: Call, account: String, ok: bool },
     /// Step 1 of a source change of the profile form's `profile` (the profile as it will be
     /// saved): the password written to the new store and read back.
-    SwitchCopied { profile: Box<ConnectionConfig>, from: SourceKind, to: SourceKind, result: Result<bool, SwitchError> },
+    SwitchCopied {
+        profile: Box<ConnectionConfig>,
+        from: SourceKind,
+        to: SourceKind,
+        result: Result<Copied, SwitchError>,
+    },
+    /// The secret of the tunnel that the open form saves was written to its new store `to`
+    /// ([`App::copy_tunnel_secret`]).
+    TunnelCopied { account: String, from: SourceKind, to: SourceKind, result: Result<Copied, SwitchError> },
     /// Step 3 of the source change of profile `name`: the old copy removed.
     SwitchRemoved { name: String, from: SourceKind, to: SourceKind, copied: bool, out: Switched },
     /// `secret` was written for tunnel preset `tunnel` (named `name`) under `account`;
@@ -165,7 +177,7 @@ fn read_accounts(account: &str, legacy: Option<&str>) -> Vec<String> {
 
 /// The system has no keychain (or none datarig can use): nothing is stored there, so a read
 /// that failed this way is "nothing stored", not unknown.
-fn no_keychain(fault: &Fault) -> bool {
+pub(super) fn no_keychain(fault: &Fault) -> bool {
     fault.kind == FaultKind::Keychain(KeychainFault::NoStore)
 }
 
@@ -366,6 +378,11 @@ impl App {
 
     /// Remove the keychain passwords of `accounts` on a worker.
     pub(super) fn remove_from_keychain(&mut self, accounts: Vec<String>) {
+        self.remove_from_keychain_saying(accounts, None);
+    }
+
+    /// [`App::remove_from_keychain`], with what is said when there was one.
+    pub(super) fn remove_from_keychain_saying(&mut self, accounts: Vec<String>, said: Option<Msg>) {
         let asked = accounts.clone();
         self.keychain_job(
             accounts.clone(),
@@ -376,13 +393,13 @@ impl App {
                 }
                 Ok(removed)
             },
-            move |result| KeychainDone::Removed { accounts, result },
+            move |result| KeychainDone::Removed { accounts, said, result },
         );
     }
 
     /// Change the source of the profile form's profile `p` from `from` to `to` when one of them
     /// is the keychain: step 1 (the copy) on a worker while the form waits, then the config,
-    /// then step 3 (the old copy removed) on a worker ([`source::switch`]'s order).
+    /// then step 3 (the old copy removed) on a worker ([`source::switch_copy`]).
     pub(super) fn switch_with_keychain(
         &mut self,
         p: ConnectionConfig,
@@ -412,10 +429,26 @@ impl App {
             KeychainDone::Saved { profile, name, account, secret, after, result } => {
                 self.on_keychain_saved(profile, name, account, secret, after, result)
             }
-            KeychainDone::Removed { accounts, result } => self.on_keychain_removed(accounts, result),
+            KeychainDone::Removed { accounts, said, result } => {
+                let removed = result == Ok(true);
+                self.on_keychain_removed(accounts, result);
+                if let Some(m) = said.filter(|_| removed) {
+                    self.secret_removed(m);
+                }
+            }
+            KeychainDone::Undone { account, replaced, result } => match result {
+                Ok(()) => self.keychain_answered(),
+                Err(f) => {
+                    self.undo_failed(SourceKind::Keychain, &account, replaced, &SourceError::Keychain(f.clone()));
+                    self.keychain_failed(&f);
+                }
+            },
             KeychainDone::Late { call, account, ok } => self.on_keychain_late(call, account, ok),
             KeychainDone::SwitchCopied { profile, from, to, result } => {
                 self.on_switch_copied(*profile, from, to, result)
+            }
+            KeychainDone::TunnelCopied { account, from, to, result } => {
+                self.on_tunnel_copied(account, from, to, result)
             }
             KeychainDone::SwitchRemoved { name, from, to, copied, out } => {
                 self.on_switch_removed(name, from, to, copied, out)
@@ -503,7 +536,6 @@ impl App {
                         let to = self.source_text(to);
                         self.i18n.msg(&Msg::SourceChangeMismatch { to }).to_string()
                     }
-                    SwitchError::Config(f) => self.fault_text("tunnel.secret_move", &f),
                 };
                 Notice::new(Msg::TunnelSecretNotMoved { name, error }, Level::Warning)
             }
@@ -680,43 +712,62 @@ impl App {
         }
     }
 
-    fn on_switch_copied(
+    pub(super) fn on_switch_copied(
         &mut self,
         p: ConnectionConfig,
         from: SourceKind,
         to: SourceKind,
-        result: Result<bool, SwitchError>,
+        result: Result<Copied, SwitchError>,
     ) {
         if let Some(f) = self.overlays.form_mut().filter(|f| f.profile_id() == p.id) {
             f.saving = false;
         }
-        let to_t = self.source_text(to);
+        self.switch_copied(p, from, to, result);
+        // A tunnel's secret that was copied for a save that did not come about.
+        self.end_tunnel_copy();
+    }
+
+    /// What a change of a connection's or a tunnel's store away from `from` failed with. Nothing was
+    /// removed: what `from` has stays there.
+    pub(super) fn switch_failed(&mut self, from: SourceKind, e: SwitchError) -> Notice {
+        if let SwitchError::Read(SourceError::Keychain(f)) | SwitchError::Write(SourceError::Keychain(f)) = &e {
+            self.keychain_failed(f);
+        }
+        let error = match e {
+            SwitchError::Read(e) | SwitchError::Write(e) => {
+                let m = self.source_error(&e);
+                self.i18n.msg(&m).to_string()
+            }
+            SwitchError::Mismatch(to) => {
+                return Notice::new(Msg::SourceChangeMismatch { to: self.source_text(to) }, Level::Error);
+            }
+        };
+        let msg = match from.stores_secret() {
+            true => Msg::SourceChangeKept { error, from: self.source_text(from) },
+            false => Msg::SourceChangeFailed { error },
+        };
+        Notice::new(msg, Level::Error)
+    }
+
+    fn switch_copied(
+        &mut self,
+        p: ConnectionConfig,
+        from: SourceKind,
+        to: SourceKind,
+        result: Result<Copied, SwitchError>,
+    ) {
         let copied = match result {
             Ok(copied) => copied,
-            // Nothing was removed; the form stays open.
+            // The form stays open.
             Err(e) => {
-                if let SwitchError::Read(SourceError::Keychain(f)) | SwitchError::Write(SourceError::Keychain(f)) = &e {
-                    self.keychain_failed(f);
-                }
-                let error = match e {
-                    SwitchError::Read(e) | SwitchError::Write(e) => {
-                        let m = self.source_error(&e);
-                        self.i18n.msg(&m).to_string()
-                    }
-                    SwitchError::Mismatch(_) => {
-                        return self.flash(Notice::new(Msg::SourceChangeMismatch { to: to_t }, Level::Error));
-                    }
-                    SwitchError::Config(f) => self.fault_text("source.change.failed", &f),
-                };
-                return self.flash(Notice::new(Msg::SourceChangeFailed { error }, Level::Error));
+                let m = self.switch_failed(from, e);
+                return self.flash(m);
             }
         };
         // Step 2: the config says `to` (the profile may have moved in the list meanwhile).
-        let undo = |app: &mut Self| {
-            if copied {
-                app.undo_copy(to, &p.id.account());
-            }
-        };
+        let account = p.id.account();
+        let written = copied.copied;
+        let undo = |app: &mut Self| app.undo_copy(to, account, copied);
         let Some(i) = self.profiles.iter().position(|q| q.id == p.id) else { return undo(self) };
         if self.connect_change_refused(Some(i), &p) {
             return undo(self);
@@ -737,7 +788,7 @@ impl App {
         self.keychain_job(
             vec![account.clone()],
             move |s| source::switch_remove(s, from, to, &account),
-            move |out| KeychainDone::SwitchRemoved { name, from, to, copied, out },
+            move |out| KeychainDone::SwitchRemoved { name, from, to, copied: written, out },
         );
     }
 
@@ -754,3 +805,6 @@ impl Plan {
         Plan::Keychain { account: c.id.account(), legacy: old_config.then(|| c.name.clone()) }
     }
 }
+
+#[cfg(test)]
+mod tests;

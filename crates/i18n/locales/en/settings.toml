@@ -269,6 +269,7 @@
 "config.unread.history" = "The filter history keeps nothing new: “{key}” on line {line} of the config file is not known to this datarig"
 "config.unread.ignored" = "Not used: this datarig does not know “{key}” on line {line} of the config file"
 "config.unread.value" = "The default is used for “{key}”: this datarig does not understand its value on line {line} of the config file. Change that line"
+"config.unread.value_of" = "The default is used for “{key}” of {name}: this datarig does not understand its value on line {line} of the config file. Change that line"
 "config.unread.setting" = "The default is used for “{key}”: this datarig does not understand its value on line {line} of the config file. Change that line, or pick another value in the settings and then the default"
 "config.unread.many" = "This datarig does not know {settings} settings in the config file. :unknown lists them"
 "config.unread.many_closed" = { one = "This datarig does not know {settings} settings in the config file. {count} connection stays closed. :unknown lists them", other = "This datarig does not know {settings} settings in the config file. {count} connections stay closed. :unknown lists them" }
@@ -291,6 +292,7 @@
 "unknown.history" = "no new filter is kept"
 "unknown.ignored" = "not used"
 "unknown.value" = "value not understood"
+"unknown.value_of" = "{name}: value not understood"
 "unknown.value_said" = "“{value}” is not understood"
 "unknown.way" = "If a newer datarig wrote it, update this one. If it is misspelt, correct that line. Then start datarig again."
 "setting.unread" = "the file's value is not understood"

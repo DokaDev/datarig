@@ -726,6 +726,8 @@ pub struct App {
     pub(crate) session_test: Option<sessions::SessionTest>,
     /// The profile form's tunnel secret, applied once its save went through.
     pending_tunnel_secret: Option<tunnel::FormSecret>,
+    /// The tunnel's secret of the form that is being saved is in its new store already.
+    tunnel_copy: Option<tunnel::TunnelCopy>,
     /// Host key questions of tunnels, the first one shown.
     host_keys: VecDeque<tunnel::HostKeyWait>,
     /// Secrets tunnels wait for, the first one prompted.
@@ -979,6 +981,7 @@ impl App {
             session_checks: sessions::Checks::of(&cfg.sessions),
             session_test: None,
             pending_tunnel_secret: None,
+            tunnel_copy: None,
             host_keys: VecDeque::new(),
             secret_waits: VecDeque::new(),
             tunnel_saves: std::collections::HashMap::new(),

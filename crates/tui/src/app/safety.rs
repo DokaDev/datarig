@@ -94,6 +94,17 @@ impl App {
         Some(Notice::new(Msg::ConfigClosedCopy { name: name.to_string(), key, line }, Level::Warning))
     }
 
+    /// Why connection `id`, which is not connected, does not open: a connect would refuse it at once, or
+    /// its last attempt failed. A tab that shows nothing yet says that, and not how it is loaded.
+    pub(crate) fn not_opening(&self, id: ProfileId) -> Option<String> {
+        if self.conns.is_connected(id) || self.conns.state(id) == NodeState::Connecting {
+            return None;
+        }
+        let refused = self.profile(id).and_then(|c| self.reach_checks(c).err());
+        let failed = || self.conns.get(id).filter(|c| c.state() == NodeState::Failed).and_then(|c| c.error.clone());
+        refused.or_else(failed).map(|n| n.render(&self.i18n).to_string())
+    }
+
     /// The place of the first thing that closes connection `c`.
     fn closed_by(&self, c: &ConnectionConfig) -> Option<(String, String)> {
         self.unread.iter().find(|u| u.closes(c, &self.policies)).map(Self::unread_place)

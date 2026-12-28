@@ -566,7 +566,8 @@ fn something_unknown_in_its_table_keeps_nothing_new() {
     let kept = [("id > 1".to_string(), String::new())];
     assert_eq!(state.entries(&key(&cfg)), kept);
     let effect = Effect::Careful(Careful::History);
-    h.app.unread = vec![Unread { key: "history.later".into(), line: Some(3), value: false, said: None, effect }];
+    h.app.unread =
+        vec![Unread { key: "history.later".into(), line: Some(3), value: false, said: None, connection: None, effect }];
     ran(&mut h, "id > 2");
     flush(&mut h);
     assert_eq!(state.entries(&key(&cfg)), kept);

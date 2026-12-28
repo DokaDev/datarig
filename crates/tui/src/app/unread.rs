@@ -40,6 +40,14 @@ impl App {
         self.unread.iter().find(|u| u.effect == Effect::Careful(careful)).map(Self::unread_place)
     }
 
+    /// Why no stored secret is moved to another store or account: none can be stored, so the one that is
+    /// there would be lost or left behind. Asked before anything is written or removed.
+    pub(super) fn secret_move_refused(&self) -> Option<Notice> {
+        let (key, line) = self.careful(Careful::Secrets)?;
+        let error = self.i18n.msg(&Msg::SecretErrorNoNew { key, line }).to_string();
+        Some(Notice::new(Msg::SourceChangeFailed { error }, Level::Error))
+    }
+
     /// At the start: what is not known and what follows, each once, and in the error log.
     pub(super) fn unread_at_launch(&mut self) {
         let log = ErrorLog::new(self.paths.errors_log());
@@ -143,6 +151,11 @@ impl App {
         all.into_iter().filter(|(_, found)| !found.is_empty()).collect()
     }
 
+    /// The name of the connection that `u` stands in.
+    fn unread_connection(&self, u: &Unread) -> Option<String> {
+        self.profile(u.connection?).map(|p| p.name.clone())
+    }
+
     /// What `u` does, in a few words beside its key.
     pub(crate) fn unread_brief(&self, u: &Unread) -> String {
         let names = || {
@@ -165,9 +178,10 @@ impl App {
             Effect::Careful(Careful::Updates) => label(Label::UnknownUpdates),
             Effect::Careful(Careful::History) => label(Label::UnknownHistory),
             Effect::Default if !u.value => label(Label::UnknownIgnored),
-            Effect::Default => match &u.said {
-                Some(v) => msg(Msg::UnknownValueSaid { value: sanitize_cell(v) }),
-                None => label(Label::UnknownValue),
+            Effect::Default => match (&u.said, self.unread_connection(u)) {
+                (Some(v), _) => msg(Msg::UnknownValueSaid { value: sanitize_cell(v) }),
+                (None, Some(name)) => msg(Msg::UnknownValueOf { name }),
+                (None, None) => label(Label::UnknownValue),
             },
         }
     }
@@ -261,7 +275,10 @@ impl App {
             Effect::Default if command::SETTINGS.iter().any(|s| s.key == u.key) => {
                 Msg::ConfigUnreadSetting { key, line }
             }
-            Effect::Default => Msg::ConfigUnreadValue { key, line },
+            Effect::Default => match self.unread_connection(u) {
+                Some(name) => Msg::ConfigUnreadValueOf { name, key, line },
+                None => Msg::ConfigUnreadValue { key, line },
+            },
             Effect::Careful(Careful::Secrets) => Msg::ConfigUnreadSecrets { key, line },
             Effect::Careful(Careful::Updates) => Msg::ConfigUnreadUpdates { key, line },
             Effect::Careful(Careful::History) => Msg::ConfigUnreadHistory { key, line },

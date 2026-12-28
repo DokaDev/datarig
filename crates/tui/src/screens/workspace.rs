@@ -319,7 +319,10 @@ fn ddl_state_text(app: &App) -> Option<String> {
     let key = app.key_for(Action::ReloadDdl, Ctx::Ddl);
     let msg = match &d.state {
         DdlState::Loaded => return None,
-        DdlState::NotLoaded => Msg::DdlStateNotLoaded { key },
+        DdlState::NotLoaded => match app.tab().profile.and_then(|id| app.not_opening(id)) {
+            Some(error) => Msg::DdlStateFailed { error, key },
+            None => Msg::DdlStateNotLoaded { key },
+        },
         DdlState::Connecting => Msg::Label(Label::DdlStateConnecting),
         DdlState::Loading => Msg::Label(Label::DdlStateLoading),
         DdlState::Locked => Msg::DdlStateLocked { key },
@@ -1565,6 +1568,7 @@ pub(crate) fn draw_results(app: &mut App, area: Rect, buf: &mut Buffer) {
         (id, at(&t.grid), gap, peek)
     };
     let before = grid_was(app.tab());
+    let refused_table = app.tab().profile.filter(|_| app.tab().is_table()).and_then(|id| app.not_opening(id));
     // A peek below the grid's row: the lines it asks of the grid.
     let gap =
         app.tab().peek.as_deref().map(|p| crate::widgets::grid::Gap::new(p.anchor, p.body(&app.i18n, area.width)));
@@ -1576,6 +1580,8 @@ pub(crate) fn draw_results(app: &mut App, area: Rect, buf: &mut Buffer) {
             // the run key loads it.
             let t = if t.exec.running.is_some() {
                 app.i18n.label(Label::ResultsRunning)
+            } else if let Some(error) = refused_table {
+                app.i18n.msg(&Msg::TableRefused { error, run: app.run_key().into() })
             } else if t.is_table() {
                 app.i18n.msg(&Msg::TableNotLoaded { run: app.run_key().into() })
             } else {

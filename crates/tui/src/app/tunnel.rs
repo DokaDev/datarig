@@ -31,7 +31,7 @@ use datarig_core::fault::ErrorLog;
 use datarig_core::profile::ssh::{SshAuth, SshSettings};
 use datarig_core::profile::tunnel::{Route, RouteError, TunnelId, TunnelPreset, route};
 use datarig_core::secret::Lookup;
-use datarig_core::secret::source;
+use datarig_core::secret::source::{self, SwitchError};
 use datarig_core::transport::{BoxedStream, DialError, Dialer, DialerRef};
 use datarig_ssh::known_hosts::KnownHosts;
 use datarig_ssh::tunnel::{
@@ -371,8 +371,16 @@ pub(super) struct FormSecret {
     pub typed: Option<String>,
 }
 
+/// A tunnel's secret that changes its store was written to the new one and read back. The config is
+/// saved next, and only then does the old copy go.
+pub(super) struct TunnelCopy {
+    account: String,
+    to: SourceKind,
+    copied: source::Copied,
+}
+
 /// The store a tunnel's secret is kept in, if it is kept (its method has one, its source stores).
-fn secret_store(s: Option<&SshSettings>) -> Option<SourceKind> {
+pub(super) fn secret_store(s: Option<&SshSettings>) -> Option<SourceKind> {
     s.filter(|s| s.auth.has_secret()).map(|s| s.source().kind()).filter(|k| k.stores_secret())
 }
 
@@ -1072,18 +1080,98 @@ impl App {
         }
     }
 
+    /// Step 1 of a save in which the tunnel's secret changes its store from `from` to `to`: `typed`, else
+    /// the stored one, is written to the new store and read back (the keychain on a worker, while the form
+    /// waits). The save goes on in [`App::on_tunnel_copied`], as it does for a connection's password
+    /// ([`source::switch_copy`]): the old copy goes last, so none is lost where the new store fails.
+    pub(super) fn copy_tunnel_secret(
+        &mut self,
+        account: String,
+        from: SourceKind,
+        to: SourceKind,
+        typed: Option<String>,
+    ) {
+        if let Some(m) = self.secret_move_refused() {
+            self.pending_tunnel_secret = None;
+            return self.flash(m);
+        }
+        if let Some(f) = self.overlays.form_mut() {
+            f.saving = true;
+        }
+        let key = account.clone();
+        let work = move |s: &Stores| match source::switch_copy(s, from, to, &key, typed.as_deref()) {
+            // Without a keychain there is nothing in it to copy.
+            Err(SwitchError::Read(SourceError::Keychain(f))) if keychain::no_keychain(&f) => {
+                Ok(source::Copied::default())
+            }
+            r => r,
+        };
+        if from == SourceKind::Keychain || to == SourceKind::Keychain {
+            self.keychain_job(vec![account.clone()], work, move |result| keychain::KeychainDone::TunnelCopied {
+                account,
+                from,
+                to,
+                result,
+            });
+        } else {
+            let result = work(self.secrets.stores());
+            self.on_tunnel_copied(account, from, to, result);
+        }
+    }
+
+    /// The secret is in its new store: the form is saved. Else it stays open, and nothing changed.
+    pub(super) fn on_tunnel_copied(
+        &mut self,
+        account: String,
+        from: SourceKind,
+        to: SourceKind,
+        result: Result<source::Copied, SwitchError>,
+    ) {
+        if let Some(f) = self.overlays.form_mut() {
+            f.saving = false;
+        }
+        match result {
+            Ok(copied) => {
+                self.tunnel_copy = Some(TunnelCopy { account, to, copied });
+                if self.overlays.form().is_some_and(super::profiles::ProfileForm::is_tunnel) {
+                    self.save_tunnel_form();
+                } else {
+                    self.apply_form();
+                }
+                self.end_tunnel_copy();
+            }
+            Err(e) => {
+                self.pending_tunnel_secret = None;
+                let m = self.switch_failed(from, e);
+                self.flash(m);
+            }
+        }
+    }
+
+    /// A save that a tunnel's secret was copied for is over. When it did not take the copy
+    /// ([`App::tunnel_copy`] is there still), nothing was saved, and the copy goes again.
+    pub(super) fn end_tunnel_copy(&mut self) {
+        // The connection's password is on its way to its own new store.
+        if self.overlays.form().is_some_and(|f| f.saving) {
+            return;
+        }
+        if let Some(c) = self.tunnel_copy.take() {
+            self.undo_copy(c.to, c.account, c.copied);
+        }
+    }
+
     /// The profile form was saved: a secret typed for the tunnel goes to its store; a store the
     /// tunnel's secret no longer uses loses it (the keychain on a worker).
     pub(super) fn apply_tunnel_secret(&mut self, f: FormSecret) {
         let account = SshSettings::account(f.id);
+        let copied = self.tunnel_copy.take().is_some();
         let (old, new) = (secret_store(f.old.as_ref()), secret_store(f.new.as_ref()));
+        let name = self.profile(f.id).map(|p| p.name.clone()).unwrap_or_default();
         if let Some(kind) = old.filter(|k| Some(*k) != new) {
-            if kind == SourceKind::Keychain {
-                self.remove_from_keychain(vec![account.clone()]);
-            } else {
-                self.remove_secret(kind, &account);
-            }
-            self.secrets.forget(&account);
+            self.old_secret_goes(&account, kind, new, name);
+        }
+        if copied {
+            return;
         }
         let (Some(kind), Some(text)) = (new, f.typed) else { return };
         self.secrets.forget(&account);
@@ -1092,7 +1180,23 @@ impl App {
             self.save_account_to_keychain(&p, account, text, keychain::AfterSave::Form { plaintext: false });
         } else if let Err(e) = self.secrets.save_in(kind, &account, &text) {
             let m = self.not_stored(&p.name, true, &e);
+            self.notices.push(m.clone());
             self.flash(m);
+        }
+    }
+
+    /// The secret of a tunnel leaves the store `from`. It is in its new one (`to`) already, or no store
+    /// keeps it from now on, which is said: then it was the last copy.
+    pub(super) fn old_secret_goes(&mut self, account: &str, from: SourceKind, to: Option<SourceKind>, name: String) {
+        if to.is_none() {
+            let said = Msg::SshSecretRemoved { name, from: self.source_text(from) };
+            return self.drop_stored(from, account, said);
+        }
+        self.secrets.forget(account);
+        if from == SourceKind::Keychain {
+            self.remove_from_keychain(vec![account.to_string()]);
+        } else {
+            self.remove_secret(from, account);
         }
     }
 

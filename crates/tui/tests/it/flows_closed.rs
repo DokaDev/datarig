@@ -68,7 +68,7 @@ fn config(ran: &Ran) -> Config {
 }
 
 fn unread(key: &str, effect: Effect) -> Unread {
-    Unread { key: key.into(), line: Some(7), value: false, said: None, effect }
+    Unread { key: key.into(), line: Some(7), value: false, said: None, connection: None, effect }
 }
 
 /// The app as it starts, with `effect` in the file.

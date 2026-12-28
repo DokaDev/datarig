@@ -72,6 +72,8 @@ pub struct Unread {
     /// What the file has there, only for a display setting that is known here (`icons = "some"`). The
     /// value of anything else is never kept: it can be a password, and this is shown and logged.
     pub said: Option<String>,
+    /// The connection that it stands in, whatever it does there: the key alone does not say which.
+    pub connection: Option<ProfileId>,
     pub effect: Effect,
 }
 
@@ -259,7 +261,11 @@ pub(super) fn look(text: &str) -> Result<Looked, ConfigError> {
                 let (line, value) = (line_of(text, spans.as_table(), &full), !is_unknown_key(&e));
                 let said =
                     Some(&full).filter(|_| value && effect == Effect::Default).and_then(|p| display_value(&all, p));
-                left.unread.push(Unread { key: named(&full), line, value, said, effect });
+                let connection = match &piece.effect {
+                    Effect::Connection(id) => Some(*id),
+                    _ => None,
+                };
+                left.unread.push(Unread { key: named(&full), line, value, said, connection, effect });
                 left.paths.push(full);
             }
             // A key that is not known here is not missed by anything.

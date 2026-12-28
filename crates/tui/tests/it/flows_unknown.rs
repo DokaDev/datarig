@@ -277,6 +277,27 @@ fn a_key_with_control_characters_does_not_reach_the_terminal() {
     assert!(!screen.contains('\u{1b}') && screen.contains("[31mb↵c"), "{screen}");
 }
 
+/// The key is the same in every connection, so the name stands beside it.
+#[test]
+fn a_wrong_color_is_told_with_its_connection() {
+    for (setting, wrong) in [("color", "\"hunter-c\""), ("icon", "7"), ("folder", "[1]")] {
+        let text = file().replace("name = \"open\"\n", &format!("name = \"open\"\n{setting} = {wrong}\n"));
+        let (_dir, mut h) = app(&format!("wrong-{setting}"), &text);
+        assert!(connection(&h, "open").contains('○'), "{setting}: it opens");
+        h.command("unknown");
+        h.keys("G");
+        let mut found = false;
+        for _ in 0..8 {
+            let screen = h.screen(160, 60);
+            assert!(!screen.contains("hunter"), "{setting}: {screen}");
+            assert!(screen.contains("open: value not understood"), "{setting}: {screen}");
+            found |= screen.contains(&format!("“connections.{setting}” of open"));
+            h.keys("k");
+        }
+        assert!(found, "{setting}: in full");
+    }
+}
+
 /// One message for all of them, as a connect clears the messages of the start; the line stays.
 #[test]
 fn the_start_says_it_once() {
@@ -359,6 +380,83 @@ fn a_restored_tab_of_a_closed_connection_opens_nothing() {
     refused(&mut h, "a run in it");
     assert!(h.app.tab().exec.running.is_none(), "the run is not left waiting");
     assert_eq!(h.app.tab().editor.text(), "select 'kept'");
+}
+
+/// Every kind of tab that comes back on a connection that is refused at once, whatever the reason: its
+/// body says why and goes on saying it. It is not left "Connecting…", and nothing goes to a server,
+/// neither when it is asked for again, nor later, nor after another tab.
+#[test]
+fn no_tab_waits_for_a_connection_that_is_refused() {
+    let reasons = [
+        ("unknown", "proxy = \"x\"\n", "“connections.proxy”"),
+        ("environment", "policy = \"gone\"\n", "“gone”"),
+        ("tunnel", "tunnel = \"gone\"\n", "“gone”"),
+    ];
+    let kinds = [
+        ("monitor", "", "r"),
+        ("ddl", "object = \"relation\"\nschema = \"shop\"\nname = \"users\"\n", "r"),
+        ("relations", "schema = \"shop\"\ntable = \"users\"\n", "r"),
+        ("table", "schema = \"shop\"\ntable = \"users\"\n", ""),
+    ];
+    let mut wrong = Vec::new();
+    for (reason, line, says) in reasons {
+        for (kind, more, again) in kinds {
+            let dir = Scratch::new(&format!("tab-{reason}-{kind}"));
+            let state = dir.0.join("state");
+            std::fs::create_dir_all(state.join("consoles")).unwrap();
+            let id = "8f0c6d1e-2b4a-4c1e-9a53-0d1f6a7b2c03";
+            let ws = format!(
+                "version = 3\nactive = 1\n[[tabs]]\nid = \"aaaa\"\nkind = \"console\"\nconsole = 1\n\
+                 [[tabs]]\nid = \"bbbb\"\nkind = \"{kind}\"\nprofile = \"{id}\"\n{more}"
+            );
+            std::fs::write(state.join("consoles").join("aaaa.sql"), "select 1").unwrap();
+            std::fs::write(state.join("workspace.toml"), ws).unwrap();
+            let config = format!(
+                "version = 2\n\n[[connections]]\nid = \"{id}\"\nname = \"shut\"\ndriver = \"postgres\"\nhost = \"h\"\n\
+                 port = 5432\nuser = \"u\"\ndatabase = \"d\"\n{line}"
+            );
+            let mut h = launch(&dir, &config, Lang::En, Startup::Normal);
+            assert_eq!(h.app.tabs.len(), 2, "{kind}");
+            let mut look = |h: &mut Harness, when: &str| {
+                h.settle();
+                let screen = h.screen(200, 40);
+                // The body: neither the explorer nor the status bar.
+                let body: String = screen.lines().take(39).filter_map(|l| l.get(l.find("││")? + 6..)).collect();
+                let waits = ["Connecting…", "Reading the", "Opening the"].iter().any(|w| body.contains(w));
+                let tells = ["loads it", "reads the DDL", "reads the relations"].iter().any(|w| body.contains(w));
+                if waits || tells || !body.contains(says) {
+                    wrong.push(format!("{kind}, {reason}, {when}: {body}"));
+                }
+                assert!(h.driver.sessions.lock().unwrap().is_empty(), "{kind}, {reason}, {when}");
+            };
+            // Before it is asked for as well: no key is named that would not load it.
+            if kind != "monitor" {
+                look(&mut h, "as it comes back");
+            }
+            // As a user goes there.
+            h.key(KeyCode::Tab);
+            match kind {
+                // It is loaded when it is asked for.
+                "table" => h.ctrl('e'),
+                "monitor" => h.settle(),
+                _ => h.keys("r"),
+            }
+            look(&mut h, "shown");
+            match again {
+                "" => h.ctrl('e'),
+                key => h.keys(key),
+            }
+            look(&mut h, "asked again");
+            h.advance(std::time::Duration::from_secs(120));
+            look(&mut h, "two minutes later");
+            h.keys("gT");
+            h.settle();
+            h.keys("gt");
+            h.app.focus = Focus::Results;
+            look(&mut h, "after another tab");
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }
 
 /// A saved query, run on a closed connection that is picked for it, and opened again on that one.
