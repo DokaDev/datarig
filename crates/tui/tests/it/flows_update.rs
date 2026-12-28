@@ -216,6 +216,25 @@ fn each_switch_that_turns_it_off_makes_no_request() {
             assert!(s.state().last_attempt.is_none(), "{what}: nothing written");
         }
     }
+    // `[updates]` has something that is not known here: it may be what forbids the request.
+    for (tag, more, calls) in
+        [("unknown", "channel = \"beta\"\n", 0), ("value", "check = \"weekly\"\n", 0), ("known", "", 1)]
+    {
+        let s = State::new(&format!("off-{tag}"));
+        let path = s.0.join("config.toml");
+        std::fs::write(&path, format!("version = 2\n\n[updates]\n{more}")).unwrap();
+        let (cfg, error) = datarig_core::config::load(Some(path));
+        assert!(error.is_none(), "{error:?}");
+        let fetch = FakeFetch::new(newer());
+        let (mut h, mut rx) = launch(&cfg, Some(&s), &[], fetch.clone());
+        h.app.first_frame_drawn();
+        match calls {
+            0 => quiet(&mut rx),
+            _ => answered(&mut h, &mut rx),
+        }
+        assert_eq!(fetch.calls(), calls, "{tag}");
+        assert_eq!(s.state().last_attempt.is_some(), calls > 0, "{tag}");
+    }
     // An update.toml that cannot be read: no request, and it is left as it is.
     let s = State::new("off-unreadable");
     std::fs::write(s.file(), "latest = 9\n").unwrap();

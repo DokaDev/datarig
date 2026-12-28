@@ -20,6 +20,7 @@ fn rows(a: &App) -> Vec<String> {
             let inside = r.profile().is_some() || matches!(r.kind, RowKind::Folder(_));
             let t = match r.kind {
                 RowKind::NewConnection => "+".to_string(),
+                RowKind::Unread => "(unknown settings)".to_string(),
                 RowKind::ConnectionsHeader => "[connections]".to_string(),
                 RowKind::Folder(f) => format!("{}/", f.name()),
                 RowKind::Profile(id) => a.profile(id).unwrap().name.clone(),

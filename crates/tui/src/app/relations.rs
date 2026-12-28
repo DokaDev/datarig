@@ -358,6 +358,10 @@ impl App {
         let say = |m: Msg| self.i18n.msg(&m).to_string();
         let mut start = say(Msg::RelationsStart { name: name.clone() });
         let state = self.relations_state(t);
+        // Neither is a key named that would not help.
+        let waits = matches!(state, RelationsState::NotRead | RelationsState::NotConnected);
+        let refused = t.profile.filter(|_| waits).and_then(|id| self.not_opening(id));
+        let state = refused.map_or(state, RelationsState::Failed);
         let (note, tone) = match &state {
             RelationsState::Shown => (None, Tone::Plain),
             RelationsState::NotRead => (Some(Msg::RelationsStateNotRead { key: key.clone() }), Tone::Note),

@@ -220,6 +220,7 @@
 "keyctx.status_ask" = "상태 표시줄 질문"
 "keyctx.overlay.whats_new" = "새 소식"
 "keyctx.overlay.update_notice" = "업데이트 알림"
+"keyctx.overlay.unknown" = "모르는 설정"
 "keyctx.monitor" = "모니터"
 "keyctx.monitor.filter" = "모니터: 필터"
 "hint.monitor_view" = "보기"

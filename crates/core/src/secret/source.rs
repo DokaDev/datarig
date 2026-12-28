@@ -10,9 +10,9 @@
 //! | `prompt` | `password_source = "prompt"` | asked on every connect, never stored |
 //!
 //! [`lookup`] resolves a source (blocking: the keychain may wait for the user, a command may
-//! run for up to its timeout). [`switch`] moves a stored password when a profile changes its
-//! source: the new copy is written and read back, the config is saved, and only then is the
-//! old copy removed.
+//! run for up to its timeout). A stored password moves when a profile changes its source: the new copy
+//! is written and read back ([`switch_copy`]), the config is saved, and only then is the old copy removed
+//! ([`switch_remove`]); when it could not be saved the new place is as it was ([`switch_undo`]).
 
 use super::command::{self, CommandError};
 use super::file::FileError;
@@ -246,8 +246,6 @@ pub enum SwitchError {
     Write(SourceError),
     /// The new store gave back something else than what was written.
     Mismatch(SourceKind),
-    /// Saving the config failed; both copies (if any) are kept: the caller removes the new one.
-    Config(crate::fault::Fault),
 }
 
 /// What a finished source change did.
@@ -261,41 +259,49 @@ pub struct Switched {
     pub remove_failed: Option<SourceError>,
 }
 
-/// Change a profile's source from `from` to `to` without ever losing its password:
-///
-/// 1. When `to` stores passwords: the password is `typed` (the form's field) or, when `from`
-///    stores one, the old copy. It is written to the new store and read back ([`store_verified`]).
-/// 2. `save_config` records the new source.
-/// 3. Only then is the old copy removed (when `from` stores passwords in another store).
-///
-/// Any failure in 1–2 stops before anything is removed. Steps 1 and 3 are also
-/// [`switch_copy`] and [`switch_remove`], for a caller that runs them off its thread (the
-/// keychain may take its time) and saves the config in between on its own.
-pub fn switch(
-    stores: &Stores,
-    from: SourceKind,
-    to: SourceKind,
-    account: &str,
-    typed: Option<&str>,
-    save_config: impl FnOnce() -> Result<(), crate::fault::Fault>,
-) -> Result<Switched, SwitchError> {
-    let copied = switch_copy(stores, from, to, account, typed)?;
-    save_config().map_err(SwitchError::Config)?;
-    let mut out = switch_remove(stores, from, to, account);
-    out.copied = copied;
-    Ok(out)
+/// What [`switch_copy`] did in the new store.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Copied {
+    /// A password was written (there may be none: nothing typed and nothing stored).
+    pub copied: bool,
+    /// The one that was written: only while it is there is it undone.
+    written: String,
+    /// What the new store had under that account before. It may be another password that is worth
+    /// something, so it is there again when the change does not come about.
+    before: Option<String>,
 }
 
-/// Step 1 of [`switch`]: the password written to the new store and read back. `Ok(true)` when
-/// one was copied (there may be none: nothing typed and nothing stored).
+impl Copied {
+    /// Another password was there: when the change is not undone, it is gone.
+    pub fn replaced(&self) -> bool {
+        self.copied && self.before.as_ref().is_some_and(|b| *b != self.written)
+    }
+}
+
+/// Never the password.
+impl std::fmt::Debug for Copied {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Copied").field("copied", &self.copied).field("before", &self.before.is_some()).finish()
+    }
+}
+
+/// Change a source from `from` to `to` without ever losing its password, step 1 of 3:
+///
+/// 1. When `to` stores passwords: the password is `typed` (the form's field) or, when `from` stores one,
+///    the old copy. It is written to the new store and read back ([`store_verified`]).
+/// 2. The caller saves the config with the new source. When that fails, [`switch_undo`].
+/// 3. Only then is the old copy removed: [`switch_remove`].
+///
+/// A failure here leaves both stores as they were. The steps are apart as the keychain may take its time:
+/// 1 and 3 run off the caller's thread.
 pub fn switch_copy(
     stores: &Stores,
     from: SourceKind,
     to: SourceKind,
     account: &str,
     typed: Option<&str>,
-) -> Result<bool, SwitchError> {
-    let Some(new) = store_of(stores, to) else { return Ok(false) };
+) -> Result<Copied, SwitchError> {
+    let Some(new) = store_of(stores, to) else { return Ok(Copied::default()) };
     let secret = match typed.filter(|t| !t.is_empty()) {
         Some(t) => Some(t.to_string()),
         None if from == to => None,
@@ -309,18 +315,31 @@ pub fn switch_copy(
             None => None,
         },
     };
-    let Some(secret) = secret else { return Ok(false) };
+    let Some(secret) = secret else { return Ok(Copied::default()) };
     if to == SourceKind::File {
         stores.check_file().map_err(|e| SwitchError::Write(SourceError::File(e)))?;
     }
-    match store_verified(new, account, &secret) {
-        Ok(()) => Ok(true),
-        Err(StoreError::Mismatch) => Err(SwitchError::Mismatch(to)),
-        Err(StoreError::Unavailable(e)) => Err(SwitchError::Write(store_failure(to, e))),
-    }
+    // Not known, what is there: nothing is written over it.
+    let before = new.get(account).map_err(|Unavailable(e)| SwitchError::Write(store_failure(to, e)))?;
+    let failed = match store_verified(new, account, &secret) {
+        Ok(()) => return Ok(Copied { copied: true, written: secret, before }),
+        Err(StoreError::Mismatch) => SwitchError::Mismatch(to),
+        Err(StoreError::Unavailable(e)) => SwitchError::Write(store_failure(to, e)),
+    };
+    // Written all the same, as far as the store says: what was there goes back.
+    let _ = new.replace_if(account, &secret, before.as_deref());
+    Err(failed)
 }
 
-/// Step 3 of [`switch`], once the config says `to`: the old store's copy removed (when `from`
+/// The new store as it was before [`switch_copy`], whose change of the config was not saved. What somebody
+/// else has put there since stays.
+pub fn switch_undo(stores: &Stores, to: SourceKind, account: &str, copied: Copied) -> Result<(), SourceError> {
+    let Some(store) = store_of(stores, to).filter(|_| copied.copied) else { return Ok(()) };
+    let undone = store.replace_if(account, &copied.written, copied.before.as_deref());
+    undone.map(|_| ()).map_err(|Unavailable(e)| store_failure(to, e))
+}
+
+/// Step 3 of [`switch_copy`], once the config says `to`: the old store's copy removed (when `from`
 /// stores passwords in another store). `copied` is left `false`.
 pub fn switch_remove(stores: &Stores, from: SourceKind, to: SourceKind, account: &str) -> Switched {
     let mut out = Switched::default();

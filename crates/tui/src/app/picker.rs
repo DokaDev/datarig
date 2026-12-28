@@ -21,6 +21,7 @@ use super::profiles::{DRIVERS, EnvChoice, Field, FormKind, SessionChoice, SshCho
 use super::*;
 use crate::theme;
 use crate::widgets::list_picker::{Entry, ListPicker, Outcome};
+use datarig_core::config::part::Effect;
 use datarig_core::policy::{self, Environment};
 use datarig_core::profile::dsn::Scheme;
 use datarig_core::profile::ssh::SshAuth;
@@ -155,6 +156,19 @@ impl Picker {
     }
 }
 
+/// `entry`, marked when something in it is not known here (`unread`: what): a connection that picks it
+/// stays closed.
+fn marked<T>(mut entry: Entry<T>, unread: Option<String>) -> Entry<T> {
+    if let Some(why) = unread {
+        entry.mark = Some((format!("{} ", crate::widgets::explorer::UNREAD), theme::cur().error));
+        if !why.is_empty() {
+            entry.hint = if entry.hint.is_empty() { why } else { format!("{why} · {}", entry.hint) };
+            entry.hint_tones.clear();
+        }
+    }
+    entry
+}
+
 impl App {
     /// `Enter` on the profile form's SSH tunnel: the list of what it can be, the current one
     /// selected.
@@ -185,7 +199,11 @@ impl App {
                         }
                     },
                 };
-                Entry::new(c, label, hint)
+                let unread = match &c {
+                    SshChoice::Preset(name) => self.unread_reason(&Effect::Tunnel(name.clone())),
+                    _ => None,
+                };
+                marked(Entry::new(c, label, hint), unread)
             })
             .collect();
         let new = self.config_writable().then(|| i18n.label(Label::FormSshPickerNew).to_string());
@@ -330,7 +348,11 @@ impl App {
                         None => (i18n.msg(&Msg::FormSessionMissing { name: name.clone() }).to_string(), String::new()),
                     },
                 };
-                Entry::new(c, label, hint)
+                let unread = match &c {
+                    SessionChoice::Named(name) => self.unread_reason(&Effect::Startup(name.clone())),
+                    _ => None,
+                };
+                marked(Entry::new(c, label, hint), unread)
             })
             .collect();
         let current = match field {
@@ -481,13 +503,13 @@ impl App {
                         let hint = self.rules_hint(self.policies.default_rules());
                         let mut e = entry(c, None, label, hint);
                         e.hint_tones = tones(None, self.policies.default_rules());
-                        e
+                        marked(e, self.default_rules_unread())
                     }
                     EnvChoice::Named(name) => match f.environments.iter().find(|e| e.name == *name) {
                         Some(e) => {
                             let mut out = entry(c.clone(), Some(e), name.clone(), self.rules_hint(&e.policy));
                             out.hint_tones = tones(None, &e.policy);
-                            out
+                            marked(out, self.unread_reason(&Effect::Environment(name.clone())))
                         }
                         None => {
                             let label = i18n.msg(&Msg::FormEnvMissing { name: name.clone() }).to_string();

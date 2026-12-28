@@ -104,6 +104,8 @@ pub enum Command {
     Session,
     /// `:whatsnew`: the release notes of every version this build carries.
     WhatsNew,
+    /// `:unknown`: what of the config file this version does not know.
+    Unknown,
     /// `:message` (`:msg`): the last status-bar message, whole.
     Message,
     /// `:update`: what the update check knows.
@@ -508,6 +510,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         arg: None,
         label: Label::ActionWhatsNew,
         action: Some(Action::WhatsNew),
+    },
+    CommandSpec {
+        command: Command::Unknown,
+        name: "unknown",
+        aliases: &[],
+        arg: None,
+        label: Label::ActionUnknown,
+        action: Some(Action::ListUnread),
     },
     CommandSpec {
         command: Command::Update,

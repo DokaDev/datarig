@@ -12,6 +12,7 @@ use crate::app::settings::{SettingsRow, groups};
 use crate::text::{Align, fit, width, wrap_words};
 use crate::theme;
 use crate::widgets::dialog::{centered, modal};
+use crate::widgets::explorer::UNREAD;
 use crate::widgets::put;
 use crate::widgets::statusbar::level_color;
 use datarig_i18n::{Label, Msg};
@@ -55,7 +56,9 @@ pub(crate) fn draw_settings(app: &mut App, area: Rect, buf: &mut Buffer) {
     // A short screen keeps the first lines of the description under the list, which scrolls
     // in what is left.
     let list_lines = groups.iter().map(|(_, items)| 1 + items.len()).sum::<usize>();
-    let reserved = lines.len().min(DESCRIPTION_MIN);
+    // What is said of a value in the file comes on top of those lines.
+    let unread = selected_spec.map_or(0, |spec| unread_lines(app, spec.key, tw).len());
+    let reserved = lines.len().min(DESCRIPTION_MIN + unread);
     // A blank line on top when there is room for it.
     if inner.height >= 26 && list_lines + reserved < usize::from(bottom.saturating_sub(y)) {
         y += 1;
@@ -139,8 +142,10 @@ pub(crate) fn draw_settings(app: &mut App, area: Rect, buf: &mut Buffer) {
                 next: if whole { Rect::new(cx + used - 2, y, 2, 1) } else { Rect::default() },
             });
             cx += used + 2;
-            if let Some((_, label)) = value {
-                let left = tw.saturating_sub((cx - x) as usize);
+            let left = tw.saturating_sub((cx - x) as usize);
+            if let Some(why) = app.setting_unread_short(spec.key) {
+                put(buf, cx, y, &format!("{UNREAD} {why}"), left, Style::new().fg(th.warning).patch(bg));
+            } else if let Some((_, label)) = value {
                 put(buf, cx, y, &label, left, Style::new().fg(th.fg_muted).patch(bg));
             }
             row += 1;
@@ -182,6 +187,11 @@ pub(crate) fn draw_settings(app: &mut App, area: Rect, buf: &mut Buffer) {
 /// The lines of the description that keep their place under the list on a short screen.
 const DESCRIPTION_MIN: usize = 3;
 
+/// What the config file has for setting `key` that is not known here, in full.
+fn unread_lines(app: &App, key: &str, tw: usize) -> Vec<String> {
+    app.setting_unread(key).map(|u| wrap_words(&app.unread_notice(u).render(&app.i18n), tw)).unwrap_or_default()
+}
+
 /// The lines under the list for setting `spec`, `tw` columns wide: its description, after the
 /// icons' preview or the theme's state for those, and the config file's path.
 fn description(app: &App, spec: &SettingSpec, tw: usize) -> Vec<(String, Style)> {
@@ -189,6 +199,8 @@ fn description(app: &App, spec: &SettingSpec, tw: usize) -> Vec<(String, Style)>
     let i18n = &app.i18n;
     let surface = |fg| Style::new().fg(fg).bg(th.surface);
     let mut lines: Vec<(String, Style)> = Vec::new();
+    // What the file has instead of a value that is understood, or a careful choice that is taken.
+    lines.extend(unread_lines(app, spec.key, tw).into_iter().map(|l| (l, surface(th.warning))));
     // For `icons` the preview and its hint come first: they must show on a small screen.
     if spec.key == "icons" {
         let preview = i18n.msg(&Msg::SettingIconsPreview { preview: crate::icons::preview() });

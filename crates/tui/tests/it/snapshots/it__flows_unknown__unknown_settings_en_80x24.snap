@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_unknown.rs
+expression: backend
+---
+"╭ Explorer ────────────╮╭ Workspace ───────────────────────────────────────────╮"
+"│ ╭ Settings ────────────────────────────────────────────────────────────────╮ │"
+"│ │ Display                                                                  │ │"
+"│▾│   Nerd Font icons           ‹ auto          ›  ! “sometimes” in the fil… │ │"
+"│ │   Command line position     ‹ popup         ›  A popup near the top of … │ │"
+"│ │   Theme                     ‹ terminal      ›  Your terminal's own colo… │ │"
+"│ │   Explorer: size colours    ‹ 3             ›  3 levels: amber from 1 M… │ │"
+"│ │   Tips                      ‹ always        ›  Always, in empty places   │ │"
+"│ │   Background                ‹ theme         ›  The theme's               │ │"
+"│ │   Animations                ‹ auto          ›  Auto, on except in a rem… │ │"
+"│▾│ Editor                                                                   │ │"
+"│ │   Cursor shape              ‹ on            ›  By mode (block or bar)    │ │"
+"│▾│   Yanks to the clipboard    ‹ on            ›  Yes, as Vim with clipboa… │ │"
+"│ │   Formatter: keywords       ‹ preserve      ›  As written                │ │"
+"│ │   Formatter: indent         ‹ 4             ›  4 spaces ↓ 27 more lines  │ │"
+"│▾│ The default is used for “icons”: this datarig does not understand its    │ │"
+"│ │ value on line 2 of the config file. Change that line, or pick another    │ │"
+"│▾│ value in the settings and then the default                               │ │"
+"│ │ Preview:                                                             │ │"
+"│ │ If these show as □ or ?, your terminal font lacks Nerd Font glyphs: turn │ │"
+"│ │ icons off, or install one from nerdfonts.com.                            │ │"
+"│ ╰────────────────────────────────────── j/k move · h/l change · Esc close ─╯ │"
+"╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
+" shut stays closed: this datarig does not know “connections.proxy” o… · :msg EN "

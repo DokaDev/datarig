@@ -337,3 +337,44 @@ fn a_stalled_keychain_is_for_debug_builds_and_ends_at_the_limit() {
     assert!(no_answer(&g.get("a").unwrap_err()));
     assert!(g.hanging(), "its thread waits for good");
 }
+
+#[test]
+fn an_entry_is_replaced_only_while_it_is_the_expected_one() {
+    let s = MemoryStore::new();
+    assert!(!s.replace_if("a", "old", Some("new")).unwrap(), "there is none");
+    assert_eq!(s.get("a").unwrap(), None);
+    s.set("a", "old").unwrap();
+    assert!(!s.replace_if("a", "other", None).unwrap());
+    assert!(s.replace_if("a", "old", Some("new")).unwrap());
+    assert_eq!(s.get("a").unwrap().as_deref(), Some("new"));
+    assert!(s.replace_if("a", "new", None).unwrap());
+    assert_eq!(s.get("a").unwrap(), None);
+}
+
+/// A store that replaces at once is asked to, behind the guard against new passwords as well.
+#[test]
+fn the_guard_leaves_a_replacement_to_the_store() {
+    struct AtOnce(std::sync::atomic::AtomicUsize);
+    impl SecretStore for AtOnce {
+        fn get(&self, _: &str) -> Result<Option<String>, Unavailable> {
+            unreachable!("not in two steps")
+        }
+        fn set(&self, _: &str, _: &str) -> Result<(), Unavailable> {
+            unreachable!("not in two steps")
+        }
+        fn delete(&self, _: &str) -> Result<bool, Unavailable> {
+            unreachable!("not in two steps")
+        }
+        fn replace_if(&self, _: &str, _: &str, _: Option<&str>) -> Result<bool, Unavailable> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(true)
+        }
+    }
+    let (store, no_new) = (Arc::new(AtOnce(Default::default())), NoNew::default());
+    let kept = Kept::new(store.clone(), no_new.clone());
+    for why in [None, Some(Fault::other("not known".to_string()))] {
+        no_new.set(why);
+        assert!(kept.replace_if("a", "old", Some("before")).unwrap());
+    }
+    assert_eq!(store.0.load(std::sync::atomic::Ordering::SeqCst), 2);
+}

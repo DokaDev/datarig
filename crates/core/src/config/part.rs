@@ -67,6 +67,13 @@ pub struct Unread {
     pub key: String,
     /// The line of the key.
     pub line: Option<usize>,
+    /// The key is known here: its value is not understood.
+    pub value: bool,
+    /// What the file has there, only for a display setting that is known here (`icons = "some"`). The
+    /// value of anything else is never kept: it can be a password, and this is shown and logged.
+    pub said: Option<String>,
+    /// The connection that it stands in, whatever it does there: the key alone does not say which.
+    pub connection: Option<ProfileId>,
     pub effect: Effect,
 }
 
@@ -251,7 +258,14 @@ pub(super) fn look(text: &str) -> Result<Looked, ConfigError> {
             let shown = matches!(path.as_slice(), [Step::Key(k)] if shown(&piece.effect, k));
             if unknown {
                 let effect = if shown { Effect::Default } else { piece.effect.clone() };
-                left.unread.push(Unread { key: named(&full), line: line_of(text, spans.as_table(), &full), effect });
+                let (line, value) = (line_of(text, spans.as_table(), &full), !is_unknown_key(&e));
+                let said =
+                    Some(&full).filter(|_| value && effect == Effect::Default).and_then(|p| display_value(&all, p));
+                let connection = match &piece.effect {
+                    Effect::Connection(id) => Some(*id),
+                    _ => None,
+                };
+                left.unread.push(Unread { key: named(&full), line, value, said, connection, effect });
                 left.paths.push(full);
             }
             // A key that is not known here is not missed by anything.
@@ -432,6 +446,31 @@ fn line_of(text: &str, t: &dyn TableLike, path: &[Step]) -> Option<usize> {
         [Step::Key(k), rest @ ..] => line_of(text, t.get(k)?.as_table_like()?, rest),
         _ => None,
     }
+}
+
+/// The most of a value that [`Unread::said`] keeps.
+const SAID: usize = 40;
+
+/// What the file has at `path`, when that is a display setting: a word, a number or a switch, and none
+/// of a list or a table.
+fn display_value(file: &Table, path: &[Step]) -> Option<String> {
+    let [Step::Key(top), rest @ ..] = path else { return None };
+    if !DISPLAY.contains(&top.as_str()) {
+        return None;
+    }
+    let mut value = file.get(top)?;
+    for step in rest {
+        let Step::Key(k) = step else { return None };
+        value = value.get(k)?;
+    }
+    let text = match value {
+        Value::String(s) => s.clone(),
+        Value::Integer(_) | Value::Float(_) | Value::Boolean(_) => value.to_string(),
+        _ => return None,
+    };
+    let cut = text.chars().count() > SAID;
+    let kept: String = text.chars().take(if cut { SAID - 1 } else { SAID }).collect();
+    Some(if cut { format!("{kept}…") } else { kept })
 }
 
 /// A path as it is shown: the number of a connection says nothing, its name is told beside it.

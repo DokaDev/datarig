@@ -46,6 +46,8 @@
 "explorer.databases_unreadable" = "데이터베이스 목록을 읽을 수 없습니다: {error}"
 "explorer.database_unreadable" = "이 데이터베이스를 읽을 수 없습니다: {error}"
 "explorer.read_only" = "RO"
+"explorer.unknown" = "모르는 설정 {count}개"
+"explorer.all_closed" = "모든 연결 닫힘"
 "explorer.new_connection" = "새 연결"
 "explorer.empty.title" = "연결 프로필이 없습니다"
 "explorer.empty.hint" = "n을 눌러 추가하거나 postgres:// 또는 mysql:// URL을 붙여넣으세요"

@@ -921,6 +921,12 @@ A newer release is out (at launch, from the last check; or `:update`): the versi
 
 Reserved (the update notice (Close has the focus)): `Esc` `q` `Enter` `s` `o` `Tab` `Shift+Tab` `Left` `Right` `h` `l`
 
+## `overlay.unknown`
+
+What of the config file this version does not know, with its line and what follows (`:unknown`, or `Enter` on the explorer's line about it or on a connection that stays closed for it). It only tells: `j`/`k` go through the list, `g`/`G` to its first or last one, the wheel and a click select one too; `Esc`, `q` or `Enter` closes, as a click on Close does. Inside `root`.
+
+Reserved (what is not known in the config file): `Esc` `q` `Enter` `j` `k` `Down` `Up` `g` `G` `Home` `End`
+
 ## `overlay.icons_ask`
 
 Whether the terminal shows the Nerd Font icons (asked once, with a preview); No has the focus; a click on Yes or No answers. Inside `root`.
@@ -1004,6 +1010,7 @@ Actions without a default key (the command line finds them by name).
 | `secrets.default.prompt` | New profiles' password → prompt on every connect |
 | `help.all` | Keyboard help: expand all |
 | `app.whats_new` | What's new: the release notes of this version and the ones before |
+| `app.unknown` | Unknown settings: what of the config file this datarig does not know |
 | `app.status_message` | The last status bar message, whole |
 | `app.update` | Update: what the update check knows, and how to update |
 | `explorer.context_menu` | Explorer: actions of this node (menu) |
@@ -1066,6 +1073,7 @@ An editor command closes the line; what went wrong is said in the status bar.
 | `:discard` |  | Drop every pending change of the result |
 | `:message` | `:msg` | The last status bar message, whole |
 | `:whatsnew` |  | What's new: the release notes of this version and the ones before |
+| `:unknown` |  | Unknown settings: what of the config file this datarig does not know |
 | `:update` |  | Update: what the update check knows, and how to update |
 | `:where [condition]` |  | Filter the table tab's rows on the server and run it again (:where &lt;condition>; alone: no filter) |
 | `:orderby [column ASC / DESC, …]` |  | Sort the table tab's rows on the server and run it again (:orderby &lt;column> [ASC\|DESC], …; alone: no order) |

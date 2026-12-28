@@ -11,6 +11,7 @@
 "update.checks_off" = "업데이트 확인을 껐습니다. 다시 켜려면 :set updates.check=on"
 "update.status.off_env" = "업데이트 확인이 꺼져 있습니다(DATARIG_NO_UPDATE_CHECK 설정됨)"
 "update.status.off_config" = "업데이트 확인이 꺼져 있습니다(updates.check)"
+"update.status.off_unread" = "업데이트를 확인하지 않습니다: 설정 파일 {line}번째 줄의 “{key}”를 이 datarig가 알지 못합니다"
 "update.status.off_ci" = "CI에서는 업데이트 확인이 꺼져 있습니다(CI 설정됨)"
 "update.status.off_debug" = "개발 빌드에서는 업데이트 확인이 꺼져 있습니다"
 "update.status.no_state_dir" = "확인 안 함: 결과를 저장할 상태 디렉터리가 없습니다"

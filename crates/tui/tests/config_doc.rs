@@ -49,10 +49,12 @@ fn render() -> String {
          `~/.config/datarig/config.toml` (on every OS). Without it datarig starts with no profiles and \
          creates it on the first save. The app edits the file in place: comments and key order are \
          kept, a setting is written only when it differs from its default, and passwords are never \
-         written. A file with an unknown key, or a value a key does not take, is not used at all: \
-         datarig says which key and runs with the defaults, saving nothing. An unknown key is often one that a \
-         newer datarig wrote: two installs of different versions, for example from Homebrew and from a conda \
-         package, share this file. Update the older one then.\n\n\
+         written.\n\n\
+         A file with an unknown key, or a value a key does not take, is used as far as datarig knows it, and \
+         what is not known stays in the file. An unknown key is often one that a newer datarig wrote: two \
+         installs of different versions, for example from Homebrew and from a conda package, share this file. \
+         It may be a restriction, so its place decides what follows: see [Settings that datarig does not \
+         know](../guide/connections.md#unknown-settings).\n\n\
          Keys marked `:set` can also be changed from the `:` command line (`:set <key>=<value>`) \
          and on the settings screen, which save them here.\n",
     );

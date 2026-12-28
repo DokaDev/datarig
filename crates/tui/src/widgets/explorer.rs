@@ -41,6 +41,7 @@ use crate::theme::{self, Theme};
 use crate::widgets::tabbar::{TX_IDLE, TX_OPEN};
 use crate::widgets::tree::{Group, Heat, Node, ObjectView, Structure, Tree};
 use crate::widgets::{put, spinner_at};
+use datarig_core::config::part::Effect;
 use datarig_core::driver::ddl::RoutineKind;
 use datarig_core::driver::structure::{
     ColumnFill, FkAction, ItemColumn, RelationStats, StructureColumn, StructureGroup, TableStructure, TriggerEvent,
@@ -56,6 +57,19 @@ use ratatui::style::{Color, Modifier, Style};
 pub const DISCONNECTED: &str = "○";
 pub const CONNECTED: &str = "●";
 pub const FAILED: &str = "✕";
+/// In place of the state: something about it in the config file is not known here, so it stays closed.
+/// A sign of its own, as nothing was tried.
+pub const UNREAD: &str = "!";
+
+/// [`UNREAD`] as it is drawn.
+pub(crate) fn unread_mark() -> (String, Style) {
+    (UNREAD.to_string(), Style::new().fg(theme::cur().error).add_modifier(Modifier::BOLD))
+}
+
+/// What keeps something closed, after its name: the first to go where there is no room.
+pub(crate) fn unread_reason(why: String) -> Option<(String, Style)> {
+    (!why.is_empty()).then(|| (format!("  {why}"), Style::new().fg(theme::cur().error)))
+}
 
 /// One drawn row: `(text, style)` parts after the indentation and the arrow.
 fn row_parts(app: &App, row: &Row) -> Vec<(String, Style)> {
@@ -65,6 +79,15 @@ fn row_parts(app: &App, row: &Row) -> Vec<(String, Style)> {
         RowKind::NewConnection => {
             vec![(format!("＋ {}", app.i18n.label(Label::ExplorerNewConnection)), fg(th.accent))]
         }
+        RowKind::Unread => {
+            let closed = app.closed_profiles();
+            let color = if closed > 0 || app.all_closed() { th.error } else { th.warning };
+            let text = match app.all_closed() {
+                true => app.i18n.label(Label::ExplorerAllClosed).to_string(),
+                false => app.i18n.msg(&Msg::ExplorerUnknown { count: app.unread.len() as u64 }).to_string(),
+            };
+            vec![(format!("{UNREAD} {text}"), fg(color).add_modifier(Modifier::BOLD))]
+        }
         RowKind::ConnectionsHeader => {
             header_parts(app, icons::CONNECTIONS, Label::ExplorerConnections, app.profiles.len())
         }
@@ -73,7 +96,9 @@ fn row_parts(app: &App, row: &Row) -> Vec<(String, Style)> {
             let Some(p) = app.profile(*id) else { return Vec::new() };
             let color = theme::profile_color(p.display_color());
             let state = app.conns.state(*id);
+            let closed = app.closed_reason(p);
             let mark = match state {
+                NodeState::Disconnected | NodeState::Failed if closed.is_some() => unread_mark(),
                 NodeState::Disconnected => (DISCONNECTED.to_string(), fg(color)),
                 NodeState::Connecting => {
                     let started = app.conns.get(*id).and_then(|c| c.connecting.as_ref()).map(|c| c.started);
@@ -119,6 +144,7 @@ fn row_parts(app: &App, row: &Row) -> Vec<(String, Style)> {
                     fg(crate::app::environments::read_only_color(&th)).add_modifier(Modifier::BOLD),
                 ));
             }
+            parts.extend(closed.and_then(unread_reason));
             parts
         }
         RowKind::ProfileError(id) => {
@@ -217,10 +243,13 @@ fn row_parts(app: &App, row: &Row) -> Vec<(String, Style)> {
         // The default rules: no color, no badge; their rules and how many profiles use them.
         RowKind::DefaultRules => {
             let mark = if app.icons_on() { icons::ENVIRONMENT_CHIP } else { DISCONNECTED };
+            let closed = app.default_rules_unread();
+            let mark = if closed.is_some() { unread_mark() } else { (mark.to_string(), fg(th.fg_muted)) };
             let mut parts = vec![
-                (mark.to_string(), fg(th.fg_muted)),
+                mark,
                 (" ".into(), fg(th.fg)),
                 (app.i18n.label(Label::ExplorerDefaultRules).to_string(), fg(th.fg)),
+                closed.and_then(unread_reason).unwrap_or_default(),
                 ("  ".to_string(), fg(th.fg_dim)),
             ];
             parts.extend(rules_parts(&app.i18n, app.policies.default_rules(), app.icons_on()));
@@ -266,7 +295,10 @@ fn session_parts(app: &App, id: datarig_core::profile::session::SessionPresetId)
     let check = app.session_check(id);
     let mark = if app.icons_on() { icons::SESSION } else { "◇" };
     let color = if check.problem.is_some() { th.error } else { th.fg_muted };
-    let mut parts = vec![(mark.to_string(), fg(color)), (" ".into(), fg(th.fg)), (p.name.clone(), fg(th.fg))];
+    let unread = app.unread_reason(&Effect::Startup(p.name.clone()));
+    let mark = if unread.is_some() { unread_mark() } else { (mark.to_string(), fg(color)) };
+    let mut parts = vec![mark, (" ".into(), fg(th.fg)), (p.name.clone(), fg(th.fg))];
+    parts.extend(unread.and_then(unread_reason));
     parts.push((format!("  {}", p.dbms.display()), fg(th.fg_dim)));
     let statements = match p.sql.len() {
         0 => app.i18n.label(Label::ExplorerSessionNone).to_string(),
@@ -289,6 +321,7 @@ fn user_parts(app: &App, pid: datarig_core::profile::ProfileId) -> Vec<(String, 
     let Some(p) = app.profile(pid) else { return Vec::new() };
     let color = theme::profile_color(p.display_color());
     let mark = match app.conns.state(pid) {
+        NodeState::Disconnected | NodeState::Failed if app.closed_reason(p).is_some() => unread_mark(),
         NodeState::Connected => (CONNECTED.to_string(), fg(color)),
         NodeState::Failed => (FAILED.to_string(), fg(th.error)),
         NodeState::Connecting => {
@@ -331,7 +364,10 @@ fn environment_parts(app: &App, id: datarig_core::policy::EnvironmentId) -> Vec<
         (Some(pc), false) => (CONNECTED.to_string(), fg(theme::profile_color(pc))),
         (None, false) => (DISCONNECTED.to_string(), fg(th.fg_muted)),
     };
+    let unread = app.unread_reason(&Effect::Environment(e.name.clone()));
+    let mark = if unread.is_some() { unread_mark() } else { mark };
     let mut parts = vec![mark, (" ".into(), fg(th.fg)), (e.name.clone(), fg(th.fg))];
+    parts.extend(unread.and_then(unread_reason));
     if let Some(chip) = App::badge_chip(e) {
         parts.push((" ".into(), fg(th.fg)));
         parts.push(chip);
@@ -369,7 +405,10 @@ fn tunnel_parts(app: &App, id: datarig_core::profile::tunnel::TunnelId) -> Vec<(
     if matches!(state, PresetState::Open(_)) {
         name = name.add_modifier(Modifier::BOLD);
     }
+    let unread = app.unread_reason(&Effect::Tunnel(p.name.clone()));
+    let mark = if unread.is_some() { unread_mark() } else { mark };
     let mut parts = vec![mark, (" ".into(), fg(th.fg)), (p.name.clone(), name)];
+    parts.extend(unread.and_then(unread_reason));
     parts.push((format!("  {}", App::bastion_text(&p.settings)), fg(th.fg_dim)));
     let users = app.preset_users(&p.name).len() as u64;
     let detail = match state {
@@ -1288,7 +1327,8 @@ pub(crate) fn draw_explorer(app: &mut App, area: Rect, buf: &mut Buffer, focused
     }
     // Empty states: no profile at all (under the Connections head), or none matching the
     // filter.
-    let head = usize::from(rows.get(1).is_some_and(|r| r.kind == RowKind::ConnectionsHeader));
+    let unread = usize::from(!app.unread.is_empty());
+    let head = unread + usize::from(rows.get(1 + unread).is_some_and(|r| r.kind == RowKind::ConnectionsHeader));
     if n == head && h > 1 + head {
         let (title, hint) = if app.profiles.is_empty() {
             (

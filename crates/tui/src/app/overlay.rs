@@ -560,6 +560,8 @@ pub enum Overlay {
     WhatsNew(super::whats_new::WhatsNewView),
     /// A newer release is out (at launch, or `:update`).
     UpdateNotice(super::updates::UpdateNotice),
+    /// What of the config file this version does not know (`:unknown`).
+    Unread(super::unread::UnreadList),
     /// Keys that may follow an unfinished leader sequence.
     WhichKey(WhichKey),
     /// Fuzzy profile switcher (`Ctrl+O`).
@@ -609,6 +611,7 @@ pub enum OverlayKind {
     Help,
     WhatsNew,
     UpdateNotice,
+    Unread,
     WhichKey,
     QuickConnect,
     TabList,
@@ -661,6 +664,7 @@ impl Overlay {
             Overlay::Help(_) => OverlayKind::Help,
             Overlay::WhatsNew(_) => OverlayKind::WhatsNew,
             Overlay::UpdateNotice(_) => OverlayKind::UpdateNotice,
+            Overlay::Unread(_) => OverlayKind::Unread,
             Overlay::WhichKey(_) => OverlayKind::WhichKey,
             Overlay::QuickConnect(_) => OverlayKind::QuickConnect,
             Overlay::TabList(_) => OverlayKind::TabList,
@@ -1139,6 +1143,14 @@ impl Overlays {
 
     pub fn whats_new_mut(&mut self) -> Option<&mut super::whats_new::WhatsNewView> {
         self.stack.iter_mut().find_map(|o| if let Overlay::WhatsNew(w) = o { Some(w) } else { None })
+    }
+
+    pub fn unread(&self) -> Option<&super::unread::UnreadList> {
+        self.stack.iter().find_map(|o| if let Overlay::Unread(l) = o { Some(l) } else { None })
+    }
+
+    pub fn unread_mut(&mut self) -> Option<&mut super::unread::UnreadList> {
+        self.stack.iter_mut().find_map(|o| if let Overlay::Unread(l) = o { Some(l) } else { None })
     }
 
     pub fn update_notice(&self) -> Option<&super::updates::UpdateNotice> {

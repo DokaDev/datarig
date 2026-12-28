@@ -486,6 +486,7 @@ impl App {
             Ctx::EditPreview => keys.iter().for_each(|k| self.edit_preview_key(k.to_event(), repeat)),
             Ctx::SessionView => keys.iter().for_each(|k| self.session_view_key(k.to_event(), repeat)),
             Ctx::WhatsNew => keys.iter().for_each(|k| self.whats_new_key(k.to_event(), repeat)),
+            Ctx::Unread => keys.iter().for_each(|k| self.unread_key_pressed(k.to_event(), repeat)),
             Ctx::UpdateNotice => keys.iter().for_each(|k| self.update_notice_key(k.to_event(), repeat)),
             Ctx::IconsAsk => keys.iter().for_each(|k| self.icons_ask_key(k.to_event(), repeat)),
             Ctx::ProfileForm => keys.iter().for_each(|k| self.form_key(k.to_event(), repeat)),

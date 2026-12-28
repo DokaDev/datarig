@@ -7,7 +7,7 @@ use crate::icons;
 use crate::text::{Align, fit};
 use crate::theme;
 use crate::widgets::dialog::{centered, modal};
-use crate::widgets::explorer::{CONNECTED, DISCONNECTED, FAILED};
+use crate::widgets::explorer::{CONNECTED, DISCONNECTED, FAILED, UNREAD, unread_reason};
 use crate::widgets::{put, spinner_at};
 use datarig_i18n::Label;
 use ratatui::buffer::Buffer;
@@ -43,7 +43,11 @@ pub(crate) fn draw_quick_connect(app: &mut App, area: Rect, buf: &mut Buffer) ->
             QuickRow::Profile(id) => {
                 let Some(p) = app.profile(*id) else { return Vec::new() };
                 let color = theme::profile_color(p.display_color());
+                let closed = app.closed_reason(p);
                 let (mark, mark_color) = match app.conns.state(*id) {
+                    crate::app::NodeState::Disconnected | crate::app::NodeState::Failed if closed.is_some() => {
+                        (UNREAD, th.error)
+                    }
                     crate::app::NodeState::Disconnected => (DISCONNECTED, color),
                     crate::app::NodeState::Connecting => (
                         app.conns
@@ -61,6 +65,7 @@ pub(crate) fn draw_quick_connect(app: &mut App, area: Rect, buf: &mut Buffer) ->
                     (icons::cell(p, icons_on), Style::new().fg(color)),
                     (p.name.clone(), app.profile_name_style(*id)),
                     (p.folder.as_deref().map(|f| format!("  {f}/")).unwrap_or_default(), dim),
+                    closed.and_then(unread_reason).unwrap_or_default(),
                 ]
             }
             QuickRow::Database(id, db) => vec![
