@@ -12,7 +12,7 @@ fn leftovers(dir: &Path) -> Vec<String> {
         .unwrap()
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.contains(".tmp-"))
+        .filter(|n| n.contains(".tmp-") || n.starts_with(LOCKED_NAME.0))
         .collect()
 }
 
@@ -168,7 +168,7 @@ fn a_taken_temporary_name_is_passed_over_never_opened() {
     plant(&dir.join(".tmp-b"), &dir.join("nowhere"));
     fs::write(dir.join(".tmp-c"), "theirs").unwrap();
     let mut names = ["a", "b", "c", "d"].map(String::from).into_iter();
-    write_atomically_named(&dir.join("a.toml"), b"new", false, &mut || Ok(true), &mut names).unwrap();
+    write_atomically_named(&dir.join("a.toml"), b"new", false, false, &mut || Ok(true), &mut names).unwrap();
     assert_eq!(fs::read_to_string(dir.join("a.toml")).unwrap(), "new");
     assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
     assert!(!dir.join("nowhere").exists(), "a dangling link is not created through");
@@ -477,5 +477,166 @@ fn a_change_through_a_link_and_in_folders_with_few_rights() {
         assert_eq!(fs::read_to_string(&path).unwrap(), "3");
     }
     assert_eq!(fs::read_dir(d.join("real")).unwrap().count(), 1);
+    fs::remove_dir_all(d).unwrap();
+}
+
+/// Puts a file named `name` into `d`, last written to `age` ago (negative: in the future).
+fn put_aged(d: &Path, name: &str, age: i64) -> PathBuf {
+    let path = d.join(name);
+    let f = fs::File::create(&path).unwrap();
+    let (now, by) = (std::time::SystemTime::now(), Duration::from_secs(age.unsigned_abs()));
+    f.set_modified(if age < 0 { now + by } else { now - by }).unwrap();
+    path
+}
+
+/// What a killed change left goes; everything that is not certainly that stays.
+#[test]
+fn only_what_a_killed_change_left_is_removed() {
+    const HOUR: i64 = 3600;
+    let d = change_dir("left");
+    let (file, n) = (d.join("config.toml"), "0123456789abcdef0123456789abcdef");
+    let left = put_aged(&d, &format!(".datarig-{n}.tmp"), HOUR);
+    let recent = put_aged(&d, &format!(".datarig-1{}.tmp", &n[1..]), 60);
+    let future = put_aged(&d, &format!(".datarig-2{}.tmp", &n[1..]), -HOUR);
+    let mut stay = vec![recent, future];
+    let others = [
+        format!(".tmp-{n}"),
+        format!(".datarig-{n}"),
+        format!("datarig-{n}.tmp"),
+        format!(".datarig-{n}.tmp.bak"),
+        format!(".datarig-{n}0.tmp"),
+        format!(".datarig-{}.tmp", &n[1..]),
+        format!(".datarig-g{}.tmp", &n[1..]),
+        ".datarig-.tmp".into(),
+        ".datarig-notes.tmp".into(),
+        "config.toml".into(),
+        "secrets.toml".into(),
+    ];
+    stay.extend(others.iter().map(|name| put_aged(&d, name, HOUR)));
+    // (Where names with other letters are other files.)
+    if cfg!(target_os = "linux") {
+        stay.push(put_aged(&d, &format!(".datarig-{}.tmp", n.to_uppercase()), HOUR));
+    }
+    let folder = d.join(format!(".datarig-3{}.tmp", &n[1..]));
+    fs::create_dir(&folder).unwrap();
+    stay.push(folder);
+    stay.push(put_aged(&d.join(stay.last().unwrap()), &format!(".datarig-{n}.tmp"), HOUR));
+    #[cfg(unix)]
+    {
+        let link = d.join(format!(".datarig-4{}.tmp", &n[1..]));
+        std::os::unix::fs::symlink(&stay[2], &link).unwrap();
+        stay.push(link);
+    }
+    let there = |p: &Path| fs::symlink_metadata(p).is_ok();
+    // Somebody has the lock: nothing is waited for, and nothing goes.
+    let held = lock_folder_of(&file, Duration::ZERO).unwrap().unwrap();
+    let started = Instant::now();
+    remove_leftovers(&file);
+    assert!(there(&left) && started.elapsed() < LOCK_WAIT / 2);
+    drop(held);
+    remove_leftovers(&file);
+    assert!(!there(&left));
+    for p in &stay {
+        assert!(there(p), "{p:?}");
+    }
+    // The lock is free again, and a folder that is not there is no error and is not made.
+    assert!(lock_folder_of(&file, Duration::ZERO).unwrap().is_some());
+    remove_leftovers(&d.join("none").join("config.toml"));
+    assert!(!there(&d.join("none")));
+    fs::remove_dir_all(d).unwrap();
+}
+
+/// A config file that is a link into a folder of dotfiles: its copies are made there, and go there.
+#[cfg(unix)]
+#[test]
+fn leftovers_are_looked_for_where_the_file_really_is() {
+    let d = change_dir("left-link");
+    let (real, link) = (d.join("dotfiles"), d.join("config.toml"));
+    fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink("dotfiles/mine.toml", &link).unwrap();
+    let name = format!(".datarig-{}.tmp", "a".repeat(32));
+    // Also when the file is not there yet.
+    for text in [None, Some("1")] {
+        if let Some(text) = text {
+            let mut seen = Vec::new();
+            change(&link, false, |_| write(text)).unwrap();
+            let target = write_target(&link).unwrap();
+            write_atomically_named(
+                &target,
+                b"2",
+                false,
+                true,
+                &mut || {
+                    seen = leftovers(&real);
+                    Ok(true)
+                },
+                &mut random_names(),
+            )
+            .unwrap();
+            assert!(seen.len() == 1 && is_locked_name(&seen[0]), "made there: {seen:?}");
+        }
+        let (there, here) = (put_aged(&real, &name, 3600), put_aged(&d, &name, 3600));
+        remove_leftovers(&link);
+        assert!(!there.exists() && here.exists(), "{text:?}");
+    }
+    fs::remove_dir_all(d).unwrap();
+}
+
+/// The lock alone keeps a file that is being written: with no age at all, no change fails while others
+/// clean up all the time. What is written without the lock has another name.
+#[test]
+fn a_clean_up_never_takes_a_file_that_is_being_written() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let d = change_dir("left-race");
+    let (path, over) = (d.join("f"), AtomicBool::new(false));
+    std::thread::scope(|s| {
+        for _ in 0..2 {
+            s.spawn(|| {
+                while !over.load(Ordering::SeqCst) {
+                    remove_left_for(&path, Duration::ZERO);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            });
+        }
+        let writers: Vec<_> = (0..3)
+            .map(|w| {
+                let (path, own) = (&path, d.join(format!("own-{w}")));
+                s.spawn(move || {
+                    for _ in 0..40 {
+                        // Not in time is no failure: nobody took its file.
+                        loop {
+                            let more = |now: Option<&str>| write(&format!("{}{w}", now.unwrap_or_default()));
+                            match change(path, false, more) {
+                                Err(ChangeError::Locked | ChangeError::Changing) => {}
+                                done => break done.unwrap(),
+                            }
+                        }
+                        atomic_write(&own, b"x").unwrap();
+                    }
+                })
+            })
+            .collect();
+        let ended: Vec<_> = writers.into_iter().map(|w| w.join()).collect();
+        over.store(true, Ordering::SeqCst);
+        assert!(ended.iter().all(|e| e.is_ok()));
+    });
+    assert_eq!(fs::read_to_string(&path).unwrap().len(), 120);
+    assert!(leftovers(&d).is_empty());
+    fs::remove_dir_all(d).unwrap();
+}
+
+/// The private one is so from the moment it is made, whatever the file was.
+#[cfg(unix)]
+#[test]
+fn a_private_change_is_never_open_to_others() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = change_dir("private");
+    let path = d.join("s");
+    let mode = || fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    change_private(&path, |_| write("1")).unwrap();
+    assert_eq!(mode(), 0o600);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    change_private(&path, |_| write("2")).unwrap();
+    assert_eq!((mode(), fs::read_to_string(&path).unwrap().as_str()), (0o600, "2"));
     fs::remove_dir_all(d).unwrap();
 }

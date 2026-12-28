@@ -71,3 +71,51 @@ fn created_0600_and_refused_when_others_have_access() {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
+
+/// Two datarigs that save passwords at the same time keep each other's.
+#[test]
+fn passwords_saved_at_the_same_time_are_all_kept() {
+    let path = temp("both");
+    std::thread::scope(|s| {
+        for who in ["a", "b", "c"] {
+            let store = FileStore::new(path.clone());
+            s.spawn(move || {
+                for i in 0..20 {
+                    while let Err(e) = store.set(&format!("profile:{who}{i}"), who) {
+                        assert_eq!(e.0.kind, FaultKind::FileBusy, "{e:?}");
+                    }
+                }
+            });
+        }
+    });
+    let store = FileStore::new(path.clone());
+    for who in ["a", "b", "c"] {
+        for i in 0..20 {
+            assert_eq!(store.get(&format!("profile:{who}{i}")).unwrap().as_deref(), Some(who), "{who}{i}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// While another program changes a file of the folder for too long, nothing is written, and that is an
+/// error. What is not there is not waited for.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_stays_locked_refuses_the_change_and_keeps_the_file() {
+    let path = temp("locked");
+    let store = FileStore::new(path.clone());
+    store.set("profile:a", "pw").unwrap();
+    let before = std::fs::read_to_string(&path).unwrap();
+    let folder = std::fs::File::open(path.parent().unwrap()).unwrap();
+    folder.lock().unwrap();
+    assert_eq!(store.set("profile:a", "new").unwrap_err().0.kind, FaultKind::FileBusy);
+    assert_eq!(store.delete("profile:a").unwrap_err().0.kind, FaultKind::FileBusy);
+    let started = std::time::Instant::now();
+    assert_eq!(store.delete("profile:b"), Ok(false));
+    assert_eq!(store.get("profile:a").unwrap().as_deref(), Some("pw"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    drop(folder);
+    store.set("profile:a", "new").unwrap();
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}

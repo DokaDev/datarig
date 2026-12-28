@@ -102,6 +102,46 @@ fn saves_of_several_processes_at_once_are_all_kept() {
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
+/// The copies of the config file in its folder.
+fn copies(path: &Path) -> Vec<PathBuf> {
+    let all = std::fs::read_dir(path.parent().unwrap()).unwrap().flatten().map(|e| e.path());
+    all.filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(".datarig-")).collect()
+}
+
+/// A process killed right while it writes leaves a copy. It goes at a later start, but not at once.
+#[test]
+fn what_a_killed_process_left_goes_later() {
+    child();
+    let path = file("left");
+    let mut left = Vec::new();
+    for i in 0..60 {
+        let mut c = start("what_a_killed_process_left_goes_later", &path, &format!("k{i}"), 10_000);
+        while copies(&path).is_empty() {
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        c.kill().unwrap();
+        c.wait().unwrap();
+        left = copies(&path);
+        if !left.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(left.len(), 1, "never killed in time");
+    let theirs = path.with_file_name(".tmp-0123456789abcdef0123456789abcdef");
+    std::fs::copy(&left[0], &theirs).unwrap();
+    datarig_core::fsutil::remove_leftovers(&path);
+    assert_eq!(copies(&path), left, "it may be of another machine that is still at it");
+    let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+    for p in [&left[0], &theirs] {
+        std::fs::File::options().write(true).open(p).unwrap().set_modified(old).unwrap();
+    }
+    let before = std::fs::read_to_string(&path).unwrap();
+    datarig_core::fsutil::remove_leftovers(&path);
+    assert!(copies(&path).is_empty() && theirs.exists());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
 #[test]
 fn a_process_killed_while_it_saves_leaves_a_whole_file_and_no_lock() {
     child();

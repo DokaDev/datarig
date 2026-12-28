@@ -615,6 +615,38 @@ fn a_failed_source_change_keeps_everything() {
     cleanup(&path);
 }
 
+/// Another datarig writes into the folder of the secrets file for too long: the password stays where it
+/// is, and that nothing was saved is said. The next try saves it.
+#[cfg(unix)]
+#[test]
+fn a_password_is_not_lost_when_the_secrets_file_is_locked() {
+    let path = temp_config("locked", ONE);
+    let (cfg, _) = config::load(Some(path.clone()));
+    let mut h = Harness::launched(&cfg, Lang::En, Arc::new(MemoryStore::new()), Startup::Normal);
+    let keychain: Arc<dyn SecretStore> = Arc::new(MemoryStore::new());
+    let file = Arc::new(datarig_core::secret::FileStore::new(datarig_core::secret::FileStore::next_to(&path)));
+    let account = h.account("db");
+    keychain.set(&account, "pw").unwrap();
+    h.app.set_secret_stores(Stores { file: file.clone(), ..Stores::with_keychain(keychain.clone()) });
+    let folder = std::fs::File::open(path.parent().unwrap()).unwrap();
+    folder.lock().unwrap();
+    h.keys("e");
+    select(&mut h, SourceKind::File);
+    h.ctrl('s');
+    h.key(KeyCode::Char('y'));
+    assert!(h.form_open(), "the form stays open");
+    let said = "Nothing changed: Secrets file: another program is writing to the file; nothing was saved, try again";
+    assert!(h.status(160, 24).contains(said), "{}", h.status(160, 24));
+    assert_eq!(keychain.get(&account).unwrap().as_deref(), Some("pw"), "not removed");
+    assert_eq!(h.app.profiles[0].source(), PasswordSource::Keychain);
+    drop(folder);
+    h.ctrl('s');
+    h.key(KeyCode::Char('y'));
+    assert!(!h.form_open(), "{}", h.status(160, 24));
+    assert_eq!((file.get(&account).unwrap().as_deref(), keychain.get(&account).unwrap()), (Some("pw"), None));
+    cleanup(&path);
+}
+
 #[test]
 fn deleting_a_profile_removes_its_stored_password() {
     let mut cfg = sample_config(None);
