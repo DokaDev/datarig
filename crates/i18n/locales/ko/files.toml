@@ -18,6 +18,7 @@
 "scripts.saved" = "{name} 저장됨"
 "scripts.saved_unbound" = "{name} 저장됨, 그러나 연결 정보는 scripts.toml에 저장하지 못했습니다: {error}"
 "scripts.binding_kept" = "{name}의 연결로 {connection}을(를) 저장하지 않았습니다: 다른 창에서 다른 연결을 골랐습니다 · {key}로 저장"
+"scripts.binding_unclear" = "{name}에 저장된 연결이 없습니다: 다른 창에서 이전 이름의 연결을 바꿨습니다 · {key}로 {connection} 저장"
 "scripts.binding_differs" = "{name} 탭은 {connection} 연결을 쓰지만 저장된 연결은 {saved}입니다 · {key}로 {connection} 저장"
 "scripts.connection_saved" = "{name}의 연결로 {connection}을(를) 저장했습니다"
 "scripts.index_rewritten" = "scripts.toml이 비었거나 없어져서 다시 썼습니다. 저장된 쿼리의 연결은 이 창이 알던 것입니다"

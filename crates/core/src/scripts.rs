@@ -37,7 +37,7 @@ use crate::fsutil::{self, ChangeError, atomic_write, create_new, free_backup, re
 use crate::profile::ProfileId;
 use crate::textfile::{self, Disk, Format, Rules, Seen, Stamp, TextFile};
 use name::{NameError, fold};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -115,22 +115,25 @@ pub fn parent(path: &str) -> Option<&str> {
 }
 
 /// A script's binding changed here.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Change {
     /// What it was changed from (`None`: whatever the index has is replaced).
     from: Option<Option<ProfileId>>,
     to: Option<ProfileId>,
+    /// The script was renamed: the name the index has it under, and what it was bound to there. What
+    /// another datarig bound that name to since goes with it.
+    moved: Option<(String, Option<ProfileId>)>,
 }
 
 /// A binding that was changed here and, to another profile, by another datarig: the index keeps
-/// that one.
+/// that one, or none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refused {
     pub rel: String,
     /// What it was to be bound to.
     pub to: Option<ProfileId>,
-    /// What the index has.
-    pub has: ProfileId,
+    /// What the index has. `None`: the script was renamed here, and which one it had is not clear.
+    pub has: Option<ProfileId>,
 }
 
 /// What happened to an index that could not be read.
@@ -153,6 +156,8 @@ pub struct ScriptStore {
     bindings: BTreeMap<String, ProfileId>,
     /// Changes that could not be written yet.
     unsaved: BTreeMap<String, Change>,
+    /// Profiles deleted here that the index may still have.
+    deleted: BTreeSet<ProfileId>,
     /// See [`ScriptStore::take_refused`].
     refused: Vec<Refused>,
     /// There was an index with something in it when it was last read or written.
@@ -175,6 +180,7 @@ impl ScriptStore {
             index: data.join("scripts.toml"),
             bindings: BTreeMap::new(),
             unsaved: BTreeMap::new(),
+            deleted: BTreeSet::new(),
             refused: Vec::new(),
             had_index: false,
             rewritten: false,
@@ -204,15 +210,26 @@ impl ScriptStore {
             && let Ok(b) = parse_index(&text)
         {
             (self.bindings, self.had_index) = (b, true);
+            self.bindings.retain(|_, p| !self.deleted.contains(p));
             for (rel, change) in self.unsaved.clone() {
                 self.hold(&rel, change.to);
             }
         }
     }
 
-    /// Write what could not be written before, if anything.
+    /// Write what could not be written before, if anything, and an index that was emptied or removed.
     pub fn save_unsaved(&mut self) -> Result<(), Fault> {
-        if self.unsaved.is_empty() { Ok(()) } else { self.change_index(|_| {}) }
+        let nothing = self.unsaved.is_empty() && self.deleted.is_empty() && !self.index_lost();
+        if nothing { Ok(()) } else { self.change_index(|_| {}) }
+    }
+
+    /// There were bindings in the index, and now it is empty or gone.
+    fn index_lost(&self) -> bool {
+        let read = || fsutil::read_if_there(&self.index);
+        self.had_index
+            && !self.index_frozen
+            && !self.bindings.is_empty()
+            && read().is_ok_and(|t| t.is_none_or(|t| t.trim().is_empty()))
     }
 
     /// The binding of `rel` could not be written yet.
@@ -234,7 +251,19 @@ impl ScriptStore {
     /// A change of `rel` to `to` that is written later, if the index has then what is known here now.
     fn later(&self, rel: &str, to: Option<ProfileId>) -> Change {
         // Nothing of an earlier change that is not in the index yet was seen by anybody else.
-        Change { from: Some(self.unsaved.get(rel).map_or(self.binding(rel), |c| c.from.flatten())), to }
+        let kept = self.unsaved.get(rel);
+        let from = Some(kept.map_or(self.binding(rel), |c| c.from.flatten()));
+        // One that is unbound (deleted, or renamed again) takes nothing with it.
+        let moved = to.and_then(|_| kept?.moved.clone());
+        Change { from, to, moved }
+    }
+
+    /// [`ScriptStore::later`], for `new`, which was `old` until now.
+    fn moved_later(&self, old: &str, new: &str, to: Option<ProfileId>) -> Change {
+        let kept = self.unsaved.get(old);
+        let here = || (old.to_string(), kept.map_or(self.binding(old), |c| c.from.flatten()));
+        let moved = Some(kept.and_then(|c| c.moved.clone()).unwrap_or_else(here));
+        Change { moved, ..self.later(new, to) }
     }
 
     /// Bind `rel` in memory only.
@@ -509,11 +538,17 @@ impl ScriptStore {
             }
         });
         if saved.is_err() {
-            let later: Vec<_> = ours
+            // Also those without a binding here: another datarig may have given them one.
+            let there = self.list().into_iter().filter(|e| !e.folder && is_within(&e.path, to));
+            let renamed: BTreeSet<String> = there
+                .map(|e| format!("{from}{}", &e.path[to.len()..]))
+                .chain(ours.into_iter().map(|(k, _)| k))
+                .collect();
+            let later: Vec<_> = renamed
                 .into_iter()
-                .flat_map(|(k, p)| {
+                .flat_map(|k| {
                     let new = moved(&k);
-                    [(new.clone(), self.later(&new, Some(p))), (k.clone(), self.later(&k, None))]
+                    [(new.clone(), self.moved_later(&k, &new, self.binding(&k))), (k.clone(), self.later(&k, None))]
                 })
                 .collect();
             self.keep_unsaved(later);
@@ -559,7 +594,7 @@ impl ScriptStore {
     /// When that fails and it is written later, what another datarig bound it to meanwhile stays.
     pub fn bind(&mut self, rel: &str, profile: Option<ProfileId>) -> Result<(), Fault> {
         let later = self.later(rel, profile);
-        let saved = self.change(rel, Change { from: None, to: profile });
+        let saved = self.change(rel, Change { from: None, to: profile, moved: None });
         if let Some(kept) = self.unsaved.get_mut(rel) {
             *kept = later;
         }
@@ -570,8 +605,10 @@ impl ScriptStore {
     /// yet another profile since, that one stays ([`ScriptStore::take_refused`]).
     pub fn rebind(&mut self, rel: &str, from: Option<ProfileId>, to: Option<ProfileId>) -> Result<(), Fault> {
         // Nothing of an earlier change that is not in the index yet was seen by anybody else.
-        let from = self.unsaved.get(rel).map_or(Some(from), |c| c.from);
-        self.change(rel, Change { from, to })
+        let kept = self.unsaved.get(rel);
+        let from = kept.map_or(Some(from), |c| c.from);
+        let moved = kept.and_then(|c| c.moved.clone());
+        self.change(rel, Change { from, to, moved })
     }
 
     /// Profile `profile` was deleted: unbind every script bound to it (and save the index when
@@ -586,8 +623,12 @@ impl ScriptStore {
         });
         if saved.is_err() {
             let bound = self.bindings.iter().filter(|(_, p)| **p == profile);
-            let bound: Vec<_> = bound.map(|(k, _)| (k.clone(), self.later(k, None))).collect();
+            // What another datarig bound a renamed one to still goes with it.
+            let moved = |k: &str| self.unsaved.get(k).and_then(|c| c.moved.clone());
+            let bound: Vec<_> =
+                bound.map(|(k, _)| (k.clone(), Change { moved: moved(k), ..self.later(k, None) })).collect();
             self.keep_unsaved(bound);
+            self.deleted.insert(profile);
         }
         saved
     }
@@ -607,6 +648,7 @@ impl ScriptStore {
             return Ok(());
         }
         let (root, known, unsaved, had_index) = (&self.root, &self.bindings, &self.unsaved, self.had_index);
+        let deleted = &self.deleted;
         let gone = |rel: &str| match fs::metadata(rel.split('/').fold(root.clone(), |p, part| p.join(part))) {
             Ok(m) => !m.is_file(),
             Err(e) => matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory),
@@ -620,15 +662,41 @@ impl ScriptStore {
                 }
                 _ => index_of(known),
             };
+            let before = read_bindings(&doc);
             let table = bindings_of(&mut doc).ok_or_else(not_an_index)?;
             let mut refused = Vec::new();
             for (rel, c) in unsaved {
-                match table.get(rel).and_then(profile_of) {
-                    Some(has) if c.from.is_some_and(|from| from != Some(has)) && c.to != Some(has) => {
-                        refused.push(Refused { rel: rel.clone(), to: c.to, has });
+                let has = before.get(rel).copied();
+                // Renamed here, and its old name has another one than was known here.
+                let other = c.moved.as_ref().filter(|_| has.is_none()).and_then(|(old, was)| {
+                    let other = before.get(old).copied().filter(|p| Some(*p) != *was)?;
+                    Some((other, gone(old) && !deleted.contains(&other), c.to == *was))
+                });
+                let has = match other {
+                    // It was chosen for this script, so it goes with it.
+                    Some((other, true, _)) => {
+                        set_profile(table, rel, Some(other));
+                        Some(other)
                     }
-                    _ => set_profile(table, rel, c.to),
+                    // Of a new script that has the old name, or deleted since: what this one had is
+                    // not clear, and none is better than an old one. One chosen here since is not old.
+                    Some((_, false, true)) => None,
+                    _ => match has {
+                        Some(p) if c.from.is_some_and(|from| from != has) && !deleted.contains(&p) => has,
+                        _ => {
+                            set_profile(table, rel, c.to);
+                            continue;
+                        }
+                    },
+                };
+                if c.to != has {
+                    refused.push(Refused { rel: rel.clone(), to: c.to, has });
                 }
+            }
+            let stale: Vec<String> =
+                before.iter().filter(|(_, p)| deleted.contains(p)).map(|(k, _)| k.clone()).collect();
+            for k in stale.iter().filter(|k| !unsaved.contains_key(*k)) {
+                set_profile(table, k, None);
             }
             edit(table);
             let left: Vec<String> = table.iter().map(|(k, _)| k.to_string()).filter(|k| gone(k)).collect();
@@ -653,6 +721,7 @@ impl ScriptStore {
         self.rewritten |= rewritten;
         self.refused.extend(refused);
         self.unsaved.clear();
+        self.deleted.clear();
         Ok(())
     }
 }

@@ -489,7 +489,7 @@ fn keys_the_index_has_from_a_later_version_stay() {
 #[test]
 fn an_index_that_broke_meanwhile_is_left_alone() {
     let dir = temp_dir("broke");
-    let (p, q) = (ProfileId::new(), ProfileId::new());
+    let [p, q, r] = [(); 3].map(|()| ProfileId::new());
     let mut s = ScriptStore::open(&dir);
     for f in ["a.sql", "b.sql", "c.sql", "d.sql", "e.sql"] {
         s.create(f, "x").unwrap();
@@ -518,12 +518,12 @@ fn an_index_that_broke_meanwhile_is_left_alone() {
     assert_eq!(read(&s), now);
     // Mended, with what another datarig wrote.
     s.create("other.sql", "x").unwrap();
-    fs::write(&index, format!("{good}[bindings.\"other.sql\"]\nprofile = \"{q}\"\n")).unwrap();
+    fs::write(&index, format!("{good}[bindings.\"other.sql\"]\nprofile = \"{r}\"\n")).unwrap();
     s.reload();
-    assert_eq!((read(&s), s.binding("other.sql")), (now, Some(q)));
+    assert_eq!((read(&s), s.binding("other.sql")), (now, Some(r)));
     s.save_unsaved().unwrap();
     let again = ScriptStore::open(&dir);
-    assert_eq!((read(&again), again.binding("other.sql")), (now, Some(q)));
+    assert_eq!((read(&again), again.binding("other.sql")), (now, Some(r)));
     // Once saved, it is not written again over what others change.
     let mut other = ScriptStore::open(&dir);
     other.bind("b.sql", Some(q)).unwrap();
@@ -542,7 +542,7 @@ fn a_binding_that_both_changed_stays_as_the_index_has_it() {
     let (mut a, mut b) = (ScriptStore::open(&dir), ScriptStore::open(&dir));
     a.create("a.sql", "x").unwrap();
     let index = dir.join("scripts.toml");
-    let refused = |has, to| vec![Refused { rel: "a.sql".into(), to: Some(to), has }];
+    let refused = |has, to| vec![Refused { rel: "a.sql".into(), to: Some(to), has: Some(has) }];
     a.bind("a.sql", Some(p)).unwrap();
     b.bind("a.sql", Some(q)).unwrap();
     a.rebind("a.sql", Some(p), Some(r)).unwrap();
@@ -603,6 +603,131 @@ fn an_index_that_was_emptied_or_removed_is_written_again() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A script renamed while the index was broken: a connection that another datarig gave it before, which
+/// was not read here, goes with it, and is told.
+#[test]
+fn a_rename_written_later_takes_another_choice_with_it() {
+    let dir = temp_dir("later-moved");
+    let [p, q, r] = [(); 3].map(|()| ProfileId::new());
+    let index = dir.join("scripts.toml");
+    let mut a = ScriptStore::open(&dir);
+    for f in ["a.sql", "f/b.sql", "c.sql", "d.sql", "e.sql", "f/n.sql", "x.sql", "y.sql"] {
+        a.create(f, "x").unwrap();
+        a.bind(f, Some(p).filter(|_| f != "f/n.sql")).unwrap();
+    }
+    a.bind("x.sql", Some(r)).unwrap();
+    // Another datarig binds them, which is not read here before the index breaks.
+    let mut b = ScriptStore::open(&dir);
+    for f in ["a.sql", "f/b.sql", "d.sql", "e.sql", "f/n.sql", "x.sql"] {
+        b.bind(f, Some(q)).unwrap();
+    }
+    b.bind("y.sql", Some(r)).unwrap();
+    let good = fs::read_to_string(&index).unwrap();
+    fs::write(&index, "[").unwrap();
+    assert!(a.rename("a.sql", "a1.sql").unwrap().is_err() && a.rename("a1.sql", "a2.sql").unwrap().is_err());
+    assert!(a.rename("f", "g").unwrap().is_err() && a.rename("c.sql", "c1.sql").unwrap().is_err());
+    // A new query has the old name: whose connection the index has is not clear, unless one is chosen
+    // for the renamed one.
+    for (old, new) in [("d.sql", "d1.sql"), ("e.sql", "e1.sql")] {
+        assert!(a.rename(old, new).unwrap().is_err());
+        a.create(old, "y").unwrap();
+    }
+    assert!(a.bind("e1.sql", Some(r)).is_err());
+    fs::write(&index, &good).unwrap();
+    a.save_unsaved().unwrap();
+    let has = ScriptStore::open(&dir);
+    let now = ["a2.sql", "g/b.sql", "g/n.sql", "c1.sql"].map(|f| has.binding(f));
+    assert_eq!(now, [Some(q), Some(q), Some(q), Some(p)]);
+    assert_eq!(["d1.sql", "d.sql", "e1.sql", "e.sql"].map(|f| has.binding(f)), [None, Some(q), Some(r), Some(q)]);
+    let told = |a: &mut ScriptStore| -> Vec<_> {
+        a.take_refused().into_iter().filter(|r| r.to.is_some()).map(|r| (r.rel, r.has)).collect()
+    };
+    let want = [("a2.sql", Some(q)), ("d1.sql", None), ("g/b.sql", Some(q))].map(|(f, h)| (f.to_string(), h));
+    assert_eq!(told(&mut a), want);
+    // Renamed, and one of the connections is deleted before the index is mended: the one it had here
+    // (the other window's choice stays), or the other window's choice (the old one does not come back).
+    let mut a = ScriptStore::open(&dir);
+    a.bind("x.sql", Some(p)).unwrap();
+    a.bind("y.sql", Some(p)).unwrap();
+    let mut b = ScriptStore::open(&dir);
+    b.bind("x.sql", Some(q)).unwrap();
+    b.bind("y.sql", Some(r)).unwrap();
+    let good = fs::read_to_string(&index).unwrap();
+    for (gone, x, y) in [(p, Some(q), Some(r)), (r, Some(q), None)] {
+        fs::write(&index, "[").unwrap();
+        assert!(a.rename("x.sql", "x1.sql").unwrap().is_err() && a.rename("y.sql", "y1.sql").unwrap().is_err());
+        assert!(a.unbind_profile(gone).is_err());
+        fs::write(&index, &good).unwrap();
+        a.save_unsaved().unwrap();
+        let has = ScriptStore::open(&dir);
+        assert_eq!((has.binding("x1.sql"), has.binding("y1.sql")), (x, y));
+        // Back to what it was.
+        a.rename("x1.sql", "x.sql").unwrap().unwrap();
+        a.rename("y1.sql", "y.sql").unwrap().unwrap();
+        for f in ["x.sql", "y.sql"] {
+            a.bind(f, Some(p)).unwrap();
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A profile deleted here while the index was broken goes from all of it once it is mended, also where
+/// another datarig chose the same one meanwhile.
+#[test]
+fn a_profile_deleted_later_leaves_nothing_in_the_index() {
+    let dir = temp_dir("later-deleted-both");
+    let [p, r] = [(); 2].map(|()| ProfileId::new());
+    let index = dir.join("scripts.toml");
+    let mut a = ScriptStore::open(&dir);
+    for f in ["a.sql", "b.sql", "c.sql"] {
+        a.create(f, "x").unwrap();
+        a.bind(f, Some(p)).unwrap();
+    }
+    let mut b = ScriptStore::open(&dir);
+    let good = fs::read_to_string(&index).unwrap();
+    fs::write(&index, "[").unwrap();
+    assert!(a.rebind("a.sql", Some(p), Some(r)).is_err());
+    fs::write(&index, &good).unwrap();
+    // `b.sql` is not known here to have it.
+    b.bind("a.sql", Some(r)).unwrap();
+    b.bind("b.sql", Some(r)).unwrap();
+    let good = fs::read_to_string(&index).unwrap();
+    fs::write(&index, "[").unwrap();
+    assert!(a.unbind_profile(r).is_err());
+    fs::write(&index, &good).unwrap();
+    a.reload();
+    assert_eq!((a.binding("a.sql"), a.binding("b.sql")), (None, None), "not read back");
+    a.save_unsaved().unwrap();
+    let has = ScriptStore::open(&dir);
+    assert_eq!(["a.sql", "b.sql", "c.sql"].map(|f| has.binding(f)), [None, None, Some(p)]);
+    assert!(a.take_refused().is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// An emptied or removed index is written again also when there is nothing to change in it.
+#[test]
+fn an_emptied_index_is_written_again_without_a_change() {
+    let dir = temp_dir("emptied-unchanged");
+    let (p, index) = (ProfileId::new(), dir.join("scripts.toml"));
+    let mut s = ScriptStore::open(&dir);
+    s.save_unsaved().unwrap();
+    assert!(!index.exists(), "nothing to write");
+    s.create("a.sql", "x").unwrap();
+    s.bind("a.sql", Some(p)).unwrap();
+    for gone in [false, true] {
+        if gone {
+            fs::remove_file(&index).unwrap()
+        } else {
+            fs::write(&index, "").unwrap()
+        }
+        s.save_unsaved().unwrap();
+        assert_eq!((ScriptStore::open(&dir).binding("a.sql"), s.take_rewritten()), (Some(p), true), "gone: {gone}");
+        s.save_unsaved().unwrap();
+        assert!(!s.take_rewritten());
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A connection chosen while the index was broken and deleted before it was mended leaves no binding,
 /// not the one from before.
 #[test]
@@ -626,7 +751,7 @@ fn a_profile_deleted_before_its_binding_was_written_leaves_none() {
 /// datarig chose meanwhile stays, and is told.
 #[test]
 fn a_change_written_later_does_not_take_the_place_of_another_choice() {
-    let dir = temp_dir("later");
+    let dir = temp_dir("later-change");
     let [p, q, r] = [(); 3].map(|()| ProfileId::new());
     let index = dir.join("scripts.toml");
     let mut a = ScriptStore::open(&dir);
