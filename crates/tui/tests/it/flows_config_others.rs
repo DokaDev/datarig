@@ -406,6 +406,60 @@ fn an_earlier_change_is_named_and_not_what_is_in_its_way() {
     assert!(flashed(&h).contains("earlier changes here (“fresh”, “other”) were not saved"), "{}", flashed(&h));
 }
 
+/// A setting that was changed earlier too is named beside the connections, by its key and without its
+/// value. What the refused save was for is not, nor what the file has that is not known here.
+#[cfg(unix)]
+#[test]
+fn an_earlier_setting_is_named_beside_a_connection() {
+    use std::os::unix::fs::PermissionsExt;
+    for (tag, setting, unknown) in
+        [("earlier-both", true, false), ("earlier-one", false, false), ("earlier-unknown", false, true)]
+    {
+        let s = Scratch::new(tag);
+        s.edit("version = 2\n", "version = 2\n\n[secrets]\ndefault_source = \"keychain\"\n");
+        if unknown {
+            s.edit("[secrets]\n", "[secrets]\nvault = \"v\"\n");
+        }
+        let folder = |mode| std::fs::set_permissions(&s.0, std::fs::Permissions::from_mode(mode)).unwrap();
+        let mut h = match unknown {
+            true => {
+                let mut cfg = datarig_core::config::part::read(&s.text()).unwrap().config;
+                (cfg.path, cfg.exists) = (Some(s.path()), true);
+                Harness::launched(&cfg, Lang::En, Arc::new(MemoryStore::new()), Startup::Normal).with_fake_driver()
+            }
+            false => s.open(),
+        };
+        folder(0o500);
+        if std::fs::write(s.0.join("probe"), "").is_ok() {
+            return folder(0o700); // root
+        }
+        h.explore("two");
+        h.keys("c");
+        h.app.overlays.form_mut().unwrap().name.set("fresh");
+        save_form(&mut h);
+        assert!(!h.form_open(), "{tag}: {}", flashed(&h));
+        if setting {
+            set(&mut h, "secrets.default_source=prompt");
+        }
+        folder(0o700);
+        match setting {
+            true => s.edit("default_source = \"keychain\"", "default_source = \"file\""),
+            false => s.edit("read_only = true", "read_only = false"),
+        }
+        let before = s.text();
+        let names = if setting { "“fresh”, “secrets.default_source”" } else { "“fresh”" };
+        for change in ["theme=nord", "secrets.default_source=file"] {
+            if setting && change != "theme=nord" {
+                continue; // it is what the file has by now
+            }
+            set(&mut h, change);
+            let says = format!("earlier changes here ({names}) were not saved");
+            assert!(flashed(&h).contains(&says), "{tag}, {change}: {}", flashed(&h));
+        }
+        assert_eq!(s.text(), before, "{tag}");
+    }
+}
+
 /// The steps of a break test: the environment's name is given to a looser one elsewhere, then a
 /// connection is copied here. It would show as read-only and not be it after a restart.
 #[test]
