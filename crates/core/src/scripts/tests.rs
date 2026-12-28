@@ -751,7 +751,7 @@ fn a_profile_deleted_before_its_binding_was_written_leaves_none() {
 /// datarig chose meanwhile stays, and is told.
 #[test]
 fn a_change_written_later_does_not_take_the_place_of_another_choice() {
-    let dir = temp_dir("later");
+    let dir = temp_dir("later-change");
     let [p, q, r] = [(); 3].map(|()| ProfileId::new());
     let index = dir.join("scripts.toml");
     let mut a = ScriptStore::open(&dir);
