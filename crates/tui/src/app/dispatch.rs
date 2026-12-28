@@ -267,6 +267,7 @@ impl App {
             Action::DismissOnboarding => self.dismiss_onboarding(),
             Action::HelpAll => self.open_help(true),
             Action::WhatsNew => self.open_whats_new(),
+            Action::ListUnread => self.open_unread(None),
             Action::StatusMessage => self.open_status_message(),
             Action::UpdateStatus => self.show_update_status(),
             // A selected range goes first, then the grid.
@@ -890,7 +891,7 @@ impl App {
         let mut names = self.on_config(|base, settings, profiles| base.unsaved(settings, profiles));
         self.swap_kept();
         let Err(Fault { kind: FaultKind::ConfigConflict(c), detail }) = earlier else { return f };
-        // No connection: a setting.
+        // None of those: what stands in the way itself.
         if let (true, ConfigConflict::Changed { name, .. }) = (names.is_empty(), *c) {
             names.push(name);
         }
@@ -1015,7 +1016,7 @@ impl App {
         }
         self.keep();
         // By the names that the items have now, and without what was deleted or set anew.
-        self.unread = self.config_base.unread().to_vec();
+        self.set_unread(self.config_base.unread().to_vec());
         if saved.foreign {
             self.notices.push(Notice::new(Label::ConfigForeign, Level::Info));
         }

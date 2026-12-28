@@ -109,6 +109,7 @@ pub mod tips;
 pub mod tunnel;
 pub mod tx;
 mod type_kinds;
+pub mod unread;
 mod update;
 pub mod updates;
 pub mod whats_new;
@@ -147,7 +148,7 @@ use datarig_core::paths::Paths;
 use datarig_core::policy::Policies;
 use datarig_core::profile::folder::{FolderPath, Folders};
 use datarig_core::profile::{ConnectionConfig, ProfileId};
-use datarig_core::secret::{DefaultSource, MemoryStore, SecretStore, Secrets, SourceError, SourceKind, Stores};
+use datarig_core::secret::{DefaultSource, Kept, MemoryStore, SecretStore, Secrets, SourceError, SourceKind, Stores};
 use datarig_core::sql::complete::{Candidate, Kind, complete_with};
 use datarig_core::sql::dialect::{Dialect, Language};
 use datarig_core::sql::risk::Classifier;
@@ -607,6 +608,8 @@ pub struct App {
     /// What of the config file this version does not know ([`datarig_core::config::part`]): a
     /// connection that one of them concerns does not open ([`App::closed_notice`]).
     pub unread: Vec<datarig_core::config::part::Unread>,
+    /// No new password is stored while `[secrets]` has something unknown.
+    no_new: datarig_core::secret::NoNew,
     clock: Clock,
     time_of_day: TimeOfDay,
     wall: WallClock,
@@ -723,6 +726,8 @@ pub struct App {
     pub(crate) session_test: Option<sessions::SessionTest>,
     /// The profile form's tunnel secret, applied once its save went through.
     pending_tunnel_secret: Option<tunnel::FormSecret>,
+    /// The tunnel's secret of the form that is being saved is in its new store already.
+    tunnel_copy: Option<tunnel::TunnelCopy>,
     /// Host key questions of tunnels, the first one shown.
     host_keys: VecDeque<tunnel::HostKeyWait>,
     /// Secrets tunnels wait for, the first one prompted.
@@ -917,7 +922,8 @@ impl App {
             grid_summary: Default::default(),
             config_problem: status.clone(),
             policies: cfg.policies.clone(),
-            unread: cfg.base.unread().to_vec(),
+            unread: Vec::new(),
+            no_new: Default::default(),
             clock: Arc::new(Instant::now),
             time_of_day: Arc::new(local_time_of_day),
             wall: Arc::new(std::time::SystemTime::now),
@@ -975,6 +981,7 @@ impl App {
             session_checks: sessions::Checks::of(&cfg.sessions),
             session_test: None,
             pending_tunnel_secret: None,
+            tunnel_copy: None,
             host_keys: VecDeque::new(),
             secret_waits: VecDeque::new(),
             tunnel_saves: std::collections::HashMap::new(),
@@ -1011,6 +1018,7 @@ impl App {
             last_save_folder: None,
         };
         app.keep();
+        app.set_unread(cfg.base.unread().to_vec());
         app.load_theme();
         app
     }
@@ -1032,6 +1040,8 @@ impl App {
         let guard = keychain::guarded(stores.keychain.clone(), self.keychain_timeout);
         self.keychain_guard = Some(guard.clone());
         stores.keychain = self.timed_keychain(guard, &stores);
+        stores.keychain = Arc::new(Kept::new(stores.keychain, self.no_new.clone()));
+        stores.file = Arc::new(Kept::new(stores.file, self.no_new.clone()));
         self.hear_late_keychain();
         self.secrets = Secrets::with_stores(stores);
     }

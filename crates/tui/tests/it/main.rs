@@ -146,6 +146,7 @@ mod flows_tls;
 mod flows_tunnel;
 mod flows_tx;
 mod flows_tx_lifecycle;
+mod flows_unknown;
 mod flows_update;
 mod flows_view_as_plan;
 mod flows_whats_new;

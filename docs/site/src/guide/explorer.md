@@ -39,6 +39,9 @@ right click also opens its menu. `gg` goes back to the top of the list.
   from an environment's name.
 - `◆` after a profile marks an open transaction, `◆!` one that has sat idle past its warning or
   that failed.
+- `!` in place of the state, with a word after the name: something about it in the config file is not known
+  to this datarig, so the connection stays closed. A line under "＋ New connection" says how many such
+  settings there are. See [Settings that datarig does not know](connections.md#unknown-settings).
 
 ## Row and size estimates
 

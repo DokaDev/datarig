@@ -24,6 +24,7 @@
 
 use super::overlay::{Buttons, Overlay, OverlayKind};
 use super::{App, AppEvent, Level, Notice};
+use datarig_core::config::part::Careful;
 use datarig_core::config::{UpdateCheck, WhatsNewSetting};
 use datarig_core::update::install::on_path::{OnPath, on_path, path_var};
 use datarig_core::update::install::{Found, Install, cargo_home};
@@ -196,6 +197,12 @@ impl App {
         Cache::load(&self.paths, self.install_home())
     }
 
+    /// Whether the config file lets a server be asked: not either while `[updates]` has something that is
+    /// not known here.
+    fn update_check_on(&self) -> bool {
+        self.prefs.update_check == UpdateCheck::On && self.careful(Careful::Updates).is_none()
+    }
+
     /// Launch (after What's new): the notice from what is known, and whether to check.
     pub(super) fn updates_at_launch(&mut self) {
         // With a config that has errors, the setting is not known: no check, no notice.
@@ -204,7 +211,7 @@ impl App {
         }
         let set = |v: Option<String>| v.is_some_and(|v| !v.is_empty());
         let mut sw = Switches::new(
-            self.prefs.update_check == UpdateCheck::On,
+            self.update_check_on(),
             set((self.env)("DATARIG_NO_UPDATE_CHECK")),
             set((self.env)("CI")),
             !self.read_only,
@@ -474,7 +481,7 @@ impl App {
     pub fn update_status(&self, cache: &Cache, running: &Version) -> Msg {
         let mut sw = self.updates.switches.unwrap_or_else(|| Switches::new(true, false, false, !self.read_only));
         // The setting as it is now (`:set` or the settings screen may have changed it).
-        sw.config_on = self.prefs.update_check == UpdateCheck::On;
+        sw.config_on = self.update_check_on();
         let off = match update::decide(self.utc_now(), cache, &sw) {
             Decision::Off(o) => Some(o),
             _ => None,
@@ -482,7 +489,12 @@ impl App {
         let label = |l: Label| Msg::Label(l);
         match off {
             Some(Off::Env) => return label(Label::UpdateStatusOffEnv),
-            Some(Off::Config) => return label(Label::UpdateStatusOffConfig),
+            Some(Off::Config) => {
+                return match self.careful(Careful::Updates) {
+                    Some((key, line)) => Msg::UpdateStatusOffUnread { key, line },
+                    None => label(Label::UpdateStatusOffConfig),
+                };
+            }
             Some(Off::Ci) => return label(Label::UpdateStatusOffCi),
             Some(Off::DebugBuild) => return label(Label::UpdateStatusOffDebug),
             Some(Off::NoStateDir) => return label(Label::UpdateStatusNoStateDir),

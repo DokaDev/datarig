@@ -1516,11 +1516,11 @@ pub fn load(cli_path: Option<PathBuf>) -> (Config, Option<ConfigError>) {
         }
         Err(e) => return (Config::default(), Some(ConfigError::Read { fault: Fault::io_at(&e, &path), path })),
     };
-    match parse(&text) {
-        Ok(mut cfg) => {
+    // As far as this version knows it: what it left out is in `base`.
+    match part::read(&text) {
+        Ok(part::InPart { config: mut cfg, .. }) => {
             cfg.path = Some(path);
             cfg.exists = true;
-            cfg.base = Base::of(&text, &cfg);
             (cfg, None)
         }
         Err(e) => (Config::default(), Some(e)),

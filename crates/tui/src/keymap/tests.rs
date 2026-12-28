@@ -146,6 +146,9 @@ fn default_table_is_conflict_free() {
         "session.show",
         // The DDL tab's menu; `y` yanks a part of the text (to the clipboard by default).
         "ddl.copy",
+        // `:unknown`; `Enter` on the explorer's line about the config file, which is there while it has
+        // something to list.
+        "app.unknown",
         // `:whatsnew`; once by itself after an update.
         "app.whats_new",
         // `:update`; the notice comes by itself at launch.

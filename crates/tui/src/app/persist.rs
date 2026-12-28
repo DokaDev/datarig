@@ -679,13 +679,17 @@ impl App {
         let refused = self.scripts.as_mut().map(ScriptStore::take_refused).unwrap_or_default();
         for r in refused {
             if let Some(t) = self.tabs.find_script(&r.rel).and_then(|id| self.tabs.get_mut(id)) {
-                t.doc.index_has = Some(r.has);
+                t.doc.index_has = r.has;
             }
             // None chosen here: its connection was deleted.
             let Some(connection) = r.to.and_then(|p| self.profile(p)).map(|p| p.name.clone()) else { continue };
             let name = datarig_core::scripts::display_name(&r.rel, false).to_string();
             let key = self.key_for(Action::ScriptSaveConnection, Ctx::Nav);
-            self.say_index(Notice::new(Msg::ScriptsBindingKept { connection, name, key }, Level::Warning));
+            let msg = match r.has {
+                Some(_) => Msg::ScriptsBindingKept { connection, name, key },
+                None => Msg::ScriptsBindingUnclear { connection, name, key },
+            };
+            self.say_index(Notice::new(msg, Level::Warning));
         }
     }
 
@@ -835,6 +839,7 @@ pub fn fault_reason(f: &Fault) -> Msg {
         FaultKind::HostNotFound => Label::DbHostNotFound.into(),
         FaultKind::Toml { line: Some(line) } => Msg::FaultTomlLine { line: line.to_string() },
         FaultKind::Toml { line: None } => Label::FaultToml.into(),
+        FaultKind::NotStored { name, line } => Msg::SecretErrorNoNew { key: name.clone(), line: line.to_string() },
         FaultKind::Unknown { name, line } => Msg::FaultTomlUnknown { name: name.clone(), line: line.to_string() },
         FaultKind::Shape { key } => Msg::FaultShape { key: key.clone() },
         FaultKind::Keychain(k) => match k {

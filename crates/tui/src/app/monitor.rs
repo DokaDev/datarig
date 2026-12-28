@@ -1076,9 +1076,13 @@ impl App {
             if self.conns.state(profile) != NodeState::Connecting {
                 self.connect(profile);
             }
-            // The attempt may have failed at once (said by `monitor_profile_failed`).
-            if let Some(m) = self.monitor_mut(id).filter(|m| !matches!(m.state, MonState::ProfileFailed(_))) {
-                m.state = MonState::WaitingForProfile;
+            // An attempt that is over already was refused before anything was asked or sent: the tab says
+            // why, and waits for `r`. (`monitor_profile_failed` does not reach it then, as the attempt
+            // closed the tab's connection first.)
+            let refused = self.conns.get(profile).filter(|c| c.state() == NodeState::Failed);
+            let refused = refused.and_then(|c| c.error.as_ref()).map(|n| self.i18n.msg(&n.msg).to_string());
+            if let Some(m) = self.monitor_mut(id) {
+                m.state = refused.map_or(MonState::WaitingForProfile, MonState::ProfileFailed);
             }
             return;
         }

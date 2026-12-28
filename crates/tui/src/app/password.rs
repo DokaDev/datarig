@@ -16,7 +16,7 @@ use crate::app::profiles::source_name;
 use datarig_core::fault::{ErrorLog, Fault, FaultKind, KeychainFault};
 use datarig_core::secret::command::{self, CommandError};
 use datarig_core::secret::file::FileError;
-use datarig_core::secret::source::{self, SwitchError, Switched};
+use datarig_core::secret::source::{self, Switched};
 use datarig_core::secret::{Lookup, PasswordSource, Unavailable};
 
 /// A profile's stored password as the UI thread knows it ([`App::stored_password`]).
@@ -78,6 +78,12 @@ pub(super) enum Plan {
 pub fn source_error_msg(i18n: &I18n, e: &SourceError) -> Msg {
     let reason = |f: &Fault| i18n.msg(&fault_reason(f)).to_string();
     match e {
+        // Not the store's failure: it was not asked ([`datarig_core::secret::Kept`]).
+        SourceError::Keychain(f) | SourceError::File(FileError::Io(f))
+            if matches!(f.kind, FaultKind::NotStored { .. }) =>
+        {
+            fault_reason(f)
+        }
         SourceError::Keychain(f) => Msg::SecretErrorKeychain { error: reason(f) },
         SourceError::File(FileError::Insecure { path, mode }) => {
             Msg::SecretErrorFileInsecure { path: path.display().to_string(), mode: format!("{mode:03o}") }
@@ -130,17 +136,71 @@ impl App {
         }
     }
 
-    /// A source change copied a password to the store of `to` and was not saved: the copy goes again
-    /// (or it is said that it is still there).
-    pub(super) fn undo_copy(&mut self, to: SourceKind, account: &str) {
+    /// A saved secret goes for good as the form says it is not kept any more: removed from the store of
+    /// `kind`, and `said` when there was one.
+    pub(super) fn drop_stored(&mut self, kind: SourceKind, account: &str, said: Msg) {
+        self.secrets.forget(account);
+        if kind == SourceKind::Keychain {
+            return self.remove_from_keychain_saying(vec![account.to_string()], Some(said));
+        }
+        match self.secrets.stores().of(kind).map(|s| s.delete(account)) {
+            Some(Ok(true)) => self.secret_removed(said),
+            Some(Err(Unavailable(e))) => self.secret_not_removed(kind, account, &SourceError::File(FileError::Io(e))),
+            _ => {}
+        }
+    }
+
+    /// Kept in Messages, and in the status bar in place of "Saved ...".
+    pub(super) fn secret_removed(&mut self, said: Msg) {
+        let notice = Notice::new(said, Level::Info);
+        self.notices.push(notice.clone());
+        self.flash(notice);
+    }
+
+    /// A source change copied a password to the store of `to` and was not saved: that store is as it was
+    /// before (or it is said that the copy is still there).
+    pub(super) fn undo_copy(&mut self, to: SourceKind, account: String, copied: source::Copied) {
+        if !copied.copied {
+            return;
+        }
+        let (key, replaced) = (account.clone(), copied.replaced());
+        let work = move |s: &Stores| source::switch_undo(s, to, &key, copied);
         match to {
-            SourceKind::Keychain => self.remove_from_keychain(vec![account.to_string()]),
+            SourceKind::Keychain => self.keychain_job(vec![account.clone()], work, move |result| {
+                let result = match result {
+                    Err(SourceError::Keychain(f)) => Err(f),
+                    _ => Ok(()),
+                };
+                keychain::KeychainDone::Undone { account, replaced, result }
+            }),
             to => {
-                if let Some(Err(Unavailable(e))) = self.secrets.stores().of(to).map(|s| s.delete(account)) {
-                    self.secret_not_removed(to, account, &SourceError::File(FileError::Io(e)));
+                if let Err(e) = work(self.secrets.stores()) {
+                    self.undo_failed(to, &account, replaced, &e);
                 }
             }
         }
+    }
+
+    /// The store of `to` keeps what a change that was not saved wrote there: a copy to remove, or
+    /// (`replaced`) in place of another secret, which is gone. It is not removed later by itself: what was
+    /// there may have come back late.
+    pub(super) fn undo_failed(&mut self, to: SourceKind, account: &str, replaced: bool, e: &SourceError) {
+        // Why the change was not saved goes to Messages, as this takes its place in the status bar.
+        if let Some((n, _)) = self.transient.as_ref().filter(|(n, _)| n.level == Level::Error) {
+            self.notices.push(n.clone());
+        }
+        if !replaced {
+            return self.secret_not_removed(to, account, e);
+        }
+        let error = self.source_error(e);
+        let (from, error, account) = (self.source_text(to), self.i18n.msg(&error).to_string(), account.to_string());
+        let msg = match outcome_unknown(e) {
+            true => Msg::SecretMaybeReplaced { from, account, error },
+            false => Msg::SecretReplaced { from, account, error },
+        };
+        let notice = Notice::new(msg, Level::Error);
+        self.notices.push(notice.clone());
+        self.flash(notice);
     }
 
     /// A password (`ssh`: a tunnel's secret) of `name` that could not be saved, or may not be
@@ -562,6 +622,13 @@ impl App {
         // saved; made into a preset, it moves to the preset (`apply_form`).
         let (id, typed, new) = (form.profile_id(), form.ssh_typed_secret(), form.to_profile().ssh);
         let old = editing.and_then(|i| self.profiles.get(i)).and_then(|p| p.ssh.clone());
+        // Made into a preset, the tunnel would leave its secret behind while none can be stored.
+        if form.made_preset().is_some_and(|t| super::tunnel::secret_store(Some(&t.settings)).is_some())
+            && super::tunnel::secret_store(old.as_ref()).is_some()
+            && let Some(m) = self.secret_move_refused()
+        {
+            return self.flash(m);
+        }
         self.pending_tunnel_secret =
             (!form.new_preset_picked()).then_some(super::tunnel::FormSecret { id, old, new, typed });
         let Some(form) = self.overlays.form() else { return };
@@ -603,9 +670,9 @@ impl App {
     }
 
     /// Save the form: the profile, and its password in its store. A changed source goes through
-    /// [`source::switch`] (new copy written and checked, config saved, then the old copy
+    /// [`source::switch_copy`] (new copy written and checked, config saved, then the old copy
     /// removed); on failure the form stays open and nothing is removed.
-    fn apply_form(&mut self) {
+    pub(super) fn apply_form(&mut self) {
         let Some(form) = self.overlays.form() else { return };
         let editing = form.editing;
         let mut p = form.to_profile();
@@ -613,6 +680,15 @@ impl App {
         if self.connect_change_refused(editing, &p) {
             self.pending_tunnel_secret = None;
             return;
+        }
+        // The tunnel's secret changes its store: written there first.
+        if let (None, Some(s)) = (&self.tunnel_copy, &self.pending_tunnel_secret)
+            && let (Some(from), Some(to)) =
+                (super::tunnel::secret_store(s.old.as_ref()), super::tunnel::secret_store(s.new.as_ref()))
+            && from != to
+        {
+            let (account, typed) = (datarig_core::profile::ssh::SshSettings::account(s.id), s.typed.clone());
+            return self.copy_tunnel_secret(account, from, to, typed);
         }
         let Some(form) = self.overlays.form() else { return };
         // "Save as tunnel preset": the preset is saved with the profile (one write), then the
@@ -696,8 +772,12 @@ impl App {
         let mut not_written = None;
         let mut saved = match saved {
             Ok(n) => n,
-            // A config file that is not to be written (its folder read-only): for this run.
-            Err(fault) if fault.never_writable() && made.is_none() && made_env.is_none() => {
+            // A config file that is not to be written (its folder read-only): for this run. Not when a
+            // secret changes its store with it: the next start looks for it where the file says, and this
+            // run where it would not be.
+            Err(fault)
+                if fault.never_writable() && made.is_none() && made_env.is_none() && self.tunnel_copy.is_none() =>
+            {
                 not_written = Some(self.fault_text("config.save_failed", &fault));
                 None
             }
@@ -730,8 +810,10 @@ impl App {
             (in_file, keychain) = (false, None);
         }
         let mut warn = None;
+        let told = self.notices.len();
+        let cleared = Msg::SecretRemoved { name: p.name.clone(), from: self.source_text(to) };
         if in_file && pw.is_empty() {
-            self.remove_secret(to, &account);
+            self.drop_stored(to, &account, cleared.clone());
         } else if in_file {
             let stored = self.secrets.save_in(to, &account, &pw);
             // Not stored: remembered for this session only. A password that was already plaintext in
@@ -749,20 +831,22 @@ impl App {
         }
         self.form_saved(idx);
         let msg = match (warn, saved) {
-            (Some(m), _) => m,
-            (None, Some(m)) => m,
-            (None, None) => Notice::new(Msg::ProfilesSaved { name: p.name.clone() }, Level::Success),
+            (Some(m), _) => Some(m),
+            (None, Some(m)) => Some(m),
+            // What happened to a secret (removed, not stored, an old one that is still there) stays on the
+            // screen.
+            (None, None) if self.notices.len() > told => None,
+            (None, None) => Some(Notice::new(Msg::ProfilesSaved { name: p.name.clone() }, Level::Success)),
         };
-        self.flash(msg);
+        if let Some(m) = msg {
+            self.flash(m);
+        }
         if let Some(m) = secret_move {
             self.move_secret_to_preset(m);
         }
         match keychain {
             Some(Some((pw, plaintext))) => self.save_to_keychain(&p, pw, AfterSave::Form { plaintext }),
-            Some(None) => {
-                self.secrets.forget(&account);
-                self.remove_from_keychain(vec![account]);
-            }
+            Some(None) => self.drop_stored(SourceKind::Keychain, &account, cleared),
             None => {}
         }
     }
@@ -789,43 +873,9 @@ impl App {
         if from == SourceKind::Keychain || to == SourceKind::Keychain {
             return self.switch_with_keychain(p, from, to, pw.to_string());
         }
-        let old = self.profiles[i].clone();
-        let stores = self.secrets.stores().clone();
         let typed = Some(pw).filter(|t| !t.is_empty());
-        let result = source::switch(&stores, from, to, &p.id.account(), typed, || {
-            self.put_profile(editing, p.clone());
-            match self.try_persist() {
-                Err(fault) => {
-                    self.put_profile(editing, old.clone());
-                    Err(fault)
-                }
-                Ok(_) => Ok(()),
-            }
-        });
-        let to_t = self.source_text(to);
-        let msg = match result {
-            Ok(done) => self.switched_msg(p.name.clone(), from, to, done),
-            Err(e) => {
-                let error = match e {
-                    SwitchError::Read(e) | SwitchError::Write(e) => {
-                        let m = self.source_error(&e);
-                        self.i18n.msg(&m).to_string()
-                    }
-                    SwitchError::Mismatch(_) => {
-                        return self.flash(Notice::new(Msg::SourceChangeMismatch { to: to_t }, Level::Error));
-                    }
-                    SwitchError::Config(f) => {
-                        let error = self.fault_text("source.change.failed", &f);
-                        self.flash(Notice::new(Msg::SourceChangeFailed { error }, Level::Error));
-                        return self.undo_copy(to, &p.id.account());
-                    }
-                };
-                return self.flash(Notice::new(Msg::SourceChangeFailed { error }, Level::Error));
-            }
-        };
-        self.secrets.forget(&p.id.account());
-        self.form_saved(i);
-        self.flash(msg);
+        let result = source::switch_copy(self.secrets.stores(), from, to, &p.id.account(), typed);
+        self.on_switch_copied(p, from, to, result);
     }
 
     /// What a finished source change of profile `name` says.

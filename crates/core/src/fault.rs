@@ -37,6 +37,9 @@ pub enum FaultKind {
     /// A TOML file has a key, or a word as a key's value, that this version does not know: a later
     /// one may have written it.
     Unknown { name: String, line: usize },
+    /// No new password is stored, as the config file has `name` in `[secrets]`, which this version does
+    /// not know ([`crate::secret::Kept`]). The store itself was not asked.
+    NotStored { name: String, line: usize },
     /// Anything else; only the detail says what.
     Other,
 }
@@ -65,8 +68,8 @@ pub enum ConfigConflict {
     Taken { item: ConfigItem, name: String },
     /// `user` would name an item that is not in the file (any more).
     Missing { item: ConfigItem, name: String, user: String },
-    /// Earlier changes here, of the connections `names`, could not be saved, and what was changed there
-    /// since is in their way: no save goes through, whatever it is for.
+    /// Earlier changes here, of the connections and settings `names`, could not be saved, and what was
+    /// changed there since is in their way: no save goes through, whatever it is for.
     Earlier { names: Vec<String> },
 }
 

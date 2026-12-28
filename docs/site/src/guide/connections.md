@@ -187,3 +187,36 @@ still overwrites** what others changed. Quit it before you change anything elsew
 
 Related pages: [SSH tunnels](ssh-tunnels.md), [TLS](tls.md), [Poolers](poolers.md),
 [Environments and safety](environments.md), [Startup SQL](startup-sql.md).
+
+<a id="unknown-settings"></a>**Settings that datarig does not know.** A newer datarig on the same machine may have written a
+setting that this one does not know, or a setting is misspelt. This datarig cannot tell which, and the
+setting may be a restriction. So it uses the rest of the file, and where the unknown setting stands decides
+what follows:
+
+| Unknown in | Then |
+|---|---|
+| a connection | it stays closed |
+| an environment, a tunnel or a Startup SQL | the connections that use it stay closed |
+| `[policy.default]`, `lock_wait` or `idle_disconnect`, or a name at the top level | every connection stays closed |
+| `[secrets]` | no new password is stored; stored ones are still used |
+| `[updates]` | updates are not looked for |
+| `[history]` | no new filter is kept |
+| anything else, such as `icons` or `[ui]` | the default is used |
+
+A value that is not understood counts as well. The colour, icon and folder of a connection, and the colour
+and badge of an environment, close nothing.
+
+- A line at the top of the explorer says how many there are, and `!` marks what stays closed, with the
+  reason after its name. `Enter` on either, or `:unknown`, lists them all with their lines. The list shows
+  names, not values, as a value can be a password; only that of a display setting is shown.
+- **To open the connections again:** when a newer datarig wrote the setting, update this one. When it is
+  misspelt, correct that line. Then start datarig again. It has no way to open them all the same.
+- Everything unknown stays in the file as it is when you save something else. A closed connection can be
+  moved and deleted, but not edited or copied here, and an environment, tunnel or Startup SQL with an unknown
+  setting is not copied.
+- A display setting whose value is not understood stays in the file too. Change that line, or pick another
+  value in the settings and then the default.
+- Passwords in plain text are not moved from such a file to the keychain. Messages names their connections at
+  the start.
+- A restriction that another datarig adds while this one runs is noticed only after a restart.
+- A file that is not valid TOML, or of a newer format `version`, is not used at all, and nothing is saved.

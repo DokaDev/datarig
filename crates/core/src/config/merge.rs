@@ -131,13 +131,20 @@ impl Base {
         shown(id, &now, &known, &parse(&theirs)?)
     }
 
-    /// The connections made or changed here that are not saved, by the names they have here.
+    /// The connections made or changed here that are not saved, by the names they have here, and the
+    /// settings that can refuse a save, by their keys.
     pub fn unsaved(&self, settings: Settings, profiles: Profiles) -> Vec<String> {
         let now = render(&self.ours, settings, Some(profiles)).and_then(|t| parse(&t));
         let (Ok(saved), Ok(now)) = (parse(&self.ours), now) else { return Vec::new() };
+        let (was, is) = (self::settings(&saved), self::settings(&now));
         let saved = entries(&saved, ConfigItem::Connection);
         let same = |e: &Entry| find(&saved, e).is_some_and(|i| saved[i].says() == e.says());
-        entries(&now, ConfigItem::Connection).into_iter().filter(|e| !same(e)).map(|e| e.name).collect()
+        let says = |all: &[(String, Value)], key: &str| {
+            all.iter().find(|(k, _)| k == key).map(|(_, v)| plain(&Item::Value(v.clone())))
+        };
+        let changed = PROTECTING.iter().filter(|key| says(&was, key) != says(&is, key)).map(|key| key.to_string());
+        let connections = entries(&now, ConfigItem::Connection).into_iter().filter(|e| !same(e)).map(|e| e.name);
+        connections.chain(changed).collect()
     }
 
     /// Whether [`Base::save`] would be refused as the file is now. Writes nothing.

@@ -243,3 +243,31 @@ fn every_top_level_name_has_its_place_and_display_gets_no_new_one() {
     assert!(DISPLAY.iter().all(|d| known.contains(d)));
     assert_eq!(DISPLAY.len(), 21, "a new display setting goes below a table that is there, such as [ui]");
 }
+
+/// The value of what is not known can be a password: it is not kept. That of a display setting is.
+#[test]
+fn only_the_value_of_a_known_display_setting_is_kept() {
+    let said = |text: &str| -> Vec<Option<String>> {
+        let part = read(&format!("version = 2\n{text}")).unwrap();
+        assert!(!part.unread.is_empty(), "{text}");
+        part.unread.into_iter().map(|u| u.said).collect()
+    };
+    assert_eq!(said("icons = \"some\"\n"), [Some("some".to_string())]);
+    assert_eq!(said("page_size = 0\n"), [Some("0".to_string())]);
+    let long = said(&format!("icons = \"{}\"\n", "x".repeat(200)));
+    assert_eq!(long[0].as_ref().unwrap().chars().count(), SAID);
+    for hidden in [
+        "[ui]\nlater = \"pw\"\n",
+        "[ui.later]\nkey = \"pw\"\n",
+        "icons = [\"pw\"]\n",
+        "icons = { token = \"pw\" }\n",
+        "[secrets]\ndefault_source = \"pw\"\n",
+        "[secrets]\nvault = \"pw\"\n",
+        "[updates]\ncheck = \"pw\"\n",
+        "[policy.prod]\nconfirm = \"pw\"\n",
+        "[policy.default]\nconfirm = \"pw\"\n",
+        "later = \"pw\"\n",
+    ] {
+        assert!(said(hidden).iter().all(Option::is_none), "{hidden}");
+    }
+}

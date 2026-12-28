@@ -100,6 +100,7 @@ fn each_other_install_is_named_once_and_only_a_recorded_version() {
     let version = |v: &str| crate::update::Version::parse(v).unwrap();
     assert_eq!(on.updated(&version("0.66.0")), Some(version("0.67.0")));
     assert_eq!(on.updated(&version("0.67.0")), None);
+    assert_eq!(on.start, Some(root.join("brew/bin/datarig")), "not the folder of the running version");
     let mut again = on.clone();
     again.now = Some("0.67.0_2".into());
     assert_eq!(again.updated(&version("0.67.0")), None, "another package of the same version");
@@ -113,11 +114,19 @@ fn each_other_install_is_named_once_and_only_a_recorded_version() {
     let record = r#"{"name":"datarig","version":"0.66.0","files":["bin/datarig"]}"#;
     put("envs/x/conda-meta/datarig-0.66.0-0.json", record, 0o644);
     let on = on_path(&path(&["missing"]), &this, &x, None);
-    assert_eq!(on.updated(&version("0.65.1")), Some(version("0.66.0")));
+    assert_eq!((on.updated(&version("0.65.1")), &on.start), (Some(version("0.66.0")), &None), "in its place");
     std::fs::create_dir_all(root.join("brew/opt")).unwrap();
     symlink(root.join("brew/Cellar/datarig/0.67.0"), root.join("brew/opt/datarig")).unwrap();
     let on = on_path(&path(&["missing"]), &started, &brew, None);
     assert_eq!(on.updated(&version("0.66.0")), Some(version("0.67.0")));
+    // Also when the PATH has the folder of the old version, and by the PATH when that leads there.
+    let old = on_path(&path(&["brew/Cellar/datarig/0.66.0_1/bin"]), &started, &brew, None);
+    assert_eq!((&old.now, &old.start), (&on.now, &on.start));
+    let linked = on_path(&path(&["brew/bin"]), &started, &brew, None);
+    assert_eq!((&linked.now, linked.start), (&on.now, Some(root.join("brew/bin/datarig"))));
+    let start = on.start.unwrap();
+    assert_eq!(start, root.join("brew/opt/datarig/bin/datarig"));
+    assert_eq!(std::fs::canonicalize(start).unwrap(), std::fs::canonicalize(&next).unwrap());
     // A folder whose name is not Unicode takes nothing from the others.
     let odd = <OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"/no/\xff/such");
     let with_odd = std::env::join_paths([odd.into(), root.join("tools")]).unwrap();

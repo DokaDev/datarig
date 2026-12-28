@@ -332,14 +332,14 @@ stream the caller opened **and** lets the caller leave multi-statements and `LOA
 off, and switch `datarig-driver-mysql` to those APIs. Until then, follow each upstream release
 that fixes a bug or a security issue by re-syncing as above.
 
-## ssh-key 0.7.0-rc.11
+## ssh-key 0.7.0-rc.12
 
 | | |
 |---|---|
-| Upstream | [`ssh-key`](https://crates.io/crates/ssh-key) 0.7.0-rc.11 from crates.io, part of [RustCrypto/SSH](https://github.com/RustCrypto/SSH) |
+| Upstream | [`ssh-key`](https://crates.io/crates/ssh-key) 0.7.0-rc.12 from crates.io, part of [RustCrypto/SSH](https://github.com/RustCrypto/SSH) |
 | License | Apache-2.0 OR MIT (`ssh-key/LICENSE-APACHE`, `ssh-key/LICENSE-MIT`) |
-| Package checksum | sha256 `f9a32fae177b74a22aa9c5b01bf7e68b33545be32d9e381e248058d2adc15ce3` (the crates.io index `cksum` of the `.crate` file) |
-| Upstream commit | `7a1c757d2e2fcde32680e373d5226481de6d434e`, path `ssh-key` (`ssh-key/.cargo_vcs_info.json`, as published) |
+| Package checksum | sha256 `0701b552e6bd8f13a6e07bde25307c32d7daad80a79b65832d110c0416e7b638` (the crates.io index `cksum` of the `.crate` file) |
+| Upstream commit | `9a7a73baf33d83dd3d8b8b862c417a04c1e613eb`, path `ssh-key` (`ssh-key/.cargo_vcs_info.json`, as published) |
 | Used through | `[patch.crates-io]` in `Cargo.toml`: russh (`datarig-ssh`) reads key files with it and pins this exact version; the workspace `exclude`s `vendor` |
 
 ### Why it is vendored
@@ -349,7 +349,9 @@ which drops leading zero bytes: the scalar of about one P-256 key in 512 that `s
 ecdsa` makes is 31 bytes or shorter. ssh-key refused every scalar shorter than 32 bytes, so such
 a key failed to load ("length invalid"), or, with a passphrase, looked like a wrong passphrase.
 P-384 and P-521 keys were not affected (their scalars are longer than 32 bytes even so), nor
-were PEM and PKCS#8 keys (fixed-length scalars). Upstream's `master` still has the check.
+were PEM and PKCS#8 keys (fixed-length scalars). Upstream fixed it in 0.7.0
+([RustCrypto/SSH#620](https://github.com/RustCrypto/SSH/issues/620)); russh 0.65.4 still pins this
+release candidate.
 
 ### What is changed
 

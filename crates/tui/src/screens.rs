@@ -128,6 +128,10 @@ pub fn draw_overlays(f: &mut Frame, app: &mut App, screen_cursor: Option<(u16, u
                 crate::widgets::update_notice::draw_update_notice(app, content, f.buffer_mut());
                 None
             }
+            OverlayKind::Unread => {
+                crate::widgets::unread::draw_unread(app, content, f.buffer_mut());
+                None
+            }
             OverlayKind::WhatsNew => {
                 crate::widgets::whats_new::draw_whats_new(app, content, f.buffer_mut());
                 None

@@ -27,6 +27,7 @@ use crate::text::{sanitize_cell, width, wrap_words};
 use crate::widgets::list_picker::{Entry as Item, ListPicker, Outcome};
 use crate::widgets::text_input::TextInput;
 use datarig_core::config::FilterHistory;
+use datarig_core::config::part::Careful;
 use datarig_core::fault::{Fault, FaultKind};
 use datarig_core::filter_history::{self as fh, Entry, History, TableKey, Unreadable};
 use datarig_core::query::{KeyOrigin, Query};
@@ -385,7 +386,7 @@ impl App {
     /// to the front of the table's history (nothing with the history off, without a filter or
     /// an order, or when the file cannot be used).
     pub(super) fn filter_history_record(&mut self, id: TabId, q: &Query) {
-        if self.prefs.filter_history == FilterHistory::Off {
+        if self.prefs.filter_history == FilterHistory::Off || self.careful(Careful::History).is_some() {
             return;
         }
         let Some(key) = self.filter_history_key(id) else { return };

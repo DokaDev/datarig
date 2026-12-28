@@ -44,6 +44,9 @@ pub struct OnPath {
     /// The version that the install asked about has on the disk now, as recorded: where the `PATH` has
     /// it, else where it runs from.
     pub now: Option<String>,
+    /// What starts that version, where it is not certain that the path of the running one does: Homebrew
+    /// keeps each version in a folder of its own, and the running one may be started by that.
+    pub start: Option<PathBuf>,
 }
 
 impl OnPath {
@@ -70,10 +73,24 @@ pub fn on_path(path: &OsStr, this: &Found, exe: &Path, cargo_home: Option<PathBu
     };
     let answers = ask(&dirs, look, EACH, ALL);
     let mut out = gather(dirs, answers, this);
-    out.now = out.this.as_ref().and_then(|t| t.found.version.clone()).or_else(|| {
+    let named = out.this.as_ref().and_then(|t| Some((t.found.version.clone()?, t.path.clone())));
+    let recorded = || {
         let own = [(this.clone(), exe.to_path_buf())];
         ask(&own, |(this, exe)| recorded_now(this, exe), EACH, EACH).pop().flatten().flatten()
-    });
+    };
+    let now = match (&this.install, named) {
+        // The `PATH` may have the folder of one version, which need not be the one that is linked.
+        (Install::Homebrew(_), named) => match (recorded(), named) {
+            (Some((version, _)), Some(named)) if named.0 == version => Some(named),
+            (recorded, named) => recorded.or(named),
+        },
+        (_, Some(named)) => Some(named),
+        (_, None) => recorded(),
+    };
+    if let Some((version, path)) = now {
+        out.now = Some(version);
+        out.start = matches!(this.install, Install::Homebrew(_)).then_some(path);
+    }
     out
 }
 
@@ -162,15 +179,17 @@ fn runs(path: &Path) -> bool {
     may && std::fs::metadata(path).is_ok_and(|m| m.is_file())
 }
 
-/// The version that the install `this`, whose program is `exe`, has now by its record.
-fn recorded_now(this: &Found, exe: &Path) -> Option<String> {
+/// The version that the install `this`, whose program is `exe`, has now by its record, and the path of
+/// its program.
+fn recorded_now(this: &Found, exe: &Path) -> Option<(String, PathBuf)> {
     match this.install {
-        Install::Conda(_) => conda(exe)?.version,
+        Install::Conda(_) => Some((conda(exe)?.version?, exe.to_path_buf())),
         // `<prefix>/opt/datarig` leads to the folder of the version that is linked.
         Install::Homebrew(_) => {
-            let linked = std::fs::canonicalize(this.home.parent()?.parent()?.join("opt").join("datarig")).ok()?;
+            let link = this.home.parent()?.parent()?.join("opt").join("datarig");
+            let linked = std::fs::canonicalize(&link).ok()?;
             let version = linked.strip_prefix(&this.home).ok()?.to_str().filter(|v| plain(v))?;
-            Some(version.to_string())
+            Some((version.to_string(), link.join("bin").join("datarig")))
         }
         Install::Source | Install::Other => None,
     }

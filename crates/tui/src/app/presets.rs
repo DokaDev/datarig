@@ -13,7 +13,7 @@
 use super::TunnelTest;
 use super::chooser::{NameInput, NamePurpose};
 use super::profiles::{FormKind, ProfileForm};
-use super::tunnel::Probe;
+use super::tunnel::{Probe, secret_store};
 use super::*;
 use datarig_core::config::part::{Effect, Unread};
 use datarig_core::profile::ssh::SshSettings;
@@ -123,8 +123,8 @@ impl App {
     }
 
     /// `Ctrl+S` in the tunnel form: save the preset (a rename takes the profiles that name it
-    /// along), then its secret: a typed one goes to its store; a store it left gives its copy
-    /// to the new one (copied, then removed, on a worker for the keychain).
+    /// along), then its secret: a typed one goes to its store. One that changes its store is written
+    /// to the new one before that, and its old copy goes after it.
     pub(super) fn save_tunnel_form(&mut self) {
         let Some(form) = self.overlays.form_mut().filter(|f| !f.saving && f.is_tunnel()) else { return };
         form.attempted = true;
@@ -139,6 +139,13 @@ impl App {
         let typed = form.typed_bastion_secret();
         let old = self.presets.iter().position(|q| q.id == id).filter(|_| editing);
         let before = old.map(|i| self.presets[i].clone());
+        // The secret changes its store: written there first ([`App::copy_tunnel_secret`]).
+        let (from, to) = (secret_store(before.as_ref().map(|b| &b.settings)), secret_store(Some(&p.settings)));
+        if let (None, Some(from), Some(to)) = (&self.tunnel_copy, from, to)
+            && from != to
+        {
+            return self.copy_tunnel_secret(p.id.account(), from, to, typed);
+        }
         let renamed = before.as_ref().map(|b| b.name.clone()).filter(|n| *n != p.name);
         p.origin = before.as_ref().and_then(|b| b.origin.clone());
         let (presets, profiles) = (self.presets.clone(), self.profiles.clone());
@@ -169,7 +176,6 @@ impl App {
         for q in &mut self.presets {
             q.origin = Some(q.name.clone());
         }
-        self.preset_secret_saved(before.as_ref(), &p, typed);
         self.clear_test();
         // Back in the profile form that asked for it, the explorer stays where it was.
         if !self.close_form(Some(p.name.clone())) {
@@ -190,6 +196,8 @@ impl App {
             Notice::new(Msg::TunnelSaved { name: p.name.clone() }, Level::Success)
         };
         self.flash(msg);
+        // After that message: that the secret could not be stored takes its place.
+        self.preset_secret_saved(before.as_ref(), &p, typed);
     }
 
     /// A form is open already: another would take its place (and that of a profile form
@@ -231,25 +239,14 @@ impl App {
     /// The secret of preset `p` after its form was saved (`before`: as it was).
     fn preset_secret_saved(&mut self, before: Option<&TunnelPreset>, p: &TunnelPreset, typed: Option<String>) {
         let account = p.id.account();
-        let store = |s: &SshSettings| Some(s.source().kind()).filter(|k| s.auth.has_secret() && k.stores_secret());
-        let (old, new) = (before.and_then(|b| store(&b.settings)), store(&p.settings));
-        match (old, new) {
-            // Another store: the old copy moves there (or goes, with nothing to keep it).
-            (Some(from), to) if Some(from) != to => {
-                self.secrets.forget(&account);
-                match to {
-                    Some(to) if typed.is_none() => return self.move_preset_secret_between(&p.name, &account, from, to),
-                    _ => {
-                        if from == SourceKind::Keychain {
-                            self.remove_from_keychain(vec![account.clone()]);
-                        } else if let Err(e) = self.secrets.remove_in(from, &account) {
-                            let m = Notice::new(self.source_error(&e), Level::Warning);
-                            self.flash(m);
-                        }
-                    }
-                }
-            }
-            _ => {}
+        let (old, new) = (secret_store(before.map(|b| &b.settings)), secret_store(Some(&p.settings)));
+        let copied = self.tunnel_copy.take().is_some();
+        // In its new store by now, or with nothing to keep it: the old copy goes.
+        if let Some(from) = old.filter(|k| Some(*k) != new) {
+            self.old_secret_goes(&account, from, new, p.name.clone());
+        }
+        if copied {
+            return;
         }
         let (Some(kind), Some(text)) = (new, typed) else { return };
         self.secrets.forget(&account);
@@ -258,28 +255,6 @@ impl App {
         } else if let Err(e) = self.secrets.save_in(kind, &account, &text) {
             let m = self.not_stored(&p.name, true, &e);
             self.flash(m);
-        }
-    }
-
-    /// Preset `name`'s secret moves from store `from` to store `to` (same account): copied and
-    /// read back, then the old copy removed; a copy that failed keeps the old one.
-    fn move_preset_secret_between(&mut self, name: &str, account: &str, from: SourceKind, to: SourceKind) {
-        let (name, acc) = (name.to_string(), account.to_string());
-        let work = move |s: &Stores| {
-            source::switch_copy(s, from, to, &acc, None).map(|copied| {
-                let mut out = if copied { source::switch_remove(s, from, to, &acc) } else { Default::default() };
-                out.copied = copied;
-                out
-            })
-        };
-        if from == SourceKind::Keychain || to == SourceKind::Keychain {
-            self.keychain_job(vec![account.to_string()], work, move |result| keychain::KeychainDone::SecretMoved {
-                name,
-                result,
-            });
-        } else {
-            let result = work(self.secrets.stores());
-            self.on_secret_moved(name, result);
         }
     }
 

@@ -867,6 +867,7 @@ impl Harness {
             .map(|r| {
                 let text = match &r.kind {
                     RowKind::NewConnection => "+".to_string(),
+                    RowKind::Unread => "(unknown settings)".to_string(),
                     RowKind::ConnectionsHeader => "[connections]".to_string(),
                     RowKind::Folder(f) => format!("{}/", f.name()),
                     RowKind::Profile(id) => self.app.profile(*id).map(|p| p.name.clone()).unwrap_or_default(),

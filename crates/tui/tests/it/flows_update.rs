@@ -216,6 +216,25 @@ fn each_switch_that_turns_it_off_makes_no_request() {
             assert!(s.state().last_attempt.is_none(), "{what}: nothing written");
         }
     }
+    // `[updates]` has something that is not known here: it may be what forbids the request.
+    for (tag, more, calls) in
+        [("unknown", "channel = \"beta\"\n", 0), ("value", "check = \"weekly\"\n", 0), ("known", "", 1)]
+    {
+        let s = State::new(&format!("off-{tag}"));
+        let path = s.0.join("config.toml");
+        std::fs::write(&path, format!("version = 2\n\n[updates]\n{more}")).unwrap();
+        let (cfg, error) = datarig_core::config::load(Some(path));
+        assert!(error.is_none(), "{error:?}");
+        let fetch = FakeFetch::new(newer());
+        let (mut h, mut rx) = launch(&cfg, Some(&s), &[], fetch.clone());
+        h.app.first_frame_drawn();
+        match calls {
+            0 => quiet(&mut rx),
+            _ => answered(&mut h, &mut rx),
+        }
+        assert_eq!(fetch.calls(), calls, "{tag}");
+        assert_eq!(s.state().last_attempt.is_some(), calls > 0, "{tag}");
+    }
     // An update.toml that cannot be read: no request, and it is left as it is.
     let s = State::new("off-unreadable");
     std::fs::write(s.file(), "latest = 9\n").unwrap();
@@ -484,6 +503,7 @@ fn update_names_the_installs_on_the_path() {
         ("many", vec![conda(), tool(), source(), named("/x/datarig", Install::Other, None)], true, true, true),
         ("nowhere", vec![], false, false, false),
         ("updated", vec![conda()], true, true, false),
+        ("updated_brew", vec![conda()], true, true, false),
         ("looking", vec![], false, false, false),
         ("unanswered", vec![conda(), script(), tool(), source()], true, true, true),
     ];
@@ -510,8 +530,11 @@ fn update_names_the_installs_on_the_path() {
                 first_known: true,
                 ..OnPath::default()
             });
-            if tag == "updated" {
-                i.on_path.as_mut().unwrap().now = Some("0.67.0".into());
+            if tag.starts_with("updated") {
+                let on = i.on_path.as_mut().unwrap();
+                on.now = Some("0.67.0".into());
+                // Another version of Homebrew's is in another folder: not by what this one was started by.
+                on.start = (tag == "updated_brew").then(|| "/opt/homebrew/bin/datarig".into());
             }
             if tag == "unanswered" {
                 let dead = ["/Volumes/share/bin", "/Volumes/other/bin"].map(std::path::PathBuf::from);

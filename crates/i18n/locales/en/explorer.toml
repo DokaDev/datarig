@@ -48,6 +48,8 @@
 "explorer.databases_unreadable" = "The databases can't be read: {error}"
 "explorer.database_unreadable" = "This database can't be read: {error}"
 "explorer.read_only" = "RO"
+"explorer.unknown" = { one = "{count} unknown setting", other = "{count} unknown settings" }
+"explorer.all_closed" = "No connection opens"
 "explorer.new_connection" = "New connection"
 "explorer.empty.title" = "No connection profiles yet"
 "explorer.empty.hint" = "Press n to create one, or paste a postgres:// or mysql:// URL"

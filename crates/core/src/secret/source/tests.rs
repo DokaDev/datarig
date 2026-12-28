@@ -100,6 +100,20 @@ fn ok() -> Result<(), crate::fault::Fault> {
     Ok(())
 }
 
+/// The three steps, the config saved by `save`.
+fn switch(
+    s: &Stores,
+    from: SourceKind,
+    to: SourceKind,
+    account: &str,
+    typed: Option<&str>,
+    save: impl FnOnce() -> Result<(), crate::fault::Fault>,
+) -> Result<Switched, SwitchError> {
+    let copied = switch_copy(s, from, to, account, typed)?;
+    save().unwrap();
+    Ok(Switched { copied: copied.copied, ..switch_remove(s, from, to, account) })
+}
+
 #[test]
 fn switching_moves_the_password_then_removes_the_old_copy() {
     let s = stores();
@@ -137,6 +151,24 @@ impl SecretStore for Forgetful {
     }
 }
 
+/// Writes, and says of the second write that it failed.
+struct SaysNo(MemoryStore, std::sync::atomic::AtomicUsize);
+impl SecretStore for SaysNo {
+    fn get(&self, a: &str) -> Result<Option<String>, Unavailable> {
+        self.0.get(a)
+    }
+    fn set(&self, a: &str, s: &str) -> Result<(), Unavailable> {
+        self.0.set(a, s)?;
+        match self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+            1 => Err(Unavailable(nk("no"))),
+            _ => Ok(()),
+        }
+    }
+    fn delete(&self, a: &str) -> Result<bool, Unavailable> {
+        self.0.delete(a)
+    }
+}
+
 #[test]
 fn a_failed_switch_never_loses_the_password() {
     // The new store is down: nothing saved, the old copy stays.
@@ -162,13 +194,38 @@ fn a_failed_switch_never_loses_the_password() {
     let e = switch(&s, SourceKind::Keychain, SourceKind::File, "profile:a", None, ok).unwrap_err();
     assert_eq!(e, SwitchError::Read(SourceError::Keychain(nk("locked"))));
     assert_eq!(s.file.get("profile:a").unwrap(), None);
-    // Saving the config fails: both copies stay.
-    let s = stores();
+    // Saving the config fails: the old copy stays, and the new store is as it was.
+    for before in [None, Some("another")] {
+        let s = stores();
+        s.keychain.set("profile:a", "pw").unwrap();
+        if let Some(b) = before {
+            s.file.set("profile:a", b).unwrap();
+        }
+        let copied = switch_copy(&s, SourceKind::Keychain, SourceKind::File, "profile:a", None).unwrap();
+        assert_eq!(s.file.get("profile:a").unwrap().as_deref(), Some("pw"));
+        let shown = format!("{copied:?}");
+        assert!(!shown.contains("another") && !shown.contains("pw"), "{shown}");
+        switch_undo(&s, SourceKind::File, "profile:a", copied).unwrap();
+        assert_eq!(s.keychain.get("profile:a").unwrap().as_deref(), Some("pw"));
+        assert_eq!(s.file.get("profile:a").unwrap().as_deref(), before);
+    }
+    // Written, but the store says it failed: what was there before is there again.
+    let s = Stores { file: Arc::new(SaysNo(MemoryStore::new(), Default::default())), ..stores() };
     s.keychain.set("profile:a", "pw").unwrap();
-    let e = switch(&s, SourceKind::Keychain, SourceKind::File, "profile:a", None, || Err("read-only".into()));
-    assert_eq!(e, Err(SwitchError::Config("read-only".into())));
-    assert_eq!(s.keychain.get("profile:a").unwrap().as_deref(), Some("pw"));
-    assert_eq!(s.file.get("profile:a").unwrap().as_deref(), Some("pw"));
+    s.file.set("profile:a", "another").unwrap();
+    switch_copy(&s, SourceKind::Keychain, SourceKind::File, "profile:a", None).unwrap_err();
+    assert_eq!(s.file.get("profile:a").unwrap().as_deref(), Some("another"));
+    // Somebody else changed it meanwhile: that stays.
+    let s = stores();
+    let copied = switch_copy(&s, SourceKind::Prompt, SourceKind::File, "profile:a", Some("typed")).unwrap();
+    s.file.set("profile:a", "somebody's").unwrap();
+    switch_undo(&s, SourceKind::File, "profile:a", copied).unwrap();
+    assert_eq!(s.file.get("profile:a").unwrap().as_deref(), Some("somebody's"));
+    // Nothing copied, nothing undone.
+    s.file.set("profile:b", "there").unwrap();
+    let none = switch_copy(&s, SourceKind::Prompt, SourceKind::File, "profile:b", None).unwrap();
+    switch_undo(&s, SourceKind::File, "profile:b", none).unwrap();
+    assert_eq!(s.file.get("profile:b").unwrap().as_deref(), Some("there"));
     // Removing the old copy fails after the save: reported, the change stands.
     let s = Stores { keychain: Arc::new(MemoryStore::unavailable("locked")), ..stores() };
     let r = switch(&s, SourceKind::Keychain, SourceKind::Prompt, "profile:a", None, ok).unwrap();

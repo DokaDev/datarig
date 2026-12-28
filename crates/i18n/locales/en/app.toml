@@ -105,6 +105,7 @@
 "catalog.failed" = "Could not read the schema catalog: {error}"
 "keys.failed" = "Could not read the key columns: {error}"
 "table.not_loaded" = "Not loaded yet: {run} loads it"
+"table.refused" = "Not loaded: {error}. {run} tries again"
 "messages.waiting" = "waiting"
 "messages.running" = "running…"
 "messages.rows" = { one = "{count} row", other = "{count} rows" }

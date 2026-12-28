@@ -430,6 +430,10 @@ impl App {
                 self.focus = Focus::Editor;
                 return;
             }
+            // Another datarig may have given it another connection: that is said below.
+            if let Some(store) = self.scripts.as_mut() {
+                store.reload();
+            }
             match self.scripts.as_ref().map(|s| s.read(&path)) {
                 Some(Ok(f)) => {
                     let text = f.text;

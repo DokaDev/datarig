@@ -103,6 +103,7 @@
 "catalog.failed" = "스키마 카탈로그를 읽지 못했습니다: {error}"
 "keys.failed" = "키 열 정보를 읽지 못했습니다: {error}"
 "table.not_loaded" = "아직 불러오지 않음: {run}으로 불러오기"
+"table.refused" = "불러오지 못함: {error}. {run}으로 다시 시도하세요"
 "messages.waiting" = "대기 중"
 "messages.running" = "실행 중…"
 "messages.rows" = "{count}행"

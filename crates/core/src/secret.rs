@@ -236,6 +236,67 @@ pub trait SecretStore: Send + Sync {
     /// Remove the entry. `Ok(true)` when an entry was removed; deleting a missing entry is not
     /// an error (`Ok(false)`).
     fn delete(&self, account: &str) -> Result<bool, Unavailable>;
+    /// Puts `new` in the place of `expected` (`None`: removes the entry). `Ok(false)`, with nothing changed,
+    /// when the entry is another one by now or gone: somebody else changed it. Between the look and the
+    /// change somebody may still come, but for a store that does both at once.
+    fn replace_if(&self, account: &str, expected: &str, new: Option<&str>) -> Result<bool, Unavailable> {
+        if self.get(account)?.as_deref() != Some(expected) {
+            return Ok(false);
+        }
+        match new {
+            Some(new) => self.set(account, new).map(|()| true),
+            None => self.delete(account),
+        }
+    }
+}
+
+/// Whether new passwords may be stored; not, for the reason given, while the config file says something
+/// about it that is not known here ([`crate::config::part::Careful::Secrets`]).
+#[derive(Clone, Default)]
+pub struct NoNew(Arc<std::sync::Mutex<Option<Fault>>>);
+
+impl NoNew {
+    pub fn set(&self, why: Option<Fault>) {
+        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = why;
+    }
+
+    fn why(&self) -> Option<Fault> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+}
+
+/// `store`, that takes no new password while `no_new` says so. What is in it is read and removed as ever.
+pub struct Kept {
+    store: Arc<dyn SecretStore>,
+    no_new: NoNew,
+}
+
+impl Kept {
+    pub fn new(store: Arc<dyn SecretStore>, no_new: NoNew) -> Self {
+        Self { store, no_new }
+    }
+}
+
+impl SecretStore for Kept {
+    fn get(&self, account: &str) -> Result<Option<String>, Unavailable> {
+        self.store.get(account)
+    }
+
+    fn set(&self, account: &str, secret: &str) -> Result<(), Unavailable> {
+        match self.no_new.why() {
+            Some(why) => Err(Unavailable(why)),
+            None => self.store.set(account, secret),
+        }
+    }
+
+    fn delete(&self, account: &str) -> Result<bool, Unavailable> {
+        self.store.delete(account)
+    }
+
+    /// Not a new password: one that was there goes back. By the store itself, which may do it at once.
+    fn replace_if(&self, account: &str, expected: &str, new: Option<&str>) -> Result<bool, Unavailable> {
+        self.store.replace_if(account, expected, new)
+    }
 }
 
 /// Why a password could not be stored safely.
@@ -291,7 +352,10 @@ impl Secrets {
     fn note<T>(&mut self, kind: SourceKind, r: Result<T, Unavailable>) -> Result<T, SourceError> {
         r.map_err(|Unavailable(e)| {
             if kind == SourceKind::Keychain {
-                self.unavailable = Some(e.clone());
+                // One that takes nothing new ([`Kept`]) is read as ever.
+                if !matches!(e.kind, crate::fault::FaultKind::NotStored { .. }) {
+                    self.unavailable = Some(e.clone());
+                }
                 SourceError::Keychain(e)
             } else {
                 SourceError::File(file::FileError::Io(e))
