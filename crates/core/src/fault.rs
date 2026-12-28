@@ -65,8 +65,8 @@ pub enum ConfigConflict {
     Taken { item: ConfigItem, name: String },
     /// `user` would name an item that is not in the file (any more).
     Missing { item: ConfigItem, name: String, user: String },
-    /// Earlier changes here, of the connections `names`, could not be saved, and what was changed there
-    /// since is in their way: no save goes through, whatever it is for.
+    /// Earlier changes here, of the connections and settings `names`, could not be saved, and what was
+    /// changed there since is in their way: no save goes through, whatever it is for.
     Earlier { names: Vec<String> },
 }
 

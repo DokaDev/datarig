@@ -890,7 +890,7 @@ impl App {
         let mut names = self.on_config(|base, settings, profiles| base.unsaved(settings, profiles));
         self.swap_kept();
         let Err(Fault { kind: FaultKind::ConfigConflict(c), detail }) = earlier else { return f };
-        // No connection: a setting.
+        // None of those: what stands in the way itself.
         if let (true, ConfigConflict::Changed { name, .. }) = (names.is_empty(), *c) {
             names.push(name);
         }
