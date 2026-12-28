@@ -25,6 +25,7 @@ fn lang_tag(l: Lang) -> &'static str {
     match l {
         Lang::En => "en",
         Lang::Ko => "ko",
+        Lang::Ja => "ja",
     }
 }
 

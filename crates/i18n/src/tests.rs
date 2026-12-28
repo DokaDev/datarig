@@ -45,7 +45,7 @@ fn plural_messages_pick_their_form_by_count() {
 fn every_message_fills_every_placeholder() {
     // The build checks that en and ko have the same placeholders per key; this checks the
     // generated rendering: every argument shows up formatted and no `{name}` is left over.
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for &l in Label::ALL {
             assert!(!l.text(lang).is_empty(), "{lang:?} {}", l.key());
         }

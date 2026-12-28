@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 /// Locales compiled into the binary, the source catalog first. Each needs a `Lang` variant of
 /// the same name (`ko` -> `Lang::Ko`). To ship a partial translation, mark it
 /// `Policy::Optional`: its missing keys then fall back to English with a build warning.
-const LOCALES: &[(&str, Policy)] = &[("en", Policy::Source), ("ko", Policy::Required)];
+const LOCALES: &[(&str, Policy)] = &[("en", Policy::Source), ("ko", Policy::Required), ("ja", Policy::Optional)];
 
 /// The area files of one locale directory: (area, path), sorted by area.
 fn area_files(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
@@ -69,8 +69,19 @@ fn main() {
     }
     if errors.is_empty() {
         let (errs, warnings) = catalog::check(&locales);
+        let mut by_locale: std::collections::BTreeMap<String, Vec<&catalog::Problem>> = Default::default();
         for w in &warnings {
-            println!("cargo::warning={w} (falls back to English)");
+            let dir = w.file.rsplit_once('/').map(|(d, _)| d).unwrap_or(&w.file).to_string();
+            by_locale.entry(dir).or_default().push(w);
+        }
+        for (dir, list) in by_locale {
+            if list.len() <= 10 {
+                for w in list {
+                    println!("cargo::warning={w} (falls back to English)");
+                }
+            } else {
+                println!("cargo::warning={dir}: {} keys missing (fall back to English)", list.len());
+            }
         }
         errors.extend(errs.iter().map(ToString::to_string));
     }

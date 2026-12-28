@@ -2344,3 +2344,70 @@ fn on_the_terminals_background_the_grids_cursor_row_has_no_band() {
         assert_eq!(buf[(a.x + 1, a.y)].bg, ratatui::style::Color::Reset, "past the block");
     }
 }
+
+/// `check_localized` must accept a space-free Japanese sentence wrapped over consecutive lines
+/// inside a box cell, and still fail whenever any part of the sentence is cut off.
+#[test]
+fn shown_accepts_wrapped_japanese_and_rejects_cut_off_sentences() {
+    let sentence = "この操作を実行すると、未保存の変更内容がすべて失われます。続行しますか?";
+
+    // Whole on one line.
+    assert!(common::shown(&format!("│  {sentence}  │"), sentence));
+
+    // Explicitly clipped with `…`.
+    assert!(common::shown("│  この操作を実行すると、未保存の…  │", sentence));
+
+    // Wrapped cleanly over three consecutive lines inside a modal next to another pane.
+    let wrapped_ok = "\
+│ explorer │  この操作を実行すると、未保存の変  │
+│   tables │  更内容がすべて失われます。続行し  │
+│          │  ますか?                           │";
+    assert!(common::shown(wrapped_ok, sentence));
+
+    // Wrapped with a prefix on line 0 and a suffix on the final line.
+    let with_prefix_and_suffix = "\
+│  注意: この操作を実行すると、未保存の変  │
+│  更内容がすべて失われます。続行しますか? [Enter]  │";
+    assert!(common::shown(with_prefix_and_suffix, sentence));
+
+    // Wrapped at an ASCII space inside Japanese (`wrap_words` drops the single space).
+    let with_space = "カーソル位置の SQL 文を実行します";
+    let space_wrapped = "\
+│  カーソル位置の SQL  │
+│  文を実行します      │";
+    assert!(common::shown(space_wrapped, with_space));
+
+    // Cut off: Japanese sentence with an ASCII space whose second line is truncated.
+    let space_wrapped_cut = "\
+│  カーソル位置の SQL  │
+│  文を実行し          │";
+    assert!(!common::shown(space_wrapped_cut, with_space));
+
+    // Cut off: final wrapped line dropped (no `…`).
+    let missing_last_line = "\
+│  この操作を実行すると、未保存の変  │
+│  更内容がすべて失われます。続行し  │
+│  [キャンセル]  [実行]              │";
+    assert!(!common::shown(missing_last_line, sentence));
+
+    // Cut off: character missing at the right margin of line 0 (`変` lost).
+    let missing_middle_char = "\
+│  この操作を実行すると、未保存の  │
+│  更内容がすべて失われます。続行し  │
+│  ますか?                           │";
+    assert!(!common::shown(missing_middle_char, sentence));
+
+    // Cut off: trailing punctuation missing, even though another sentence on the next line ends with it.
+    let short_sentence = "変更を保存します。";
+    let missing_trailing_period = "\
+│  変更を保  │
+│  存します  │
+│  別の説明。│";
+    assert!(!common::shown(missing_trailing_period, short_sentence));
+
+    // Unrelated side-by-side panes must not stitch a sentence together.
+    let cross_pane = "\
+│  この操作を実行すると、未保存の変  │  other  │
+│  left pane                         │  更内容がすべて失われます。続行しますか?  │";
+    assert!(!common::shown(cross_pane, sentence));
+}
