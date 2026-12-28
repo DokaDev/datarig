@@ -223,6 +223,7 @@
 "keyctx.status_ask" = "Status bar question"
 "keyctx.overlay.whats_new" = "What's new"
 "keyctx.overlay.update_notice" = "Update notice"
+"keyctx.overlay.unknown" = "Unknown settings"
 "keyctx.monitor" = "Monitor"
 "keyctx.monitor.filter" = "Monitor: filter"
 "hint.monitor_view" = "view"

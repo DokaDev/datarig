@@ -101,7 +101,7 @@ impl App {
 
     /// The key of `u`, and its line in words.
     pub(super) fn unread_place(u: &Unread) -> (String, String) {
-        (u.key.clone(), u.line.map_or_else(|| "?".to_string(), |l| l.to_string()))
+        (Self::unread_key(u), u.line.map_or_else(|| "?".to_string(), |l| l.to_string()))
     }
 
     /// The rules profile `id` is held to: [`App::policy_of`], and for an environment that is not

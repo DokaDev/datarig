@@ -302,6 +302,7 @@
 # What's new
 "action.status_message" = "상태 표시줄의 마지막 메시지 전체 보기"
 "action.whats_new" = "새 소식: 이 버전과 이전 버전의 릴리스 노트"
+"action.unknown" = "모르는 설정: 설정 파일에서 이 datarig가 알지 못하는 항목"
 
 # Update check
 "action.update" = "업데이트: 업데이트 확인 결과와 업데이트 방법"

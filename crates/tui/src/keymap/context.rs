@@ -90,6 +90,7 @@ pub enum Ctx {
     SessionView,
     WhatsNew,
     UpdateNotice,
+    Unread,
     IconsAsk,
     Busy,
     CellViewer,
@@ -102,7 +103,7 @@ pub enum Ctx {
 }
 
 impl Ctx {
-    pub const ALL: [Ctx; 58] = [
+    pub const ALL: [Ctx; 59] = [
         Ctx::Root,
         Ctx::Workspace,
         Ctx::Nav,
@@ -152,6 +153,7 @@ impl Ctx {
         Ctx::SessionView,
         Ctx::WhatsNew,
         Ctx::UpdateNotice,
+        Ctx::Unread,
         Ctx::IconsAsk,
         Ctx::Busy,
         Ctx::CellViewer,
@@ -215,6 +217,7 @@ impl Ctx {
             Ctx::SessionView => "overlay.session_view",
             Ctx::WhatsNew => "overlay.whats_new",
             Ctx::UpdateNotice => "overlay.update_notice",
+            Ctx::Unread => "overlay.unknown",
             Ctx::IconsAsk => "overlay.icons_ask",
             Ctx::Busy => "overlay.busy",
             Ctx::CellViewer => "overlay.cell_viewer",
@@ -447,6 +450,9 @@ impl Ctx {
             Ctx::UpdateNotice => {
                 "A newer release is out (at launch, from the last check; or `:update`): the version, the command that updates this install, and how to turn the checks off. Close has the focus: `Enter` presses the focused button, `Esc` or `q` closes (told again after a week), `s` skips this version, `o` turns the checks off (`[updates] check = \"off\"`); `Tab`, the arrows and `h`/`l` move the focus; a click on a button does what its key does. `:update` also names this install and the others on your `PATH`; without a newer release it says what the last check found, and has Close only."
             }
+            Ctx::Unread => {
+                "What of the config file this version does not know, with its line and what follows (`:unknown`, or `Enter` on the explorer's line about it or on a connection that stays closed for it). It only tells: `j`/`k` go through the list, `g`/`G` to its first or last one, the wheel and a click select one too; `Esc`, `q` or `Enter` closes, as a click on Close does."
+            }
             Ctx::IconsAsk => {
                 "Whether the terminal shows the Nerd Font icons (asked once, with a preview); No has the focus; a click on Yes or No answers."
             }
@@ -521,6 +527,7 @@ impl Ctx {
             Ctx::SessionView => Label::KeyctxOverlaySessionView,
             Ctx::WhatsNew => Label::KeyctxOverlayWhatsNew,
             Ctx::UpdateNotice => Label::KeyctxOverlayUpdateNotice,
+            Ctx::Unread => Label::KeyctxOverlayUnknown,
             Ctx::IconsAsk => Label::KeyctxOverlayIconsAsk,
             Ctx::Busy => Label::KeyctxOverlayBusy,
             Ctx::CellViewer => Label::KeyctxOverlayCellViewer,

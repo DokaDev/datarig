@@ -231,7 +231,10 @@ impl App {
     /// the error log.
     pub(super) fn keychain_failed(&mut self, fault: &Fault) {
         ErrorLog::new(self.paths.errors_log()).record("secret.unavailable", fault);
-        self.secrets.unavailable = Some(fault.clone());
+        // Refused here, not by the keychain ([`datarig_core::secret::Kept`]): what is in it is read.
+        if !matches!(fault.kind, FaultKind::NotStored { .. }) {
+            self.secrets.unavailable = Some(fault.clone());
+        }
     }
 
     /// The keychain answered: if it was only known not to answer, or to have failed (a lost

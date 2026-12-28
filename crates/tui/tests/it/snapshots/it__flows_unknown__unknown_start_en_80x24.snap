@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_unknown.rs
+expression: backend
+---
+"╭ Explorer ────────────╮╭ Workspace ───────────────────────────────────────────╮"
+"│  ＋ New connection   ││                                                      │" Hidden by multi-width symbols: [(4, " ")]
+"│  ! 7 unknown settings││  No open tabs                                        │"
+"│▾ Connections 5       ││  Pick a connection in the explorer, or press         │"
+"│  ▸ !   guarded RO  p…││  Ctrl+O.                                             │"
+"│  ▸ ○   open          ││                                                      │"
+"│  ▸ !   shut  proxy   ││  Enter      Connect and open a console               │"
+"│  ▸ !   started  mine ││  Ctrl+O     Quick connect                            │"
+"│  ▸ !   via-hop SSH  …││  Ctrl+T     New console tab                          │"
+"│▾ Tunnels 1           ││  Space t u  Reopen a closed tab                      │"
+"│    ! hop  certificate││  n          New connection                           │"
+"│▾ Environments 1      ││  Space ?    Keyboard help                            │"
+"│  ▸ ○ Default rules (…││  :          Commands                                 │"
+"│  ▸ ! prod  mask  rea…││                                                      │"
+"│▾ Startup SQL 1       ││  This datarig does not know 7 settings in the        │"
+"│  ▸ ! mine  when  Pos…││  config file. 4 connections stay closed. :unknown    │"
+"│▾ Saved queries 0     ││  lists them                                          │"
+"│    Ctrl+S in a conso…││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
+"              │ Enter open · : commands · Space ? help · q quit · Space more EN "

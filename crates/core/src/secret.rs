@@ -238,6 +238,50 @@ pub trait SecretStore: Send + Sync {
     fn delete(&self, account: &str) -> Result<bool, Unavailable>;
 }
 
+/// Whether new passwords may be stored; not, for the reason given, while the config file says something
+/// about it that is not known here ([`crate::config::part::Careful::Secrets`]).
+#[derive(Clone, Default)]
+pub struct NoNew(Arc<std::sync::Mutex<Option<Fault>>>);
+
+impl NoNew {
+    pub fn set(&self, why: Option<Fault>) {
+        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = why;
+    }
+
+    fn why(&self) -> Option<Fault> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+}
+
+/// `store`, that takes no new password while `no_new` says so. What is in it is read and removed as ever.
+pub struct Kept {
+    store: Arc<dyn SecretStore>,
+    no_new: NoNew,
+}
+
+impl Kept {
+    pub fn new(store: Arc<dyn SecretStore>, no_new: NoNew) -> Self {
+        Self { store, no_new }
+    }
+}
+
+impl SecretStore for Kept {
+    fn get(&self, account: &str) -> Result<Option<String>, Unavailable> {
+        self.store.get(account)
+    }
+
+    fn set(&self, account: &str, secret: &str) -> Result<(), Unavailable> {
+        match self.no_new.why() {
+            Some(why) => Err(Unavailable(why)),
+            None => self.store.set(account, secret),
+        }
+    }
+
+    fn delete(&self, account: &str) -> Result<bool, Unavailable> {
+        self.store.delete(account)
+    }
+}
+
 /// Why a password could not be stored safely.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StoreError {
@@ -291,7 +335,10 @@ impl Secrets {
     fn note<T>(&mut self, kind: SourceKind, r: Result<T, Unavailable>) -> Result<T, SourceError> {
         r.map_err(|Unavailable(e)| {
             if kind == SourceKind::Keychain {
-                self.unavailable = Some(e.clone());
+                // One that takes nothing new ([`Kept`]) is read as ever.
+                if !matches!(e.kind, crate::fault::FaultKind::NotStored { .. }) {
+                    self.unavailable = Some(e.clone());
+                }
                 SourceError::Keychain(e)
             } else {
                 SourceError::File(file::FileError::Io(e))

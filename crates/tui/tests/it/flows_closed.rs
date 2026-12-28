@@ -68,7 +68,7 @@ fn config(ran: &Ran) -> Config {
 }
 
 fn unread(key: &str, effect: Effect) -> Unread {
-    Unread { key: key.into(), line: Some(7), effect }
+    Unread { key: key.into(), line: Some(7), value: false, said: None, effect }
 }
 
 /// The app as it starts, with `effect` in the file.
@@ -222,7 +222,12 @@ fn a_test_of_a_closed_tunnel_opens_none() {
     for (effect, closed) in [(Effect::Tunnel("hop".into()), true), (Effect::Tunnel("other".into()), false)] {
         let ran = Ran::new("tunnel");
         let mut h = launched(&config(&ran), effect, Startup::Normal);
-        h.goto("hop");
+        // By its row: the connection's names the tunnel as well.
+        h.app.focus = datarig_tui::app::Focus::Tree;
+        h.app.tunnels_expanded = true;
+        let rows = h.app.explorer_rows();
+        let i = rows.iter().position(|r| matches!(r.kind, datarig_tui::app::explorer::RowKind::Tunnel(_))).unwrap();
+        h.app.explorer.select(&rows, i);
         h.command("conn.test");
         h.settle();
         assert_eq!(h.app.test_tunnel_requests.is_empty(), closed);

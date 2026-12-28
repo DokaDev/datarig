@@ -78,6 +78,12 @@ pub(super) enum Plan {
 pub fn source_error_msg(i18n: &I18n, e: &SourceError) -> Msg {
     let reason = |f: &Fault| i18n.msg(&fault_reason(f)).to_string();
     match e {
+        // Not the store's failure: it was not asked ([`datarig_core::secret::Kept`]).
+        SourceError::Keychain(f) | SourceError::File(FileError::Io(f))
+            if matches!(f.kind, FaultKind::NotStored { .. }) =>
+        {
+            fault_reason(f)
+        }
         SourceError::Keychain(f) => Msg::SecretErrorKeychain { error: reason(f) },
         SourceError::File(FileError::Insecure { path, mode }) => {
             Msg::SecretErrorFileInsecure { path: path.display().to_string(), mode: format!("{mode:03o}") }

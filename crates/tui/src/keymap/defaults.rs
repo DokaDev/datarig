@@ -1009,6 +1009,11 @@ const RESERVED: &[(Ctx, &[&str], &str)] = &[
         "the update notice (Close has the focus)",
     ),
     (
+        Unread,
+        &["esc", "q", "enter", "j", "k", "down", "up", "g", "G", "home", "end"],
+        "what is not known in the config file",
+    ),
+    (
         IconsAsk,
         &["y", "n", "enter", "esc", "tab", "shift+tab", "left", "right", "h", "l"],
         "the icons question (No has the focus)",

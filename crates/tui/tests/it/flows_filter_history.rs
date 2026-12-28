@@ -554,6 +554,28 @@ fn the_setting_off_keeps_nothing() {
     assert_eq!(state.entries(&key(&cfg)), [("id > 2".to_string(), String::new())]);
 }
 
+/// While `[history]` has something that is not known here nothing new is kept, and what is there stays.
+#[test]
+fn something_unknown_in_its_table_keeps_nothing_new() {
+    use datarig_core::config::part::{Careful, Effect, Unread};
+    let state = State::new("unknown");
+    let cfg = test_db_config();
+    let mut h = users(&cfg, Some(&state));
+    ran(&mut h, "id > 1");
+    flush(&mut h);
+    let kept = [("id > 1".to_string(), String::new())];
+    assert_eq!(state.entries(&key(&cfg)), kept);
+    let effect = Effect::Careful(Careful::History);
+    h.app.unread = vec![Unread { key: "history.later".into(), line: Some(3), value: false, said: None, effect }];
+    ran(&mut h, "id > 2");
+    flush(&mut h);
+    assert_eq!(state.entries(&key(&cfg)), kept);
+    h.app.unread.clear();
+    ran(&mut h, "id > 3");
+    flush(&mut h);
+    assert_eq!(state.entries(&key(&cfg)).len(), 2);
+}
+
 /// `:filter history clear` asks (`Enter` cancels), `y` forgets this table only; `clear all`
 /// from any tab forgets every table. Said once written.
 #[test]

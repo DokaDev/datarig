@@ -50,6 +50,7 @@ impl App {
             // The profiles are unknown, not gone: every binding is kept as it is.
             self.notices.push(Notice::new(Label::ConfigConnectionsUnavailable, Level::Warning));
         }
+        self.unread_at_launch();
         self.notices.extend(self.plaintext_kept_notice());
         self.probe_keychain();
         self.open_workspace();

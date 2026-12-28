@@ -13,6 +13,7 @@
 "update.checks_off" = "Update checks are off. :set updates.check=on turns them on"
 "update.status.off_env" = "Update checks are off (DATARIG_NO_UPDATE_CHECK is set)"
 "update.status.off_config" = "Update checks are off (updates.check)"
+"update.status.off_unread" = "Updates are not looked for: this datarig does not know “{key}” on line {line} of the config file"
 "update.status.off_ci" = "Update checks are off on CI (CI is set)"
 "update.status.off_debug" = "Update checks are off in a development build"
 "update.status.no_state_dir" = "Not checked: there is no state directory to keep the answer in"

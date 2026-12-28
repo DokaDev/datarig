@@ -32,6 +32,7 @@ impl App {
             Some(Overlay::SessionView(_)) => Ctx::SessionView,
             Some(Overlay::WhatsNew(_)) => Ctx::WhatsNew,
             Some(Overlay::UpdateNotice(_)) => Ctx::UpdateNotice,
+            Some(Overlay::Unread(_)) => Ctx::Unread,
             Some(Overlay::IconsAsk(_)) => Ctx::IconsAsk,
             Some(Overlay::Help(h)) if h.filtering => Ctx::HelpFilter,
             Some(Overlay::Help(_)) => Ctx::Help,

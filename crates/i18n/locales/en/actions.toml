@@ -304,6 +304,7 @@
 # What's new
 "action.status_message" = "The last status bar message, whole"
 "action.whats_new" = "What's new: the release notes of this version and the ones before"
+"action.unknown" = "Unknown settings: what of the config file this datarig does not know"
 
 # Update check
 "action.update" = "Update: what the update check knows, and how to update"

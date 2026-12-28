@@ -818,6 +818,7 @@ impl App {
             | Action::Help
             | Action::HelpAll
             | Action::WhatsNew
+            | Action::ListUnread
             | Action::StatusMessage
             | Action::UpdateStatus
             | Action::PaneBack

@@ -169,7 +169,6 @@ impl App {
         for q in &mut self.presets {
             q.origin = Some(q.name.clone());
         }
-        self.preset_secret_saved(before.as_ref(), &p, typed);
         self.clear_test();
         // Back in the profile form that asked for it, the explorer stays where it was.
         if !self.close_form(Some(p.name.clone())) {
@@ -190,6 +189,8 @@ impl App {
             Notice::new(Msg::TunnelSaved { name: p.name.clone() }, Level::Success)
         };
         self.flash(msg);
+        // After that message: that the secret could not be stored takes its place.
+        self.preset_secret_saved(before.as_ref(), &p, typed);
     }
 
     /// A form is open already: another would take its place (and that of a profile form

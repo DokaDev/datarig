@@ -1,7 +1,8 @@
-//! Which row each screen line of the explorer's list shows: the first row, which never scrolls;
-//! under it the pinned rows, the ancestors of the top row below them (a line each and a rule, or
-//! all on one path line in a short list); then the scrolled rows. The renderer, the clicks, the
-//! hover and the menus all ask here, so they always agree.
+//! Which row each screen line of the explorer's list shows: the first row, which never scrolls (nor
+//! the line about the config file below it, while there is one); under it the pinned rows, the
+//! ancestors of the top row below them (a line each and a rule, or all on one path line in a short
+//! list); then the scrolled rows. The renderer, the clicks, the hover and the menus all ask here, so
+//! they always agree.
 //!
 //! How many rows are pinned depends on the top row, and the top row on how many lines they take.
 //! The pinned lines lie over the list: the top row is the first one at or after the scroll
@@ -47,6 +48,8 @@ pub struct View {
     pub pinned: Vec<usize>,
     /// The first scrolled row shown below the pinned ones.
     pub top: usize,
+    /// The rows on top that never scroll ([`fixed`]).
+    fixed: usize,
     folded: bool,
     rows: usize,
     height: usize,
@@ -55,6 +58,11 @@ pub struct View {
 /// Whether an explorer of `height` lines (with the filter's) folds its pinned rows.
 pub fn folds(height: usize) -> bool {
     height <= ROWS_FROM
+}
+
+/// How many of `rows` stay on top: "New connection", and what is not known in the config file.
+fn fixed(rows: &[Row]) -> usize {
+    1 + usize::from(rows.get(1).is_some_and(|r| r.kind == RowKind::Unread))
 }
 
 /// The lines `pinned` rows take.
@@ -109,27 +117,28 @@ fn ancestors(rows: &[Row], i: usize, folded: bool) -> Vec<usize> {
 impl View {
     /// `rows` scrolled by `scroll` (clamped) in `height` lines; `folded`: see [`folds`].
     pub fn of(rows: &[Row], scroll: usize, height: usize, folded: bool) -> Self {
+        let fixed = fixed(rows);
         let scroll = scroll.min(rows.len().saturating_sub(height));
-        let view = |scroll, pinned, top| Self { scroll, pinned, top, folded, rows: rows.len(), height };
-        for top in scroll + 1..rows.len() {
+        let view = |scroll, pinned, top| Self { scroll, pinned, top, fixed, folded, rows: rows.len(), height };
+        for top in scroll + fixed..rows.len() {
             let pinned = ancestors(rows, top, folded);
             let head = head(pinned.len(), folded);
-            if scroll + head < top {
-                return view(top - 1 - head, pinned, top);
+            if scroll + head + fixed <= top {
+                return view(top - fixed - head, pinned, top);
             }
         }
-        view(scroll, Vec::new(), scroll + 1)
+        view(scroll, Vec::new(), scroll + fixed)
     }
 
     /// As [`View::of`], scrolled on by the least that shows row `sel` itself, below the pinned
     /// rows.
     pub fn showing(rows: &[Row], sel: usize, scroll: usize, height: usize, folded: bool) -> Self {
         let view = Self::of(rows, scroll, height, folded);
-        if sel == 0 || height < 2 || view.own_line(sel).is_some() {
+        if sel < view.fixed || height <= view.fixed || view.own_line(sel).is_some() {
             return view;
         }
         let to = if sel < view.top {
-            (sel - 1).saturating_sub(head(ancestors(rows, sel, folded).len(), folded))
+            (sel - view.fixed).saturating_sub(head(ancestors(rows, sel, folded).len(), folded))
         } else {
             sel + 1 - height
         };
@@ -152,8 +161,8 @@ impl View {
     /// What line `at` (from the top of the list) shows.
     pub fn line(&self, at: usize) -> Line {
         let shown = |row| if row < self.rows && at < self.height { Line::Row(row) } else { Line::Blank };
-        match at.checked_sub(1) {
-            None => shown(0),
+        match at.checked_sub(self.fixed) {
+            None => shown(at),
             Some(at) if at >= self.head() => shown(self.top + at - self.head()),
             Some(_) if self.folded => Line::Path,
             Some(at) => self.pinned.get(at).map_or(Line::Rule, |i| Line::Pinned(*i)),
@@ -162,13 +171,15 @@ impl View {
 
     /// The line that shows row `row` itself, if one does.
     fn own_line(&self, row: usize) -> Option<usize> {
-        let at = if row == 0 { 0 } else { 1 + self.head() + row.checked_sub(self.top)? };
+        let at = if row < self.fixed { row } else { self.fixed + self.head() + row.checked_sub(self.top)? };
         (at < self.height && row < self.rows).then_some(at)
     }
 
     /// The line row `row` is on, if one is: its own, else its pinned one or the path line.
     pub fn line_of(&self, row: usize) -> Option<usize> {
-        let pinned = || self.pinned.iter().position(|i| *i == row).map(|k| if self.folded { 1 } else { 1 + k });
+        let pinned = || {
+            self.pinned.iter().position(|i| *i == row).map(|k| if self.folded { self.fixed } else { self.fixed + k })
+        };
         self.own_line(row).or_else(pinned)
     }
 }

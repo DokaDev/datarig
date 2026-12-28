@@ -37,6 +37,9 @@ pub enum FaultKind {
     /// A TOML file has a key, or a word as a key's value, that this version does not know: a later
     /// one may have written it.
     Unknown { name: String, line: usize },
+    /// No new password is stored, as the config file has `name` in `[secrets]`, which this version does
+    /// not know ([`crate::secret::Kept`]). The store itself was not asked.
+    NotStored { name: String, line: usize },
     /// Anything else; only the detail says what.
     Other,
 }

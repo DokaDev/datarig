@@ -53,6 +53,7 @@ macro_rules! kinds {
 kinds! {
     rows: [
     "NewConnection" => RowKind::NewConnection,
+    "Unread" => RowKind::Unread,
     "ConnectionsHeader" => RowKind::ConnectionsHeader,
     "Folder" => RowKind::Folder(_),
     "Profile" => RowKind::Profile(_),
@@ -179,7 +180,8 @@ fn bastion() -> SshSettings {
 /// The sections' rows: a folder, a connected and a disconnected profile, saved queries (a
 /// folder that cannot be read among them), a preset no profile is connected through, an
 /// environment with a profile and one without, the default rules with profiles, and session
-/// presets with a profile, without one, and with a statement that is not allowed.
+/// presets with a profile, without one, and with a statement that is not allowed; above them the line
+/// about the config file.
 fn sections() -> Harness {
     let mut cfg = sample_config(None);
     let work = FolderPath::parse("work").unwrap();
@@ -214,6 +216,14 @@ fn sections() -> Harness {
     h.app.sessions_open.extend(sessions);
     let tunnels: Vec<_> = h.app.presets.iter().map(|p| p.id).collect();
     h.app.tunnels_open.extend(tunnels);
+    // Something in the config file that is not known here.
+    h.app.unread = vec![datarig_core::config::part::Unread {
+        key: "ui.later".into(),
+        line: Some(3),
+        value: false,
+        said: None,
+        effect: datarig_core::config::part::Effect::Default,
+    }];
     h
 }
 

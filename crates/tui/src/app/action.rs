@@ -106,6 +106,8 @@ pub enum Action {
     HelpAll,
     /// What's new: the release notes this build carries (`:whatsnew`).
     WhatsNew,
+    /// What of the config file this version does not know (`:unknown`).
+    ListUnread,
     /// The last status-bar message, whole, in the text viewer (`:message`).
     StatusMessage,
     /// What the update check knows (`:update`): the notice, or a line.
@@ -952,6 +954,7 @@ pub const REGISTRY: &[ActionSpec] = &[
     act(Action::Help, "help.context", Label::ActionHelpContext, help_available),
     act(Action::HelpAll, "help.all", Label::ActionHelpAll, help_available),
     act(Action::WhatsNew, "app.whats_new", Label::ActionWhatsNew, anywhere),
+    act(Action::ListUnread, "app.unknown", Label::ActionUnknown, anywhere),
     act(Action::StatusMessage, "app.status_message", Label::ActionStatusMessage, anywhere),
     act(Action::UpdateStatus, "app.update", Label::ActionUpdate, anywhere),
     act(Action::DismissOnboarding, "tips.dismiss_onboarding", Label::ActionTipsDismissOnboarding, onboarding_open),

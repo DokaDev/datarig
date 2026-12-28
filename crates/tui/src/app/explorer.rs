@@ -31,6 +31,9 @@ use view::{Line, View};
 pub enum RowKind {
     /// "＋ New connection", always the first row.
     NewConnection,
+    /// How much of the config file is not known here ([`App::unread`]): the second row while
+    /// something is. Enter lists it.
+    Unread,
     /// "Connections", the head of the folders' and profiles' section.
     ConnectionsHeader,
     Folder(FolderPath),
@@ -94,6 +97,8 @@ pub enum RowKind {
 /// What Enter (or a double click) does on a row ([`App::enter_action`]).
 enum Enter {
     NewProfile,
+    /// The list of what is not known in the config file.
+    ListUnread,
     OpenScript(String),
     /// Go to the profile's own row.
     Reveal(ProfileId),
@@ -327,6 +332,10 @@ impl App {
         let mut rows = vec![Row::new(RowKind::NewConnection, 0)];
         let needle = Needle::new(self.explorer.filter.text());
         let filtering = !needle.is_empty();
+        if !self.unread.is_empty() {
+            rows.push(Row::new(RowKind::Unread, 0));
+        }
+        let head = rows.len();
         // Open for the filter's matches (its own state stays as it is), as the other heads.
         rows.push(if filtering {
             Row::opened(RowKind::ConnectionsHeader, 0)
@@ -335,8 +344,8 @@ impl App {
         });
         if self.connections_expanded || filtering {
             self.push_level(None, 1, filtering.then_some(&needle), &mut rows);
-            if filtering && rows.len() == 2 {
-                rows.truncate(1);
+            if filtering && rows.len() == head + 1 {
+                rows.truncate(head);
             }
         }
         self.push_tunnels(&mut rows);
@@ -932,6 +941,7 @@ impl App {
                 }
             }
             RowKind::NewConnection
+            | RowKind::Unread
             | RowKind::SessionError(_)
             | RowKind::SessionUser(..)
             | RowKind::SessionsEmpty
@@ -956,6 +966,10 @@ impl App {
         c.expand_on_connect = true;
         c.console = Some(false);
         self.connect(id);
+        // One that stays closed: what does it, in the list of all that is not known.
+        if let Some(i) = self.closed_index(id) {
+            self.open_unread(Some(i));
+        }
     }
 
     pub(super) fn explorer_action(&mut self, e: ExplorerAction) {
@@ -1212,6 +1226,7 @@ impl App {
         let toggle = |acts: bool| acts.then_some(Enter::Toggle);
         match &row.kind {
             R::NewConnection => Some(Enter::NewProfile),
+            R::Unread => Some(Enter::ListUnread),
             R::Script(p) => Some(Enter::OpenScript(p.clone())),
             R::ScriptsEmpty | R::TunnelsEmpty | R::TunnelError(_) | R::SessionsEmpty | R::SessionError(_) => None,
             // The profile's own row, in the connections above.
@@ -1285,6 +1300,7 @@ impl App {
         let Some(enter) = self.enter_action(row) else { return };
         match enter {
             Enter::NewProfile => self.dispatch(Action::NewProfile),
+            Enter::ListUnread => self.open_unread(None),
             Enter::OpenScript(p) => self.open_script(&p),
             Enter::Reveal(id) => self.reveal_profile(id),
             Enter::AddPresets => self.add_environment_presets(),

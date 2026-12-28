@@ -267,6 +267,7 @@ impl App {
             Action::DismissOnboarding => self.dismiss_onboarding(),
             Action::HelpAll => self.open_help(true),
             Action::WhatsNew => self.open_whats_new(),
+            Action::ListUnread => self.open_unread(None),
             Action::StatusMessage => self.open_status_message(),
             Action::UpdateStatus => self.show_update_status(),
             // A selected range goes first, then the grid.
@@ -1015,7 +1016,7 @@ impl App {
         }
         self.keep();
         // By the names that the items have now, and without what was deleted or set anew.
-        self.unread = self.config_base.unread().to_vec();
+        self.set_unread(self.config_base.unread().to_vec());
         if saved.foreign {
             self.notices.push(Notice::new(Label::ConfigForeign, Level::Info));
         }

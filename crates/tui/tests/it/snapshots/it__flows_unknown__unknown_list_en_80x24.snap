@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_unknown.rs
+expression: backend
+---
+"╭ ╭ Not known in the config file ────────────────────────────────────────────╮─╮"
+"│ │ What this datarig does not know stays in the file as it is.              │ │"
+"│ │                                                                          │ │"
+"│▾│ Connections that stay closed                                             │ │"
+"│ │   line 6   policy.prod.mask         environment prod: guarded            │ │"
+"│ │   line 13  tunnels.hop.certificate  tunnel hop: via-hop                  │ │"
+"│ │   line 18  startup.mine.when        Startup SQL mine: started            │ │"
+"│ │   line 53  connections.proxy        shut                                 │ │"
+"│ │ The careful choice is taken                                              │ │"
+"│ │   line 24  secrets.vault            no new password is stored            │ │"
+"│▾│ The default is used                                                      │ │"
+"│ │   line 2   icons                    “sometimes” is not understood        │ │"
+"│▾│   line 20  ui.grid2                 not used                             │ │"
+"│ │──────────────────────────────────────────────────────────────────────────│ │"
+"│ │ shut stays closed: “connections.proxy” on line 53 of the config file is  │ │"
+"│▾│ not known to this datarig                                                │ │"
+"│ │ If a newer datarig wrote it, update this one. If it is misspelt, correct │ │"
+"│▾│ that line. Then start datarig again.                                     │ │"
+"│ │ ~/.config/datarig/config.toml                                            │ │"
+"│ │                                                                          │ │"
+"│ │                                                                          │ │"
+"│ │                                [ Close ]                                 │ │"
+"╰─╰─────────────────────────────────────────────────── j/k move · Esc close ─╯─╯"
+" shut stays closed: this datarig does not know “connections.proxy” o… · :msg EN "
