@@ -55,5 +55,6 @@
 "update_notice.unanswered" = "PATH의 이 폴더를 확인하지 못했습니다: {path}"
 "update_notice.unanswered_more" = "PATH에서 확인하지 못한 폴더: {path} 외 {number}개"
 "update_notice.updated" = "이 설치는 디스크에서 이미 {version} 버전입니다. 종료하고 이것을 다시 시작하면 그 버전을 씁니다."
+"update_notice.updated_brew" = "Homebrew에는 이제 {version} 버전이 있습니다. 이 창을 종료하고 다음으로 시작하세요: {path}"
 "update.not_skipped" = "건너뛰지 못함: update.toml에 쓸 수 없습니다({path})"
 "update.not_skipped_unread" = "건너뛰지 못함: update.toml에서 이 설치의 내용을 읽을 수 없습니다({path})"

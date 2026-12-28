@@ -484,6 +484,7 @@ fn update_names_the_installs_on_the_path() {
         ("many", vec![conda(), tool(), source(), named("/x/datarig", Install::Other, None)], true, true, true),
         ("nowhere", vec![], false, false, false),
         ("updated", vec![conda()], true, true, false),
+        ("updated_brew", vec![conda()], true, true, false),
         ("looking", vec![], false, false, false),
         ("unanswered", vec![conda(), script(), tool(), source()], true, true, true),
     ];
@@ -510,8 +511,11 @@ fn update_names_the_installs_on_the_path() {
                 first_known: true,
                 ..OnPath::default()
             });
-            if tag == "updated" {
-                i.on_path.as_mut().unwrap().now = Some("0.67.0".into());
+            if tag.starts_with("updated") {
+                let on = i.on_path.as_mut().unwrap();
+                on.now = Some("0.67.0".into());
+                // Another version of Homebrew's is in another folder: not by what this one was started by.
+                on.start = (tag == "updated_brew").then(|| "/opt/homebrew/bin/datarig".into());
             }
             if tag == "unanswered" {
                 let dead = ["/Volumes/share/bin", "/Volumes/other/bin"].map(std::path::PathBuf::from);
