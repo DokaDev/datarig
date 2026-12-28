@@ -222,6 +222,37 @@ impl App {
         Notice::new(Msg::SecretLeftInConfig { name, error }, Level::Warning)
     }
 
+    /// The password of `name` that was plaintext in the config file is to change to `pw`, which store
+    /// `kind` was asked to keep (`stored`: how that went). In the file it goes, or without a store that
+    /// took it `pw` takes its place, rather than being lost. What is to be said: where `pw` is now, and
+    /// which one the next start uses. Where the file could not be saved, `pw` is used until datarig quits.
+    pub(super) fn plaintext_replaced(
+        &mut self,
+        id: ProfileId,
+        name: &str,
+        pw: &str,
+        kind: SourceKind,
+        stored: Result<(), SourceError>,
+    ) -> Option<Notice> {
+        if let Some(p) = self.profiles.iter_mut().find(|p| p.id == id) {
+            p.password = if stored.is_ok() { String::new() } else { pw.to_string() };
+        }
+        let saved = self.persist_or_why();
+        // One typed to connect meanwhile is newer.
+        if saved.is_err() && self.secrets.session(&id.account()).is_none() {
+            self.secrets.remember(&id.account(), pw);
+        }
+        match (stored, saved) {
+            (Ok(()), Ok(notice)) => notice,
+            (Ok(()), Err(error)) => {
+                let (name, to) = (name.to_string(), self.source_text(kind));
+                Some(Notice::new(Msg::SecretOldInConfig { name, to, error }, Level::Warning))
+            }
+            (Err(e), Ok(_)) => Some(self.left_in_config(name, &e)),
+            (Err(e), Err(_)) => Some(self.not_stored(name, false, &e)),
+        }
+    }
+
     /// A secret that has to go is still in its store, or may be ([`outcome_unknown`]).
     pub(super) fn secret_not_removed(&mut self, kind: SourceKind, account: &str, e: &SourceError) {
         let error = self.source_error(e);
@@ -765,7 +796,7 @@ impl App {
             self.folders.insert(&f);
         }
         let saved = self.try_persist();
-        let mut p = match (editing, old) {
+        let p = match (editing, old) {
             (Some(i), Some(old)) => std::mem::replace(&mut self.profiles[i], old),
             _ => self.profiles.pop().unwrap_or(p),
         };
@@ -816,18 +847,11 @@ impl App {
             self.drop_stored(to, &account, cleared.clone());
         } else if in_file {
             let stored = self.secrets.save_in(to, &account, &pw);
-            // Not stored: remembered for this session only. A password that was already plaintext in
-            // the file is replaced there rather than being lost.
-            let plaintext = !p.password.is_empty();
-            if plaintext {
-                p.password = if stored.is_ok() { String::new() } else { pw.clone() };
-                self.profiles[idx].password = p.password.clone();
-                let _ = self.persist();
-            }
-            warn = stored.err().map(|e| match plaintext {
-                true => self.left_in_config(&p.name, &e),
-                false => self.not_stored(&p.name, false, &e),
-            });
+            // Not stored: remembered for this session only.
+            warn = match p.password.is_empty() {
+                true => stored.err().map(|e| self.not_stored(&p.name, false, &e)),
+                false => self.plaintext_replaced(p.id, &p.name, &pw, to, stored),
+            };
         }
         self.form_saved(idx);
         let msg = match (warn, saved) {
