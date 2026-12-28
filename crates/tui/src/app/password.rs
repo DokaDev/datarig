@@ -238,7 +238,8 @@ impl App {
             p.password = if stored.is_ok() { String::new() } else { pw.to_string() };
         }
         let saved = self.persist_or_why();
-        if saved.is_err() {
+        // One typed to connect meanwhile is newer.
+        if saved.is_err() && self.secrets.session(&id.account()).is_none() {
             self.secrets.remember(&id.account(), pw);
         }
         match (stored, saved) {
