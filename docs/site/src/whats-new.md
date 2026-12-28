@@ -3,6 +3,81 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.67.0 (2026-12-29)
+
+**datarig opens a config file that has settings it does not know.** This is for you if you run two versions on one machine, or misspelt a setting. Before, the whole file was refused and no connection showed. Now your connections show, and what is not known stays in the file as it is.
+
+An unknown setting can be a restriction, so the connections it may concern stay closed. They have a `!` with the reason, and `:unknown` lists every such setting with its line. To open them, update this datarig, or correct the line, and start it again. 0.66.0 and earlier still refuse such a file. See [Connections](https://dokadev.github.io/datarig/guide/connections.html#unknown-settings).
+
+**Changing where the secret of an SSH tunnel is kept no longer deletes it.** Before, the tunnel's password or key passphrase was lost when you changed its place and left the field empty, for a tunnel set up in the connection itself, and for any tunnel when the new place could not be written. If a connection asks for it since such a change, type it once more and save it.
+
+**Look for old copies of your config file.** When 0.66.0 or earlier was killed right while it saved, a copy can still be there. It is beside the config file, named `.tmp-` and 32 letters and digits, and has your password in it if the config file has one in plain text. datarig does not remove these, as other programs use such names too. Quit every datarig, look at the file, then delete it. Copies that this version leaves are removed at a later start. See the [FAQ](https://dokadev.github.io/datarig/faq.html).
+
+**Saved queries keep the right connection in more cases** with two datarig windows open, when `scripts.toml` was broken, emptied or removed for a while. When it is not clear which connection a renamed query had, it has none, and datarig says so.
+
+**Security:** the SSH library behind the tunnels is updated (russh 0.65.4), with fixes for three published problems. One of them let a hostile SSH server fill the memory.
+
+### Added
+
+- A config file with settings that this datarig does not know, for example from a newer one on the same
+  machine, opens now. Before, the whole file was refused and no connection showed. What is not known stays in
+  the file as it is, also when you change something else.
+- An unknown setting never weakens a protection quietly. In a connection, its environment, tunnel or Startup
+  SQL it keeps those connections closed; in the default rules, or as an unknown name at the top level, all of
+  them. In `[secrets]` no new password is stored, in `[updates]` no update is looked for, and in `[history]`
+  no new filter is kept. For display settings the default is used.
+- A line at the top of the explorer says how many settings are not known, and closed connections have a `!`
+  with the reason. `:unknown` lists them with their lines. A misspelt setting shows up there too.
+
+### Fixed
+
+- When a save is refused because of earlier changes that could not be saved, the message also names
+  `secrets.default_source` if that was changed, not only the connections.
+- `:update` no longer says that a restart brings the new version when an older Homebrew version was
+  started by its full path: it says which version Homebrew has now, and the path that starts it.
+- When datarig is killed right while it saves, a copy of the config file, `secrets.toml`, `scripts.toml` or
+  `update.toml` can stay beside it. datarig now removes such a copy at a later start, once it is 10 minutes
+  old and only when it is certain that it is its own.
+- Copies that 0.66.0 and earlier left are not removed. They are named `.tmp-` and 32 letters and digits, beside
+  the file, and one of the config file has your password in it if that has one in plain text. Quit every
+  datarig, then you can delete them. See the
+  [FAQ](https://dokadev.github.io/datarig/faq.html).
+- Two datarigs that save a password to `secrets.toml` at the same time no longer lose one of them.
+- The tabs of a connection that cannot open, for example because its environment is not defined, say why.
+  Before, a Monitor tab went on saying "Connecting…", and a table tab named a key that did not load it.
+- When a connection has its password in plain text in the config file and gets a new one, datarig now says so if
+  the file could not be saved without the old one: where the new password is, and that the next start uses the
+  old one. Before, it could say that the connection was saved, or that the new password was in the config file
+  when it was not.
+- Saved queries with two datarig windows, when `scripts.toml` was broken for a while: a query renamed
+  meanwhile keeps the connection that the other window gave it, and a connection deleted meanwhile does not
+  stay in the file. When it is not clear which connection a renamed query had, it has none, and datarig
+  says so.
+- A `scripts.toml` that was emptied or removed while datarig ran is written again at the next save, also
+  when no connection changed. Before, quitting could leave it empty.
+- A closed tab that you bring back says when another connection is saved for its query by now.
+- Changing where the password or key passphrase of an SSH tunnel is kept no longer deletes it. For the tunnel
+  of a connection itself this happened each time the secret field was left empty, and for every tunnel when
+  the new place could not be written. Now the secret is written to its new place first. If that fails, nothing
+  changes, and datarig says so. **If a connection asks for its tunnel's password or passphrase since you changed
+  where it is kept, it was deleted: type it once more and save it.**
+- When the password of a connection and the secret of its own tunnel change their place in one save, both move,
+  or neither does.
+- When saving a form removes a stored password or SSH secret, datarig says so.
+- When the secret of a tunnel preset cannot be written to the secrets file, datarig says so. Before, the
+  message was replaced at once by the one that the tunnel is saved.
+- On Windows a save of the config file, `secrets.toml`, `scripts.toml` or `update.toml` could fail with
+  "access denied" when another datarig saved the same file at that moment.
+- On Windows a save that is refused while another program, such as a virus scanner, has the file open is
+  tried again for up to a second. If it is still refused, the file stays as it is, and `errors.log` says
+  which step failed.
+
+### Security
+
+- SSH tunnels use a newer version of the SSH library (russh 0.65.4), with fixes for three published
+  problems in its client. One of them let a hostile SSH server fill the memory
+  ([GHSA-ppq4-8rhp-9xrq](https://github.com/Eugeny/russh/security/advisories/GHSA-ppq4-8rhp-9xrq)).
+
 ## 0.66.0 (2026-12-28)
 
 **Several datarig installs on one machine no longer share what they have told you.** This is for you if you have datarig from Homebrew and in a conda environment, for example. Before, skipping a version in one install hid the notice in all of them, and only the install you updated first showed What's new. Now each install remembers for itself what you skipped and what it has shown. The check on GitHub is still one for all, once a day.
