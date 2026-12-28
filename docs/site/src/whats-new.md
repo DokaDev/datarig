@@ -3,6 +3,61 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.66.0 (2026-12-28)
+
+**Several datarig installs on one machine no longer share what they have told you.** This is for you if you have datarig from Homebrew and in a conda environment, for example. Before, skipping a version in one install hid the notice in all of them, and only the install you updated first showed What's new. Now each install remembers for itself what you skipped and what it has shown. The check on GitHub is still one for all, once a day.
+
+After this update, the message that writes to SQLite files can wait for your commit may show once more, also when you saw it with 0.65.
+
+`:update` **says which datarig you are running.** It names its version and how it was installed, the other installs on your `PATH`, and which one starts when you type `datarig`. An install that is not on your `PATH`, such as one in a conda environment that is not active, is not found. See [Updates](https://dokadev.github.io/datarig/guide/updates.html).
+
+`Space s c` **saves the connection of this tab for its saved query.** Use it when two datarig windows chose different connections for the same query and yours is the one to keep. A tab that comes back after a restart now says when another connection is saved for its query. Nothing changes until you ask for it.
+
+**On Linux, datarig connects to the keychain again by itself** after the session bus or the keyring's daemon was restarted. Before, reading a saved password failed after such a restart.
+
+### Added
+
+- `Space s c` saves the connection of this tab as the one of its saved query, also when another datarig window
+  chose a different one. The message about that names the key.
+- A saved query's tab that comes back after a restart on another connection than the one saved for the query
+  says both. Nothing changes until you ask for it.
+- `:update` names the datarig that runs, with its version and how it was installed, and the other installs on
+  your `PATH`, and says which one typing `datarig` starts. It opens a dialog now, also when there is no newer
+  release.
+
+### Changed
+
+- Several datarig installs on one machine, for example from Homebrew and in a conda environment, each keep
+  their own skipped version, update notice and What's new. Before, skipping a version in one hid it in all
+  of them, and only the first one updated showed What's new. The check on GitHub stays shared, once a day.
+- With several datarig windows open, What's new and the update notice show in one window of each install,
+  and a second window keeps your answer. The notice comes back after a week also when you quit without an
+  answer to it.
+- `update.toml` keeps the folder of each install. An older datarig beside this one works as before.
+
+### Fixed
+
+- When a password or SSH secret cannot be saved, datarig says that it is not saved and is only kept until you
+  quit, or that it stays in the config file. Before, it only named the error.
+- When the keychain fails while it saves or removes a password, or does not answer in time, datarig says that
+  it does not know the outcome. For a removal it names the entry to look for. Before, it claimed that the
+  password was still there.
+- On Linux, datarig connects to the keychain again by itself after the session bus or the keyring's daemon was
+  restarted. Before, reading a saved password failed after such a restart.
+- With two datarig windows open, a connection of a saved query that could not be saved at first and is
+  saved later no longer takes the place of one that the other window chose meanwhile. datarig says so.
+- A saved query that you open again is on the connection that another window gave it, not on the one it had
+  before.
+- When `scripts.toml` was emptied or removed while datarig ran, it says that it wrote the connections of saved
+  queries again from what this window knew.
+- A SQLite file that another program moved away and put back untouched could be refused as changed, when it
+  went in the instant after a statement ended. It opens again now.
+
+### Security
+
+- On Linux, another program of the same user could cut datarig off from the keychain until a restart, with
+  one unusual message (RUSTSEC-2026-0724). It no longer can. Passwords you saved before are still found.
+
 ## 0.65.1 (2026-12-27)
 
 Fixed: datarig could drop connections, environments and settings that something else had written to `config.toml`. **Update every datarig on the machine and restart the ones that are open:** 0.65.0 and older still overwrite the file, also while a 0.65.1 runs beside them.
