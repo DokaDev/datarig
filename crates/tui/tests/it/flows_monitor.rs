@@ -1635,7 +1635,7 @@ fn locks_screens_80x24_and_120x40() {
 
 /// A session the list shows waiting for a lock, its blocker named by no read: PostgreSQL says
 /// who blocks it was not asked (it asks the longest waits only), MySQL that its holder was not
-/// found, and a tab whose connection was lost (no format) says what PostgreSQL says, as today.
+/// found, also while the connection is lost.
 #[test]
 fn a_wait_whose_blocker_no_read_named_is_worded_by_the_engine() {
     const NOT_ASKED: &str = "who blocks it was not asked: the 50 longest waits are";
@@ -1662,11 +1662,11 @@ fn a_wait_whose_blocker_no_read_named_is_worded_by_the_engine() {
     let screen = h.screen(160, 40);
     assert!(screen.contains(NOT_FOUND) && !screen.contains("who blocks it was not asked"), "{screen}");
 
-    // The connection lost: the last read stays shown, with no format.
+    // The connection lost: the last read stays shown, in the words it came with.
     h.monitor_db(DbEvent::Lost { error: DbError::Connection(datarig_core::fault::Fault::other("reset")) });
     assert!(monitor(&h).format().is_none());
     let screen = h.screen(160, 40);
-    assert!(screen.contains(NOT_ASKED) && !screen.contains(NOT_FOUND), "{screen}");
+    assert!(screen.contains(NOT_FOUND) && !screen.contains("who blocks it was not asked"), "{screen}");
 }
 
 // The Replication view and the server's facts in full.
@@ -3740,6 +3740,58 @@ fn on_sql_server_c_is_refused_with_why_and_x_says_what_a_rollback_holds_up() {
     h.keys("X");
     assert!(said(&h).contains("being rolled back already"), "{}", said(&h));
     assert!(actions_sent(&mut h).is_empty());
+}
+
+/// What was read stays on screen while the connection is lost and opens again, in the words of the
+/// server it came from: never in another engine's, and never with a role the server did not give.
+#[test]
+fn a_lost_connection_leaves_every_view_in_the_words_of_its_server() {
+    let lose = |h: &mut Harness| {
+        h.monitor_db(DbEvent::Lost { error: DbError::Connection(datarig_core::fault::Fault::other("reset")) });
+    };
+    // Each view as it is while the connection is lost, then while the next one is not probed yet.
+    let views = |h: &mut Harness| -> Vec<String> {
+        lose(h);
+        let mut all = Vec::new();
+        for reopened in [false, true] {
+            if reopened {
+                h.advance(Duration::from_secs(3));
+                assert!(monitor(h).format().is_none(), "not probed yet");
+            }
+            for view in ["1", "2", "3", "4"] {
+                h.keys(view);
+                all.push(h.screen(160, 40));
+            }
+        }
+        all
+    };
+    // Nothing is known of the server before its first answer: no key is offered for it.
+    let mut h = Harness::connected(Lang::En);
+    h.driver.monitor.store(true, Ordering::SeqCst);
+    h.command("monitor");
+    h.monitor_db(DbEvent::Connected);
+    h.keys("2");
+    assert!(!h.screen(160, 40).contains("c cancel"), "{}", h.screen(160, 40));
+    let mut h = sessions_on(Harness::connected(Lang::En), mssql_format(), mssql_rows());
+    h.advance(Duration::from_secs(2));
+    let mut s = mssql_snapshot(4.0, 1824, mssql_rows());
+    s.locks = Some(mssql_locks(4.0));
+    answer_read(&mut h, s);
+    for (i, screen) in views(&mut h).iter().enumerate() {
+        assert!(screen.contains("SQL Server 16.0.4325.4 · up"), "{i}: {screen}");
+        for other in ["primary", "standby", " pid ", "query age", "c cancel", "Reading replication", "read every 5s"] {
+            assert!(!screen.contains(other), "{i} {other}: {screen}");
+        }
+        assert!(i % 4 != 1 || screen.contains("batch age"), "{i}: {screen}");
+    }
+    let mut h = sessions_on(Harness::connected(Lang::En), mysql_format(), mysql_rows("SELECT 1"));
+    let before = h.screen(160, 40);
+    let head = |s: &str| s.lines().find(|l| l.contains("query age")).map(str::to_owned);
+    assert!(head(&before).is_some_and(|l| !l.contains(" pid ")), "{before}");
+    for (i, screen) in views(&mut h).iter().enumerate() {
+        assert!(!screen.contains("primary") && !screen.contains("standby"), "{i}: {screen}");
+        assert!(i % 4 != 1 || head(screen) == head(&before), "{i}: {screen}");
+    }
 }
 
 #[test]

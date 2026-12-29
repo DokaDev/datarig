@@ -63,11 +63,11 @@ impl Cx<'_> {
         for h in &r.hidden {
             wrapped(&mut out, "", &self.hidden(h), w, Style::new().fg(th.warning));
         }
-        if m.format().map(|f| f.flavour()) == Some(Flavour::AmazonAurora) {
+        if m.shown_format().map(|f| f.flavour()) == Some(Flavour::AmazonAurora) {
             wrapped(&mut out, "", &self.label(Label::MonitorReplAurora), w, dim);
         }
         // Aurora's own replicas are not in these views: "not replicating" would not be known.
-        let aurora = m.format().map(|f| f.flavour()) == Some(Flavour::AmazonAurora);
+        let aurora = m.shown_format().map(|f| f.flavour()) == Some(Flavour::AmazonAurora);
         let role = match r.role() {
             Role::Standalone if aurora => Label::MonitorReplRoleUnknown,
             Role::Replica if r.in_recovery == Some(true) => Label::MonitorReplRoleStandby,
@@ -432,7 +432,7 @@ impl Cx<'_> {
             return vec![(self.label(Label::MonitorReading), dim)];
         };
         fields.push((self.label(Label::MonitorServerVersion), s.version.clone(), text));
-        let provider = match self.m.format().and_then(|f| f.flavour().product()) {
+        let provider = match self.m.shown_format().and_then(|f| f.flavour().product()) {
             Some(p) => p.to_string(),
             None => self.label(Label::MonitorServerNoProvider),
         };

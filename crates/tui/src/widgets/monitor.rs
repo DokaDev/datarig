@@ -446,7 +446,7 @@ impl Cx<'_> {
         if let Some(s) = &self.m.server {
             // No format yet: up to its build details.
             parts.push(short_version(&s.version, self.terms.map_or(VersionLine::UpToBuild, |t| t.version_line)));
-            if let Some(p) = self.m.format().and_then(|f| f.flavour().product()) {
+            if let Some(p) = self.m.shown_format().and_then(|f| f.flavour().product()) {
                 parts.push(p.to_string());
             }
             parts.extend(self.role(s.read_only));

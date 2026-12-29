@@ -338,6 +338,9 @@ pub struct MonitorTab {
     /// Generation of `session`: events of an older one are dropped.
     pub generation: u64,
     pub state: MonState,
+    /// The format last read with: what is shown stays, in its words, while the connection is lost
+    /// and opens again.
+    last_format: Option<MonitorFormat>,
     /// Its current session opened although the server did not keep it read-only: what the
     /// server reported and answered, for the session view. Cleared when the session ends.
     pub read_only_unconfirmed: Option<String>,
@@ -432,6 +435,7 @@ impl MonitorTab {
             session: None,
             generation: 0,
             state: MonState::Idle,
+            last_format: None,
             read_only_unconfirmed: None,
             view: MonitorView::Overview,
             interval,
@@ -497,6 +501,12 @@ impl MonitorTab {
             MonState::Ready(f) => Some(f),
             _ => None,
         }
+    }
+
+    /// The format of what is shown: the connection's ([`MonitorTab::format`]), else the one the
+    /// reads on screen came with. For words alone: nothing is read or sent by it.
+    pub fn shown_format(&self) -> Option<&MonitorFormat> {
+        self.format().or(self.last_format.as_ref())
     }
 
     /// The history of `metric`, if the format has it.
@@ -611,12 +621,13 @@ impl MonitorTab {
     /// What the views call things on the server's engine: its monitor rules' terms (`None`: no
     /// format yet).
     pub fn terms(&self) -> Option<&'static MonitorTerms> {
-        self.format().and_then(|f| f.rules().ok()).map(|r| r.terms())
+        self.shown_format().and_then(|f| f.rules().ok()).map(|r| r.terms())
     }
 
-    /// The server's engine can stop another session's statement alone (no format yet: said so).
+    /// The server's engine can stop another session's statement alone. Not known before the first
+    /// probe is answered: not offered.
     pub(crate) fn cancels(&self) -> bool {
-        self.format().and_then(|f| f.rules().ok()).is_none_or(|r| r.cancels())
+        self.shown_format().and_then(|f| f.rules().ok()).is_some_and(|r| r.cancels())
     }
 
     /// The server tells a statement's start in whole seconds: starts worked out from it move a
@@ -1267,6 +1278,7 @@ impl App {
         let Some((m, i18n)) = self.monitor_words(id) else { return };
         match ev {
             DbEvent::Monitor(Ok(format)) => {
+                m.last_format = Some(format.clone());
                 m.state = MonState::Ready(format);
                 // Failed reads in a row count on until a read succeeds (a reconnect that
                 // probes well reads no better).
