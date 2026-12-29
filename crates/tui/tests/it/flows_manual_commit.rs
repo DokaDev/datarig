@@ -578,11 +578,18 @@ fn space_x_c_commits_and_says_what_was_committed() {
     let (id, commit) = sent[0];
     assert!(commit);
     assert_eq!(status(&h), Some(Msg::Label(Label::TxCommitting)));
-    // Nothing runs meanwhile.
+    // Nothing runs meanwhile, and nothing offers to cancel what cannot be cancelled.
     run_all(&mut h, "SELECT 1");
     assert!(executes(&mut h).is_empty());
-    assert!(matches!(h.app.transient.as_ref().map(|t| &t.0.msg), Some(Msg::QueryBusy { .. })));
+    let waits = Some(Msg::Label(Label::TxEndWaits));
+    assert_eq!(h.app.transient.as_ref().map(|t| t.0.msg.clone()), waits);
+    h.app.transient = None;
+    assert!(!h.status(160, 45).contains("Ctrl+C cancel"), "{}", h.status(160, 45));
+    h.ctrl('c');
+    assert_eq!(h.app.transient.as_ref().map(|t| t.0.msg.clone()), waits, "Ctrl+C says why nothing happens");
+    assert!(ends(&mut h).is_empty() && h.app.tab_busy(h.app.tab().id), "the commit goes on");
     h.tab_db(0, DbEvent::TxEnded { id, outcome: TxOutcome::Committed });
+    assert_eq!(h.app.transient, None, "nothing hides how it ended");
     end_block(&mut h);
     let done = Msg::TxCommitted { count: 1, rows: "3 rows".into(), time: "0:05".into() };
     assert_eq!(status(&h), Some(done.clone()));

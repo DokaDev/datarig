@@ -497,8 +497,7 @@ impl App {
             // The app rolls it back already: the tab says how that ends.
             Some(Notice::new(Msg::TxIdleRollingBack { time: format_timeout(Some(idle.limit)) }, Level::Warning))
         } else if self.tab_busy(id) {
-            let key = self.key_for(Action::CancelQuery, Ctx::Nav);
-            Some(Notice::new(Msg::QueryBusy { key }, Level::Warning))
+            Some(self.busy_notice(id))
         } else if commit && t.exec.tx_aborted {
             let key = self.key_for(Action::TxRollback, Ctx::Nav);
             Some(Notice::new(Msg::TxOnlyRollback { key }, Level::Warning))
@@ -1193,6 +1192,23 @@ impl App {
             }
         }
         left
+    }
+
+    /// Tab `id` only waits for the answer to a commit or rollback that nothing here can stop:
+    /// the commit of a database file stops where it waits, everything else that was sent goes on.
+    pub(super) fn end_waits(&self, id: TabId) -> bool {
+        let Some(t) = self.tabs.get(id) else { return false };
+        t.exec.ending.is_some_and(|e| !(e.commit && self.on_file(t))) && t.exec.running.is_none() && !self.exporting(id)
+    }
+
+    /// Why tab `id` runs nothing now: a statement runs, with the key that cancels it, or a commit
+    /// or rollback has no answer yet, which no key cancels.
+    pub(super) fn busy_notice(&self, id: TabId) -> Notice {
+        if self.end_waits(id) {
+            return Notice::new(Label::TxEndWaits, Level::Warning);
+        }
+        let key = self.key_for(Action::CancelQuery, Ctx::Nav);
+        Notice::new(Msg::QueryBusy { key }, Level::Warning)
     }
 
     /// Tab `t`'s session is on a database file: it commits in this process.

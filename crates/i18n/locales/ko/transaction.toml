@@ -7,6 +7,7 @@
 "tx.not_supported" = "이 연결에서는 여기서 커밋하거나 롤백할 수 없습니다. COMMIT 또는 ROLLBACK을 직접 실행하세요"
 "tx.committing" = "커밋하는 중…"
 "tx.rolling_back" = "롤백하는 중…"
+"tx.end_waits" = "이미 보낸 커밋이나 롤백은 취소할 수 없습니다. 탭을 닫으면 더 기다리지 않습니다"
 "tx.began" = "{step}번째 SQL 문이 트랜잭션을 시작했습니다. 커밋({commit})하거나 롤백({rollback})할 때까지 열려 있습니다"
 "tx.file_began" = "{step}번째 SQL 문이 트랜잭션을 시작했고 파일의 쓰기 잠금을 잡고 있습니다. 커밋({commit})하거나 롤백({rollback})할 때까지 다른 프로그램은 이 파일에 쓸 수 없습니다"
 "tx.file_began_apply" = "적용하면서 트랜잭션을 시작했고 파일의 쓰기 잠금을 잡고 있습니다. 커밋({commit})하거나 롤백({rollback})할 때까지 다른 프로그램은 이 파일에 쓸 수 없습니다"

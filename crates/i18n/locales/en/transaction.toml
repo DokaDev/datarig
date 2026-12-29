@@ -9,6 +9,7 @@
 "tx.not_supported" = "This connection can't commit or roll back from here: run COMMIT or ROLLBACK instead"
 "tx.committing" = "Committing…"
 "tx.rolling_back" = "Rolling back…"
+"tx.end_waits" = "A commit or rollback that was sent cannot be cancelled. Closing the tab ends the wait"
 "tx.began" = "Statement {step} started a transaction: it stays open until you commit ({commit}) or roll back ({rollback})"
 "tx.file_began" = "Statement {step} started a transaction, which holds the file's write lock: no other program can write to the file until you commit ({commit}) or roll back ({rollback})"
 "tx.file_began_apply" = "The Apply started a transaction, which holds the file's write lock: no other program can write to the file until you commit ({commit}) or roll back ({rollback})"

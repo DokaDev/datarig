@@ -524,7 +524,8 @@ pub(super) fn tx_step(sql: &str) -> TxStep {
 /// The name of a pragma (lower case, unquoted, without its schema) and its value's words, if it
 /// has one: `[schema.]name`, `= value` or `(value)`, and nothing after.
 fn pragma_parts<'a, 'b>(ws: &'b [W<'a>]) -> Option<(String, Option<&'b [W<'a>]>)> {
-    let is_name = |w: &W| matches!(w.kind, Tok::Ident | Tok::QuotedIdent | Tok::Keyword);
+    // The library takes a name in single quotes here too (`PRAGMA 'cache_size'`).
+    let is_name = |w: &W| matches!(w.kind, Tok::Ident | Tok::QuotedIdent | Tok::Keyword | Tok::Str);
     let rest = match ws {
         [s, d, n, rest @ ..] if is_name(s) && d.kind == Tok::Dot && is_name(n) => (n, rest),
         [n, rest @ ..] if is_name(n) => (n, rest),

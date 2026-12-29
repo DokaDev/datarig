@@ -484,8 +484,9 @@ impl App {
             Some((keys::label(&k), label))
         };
         let mut out = Vec::new();
-        // A running query: its cancel key first, then where typing starts or stops.
-        if self.tab_busy(self.tab().id) {
+        // A running query: its cancel key first, then where typing starts or stops. A commit or
+        // rollback that nothing can stop has none.
+        if self.tab_busy(self.tab().id) && !self.end_waits(self.tab().id) {
             out.extend(action(("query.cancel", Label::HintCancel)));
         }
         // A file tab whose text is not in its file (the status line says so): the keys that save
@@ -634,8 +635,8 @@ impl App {
             let time = datarig_core::policy::format_timeout(Some(idle.limit));
             return self.flash(Notice::new(Msg::TxIdleRollingBack { time }, Level::Warning));
         }
-        let key = self.key_for(Action::CancelQuery, Ctx::Nav);
-        self.flash(Notice::new(Msg::QueryBusy { key }, Level::Warning));
+        let busy = self.busy_notice(self.tab().id);
+        self.flash(busy);
     }
 
     /// A save refused because the file changed on disk, with the key that saves again.

@@ -266,8 +266,7 @@ impl App {
             return;
         }
         if self.tab_busy(tab) {
-            let key = self.key_for(Action::CancelQuery, Ctx::Nav);
-            return self.say_over_filter_dialog(Notice::new(Msg::QueryBusy { key }, Level::Warning));
+            return self.say_over_filter_dialog(self.busy_notice(tab));
         }
         let Some(q) = self.filter_dialog_query() else { return };
         let Some(d) = self.filter_dialog_mut() else { return };

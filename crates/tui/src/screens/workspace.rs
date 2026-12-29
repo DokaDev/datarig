@@ -1,7 +1,7 @@
 //! The workspace: the explorer on the left; the tabs with the editor and results on the right,
 //! or the welcome panel while there is no profile; the status bar at the bottom.
 
-use crate::app::action::Action;
+use crate::app::action::{Action, GridAction};
 use crate::app::hover::PointerOn;
 use crate::app::tabs::{DdlState, ResultKey, ResultView};
 use crate::app::tips::{Place, STEPS};
@@ -1654,7 +1654,26 @@ pub(crate) fn draw_results(app: &mut App, area: Rect, buf: &mut Buffer) {
                 },
                 None => Msg::QueryError { error: e.clone() },
             };
-            msg_line(buf, &app.i18n.msg(&msg), th.error)
+            // Longer than the pane: the last line says so, and the keys that scroll.
+            let w = area.width.saturating_sub(1) as usize;
+            let lines = wrap(&app.i18n.msg(&msg), w);
+            let whole = lines.len() <= usize::from(area.height);
+            let shown = usize::from(area.height).saturating_sub(usize::from(!whole)).max(1);
+            let top = t.exec.error_scroll.min(lines.len().saturating_sub(shown));
+            t.exec.error_scroll = top;
+            let style = Style::new().bg(th.bg);
+            for (y, l) in (area.y..area.y + area.height).zip(lines.iter().skip(top).take(shown)) {
+                buf.set_stringn(area.x + 1, y, l, w, style.fg(th.error));
+            }
+            if !whole && area.height > 1 {
+                let key = |g| app.keymap.hint_keys(Action::Grid(g), Ctx::Grid, app.enhanced_keys);
+                let keys = [key(GridAction::Down), key(GridAction::Up)];
+                let keys: Vec<String> = keys.iter().flatten().map(|k| crate::keymap::keys::label(k)).collect();
+                let (from, to) = ((top + 1).to_string(), (top + shown).min(lines.len()).to_string());
+                let more = Msg::ResultsErrorLines { keys: keys.join("/"), from, to, total: lines.len().to_string() };
+                let more = crate::text::whole_parts(&app.i18n.msg(&more), w);
+                buf.set_stringn(area.x + 1, area.y + area.height - 1, more, w, style.fg(th.fg_dim));
+            }
         }
         Results::Cancelled => msg_line(buf, &app.i18n.label(Label::QueryCancelled), th.warning),
     }
