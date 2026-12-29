@@ -243,7 +243,7 @@ pub(crate) fn read_plain(path: &Path) -> io::Result<Option<String>> {
     Patience::new().run(|| match fs::metadata(path) {
         Ok(m) if !m.is_file() => Err(io::Error::new(io::ErrorKind::InvalidInput, "it is not a file")),
         Ok(_) => read_if_there(path),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(None),
         Err(e) => Err(e),
     })
 }

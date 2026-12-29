@@ -386,6 +386,17 @@ impl App {
             let text = self.i18n.msg(&m).to_string();
             return self.test_refused(text);
         }
+        // By a connection that has nothing but this tunnel.
+        let through =
+            ConnectionConfig { name: p.name.clone(), tunnel: Some(p.name.clone()), ..ConnectionConfig::default() };
+        let look = match self.look(&through, true) {
+            super::config_look::Look::Wait(answer) => Some(answer),
+            super::config_look::Look::Done(Err(refused)) => {
+                let text = self.not_opened_notice(&p.name, &refused).render(&self.i18n).to_string();
+                return self.test_refused(text);
+            }
+            _ => None,
+        };
         self.clear_test();
         self.test_seq += 1;
         let seq = self.test_seq;
@@ -421,8 +432,12 @@ impl App {
             (Some(tunnels), Some(tx)) => {
                 let request =
                     self.tunnel_request(p.id.account(), settings, tx.clone(), tunnel::Owner::Test(seq), typed);
-                let open = tunnels.open(request);
+                let name = p.name.clone();
                 let task = tokio::spawn(async move {
+                    if !super::config_look::test_may(look, seq, &name, &tx).await {
+                        return;
+                    }
+                    let open = tunnels.open(request);
                     let start = Instant::now();
                     let t = match open.await {
                         Ok(t) => t,

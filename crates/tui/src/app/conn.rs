@@ -237,6 +237,8 @@ pub struct ProfileConn {
     pub connected: bool,
     /// Connection attempt in progress.
     pub connecting: Option<Connecting>,
+    /// What the attempt goes on with once the config file was looked at, and whether the user began it.
+    pub(super) looking: Option<(super::config_look::Step, bool)>,
     /// Why the last attempt failed or the connection was lost (the explorer's error line).
     pub error: Option<Notice>,
     /// The current attempt's password was typed in the password prompt.
@@ -347,6 +349,7 @@ impl ProfileConn {
             meta: None,
             generation: 0,
             connected: false,
+            looking: None,
             connecting: None,
             error: None,
             prompted: false,

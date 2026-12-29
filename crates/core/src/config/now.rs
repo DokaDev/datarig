@@ -457,11 +457,12 @@ fn route(here: &Here, tunnel: Option<&str>, out: &mut Vec<Fact>) {
     } = settings;
     let [command, env] = if auth.has_secret() { runs(&settings.source()) } else { [Vec::new(), Vec::new()] };
     let mut hop = |key: &'static str, value: Vec<String>| {
-        let place = match tunnel {
-            Some(name) => Place::Entry("tunnels", name.to_string(), key),
-            None => Place::Own(vec!["ssh", key]),
+        let places = match tunnel {
+            // Or it is another tunnel that the connection names now.
+            Some(name) => vec![Place::Entry("tunnels", name.to_string(), key), Place::Own(vec!["tunnel"])],
+            None => vec![Place::Own(vec!["ssh", key])],
         };
-        out.push(Fact { holds: Holds::Exactly(value), places: vec![place] });
+        out.push(Fact { holds: Holds::Exactly(value), places });
     };
     hop("host", vec![host.clone()]);
     hop("port", vec![port.to_string()]);
@@ -491,6 +492,8 @@ fn startup(here: &Here, env: &str, rules: &Policy, session: &SessionRef, own: &[
     let mut places: Vec<Place> = [table, old_table].into_iter().filter_map(entry).collect();
     places.extend([table, old_ref].map(|k| Place::Own(vec![k])));
     places.extend([table, old_ref].map(|k| Place::Entry("policy", env.to_string(), k)));
+    // Or the one of another environment that the connection has now.
+    places.push(Place::Own(vec!["policy"]));
     out.push(Fact { holds: Holds::Exactly(says), places });
     let places = [own_key, old_own].map(|k| Place::Own(vec![k])).into();
     out.push(Fact { holds: Holds::Exactly(own.to_vec()), places });

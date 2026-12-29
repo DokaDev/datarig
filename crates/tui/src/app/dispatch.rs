@@ -983,7 +983,12 @@ impl App {
             default_source: self.default_source,
             prefs: self.prefs,
         };
+        // A look at the file waits meanwhile: what is saved here is no change of others.
+        let known = self.config_known.clone();
+        let mut held = known.hold();
         let out = f(&mut base, settings, profiles);
+        super::config_look::keep(&mut held, &base);
+        drop(held);
         self.config_base = base;
         out
     }

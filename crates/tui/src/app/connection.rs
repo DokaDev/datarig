@@ -3,8 +3,10 @@
 //! statements, saving a typed password), disconnecting, deleting profiles and folders, opening
 //! a table in its profile's tab, test connections and the profile form.
 
+use super::config_look::Look;
 use super::*;
 use crate::widgets::tree::Tree;
+use datarig_core::driver::DbError;
 use datarig_core::profile::folder::FolderPath;
 use datarig_core::profile::ssh::SshSettings;
 use datarig_core::tls::Encryption;
@@ -73,6 +75,14 @@ impl App {
             return;
         }
         self.show_status(Notice::new(Msg::ConnConnecting { name: conn.name.clone() }, Level::Info));
+        // And the same as the config file is now: another program may have changed it.
+        self.look_then(&conn, super::config_look::Step::Password(known));
+    }
+
+    /// The attempt goes on with the password of `conn`'s source, or with `known`, which it had before,
+    /// where the source would ask the user.
+    pub(super) fn connect_with_source(&mut self, conn: ConnectionConfig, known: Option<String>) {
+        let id = conn.id;
         let plan = match (self.plan_password(&conn), known) {
             (password::Plan::Prompt | password::Plan::Keychain { .. }, Some(pw)) => password::Plan::Ready(pw),
             (plan, _) => plan,
@@ -162,7 +172,8 @@ impl App {
                 keychain: false,
                 tunnel: Some(datarig_ssh::tunnel::Stage::Connecting),
             });
-            return self.open_tunnel(&conn, cfg);
+            // The password may have taken the user a while: the file is looked at again.
+            return self.look_then(&conn, super::config_look::Step::Tunnel(Box::new(cfg)));
         }
         let started = self.now();
         let c = self.conns.entry(conn.id);
@@ -356,7 +367,31 @@ impl App {
             .session_sql(session_sql)
             .kept(self.conns.get(cfg.id).map(|c| c.keep.kept()).unwrap_or_default());
         self.barrier.learn(cfg);
-        Some(driver.connect(cfg, role, opts, etx))
+        // The config file may have changed since this window read it: only a look at it opens the session.
+        let look = self.look(cfg, false);
+        let (caps, failed, cfg) = (driver.capabilities(), etx.clone(), cfg.clone());
+        let profile = cfg.id;
+        let open = move || driver.connect(&cfg, role, opts, etx);
+        let answer = match look {
+            Look::None | Look::Done(Ok(_)) => return Some(open()),
+            Look::Done(Err(_)) if self.tx.is_none() => return None,
+            Look::Done(answer) => Box::pin(std::future::ready(answer)),
+            Look::Wait(answer) => answer,
+        };
+        let tx = self.tx.clone();
+        let may = async move {
+            match answer.await {
+                Ok(None) => Ok(()),
+                Ok(Some(change)) => {
+                    let _ = tx.map(|tx| tx.send(AppEvent::ConfigLooser { profile, change }));
+                    Ok(())
+                }
+                Err(refused) => Err(DbError::Config(Box::new(refused))),
+            }
+        };
+        let (session, life) = Session::later(caps, role, may, open, failed);
+        tokio::spawn(life);
+        Some(session)
     }
 
     /// Close the query sessions of the tabs `which` selects. The tabs move to a new
@@ -1086,6 +1121,7 @@ impl App {
             Ok(_) => return self.start_tunnel_test(cfg, None),
             Err(e) => return self.route_test_failed(&cfg, &e),
         }
+        let Ok(look) = self.look_before_test(&cfg) else { return };
         self.clear_test();
         self.test_seq += 1;
         let seq = self.test_seq;
@@ -1103,10 +1139,13 @@ impl App {
                 None
             }
             (Some(d), Some(tx)) => {
-                let fut = d.ping(&cfg, TEST_TIMEOUT, None);
+                let cfg = cfg.clone();
                 Some(
                     tokio::spawn(async move {
-                        let result = fut.await;
+                        if !super::config_look::test_may(look, seq, &cfg.name, &tx).await {
+                            return;
+                        }
+                        let result = d.ping(&cfg, TEST_TIMEOUT, None).await;
                         let _ = tx.send(AppEvent::Ping { seq, result });
                     })
                     .abort_handle(),
@@ -1216,6 +1255,7 @@ impl App {
             Ok(_) => {}
             Err(e) => return self.route_test_failed(&cfg, &e),
         }
+        let Ok(look) = self.look_before_test(&cfg) else { return };
         let Some(tx) = self.tx.clone() else {
             match command::run(&cmd, command::TIMEOUT) {
                 Ok(pw) => self.start_test(ConnectionConfig { password: pw, ..cfg }),
@@ -1236,6 +1276,9 @@ impl App {
         };
         let barrier = self.barrier.clone();
         let task = tokio::spawn(async move {
+            if !super::config_look::test_may(look, seq, &cfg.name, &tx).await {
+                return;
+            }
             let r = tokio::task::spawn_blocking(move || command::run(&cmd, command::TIMEOUT)).await;
             match r {
                 Ok(Ok(pw)) => {

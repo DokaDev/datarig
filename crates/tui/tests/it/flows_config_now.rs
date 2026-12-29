@@ -1,0 +1,340 @@
+//! The config file changes while datarig runs: whatever way a connection is opened, it goes by the file
+//! as it is now. A stricter or another setting there asks, runs and opens nothing, and it is said why; a
+//! display setting, or a save of this window, holds up nothing. With the event loop, as in the program.
+
+use crate::common::*;
+use datarig_core::config::load;
+use datarig_core::driver::{DbEvent, SessionRole};
+use datarig_core::secret::MemoryStore;
+use datarig_i18n::Lang;
+use datarig_tui::app::explorer::RowKind;
+use datarig_tui::app::overlay::OverlayKind;
+use datarig_tui::app::tunnel::{OpenTunnel, TunnelFailure, TunnelRequest, Tunnels};
+use datarig_tui::app::{AppEvent, NodeState, Startup, TestState};
+use futures::future::BoxFuture;
+use ratatui::crossterm::event::KeyCode;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+/// Counts the tunnels that were asked for, and opens none.
+#[derive(Default)]
+struct Counted(AtomicUsize);
+
+impl Tunnels for Counted {
+    fn open(&self, _: TunnelRequest) -> BoxFuture<'static, Result<Arc<dyn OpenTunnel>, TunnelFailure>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Err(TunnelFailure::NoKeyFile) })
+    }
+}
+
+struct Run {
+    h: Harness,
+    rx: UnboundedReceiver<AppEvent>,
+    dir: PathBuf,
+    tunnels: Arc<Counted>,
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+const ONE: &str = "11111111-1111-4111-8111-111111111111";
+
+/// `one` in environment `prod`, with a password command that leaves a mark; `far` through tunnel `hop`.
+fn text(dir: &std::path::Path) -> String {
+    let command = format!("'''sh -c 'touch \"{}\"; echo pw''''", dir.join("ran").display());
+    format!(
+        "version = 2\ntheme = \"dark\"\n\n[[connections]]\nid = \"{ONE}\"\nname = \"one\"\ndriver = \"postgres\"\nhost = \"db\"\n\
+         user = \"u\"\ndatabase = \"d\"\npolicy = \"prod\"\npassword_source = \"command\"\npassword_command = {command}\n\n\
+         [[connections]]\nid = \"22222222-1111-4111-8111-111111111111\"\nname = \"far\"\ndriver = \"postgres\"\nhost = \"db\"\n\
+         user = \"u\"\ndatabase = \"d\"\npolicy = \"prod\"\ntunnel = \"hop\"\npassword_source = \"prompt\"\n\n\
+         [policy.prod]\nconfirm = \"writes\"\n\n\
+         [tunnels.hop]\nid = \"33333333-1111-4111-8111-111111111111\"\nhost = \"bastion\"\nuser = \"me\"\nauth = \"agent\"\n"
+    )
+}
+
+impl Run {
+    async fn start(tag: &str) -> Self {
+        Self::start_as(tag, Startup::Normal, |_| {}).await
+    }
+
+    /// `before` changes the file after it was read, and before the program starts with it.
+    async fn start_as(tag: &str, startup: Startup, before: impl FnOnce(&std::path::Path)) -> Self {
+        let dir = std::env::temp_dir().join(format!("datarig-now-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, text(&dir)).unwrap();
+        let (cfg, e) = load(Some(path.clone()));
+        assert!(e.is_none(), "{e:?}");
+        before(&path);
+        let (mut app, clock) = new_app_with_clock(&cfg, Lang::En);
+        app.set_secret_store(Arc::new(MemoryStore::new()));
+        let driver = FakeDriver::default();
+        driver.monitor.store(true, Ordering::SeqCst);
+        let store = Arc::new(MemoryStore::new());
+        let mut h = Harness { app, cancelled: driver.any_cancel.clone(), driver, store, clock }.with_fake_driver();
+        let tunnels = Arc::new(Counted::default());
+        h.app.set_tunnels(tunnels.clone());
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        h.app.start(tx, startup);
+        let mut run = Run { h, rx, dir, tunnels };
+        run.pump().await;
+        run.h.app.first_frame_drawn();
+        run.pump().await;
+        run
+    }
+
+    /// Until nothing has come for a while.
+    async fn pump(&mut self) {
+        while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(250), self.rx.recv()).await {
+            self.h.app.on_app_event(ev);
+        }
+    }
+
+    fn edit(&self, from: &str, to: &str) {
+        edit(&self.dir.join("config.toml"), from, to);
+    }
+
+    /// Another program makes `prod` read-only.
+    fn lock(&self) {
+        self.edit("[policy.prod]", "[policy.prod]\nread_only = true");
+    }
+
+    fn sessions(&self) -> usize {
+        self.h.driver.sessions.lock().unwrap().len()
+    }
+
+    fn ran(&self) -> bool {
+        self.dir.join("ran").exists()
+    }
+
+    async fn enter(&mut self, name: &str) {
+        self.h.explore(name);
+        self.h.key(KeyCode::Enter);
+        self.pump().await;
+    }
+
+    /// `one` is connected.
+    async fn connect(&mut self) {
+        self.enter("one").await;
+        assert_eq!(self.sessions(), 1, "{}", self.h.screen(200, 40));
+        self.h.meta_db("one", DbEvent::Connected);
+        self.pump().await;
+        let _ = std::fs::remove_file(self.dir.join("ran"));
+    }
+
+    /// Nothing went out, and it is said why on the screen.
+    fn refused(&mut self, door: &str, sessions: usize) {
+        assert_eq!(self.sessions(), sessions, "{door}: a session");
+        assert_eq!(self.tunnels.0.load(Ordering::SeqCst), 0, "{door}: a tunnel");
+        assert!(!self.ran(), "{door}: the password command");
+        assert_ne!(self.h.overlay_kind(), Some(OverlayKind::Password), "{door}: a prompt");
+        let screen = self.h.screen(320, 45);
+        assert!(screen.contains("another program changed “policy.prod.read_only” (line"), "{door}: {screen}");
+    }
+}
+
+fn edit(path: &std::path::Path, from: &str, to: &str) {
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains(from), "{from:?} in {text}");
+    std::fs::write(path, text.replacen(from, to, 1)).unwrap();
+}
+
+type Door = (&'static str, fn(&mut Harness));
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_door_opens_by_a_rule_that_is_looser_than_the_files() {
+    let doors: [Door; 6] = [
+        ("Enter in the explorer", |h| {
+            h.explore("one");
+            h.key(KeyCode::Enter);
+        }),
+        ("through a tunnel, with a prompt", |h| {
+            h.explore("far");
+            h.key(KeyCode::Enter);
+        }),
+        (":conn", |h| h.command("conn one")),
+        ("a run in a console", |h| {
+            h.explore("one");
+            h.keys("o");
+        }),
+        ("a test in the explorer", |h| {
+            h.explore("one");
+            h.command("conn.test");
+        }),
+        ("a test in the form", |h| {
+            h.explore("one");
+            h.command("conn.edit");
+            h.command("conn.test");
+        }),
+    ];
+    for (i, (door, open)) in doors.into_iter().enumerate() {
+        let mut r = Run::start(&format!("door{i}")).await;
+        r.lock();
+        open(&mut r.h);
+        r.pump().await;
+        if door.contains("test") {
+            let state = r.h.app.conn_test.as_ref().map(|t| t.state.clone());
+            assert!(
+                matches!(&state, Some(TestState::Failed(t)) if t.contains("policy.prod.read_only")),
+                "{door}: {state:?}"
+            );
+            assert!(!r.ran() && r.sessions() == 0, "{door}");
+            continue;
+        }
+        r.refused(door, 0);
+        assert_ne!(r.h.app.conns.state(r.h.app.profiles[0].id), NodeState::Connected, "{door}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_named_at_the_start_is_refused_and_no_other_opens() {
+    let lock = |p: &std::path::Path| edit(p, "[policy.prod]", "[policy.prod]\nread_only = true");
+    let mut r = Run::start_as("start", Startup::Profile("one".into()), lock).await;
+    r.refused("datarig one", 0);
+}
+
+/// The sessions of a connected profile, each by its own look.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connected_one_opens_no_further_session() {
+    let doors: [Door; 3] = [
+        ("a run", |h| {
+            h.keys("o");
+            h.type_text("i");
+            h.type_text("select 1");
+            h.key(KeyCode::Esc);
+            h.ctrl('e');
+        }),
+        ("a monitor", |h| h.command("monitor")),
+        ("a reconnect", |h| h.command("conn.reconnect_current")),
+    ];
+    for (i, (door, open)) in doors.into_iter().enumerate() {
+        let mut r = Run::start(&format!("more{i}")).await;
+        r.connect().await;
+        r.lock();
+        open(&mut r.h);
+        r.pump().await;
+        r.refused(door, 1);
+        // The file is as it was again: the next try opens, without a restart.
+        r.edit("[policy.prod]\nread_only = true", "[policy.prod]");
+        match door {
+            "a run" => r.h.ctrl('e'),
+            "a monitor" => r.h.keys("r"),
+            _ => r.h.command("conn.reconnect_current"),
+        }
+        r.pump().await;
+        assert_eq!(r.sessions(), 2, "{door}: {}", r.h.screen(200, 45));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_only_shows_something_holds_up_nothing() {
+    let mut r = Run::start("display").await;
+    r.edit("theme = \"dark\"", "theme = \"nord\"\npage_size = 7\nicons = \"off\"");
+    r.edit("name = \"one\"", "name = \"one\"\ncolor = \"red\"");
+    r.edit("[policy.prod]", "[policy.dev]\nread_only = true\n\n[policy.prod]\nbadge = \"LIVE\"");
+    r.connect().await;
+    r.h.keys("o");
+    r.h.type_text("i");
+    r.h.type_text("select 1");
+    r.h.key(KeyCode::Esc);
+    r.h.ctrl('e');
+    r.pump().await;
+    assert_eq!(r.sessions(), 2);
+    let roles: Vec<SessionRole> = r.h.driver.sessions.lock().unwrap().iter().map(|s| s.role).collect();
+    assert_eq!(roles, [SessionRole::Meta, SessionRole::Query]);
+}
+
+/// Saved here right before, and `last_used` by the connect itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_of_this_window_is_no_change_of_others() {
+    let mut r = Run::start("own").await;
+    r.h.command("set theme=nord");
+    r.h.command("set lock_wait=5s");
+    r.connect().await;
+    r.h.command("set idle_disconnect=5m");
+    r.h.ctrl('e');
+    r.pump().await;
+    assert!(r.h.app.conns.is_connected(r.h.app.profiles[0].id), "{}", r.h.screen(200, 45));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_looser_file_opens_and_is_said_once() {
+    let mut r = Run::start("looser").await;
+    r.edit("confirm = \"writes\"", "confirm = \"destructive\"");
+    r.connect().await;
+    r.h.command("conn.reconnect_current");
+    r.pump().await;
+    let said =
+        |r: &Run| r.h.app.notices.iter().filter(|n| n.render(&r.h.app.i18n).contains("allows more for one")).count();
+    assert!(said(&r) <= 1);
+    assert!(r.h.app.rules_of(r.h.app.profiles[0].id).confirm.writes(), "the stricter rule stays");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_is_said_what_is_wrong_with_the_file() {
+    type Spoil = fn(&std::path::Path);
+    let cases: [(&str, Spoil); 6] = [
+        ("the config file is gone", |p| std::fs::remove_file(p).unwrap()),
+        ("the config file is empty now", |p| std::fs::write(p, "").unwrap()),
+        ("the config file has an error now", |p| std::fs::write(p, "version = 2\n[policy.prod\n").unwrap()),
+        ("the config file cannot be read now", |p| {
+            std::fs::remove_file(p).unwrap();
+            std::fs::create_dir(p).unwrap();
+        }),
+        ("not in the config file any more", |p| edit(p, ONE, "44444444-1111-4111-8111-111111111111")),
+        ("another program wrote “policy.prod.mask”", |p| edit(p, "[policy.prod]", "[policy.prod]\nmask = true")),
+    ];
+    for (i, (says, spoil)) in cases.into_iter().enumerate() {
+        let mut r = Run::start(&format!("file{i}")).await;
+        spoil(&r.dir.join("config.toml"));
+        r.enter("one").await;
+        let screen = r.h.screen(320, 45);
+        assert!(screen.contains(says), "{says}: {screen}");
+        assert!(r.sessions() == 0 && !r.ran(), "{says}");
+    }
+}
+
+/// While the user types the password the tunnel's host changes: the old one is not asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tunnel_is_looked_at_again_after_the_prompt() {
+    let mut r = Run::start("prompt").await;
+    r.enter("far").await;
+    assert_eq!(r.h.overlay_kind(), Some(OverlayKind::Password), "{}", r.h.screen(200, 40));
+    r.edit("host = \"bastion\"", "host = \"elsewhere\"");
+    // At once: nothing of it is lost, though the prompt came with an event.
+    r.h.type_text("pw");
+    assert_eq!(r.h.app.overlays.prompt().map(|p| p.input.text().to_string()).as_deref(), Some("pw"));
+    r.h.key(KeyCode::Enter);
+    r.pump().await;
+    assert_eq!(r.tunnels.0.load(Ordering::SeqCst), 0);
+    let screen = r.h.screen(320, 45);
+    assert!(screen.contains("“tunnels.hop.host”"), "{screen}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tunnel_presets_test_goes_by_the_file() {
+    for changed in [false, true] {
+        let mut r = Run::start(&format!("hop{changed}")).await;
+        if changed {
+            r.edit("host = \"bastion\"", "host = \"elsewhere\"");
+        }
+        r.h.app.focus = datarig_tui::app::Focus::Tree;
+        r.h.app.tunnels_expanded = true;
+        let rows = r.h.app.explorer_rows();
+        let i = rows.iter().position(|r| matches!(r.kind, RowKind::Tunnel(_))).unwrap();
+        r.h.app.explorer.select(&rows, i);
+        r.h.command("conn.test");
+        r.pump().await;
+        assert_eq!(r.tunnels.0.load(Ordering::SeqCst), usize::from(!changed));
+        let state = r.h.app.conn_test.as_ref().map(|t| t.state.clone());
+        let says = matches!(&state, Some(TestState::Failed(t)) if t.contains("tunnels.hop.host"));
+        assert_eq!(says, changed, "{state:?}");
+    }
+}
