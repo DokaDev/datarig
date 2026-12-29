@@ -82,6 +82,8 @@
 "set.reason.session_name" = "{setting}: datarig names its sessions to tell them apart"
 "set.reason.paging" = "{setting}: datarig pages results with it"
 "set.reason.reports" = "{setting}: datarig reads what the server reports"
+"set.reason.row_counts" = "{setting}: each change would return a row with its count, and datarig could not apply edits"
+"set.reason.whole_program" = "{setting}: SQLite keeps it for the whole program, so it would hold for every SQLite connection of this datarig"
 "set.mode_dependent" = "it reads as other settings in another sql mode (a backslash or a quote)"
 "set.backslash" = "it holds a backslash or a U& string, which the server may read differently depending on standard_conforming_strings: a start-up statement cannot have one"
 "set.idle_value" = "wait_timeout takes a whole number of seconds here, from 1 (datarig's idle timer follows it, and the server counts it inside a transaction too)"

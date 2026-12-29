@@ -28,7 +28,9 @@ use super::*;
 use datarig_core::config::part::{Effect, Unread};
 use datarig_core::engine::Fact;
 use datarig_core::policy::{Confirm, Policy, UnknownEnvironment};
-use datarig_core::sql::risk::{CallHint, Class, Danger, ExtensionLookup, NoWhere, ReadOnlyBlock, ReadOnlyContext, Why};
+use datarig_core::sql::risk::{
+    CallHint, Class, Danger, ExtensionLookup, NoWhere, ReadOnlyBlock, ReadOnlyContext, SetProblem, Why,
+};
 
 /// A statement of a run that asks before it runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -370,7 +372,8 @@ impl App {
     /// STDIN` and `COPY … TO STDOUT` need the COPY protocol, which the app does not carry yet
     /// (sent, the first broke the tab's connection). Nor does a statement about another file or
     /// folder than the profile's own, which the driver refuses on every session
-    /// ([`datarig_core::engine::RiskRules::other_file`]): it is not asked about first.
+    /// ([`datarig_core::engine::RiskRules::other_file`]), or one that sets what no session may set
+    /// ([`datarig_core::engine::RiskRules::refused_set`]): it is not asked about first.
     pub(super) fn unsupported(&self, tab: TabId, statements: &[String]) -> Option<Notice> {
         if let Some(refused) = go_refusal(statements, self.tab_dialect(tab)) {
             return Some(refused);
@@ -379,6 +382,10 @@ impl App {
         if let Some(sql) = statements.iter().find(|sql| classifier.other_file(sql)) {
             let sql = super::runlog::excerpt(sql, 60);
             return Some(Notice::new(Msg::SafetyOtherFile { sql }, Level::Error));
+        }
+        if let Some((name, owner)) = statements.iter().find_map(|sql| classifier.refused_set(sql)) {
+            let why = self.set_problem_text(&SetProblem::AppOwned { name, owner });
+            return Some(Notice::new(Msg::SafetyRefusedSet { why }, Level::Error));
         }
         let sql = statements.iter().find(|sql| classifier.clone().classify(sql).stdio)?;
         let sql = super::runlog::excerpt(sql, 60);

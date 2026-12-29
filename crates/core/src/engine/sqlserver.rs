@@ -32,7 +32,7 @@ use crate::query::{
 use crate::sql::dialect::{Dialect, DollarQuotes, Language};
 use crate::sql::ident;
 use crate::sql::risk::mysql::Judged;
-use crate::sql::risk::{Classifier, mssql};
+use crate::sql::risk::{Classifier, Owner, mssql};
 use std::time::Duration;
 
 mod code_page;
@@ -190,6 +190,11 @@ impl RiskRules for MssqlRisk {
     /// Never: a server's profile has no file of its own.
     fn other_file(&self, _: &str) -> bool {
         false
+    }
+
+    /// None: the server says what a session may set.
+    fn refused_set(&self, _: &str) -> Option<(String, Owner)> {
+        None
     }
 }
 

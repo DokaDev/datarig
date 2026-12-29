@@ -5,7 +5,7 @@
 
 use super::mysql::{self, Judge, Judged};
 use super::repeat::{self, NotRepeatable};
-use super::{Form, Prepared, ReadOnlyBlock, ReadOnlyContext, Risk, TxStep};
+use super::{Form, Owner, Prepared, ReadOnlyBlock, ReadOnlyContext, Risk, TxStep};
 use super::{mssql, sqlite};
 use crate::engine::EngineId;
 use crate::sql::dialect::{Dialect, Language, MySqlMode};
@@ -101,6 +101,12 @@ impl Classifier {
     /// as the engine's rules say ([`crate::engine::RiskRules::other_file`]).
     pub fn other_file(&self, sql: &str) -> bool {
         self.language().dialect().engine().spec().risk.other_file(sql)
+    }
+
+    /// The setting that a statement of `sql` sets and no session may set, and why, as the engine's
+    /// rules say ([`crate::engine::RiskRules::refused_set`]).
+    pub fn refused_set(&self, sql: &str) -> Option<(String, Owner)> {
+        self.language().dialect().engine().spec().risk.refused_set(sql)
     }
 
     /// The engine a read-only profile names when it refuses a call of `function` (as written)

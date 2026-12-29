@@ -33,7 +33,7 @@ use crate::query::{
 };
 use crate::sql::dialect::{Dialect, DollarQuotes, Language, LiteralOpen};
 use crate::sql::risk::mysql::Judged;
-use crate::sql::risk::{Class, Classifier, TxStep};
+use crate::sql::risk::{Class, Classifier, Owner, TxStep};
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
@@ -335,6 +335,11 @@ impl RiskRules for PgRisk {
     /// Never: a server's profile has no file of its own.
     fn other_file(&self, _: &str) -> bool {
         false
+    }
+
+    /// None: the server says what a session may set.
+    fn refused_set(&self, _: &str) -> Option<(String, Owner)> {
+        None
     }
 }
 

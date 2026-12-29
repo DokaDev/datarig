@@ -14,8 +14,8 @@ use crate::profile::dsn::Scheme;
 use crate::profile::session::Wait;
 use crate::query::{CaseMode, ColumnFacts, ColumnKind, Compares, NoEquality, Nulls, RenderError, Target};
 use crate::sql::dialect::{Dialect, DollarQuotes, Language};
-use crate::sql::risk::Classifier;
 use crate::sql::risk::mysql::Judged;
+use crate::sql::risk::{Classifier, Owner};
 use std::ops::Range;
 use std::time::Duration;
 
@@ -148,6 +148,10 @@ pub trait RiskRules: Sync {
     /// own, which the engine's driver refuses on every session: the app says so and does not
     /// send it. A profile of a server has no file of its own.
     fn other_file(&self, sql: &str) -> bool;
+
+    /// The setting that a statement of `sql` sets and the engine's driver lets no session set, and
+    /// why: the app says so and does not send it.
+    fn refused_set(&self, sql: &str) -> Option<(String, Owner)>;
 }
 
 /// The calls a table's filter may make without asking (`allowed`) and those it may not make

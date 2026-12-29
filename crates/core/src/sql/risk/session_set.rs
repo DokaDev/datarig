@@ -98,6 +98,11 @@ pub enum Owner {
     Paging,
     /// What the server reports of a result or of the session, which the app reads.
     Reports,
+    /// SQLite's `count_changes`: each change would return its count as a row, which the app does not
+    /// expect of a change it applies.
+    RowCounts,
+    /// SQLite's heap limits: the library keeps them for the whole program, so for every session.
+    WholeProgram,
 }
 
 /// Why a PostgreSQL start-up setting has no form for one transaction (so it is not sent behind a

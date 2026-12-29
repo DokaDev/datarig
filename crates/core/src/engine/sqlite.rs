@@ -23,8 +23,8 @@ use crate::query::{
     CaseMode, ColumnKind, Compares, GROUP_PREVIEW, LINE_BREAKS, NoEquality, Nulls, RenderError, Target,
 };
 use crate::sql::dialect::{Dialect, DollarQuotes, Language};
-use crate::sql::risk::Classifier;
 use crate::sql::risk::mysql::Judged;
+use crate::sql::risk::{Classifier, Owner};
 use std::time::Duration;
 
 pub static SPEC: EngineSpec = EngineSpec {
@@ -146,6 +146,11 @@ impl RiskRules for SqliteRisk {
     /// `ATTACH`, `DETACH`, `VACUUM INTO` and the pragmas that name a folder or a file.
     fn other_file(&self, sql: &str) -> bool {
         crate::sql::risk::sqlite::other_file(sql)
+    }
+
+    /// `count_changes` and the heap limits.
+    fn refused_set(&self, sql: &str) -> Option<(String, Owner)> {
+        crate::sql::risk::sqlite::refused_set(sql)
     }
 }
 

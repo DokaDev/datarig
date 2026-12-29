@@ -22,7 +22,7 @@ use crate::monitor::{MonitorFormat, SessionRow};
 use crate::profile::dsn::Scheme;
 use crate::sql::dialect::{Dialect, Language, MySqlMode};
 use crate::sql::risk::mysql::{Judge, Judged};
-use crate::sql::risk::{Class, Classifier, Explain};
+use crate::sql::risk::{Class, Classifier, Explain, Owner};
 
 pub static SPEC: EngineSpec = EngineSpec {
     id: EngineId::MySql,
@@ -99,6 +99,11 @@ impl RiskRules for MysqlRisk {
     /// Never: a server's profile has no file of its own.
     fn other_file(&self, _: &str) -> bool {
         false
+    }
+
+    /// None: the server says what a session may set.
+    fn refused_set(&self, _: &str) -> Option<(String, Owner)> {
+        None
     }
 }
 

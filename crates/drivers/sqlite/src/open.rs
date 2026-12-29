@@ -11,7 +11,8 @@
 //! * Read-only: `query_only` on, on a file opened read-only.
 //! * The authorizer: `ATTACH`, `DETACH`, the `load_extension` function, and setting `query_only`
 //!   or `trusted_schema`, are refused (`not authorized`), whatever the mode. So is setting a
-//!   pragma that names a folder or a file ([`NAMES_A_PLACE`]).
+//!   pragma that names a folder or a file ([`NAMES_A_PLACE`]), or one that is not the session's
+//!   alone or would break its answers ([`NOT_THE_SESSIONS`]).
 //! * No database may be attached (`SQLITE_LIMIT_ATTACHED` 0), behind the authorizer.
 //!
 //! One statement needs an attached database: `VACUUM` builds the new file in an unnamed
@@ -203,6 +204,11 @@ const SET_AT_OPEN: [&str; 2] = ["query_only", "trusted_schema"];
 /// them).
 const NAMES_A_PLACE: [&str; 3] = ["data_store_directory", "lock_proxy_file", "temp_store_directory"];
 
+/// The pragmas that no session may set: `count_changes` makes each change return a row, which the
+/// session does not expect of one it applies, and the heap limits are the library's, so every
+/// session's of the process (past a hard one each of them fails with "out of memory").
+const NOT_THE_SESSIONS: [&str; 3] = ["count_changes", "hard_heap_limit", "soft_heap_limit"];
+
 /// `vacuum`: a plain `VACUUM` runs now ([`Barrier::vacuum`]). `file`: the connection's.
 fn authorize(ctx: &AuthContext<'_>, vacuum: bool, file: &Watch) -> Authorization {
     if let Some(said) = crate::busy::authorize(&ctx.action) {
@@ -222,7 +228,11 @@ fn authorize(ctx: &AuthContext<'_>, vacuum: bool, file: &Watch) -> Authorization
             Authorization::Deny
         }
         AuthAction::Pragma { pragma_name, pragma_value: Some(_) }
-            if SET_AT_OPEN.iter().chain(&NAMES_A_PLACE).any(|p| p.eq_ignore_ascii_case(pragma_name)) =>
+            if SET_AT_OPEN
+                .iter()
+                .chain(&NAMES_A_PLACE)
+                .chain(&NOT_THE_SESSIONS)
+                .any(|p| p.eq_ignore_ascii_case(pragma_name)) =>
         {
             Authorization::Deny
         }
