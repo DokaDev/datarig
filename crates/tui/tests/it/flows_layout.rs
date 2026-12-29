@@ -887,3 +887,23 @@ fn opening_a_restored_table_tab_of_another_database_loads_it() {
     let q = s.iter().rfind(|s| s.role == SessionRole::Query).expect("a query session");
     assert_eq!(q.opts.context, sales, "loaded in that database");
 }
+
+/// A long error of the server is shown whole: no character is lost where a line ends.
+#[test]
+fn a_long_error_loses_nothing_where_its_lines_break() {
+    let mut h = Harness::connected(Lang::En);
+    h.app.run(vec!["select 1".into()]);
+    let id = h.app.tab().exec.query_id;
+    let long: String = (100..160).map(|n| n.to_string()).collect();
+    let error = datarig_core::driver::DbError::Server(long.clone().into());
+    h.tab_db(0, DbEvent::Failed { id, error, cancelled: false });
+    // Messages has the front: to the result.
+    h.app.focus = Focus::Results;
+    h.keys("HH");
+    for (w, height) in [(80, 24), (120, 40)] {
+        let screen = h.screen(w, height);
+        let lines = screen.lines().filter_map(|l| l.get(l.find("││")? + 6..));
+        let shown: String = lines.map(|l| l.trim_end_matches('│').trim()).collect();
+        assert!(shown.contains(&long), "{w}: {screen}");
+    }
+}

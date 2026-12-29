@@ -105,6 +105,19 @@ impl App {
         refused.or_else(failed).map(|n| n.render(&self.i18n).to_string())
     }
 
+    /// Why table tab `t`, which has read nothing yet, cannot load: its connection does not open
+    /// ([`App::not_opening`]), or is open but may open no more sessions, and the tab has none
+    /// ([`App::session_checks`], asked at each run). A key that would not load it is not named as one
+    /// that does.
+    pub(crate) fn table_not_opening(&self, t: &Tab) -> Option<String> {
+        let id = t.profile.filter(|_| t.is_table())?;
+        self.not_opening(id).or_else(|| {
+            let c = self.conns.get(id).filter(|c| c.connected && t.exec.session.is_none())?;
+            let refused = self.session_checks(c.resolved.as_ref()?).err()?;
+            Some(refused.render(&self.i18n).to_string())
+        })
+    }
+
     /// The place of the first thing that closes connection `c`.
     fn closed_by(&self, c: &ConnectionConfig) -> Option<(String, String)> {
         self.unread.iter().find(|u| u.closes(c, &self.policies)).map(Self::unread_place)

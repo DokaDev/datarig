@@ -6,6 +6,7 @@ use crate::common;
 use common::*;
 use datarig_core::config::Config;
 use datarig_core::config::part::{Careful, Effect, Unread};
+use datarig_core::driver::{DbCommand, DbEvent};
 use datarig_core::profile::ConnectionConfig;
 use datarig_core::profile::ssh::{SshAuth, SshSettings};
 use datarig_core::profile::tunnel::TunnelPreset;
@@ -214,6 +215,93 @@ fn a_connected_one_opens_no_further_session() {
     h.settle();
     assert_eq!(h.driver.sessions.lock().unwrap().len(), before);
     assert!(h.screen(200, 40).contains("stays closed"), "{}", h.screen(200, 40));
+}
+
+/// The active tab's results pane as one text: its lines joined at the words, neither the explorer
+/// nor the status bar.
+fn body(h: &mut Harness, w: u16, height: u16) -> String {
+    let screen = h.screen(w, height);
+    let lines = screen.lines().take(usize::from(height) - 2).skip(3);
+    let lines = lines.filter_map(|l| Some(l.get(l.find("││")? + 6..)?.trim_end_matches('│').trim()));
+    lines.filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// A table tab of a connection that is open but may open no more sessions says why in its body, in
+/// whole words, and names no key that would not load it. It goes on saying it, and once the reason
+/// is gone the key it names loads the table. A tab that has its rows keeps them, and the DDL and the
+/// relations, which the open session reads, still come.
+#[test]
+fn a_new_table_tab_of_an_open_connection_says_why_it_cannot_load() {
+    use datarig_i18n::Msg;
+    use datarig_tui::app::{Focus, Results};
+    let doors: [Door; 2] = [
+        ("the explorer", |h| {
+            h.goto("users");
+            h.key(KeyCode::Enter);
+        }),
+        ("g d", |h| {
+            h.app.tabs.activate(0);
+            h.app.focus = Focus::Results;
+            h.keys("gd");
+        }),
+    ];
+    for lang in [Lang::En, Lang::Ko] {
+        for (door, open) in doors {
+            let mut h = crate::flows_follow_key::orders(Some("7"), 1);
+            h.app.i18n.set_lang(lang);
+            h.app.focus = Focus::Tree;
+            h.keys("jjjjl"); // profile -> its database -> analytics -> public -> shop, opened
+            let tables = vec!["order_items".into(), "orders".into(), "users".into()];
+            let objects = datarig_core::driver::SchemaObjects { tables, ..Default::default() };
+            h.db(DbEvent::Objects { schema: "shop".into(), result: Ok(objects) });
+            // One with its rows.
+            h.goto("orders");
+            h.key(KeyCode::Enter);
+            let (cols, rows) = edge_rows();
+            let id = h.app.tab().exec.query_id;
+            h.tab_db(1, DbEvent::Page { id, columns: Some(cols), rows, more: false, elapsed: Default::default() });
+            h.sent();
+            let before = h.driver.sessions.lock().unwrap().len();
+            h.app.unread = vec![unread("later.key", Effect::All)];
+            open(&mut h);
+            h.settle();
+            assert_eq!(
+                (h.app.tabs.len(), crate::flows_follow_key::table_label(&h)),
+                (3, "shop.users".into()),
+                "{door}"
+            );
+            assert_eq!(h.driver.sessions.lock().unwrap().len(), before, "{door}: a session");
+            let closed = Msg::ConfigClosed { name: NAME.into(), key: "later.key".into(), line: "7".into() };
+            let error = h.app.i18n.msg(&closed).to_string();
+            let why = h.app.i18n.msg(&Msg::TableRefused { error, run: "Ctrl+E".into() }).to_string();
+            h.app.status = None;
+            for (w, height) in [(80, 24), (120, 40)] {
+                let said = body(&mut h, w, height);
+                assert!(said.contains(&why), "{door}, {w}: {said}");
+            }
+            h.app.focus = Focus::Results;
+            h.ctrl('e');
+            h.settle();
+            let said = body(&mut h, 80, 24);
+            assert!(said.contains(&why), "{door}, asked again: {said}");
+            h.app.unread.clear();
+            h.ctrl('e');
+            h.settle();
+            assert_eq!(h.driver.sessions.lock().unwrap().len(), before + 1, "{door}: the key it names loads it");
+            // The one with its rows.
+            h.app.unread = vec![unread("later.key", Effect::All)];
+            let orders = |t: &datarig_tui::app::Tab| t.doc.table.as_ref().is_some_and(|t| t.name == "orders");
+            let loaded = h.app.tabs.iter().position(orders).unwrap();
+            h.app.tabs.activate(loaded);
+            assert!(!body(&mut h, 120, 40).contains(&why), "{door}: rows");
+            assert!(matches!(h.app.tab().results, Results::Rows(_)), "{door}");
+            h.app.focus = Focus::Tree;
+            h.keys("D"); // of the table that the explorer is on
+            assert!(h.sent().iter().any(|c| matches!(c, DbCommand::LoadDdl { .. })), "{door}: the DDL is asked for");
+            h.command("relations shop.users");
+            assert!(!body(&mut h, 120, 40).contains(&why), "{door}: the relations");
+        }
+    }
 }
 
 /// A tunnel preset with something unknown is not tried either; another one is.
