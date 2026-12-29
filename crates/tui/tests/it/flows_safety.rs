@@ -549,8 +549,12 @@ async fn a_queued_statement_asks_before_it_is_queued_and_not_again() {
 
 #[test]
 fn run_confirmation_snapshots() {
-    for lang in [Lang::En, Lang::Ko] {
-        let code = if lang == Lang::En { "en" } else { "ko" };
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
+        let code = match lang {
+            Lang::En => "en",
+            Lang::Ko => "ko",
+            Lang::Ja => "ja",
+        };
         let mut cfg = config(Some("careful"));
         cfg.policies.insert("careful", Policy { confirm: Confirm::Writes, ..Policy::default() });
         let mut h = Harness::with_config(&cfg, lang);
@@ -573,8 +577,12 @@ fn run_confirmation_snapshots() {
 #[test]
 fn long_statement_confirmation_snapshots() {
     let sql = "WITH stale AS (\n  SELECT id\n  FROM shop.orders\n  WHERE created_at < now() - interval '2 years'\n)\nDELETE FROM shop.orders o\nUSING stale s\nWHERE o.id = s.id OR o.note = 'a note long enough to be wider than the dialog at eighty columns';\n\nUPDATE shop.users SET\n  name = 'x',\n  note = '\u{4e2d}\u{6587} \u{5099}\u{8a3b}',\n\tstatus = 'archived'\nWHERE status = 'idle';";
-    for lang in [Lang::En, Lang::Ko] {
-        let code = if lang == Lang::En { "en" } else { "ko" };
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
+        let code = match lang {
+            Lang::En => "en",
+            Lang::Ko => "ko",
+            Lang::Ja => "ja",
+        };
         let mut cfg = config(Some("careful"));
         cfg.policies.insert("careful", Policy { confirm: Confirm::Writes, ..Policy::default() });
         let mut h = Harness::with_config(&cfg, lang);
