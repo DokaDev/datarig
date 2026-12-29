@@ -1458,14 +1458,9 @@ fn draw_search_strip(app: &mut App, strip: &crate::app::grid_search::Strip, area
 pub(crate) fn draw_results(app: &mut App, area: Rect, buf: &mut Buffer) {
     let th = theme::cur();
     let msg_line = |buf: &mut Buffer, text: &str, color| {
-        for (i, l) in wrap(text, area.width as usize).iter().take(area.height as usize).enumerate() {
-            buf.set_stringn(
-                area.x + 1,
-                area.y + i as u16,
-                l,
-                area.width.saturating_sub(1) as usize,
-                Style::new().fg(color).bg(th.bg),
-            );
+        let w = area.width.saturating_sub(1) as usize;
+        for (i, l) in wrap(text, w).iter().take(area.height as usize).enumerate() {
+            buf.set_stringn(area.x + 1, area.y + i as u16, l, w, Style::new().fg(color).bg(th.bg));
         }
     };
     // The keys on the bar: the grid's cursor and selection look as they do with another pane
@@ -1568,7 +1563,8 @@ pub(crate) fn draw_results(app: &mut App, area: Rect, buf: &mut Buffer) {
         (id, at(&t.grid), gap, peek)
     };
     let before = grid_was(app.tab());
-    let refused_table = app.tab().profile.filter(|_| app.tab().is_table()).and_then(|id| app.not_opening(id));
+    let empty = matches!(app.tab().results, Results::Empty);
+    let refused_table = empty.then(|| app.table_not_opening(app.tab())).flatten();
     // A peek below the grid's row: the lines it asks of the grid.
     let gap =
         app.tab().peek.as_deref().map(|p| crate::widgets::grid::Gap::new(p.anchor, p.body(&app.i18n, area.width)));
@@ -1587,10 +1583,14 @@ pub(crate) fn draw_results(app: &mut App, area: Rect, buf: &mut Buffer) {
             } else {
                 app.i18n.msg(&Msg::ResultsEmpty { run: app.run_key().into() })
             };
-            msg_line(buf, &t, th.fg_dim);
-            let lines = wrap(&t, area.width as usize).len() as u16;
             let w = area.width.saturating_sub(1) as usize;
             let bottom = area.y + area.height;
+            // Prose, a reason of any length among it: broken between words.
+            let said: Vec<String> = t.lines().flat_map(|l| wrap_words(l, w)).collect();
+            for (y, l) in (area.y..bottom).zip(&said) {
+                buf.set_stringn(area.x + 1, y, l, w, Style::new().fg(th.fg_dim).bg(th.bg));
+            }
+            let lines = said.len() as u16;
             let place = if app.tab().exec.running.is_some() { Place::Running } else { Place::EmptyResults };
             let y = match app.tab().is_table() {
                 true => area.y + lines + 1,
