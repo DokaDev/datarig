@@ -409,14 +409,15 @@ impl Cx<'_> {
 
     /// The server's role, said of the server (never to be read as the profile's own mode): in
     /// recovery or not (PostgreSQL), its `read_only` (or `super_read_only`) on or not (MySQL).
-    /// No format yet: by recovery.
-    fn role(&self, read_only: bool) -> String {
-        self.label(match (self.terms.map_or(RoleWords::Recovery, |t| t.role), read_only) {
+    /// No format yet: by recovery. `None` where the server has no role to say (SQL Server).
+    fn role(&self, read_only: bool) -> Option<String> {
+        Some(self.label(match (self.terms.map_or(RoleWords::Recovery, |t| t.role), read_only) {
             (RoleWords::ReadOnlyFlag, true) => Label::MonitorRoleServerReadOnly,
             (RoleWords::ReadOnlyFlag, false) => Label::MonitorRoleTakesWrites,
             (RoleWords::Recovery, true) => Label::MonitorRoleStandby,
             (RoleWords::Recovery, false) => Label::MonitorRolePrimary,
-        })
+            (RoleWords::NotSaid, _) => return None,
+        }))
     }
 
     /// The session list holds the account's own sessions only (MySQL without `PROCESS`): what
@@ -442,7 +443,7 @@ impl Cx<'_> {
             if let Some(p) = self.m.format().and_then(|f| f.flavour().product()) {
                 parts.push(p.to_string());
             }
-            parts.push(self.role(s.read_only));
+            parts.extend(self.role(s.read_only));
             // On the latest read's clock: the server facts are read only now and then.
             let now = self.m.snapshot.as_ref().map_or(s.read_at, |r| r.sample.time);
             if let Some(up) = s.started.and_then(|t| now.since(t)) {
@@ -891,6 +892,7 @@ impl Cx<'_> {
         let defs: &[&ChartDef] = match self.terms.map(|t| t.charts) {
             Some(Charts::StatementsAndCommands) => &[&STATEMENTS_BY_TYPE, &THREAD_COMMANDS],
             Some(Charts::RowsAndStates) => &[&ROWS_BY_OPERATION, &SESSION_STATES],
+            Some(Charts::States) => &[&SESSION_STATES],
             None => &[],
         };
         defs.iter().map(|d| self.chart(d)).collect()
@@ -2014,7 +2016,11 @@ mod tests {
             {
                 let c = cx(&i18n, &m);
                 got.push(format!("{name}: column {}", c.col_label(Col::Id)));
-                got.push(format!("{name}: role {} / {}", c.role(true), c.role(false)));
+                got.push(format!(
+                    "{name}: role {} / {}",
+                    c.role(true).unwrap_or_default(),
+                    c.role(false).unwrap_or_default()
+                ));
                 let charts: Vec<String> = c.charts().into_iter().map(|d| d.title).collect();
                 got.push(format!("{name}: charts {charts:?}"));
             }

@@ -236,7 +236,7 @@ impl MonitorRules for PgMonitorRules {
         };
         let sqlstate = match e {
             NativeError::Pg { sqlstate } => sqlstate,
-            NativeError::MySql { .. } => return None,
+            NativeError::MySql { .. } | NativeError::Mssql { .. } => return None,
         };
         if sqlstate != PG_INSUFFICIENT_PRIVILEGE {
             return None;

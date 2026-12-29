@@ -36,6 +36,9 @@ use crate::sql::risk::{Classifier, mssql};
 use std::time::Duration;
 
 mod code_page;
+mod monitor;
+
+pub use monitor::MSSQL_MONITOR;
 
 use code_page::CodePage;
 

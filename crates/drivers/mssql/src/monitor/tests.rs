@@ -170,3 +170,36 @@ fn only_a_lost_connection_fails_what_an_optional_read_is_for() {
     assert!(matches!(optional::<i32>(Err(failed())), Ok(None)));
     assert!(matches!(optional::<i32>(Err(Failure::Lost(DbError::Closed))), Err(Failure::Lost(DbError::Closed))));
 }
+
+#[test]
+fn only_what_proves_that_nothing_was_sent_says_so() {
+    use datarig_core::monitor::action::Denied;
+    use datarig_core::monitor::{Flavour, SessionKey, Timestamp};
+    let m = MssqlMonitor { version: 16, may_end: true, flavour: Flavour::Standard };
+    let key = SessionKey { id: 57, started: Some(Timestamp(1)) };
+    let target = ActionTarget { key, user: None, thread: Some(1), stamp: None };
+    let of = |answer| outcome(&m, &target, answer);
+    let word = |w: &str| of(Ok(vec![vec![vec![Some(w.to_string())]]]));
+    let code = |code| of(Err(Failure::Failed { code, error: DbError::Closed }));
+    let stale = |s| ActionOutcome::NotSent(NotSent::Stale(s));
+    let needs = ActionOutcome::Failed(DbError::MonitorNeeds("VIEW SERVER PERFORMANCE STATE"));
+    assert_eq!(word("sent"), ActionOutcome::Acknowledged { via: Via::Standard });
+    assert_eq!((word("gone"), word("replaced")), (stale(Stale::SessionGone), stale(Stale::SessionReplaced)));
+    assert_eq!((word("handed on"), word("unseen")), (stale(Stale::HandedOn), needs.clone()));
+    assert_eq!(word("own"), ActionOutcome::NotSent(NotSent::OwnConnection));
+    let refused = ActionOutcome::NotSent(NotSent::Refused(Denied::OnlyGrant(&["ALTER ANY CONNECTION"])));
+    assert_eq!((code(Some(6102)), code(Some(300))), (refused, needs));
+    assert_eq!((code(Some(6106)), code(Some(6107))), (stale(Stale::SessionGone), stale(Stale::SessionReplaced)));
+    // The answer is lost, cut short, or not one the batch gives: it may have been sent.
+    for unknown in [
+        code(None),
+        code(Some(1205)),
+        of(Err(Failure::Lost(DbError::Closed))),
+        of(Ok(Vec::new())),
+        of(Ok(vec![Vec::new()])),
+        of(Ok(vec![vec![vec![None]]])),
+        word("else"),
+    ] {
+        assert_eq!(unknown, ActionOutcome::OutcomeUnknown);
+    }
+}

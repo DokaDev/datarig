@@ -10,10 +10,11 @@
 use datarig_core::driver::{
     ConnectOptions, DbCommand, DbError, DbEvent, Driver, PagingMode, Session, SessionRole, TxRule,
 };
+use datarig_core::monitor::action::{self, ActionKind, ActionOutcome, ActionTarget, Denied, NotSent, Stale, Via};
 use datarig_core::monitor::locks::{self, Holder, LockObject, Tree};
 use datarig_core::monitor::{
-    Blocker, FullText, GaugeKind, MonitorFormat, SessionList, SessionRow, SessionState, SessionsWanted, Snapshot,
-    TextAsk, Tx, Want,
+    Blocker, Confirmation, FollowUp, FullText, GaugeKind, MonitorFormat, SessionKey, SessionList, SessionRow,
+    SessionState, SessionsWanted, Snapshot, TextAsk, Timestamp, Tx, Want,
 };
 use datarig_core::profile::ConnectionConfig;
 use datarig_driver_mssql::MssqlDriver;
@@ -165,6 +166,31 @@ impl Conn {
             assert!(start.elapsed() < Duration::from_secs(10), "not seen in time: {:?}", s.sessions);
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+
+    async fn act(&mut self, kind: ActionKind, target: &ActionTarget) -> ActionOutcome {
+        self.next += 1;
+        self.session.send(DbCommand::MonitorAction { request: self.next, kind, target: target.clone() });
+        match self.event().await {
+            DbEvent::MonitorActionDone { outcome, .. } => outcome,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn follow(&mut self, target: &ActionTarget) -> Result<FollowUp, DbError> {
+        self.next += 1;
+        self.session.send(DbCommand::MonitorFollowUp { request: self.next, target: target.clone() });
+        match self.event().await {
+            DbEvent::MonitorFollowUp { result, .. } => result,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The action's target of the test's own query session opened as `tag`.
+    async fn target(&mut self, tag: &str) -> ActionTarget {
+        let s = self.when(|l| of(l, tag).is_some()).await;
+        let r = of(s.sessions.as_ref().unwrap(), tag).unwrap();
+        ActionTarget { key: r.key, user: r.user.clone(), thread: r.thread, stamp: r.statement.clone() }
     }
 
     async fn text(&mut self, ask: TextAsk) -> FullText {
@@ -476,6 +502,125 @@ async fn an_object_the_login_may_not_name_is_shown_by_its_number() {
             assert_eq!(table.database.as_deref(), Some(n.as_str()));
         }
         holder.run("ROLLBACK").await;
+    })
+    .await;
+}
+
+const END: ActionKind = ActionKind::Terminate;
+const SENT: ActionOutcome = ActionOutcome::Acknowledged { via: Via::Standard };
+
+fn stale(s: Stale) -> ActionOutcome {
+    ActionOutcome::NotSent(NotSent::Stale(s))
+}
+
+/// Ends only sessions the tests opened themselves, told apart as the monitor lists them.
+#[tokio::test]
+async fn an_end_reaches_only_the_session_the_row_showed() {
+    with_database("an_end_reaches_only_the_session_the_row_showed", |url| async move {
+        let mut head = Conn::open(&url, "zz-mon-head").await;
+        head.run(TABLE).await;
+        head.run("BEGIN TRAN; UPDATE dbo.zz_t SET v = 1 WHERE id = 1").await;
+        let mut m = Conn::monitor(&url).await;
+        let target = m.target("zz-mon-head").await;
+        // Another connection of the number, and one a pool handed on: nothing is sent.
+        let other = ActionTarget {
+            key: SessionKey { started: target.key.started.map(|t| Timestamp(t.0 - 10_000)), ..target.key },
+            ..target.clone()
+        };
+        assert_eq!(m.act(END, &other).await, stale(Stale::SessionReplaced));
+        let handed_on = ActionTarget { thread: target.thread.map(|t| t - 10_000), ..target.clone() };
+        assert_eq!(m.act(END, &handed_on).await, stale(Stale::HandedOn));
+        for unknown in [
+            ActionTarget { thread: None, ..target.clone() },
+            ActionTarget { key: SessionKey { started: None, ..target.key }, ..target.clone() },
+        ] {
+            assert_eq!(m.act(END, &unknown).await, stale(Stale::CannotTell));
+        }
+        let cancel = m.act(ActionKind::Cancel, &target).await;
+        assert_eq!(cancel, ActionOutcome::Failed(DbError::NotSupported));
+        let there = m.follow(&target).await.unwrap();
+        assert_eq!(there.row.as_ref().map(|r| r.key), Some(target.key), "none of these ended it");
+        head.run("UPDATE dbo.zz_t SET v = 2 WHERE id = 2").await;
+        // The session itself.
+        assert_eq!(m.act(END, &target).await, SENT);
+        let start = Instant::now();
+        while action::confirm(END, &target, &m.follow(&target).await.unwrap()) != Confirmation::Gone {
+            assert!(start.elapsed() < Duration::from_secs(10), "it is still there");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(m.act(END, &target).await, stale(Stale::SessionGone));
+        let mut side = Conn::open(&url, "zz-mon-side").await;
+        side.run("IF EXISTS (SELECT 1 FROM dbo.zz_t WHERE v <> 0) THROW 50000, 'not rolled back', 1").await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_monitors_own_session_and_the_servers_are_never_ended() {
+    with_database("the_monitors_own_session_and_the_servers_are_never_ended", |url| async move {
+        let mut m = Conn::monitor(&url).await;
+        let s = m.tick(TICK).await.unwrap();
+        let own = s.sessions.unwrap().rows.into_iter().find(|r| r.monitor).unwrap();
+        let mut target = ActionTarget { key: own.key, user: None, thread: own.thread, stamp: None };
+        assert_eq!(m.act(END, &target).await, ActionOutcome::NotSent(NotSent::OwnConnection));
+        // Session 1 is the server's own: the batch sees that before it would send anything.
+        target.key.id = 1;
+        assert_eq!(m.act(END, &target).await, stale(Stale::SessionReplaced));
+        target.key.id = 32_000;
+        assert_eq!(m.act(END, &target).await, stale(Stale::SessionGone));
+        m.tick(TICK).await.expect("the monitor still reads");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_rollback_is_followed_until_the_session_is_gone() {
+    with_database("a_rollback_is_followed_until_the_session_is_gone", |url| async move {
+        let mut busy = Conn::open(&url, "zz-mon-busy").await;
+        busy.run(TABLE).await;
+        busy.send("BEGIN TRAN; UPDATE dbo.zz_t SET v = 1; UPDATE dbo.zz_t SET v = 2; WAITFOR DELAY '00:00:30'");
+        let mut m = Conn::monitor(&url).await;
+        let waits_now = |r: &SessionRow| r.wait.as_ref().is_some_and(|w| w.name == "WAITFOR");
+        m.when(|l| of(l, "zz-mon-busy").is_some_and(waits_now)).await;
+        let target = m.target("zz-mon-busy").await;
+        assert_eq!(m.act(END, &target).await, SENT);
+        let start = Instant::now();
+        loop {
+            match action::confirm(END, &target, &m.follow(&target).await.unwrap()) {
+                Confirmation::Gone => break,
+                Confirmation::RollingBack(_) | Confirmation::MayBeRollingBack | Confirmation::StillThere => {}
+                other => panic!("{other:?}"),
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "it is still there");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_end_without_the_permission_or_the_sight_of_others_sends_nothing() {
+    with_database("an_end_without_the_permission", |url| async move {
+        let n = name();
+        let mut master = Conn::open(&at(&url, None, "master"), "zz-mon-granting").await;
+        master.run(&format!("CREATE LOGIN [{n}] WITH PASSWORD = '{PASSWORD}', CHECK_POLICY = OFF")).await;
+        master.run(&format!("GRANT VIEW SERVER PERFORMANCE STATE TO [{n}]")).await;
+        let login = at(&url, Some(&n), "master");
+        // Even its own login's other session needs the permission.
+        let _side = Conn::open(&login, "zz-mon-side").await;
+        let mut m = Conn::monitor(&login).await;
+        let target = m.target("zz-mon-side").await;
+        let refused = ActionOutcome::NotSent(NotSent::Refused(Denied::OnlyGrant(&["ALTER ANY CONNECTION"])));
+        assert_eq!(m.act(END, &target).await, refused);
+        // A login that no longer sees others would find none: it is not said to have ended.
+        master.run(&format!("REVOKE VIEW SERVER PERFORMANCE STATE FROM [{n}]")).await;
+        let needs = DbError::MonitorNeeds("VIEW SERVER PERFORMANCE STATE");
+        assert_eq!(m.act(END, &target).await, ActionOutcome::Failed(needs.clone()));
+        assert_eq!(m.follow(&target).await, Err(needs));
+        // With the permission to end, but on a read-only profile's session, nothing goes either.
+        master.run(&format!("GRANT VIEW SERVER PERFORMANCE STATE TO [{n}]")).await;
+        let mut looks = Conn::try_open(&login, SessionRole::Monitor, "zz-mon", true).await.expect("a proved login");
+        assert_eq!(looks.act(END, &target).await, ActionOutcome::NotSent(NotSent::ReadOnly));
+        assert!(m.follow(&target).await.unwrap().row.is_some(), "none of these ended it");
     })
     .await;
 }

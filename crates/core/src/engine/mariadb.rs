@@ -296,7 +296,7 @@ impl MonitorRules for MariadbMonitorRules {
         };
         let errno = match e {
             NativeError::MySql { errno } => errno,
-            NativeError::Pg { .. } => return None,
+            NativeError::Pg { .. } | NativeError::Mssql { .. } => return None,
         };
         let guidance = self.routes().of(m.flavour).guidance;
         let service = target.user.as_deref().is_some_and(|u| guidance.service_users.contains(&u));

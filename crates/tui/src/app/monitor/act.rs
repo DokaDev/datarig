@@ -162,6 +162,9 @@ fn refusal_short(refusal: &Refusal) -> Label {
         Refusal::PooledIdle => Label::MonitorActOffPooledIdle,
         Refusal::Untracked => Label::MonitorActOffUntracked,
         Refusal::Unconfirmed => Label::MonitorActOffUnconfirmed,
+        Refusal::NoCancel => Label::MonitorActOffNoCancel,
+        Refusal::LoggingIn => Label::MonitorActOffLoggingIn,
+        Refusal::RollingBack => Label::MonitorStateRollingBack,
         Refusal::Engine(why) => super::super::engine_why::why_label(why),
     }
 }
@@ -174,6 +177,7 @@ fn warning_label(w: Warning) -> Label {
         Warning::MySqlTerminateKeepsNonTx => Label::MonitorActWarnKeepsNonTx,
         Warning::PoolerSharedBackend => Label::MonitorActWarnPooler,
         Warning::WeakIdentity => Label::MonitorActWarnWeak,
+        Warning::RollbackTakesLong => Label::MonitorActWarnRollback,
     }
 }
 
@@ -185,6 +189,9 @@ fn confirmation_msg(c: Confirmation, id: String) -> Msg {
         Confirmation::Interrupted => Msg::MonitorActConfirmInterrupted { id },
         Confirmation::StillRunning => Msg::MonitorActConfirmStillRunning { id },
         Confirmation::StillThere => Msg::MonitorActConfirmStillThere { id },
+        Confirmation::RollingBack(Some(p)) => Msg::MonitorActConfirmRollingBackPercent { id, percent: p.to_string() },
+        Confirmation::RollingBack(None) => Msg::MonitorActConfirmRollingBack { id },
+        Confirmation::MayBeRollingBack => Msg::MonitorActConfirmMayBeRollingBack { id },
         Confirmation::Unknown => Msg::MonitorActConfirmUnknown { id },
     }
 }
@@ -320,6 +327,9 @@ impl App {
             Refusal::Unconfirmed if core_act::cancels_by_query(format) => Label::MonitorActRefusePsOffEnd.into(),
             Refusal::Unconfirmed if core_act::performance_schema_off(format) => Label::MonitorActRefusePsOff.into(),
             Refusal::Unconfirmed => Label::MonitorActRefuseUnconfirmed.into(),
+            Refusal::NoCancel => Label::MonitorActRefuseNoCancel.into(),
+            Refusal::LoggingIn => Msg::MonitorActRefuseLoggingIn { id },
+            Refusal::RollingBack => Msg::MonitorActRefuseRollingBack { id },
             Refusal::Engine(why) => super::super::engine_why::why_text(why),
         }
     }
@@ -328,6 +338,7 @@ impl App {
     fn denied_text(&self, d: &Denied) -> String {
         let m = match d {
             Denied::Grant(g) => Msg::MonitorActWhyGrant { grants: g.join(" or ") },
+            Denied::OnlyGrant(g) => Msg::MonitorActWhyOnlyGrant { grants: g.join(" or ") },
             Denied::SuperuserTarget => Label::MonitorActWhySuperuser.into(),
             Denied::SystemUserTarget => Label::MonitorActWhySystemUser.into(),
             Denied::GrantOrSystemUser(g) => Msg::MonitorActWhyGrantOrSystemUser { grants: g.join(" or ") },
@@ -601,6 +612,7 @@ impl App {
                 let msg = match why {
                     NotSent::Stale(Stale::SessionGone) => Msg::MonitorActGone { id },
                     NotSent::Stale(Stale::SessionReplaced) => Msg::MonitorActReplaced { id },
+                    NotSent::Stale(Stale::HandedOn) => Msg::MonitorActHandedOn { id },
                     NotSent::Stale(Stale::StatementChanged) => Msg::MonitorActChanged { id },
                     NotSent::Stale(Stale::CannotTell) => Msg::MonitorActCannotTell { id },
                     NotSent::ReadOnly => Label::MonitorActNotSentReadOnly.into(),

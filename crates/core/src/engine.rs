@@ -43,7 +43,7 @@ pub use spec::{
     SessionIdName, SessionRules, SortRules, TextRules, Transport, TxRules, TypedName, ValueRules, VersionLine,
     WaitsAsked,
 };
-pub use sqlserver::{mssql_decode, mssql_text_read_whole};
+pub use sqlserver::{MSSQL_MONITOR, mssql_decode, mssql_text_read_whole};
 pub use tx::{CountInTx, DdlLock, TxAsk, TxNote, TxRefusal, TxStatement, TxVerdict};
 pub use why::{Feature, Why};
 

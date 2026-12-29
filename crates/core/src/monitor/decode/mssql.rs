@@ -640,6 +640,29 @@ pub fn tick(m: &MssqlMonitor, want: &Want, rows: &[Rows], names: &Names, own: Ow
     Ok(Snapshot { sample, gauges, sessions, locks: locks.filter(|_| want.locks), server, hidden: Vec::new() })
 }
 
+/// The column of the row that says whether the login sees the server's other sessions.
+pub const SEES: &[&str] = &["sees"];
+
+/// The rows read of session `id` after an action on it (whether the login sees other sessions,
+/// then the session's own as [`SESSIONS`]): `None` when it is not there, which only a login that
+/// would see it can tell.
+pub fn session_now(m: &MssqlMonitor, rows: &[Rows], id: i64) -> Result<Option<SessionRow>, DecodeError> {
+    let [sees, session] = rows else {
+        return Err(malformed("session", format!("{} statements, expected 2", rows.len())));
+    };
+    seen(&one(sees, "session", SEES)?, m)?;
+    if session.is_empty() {
+        return Ok(None);
+    }
+    let none = LockList { time: Timestamp(0), waits: Vec::new(), more: 0, blocks: true };
+    let list = sessions(m, session, &none, SessionsWanted { idle: true })?;
+    list.rows
+        .into_iter()
+        .find(|r| r.key.id == id)
+        .map(Some)
+        .ok_or_else(|| malformed("session", "another session's row"))
+}
+
 /// The rows read for the whole text of the statement `ask` names: given only when the session's
 /// connection is the one the list showed (a number is given again at once) and one of its requests
 /// still is the statement the list showed.

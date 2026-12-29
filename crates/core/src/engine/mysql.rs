@@ -336,7 +336,7 @@ impl MonitorRules for MysqlMonitorRules {
         };
         let errno = match e {
             NativeError::MySql { errno } => errno,
-            NativeError::Pg { .. } => return None,
+            NativeError::Pg { .. } | NativeError::Mssql { .. } => return None,
         };
         let guidance = self.routes().of(my.flavour).guidance;
         let service = target.user.as_deref().is_some_and(|u| guidance.service_users.contains(&u));
