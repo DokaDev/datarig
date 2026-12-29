@@ -150,9 +150,16 @@ impl Driver for PgDriver {
 /// checked against that address, as the tunnel's route does. `sslnegotiation=direct` (a
 /// handshake without the SSLRequest) is not supported.
 fn pg_config(c: &ConnectionConfig) -> Result<(Config, PgTls), DbError> {
+    if c.misread_address() {
+        return Err(DbError::Settings(Fault::other(datarig_core::profile::MISREAD_ADDRESS)));
+    }
     let settings = c.tls();
     let mut cfg = if let Some(dsn) = &c.dsn {
-        Config::from_str(&without_tls_params(dsn)).map_err(|e| DbError::Settings(Fault::other(chain(&e))))?
+        Config::from_str(&without_tls_params(dsn)).map_err(|e| {
+            // The error can name a piece of it, a password among them.
+            let why = if datarig_core::profile::dsn::certain(dsn) { chain(&e) } else { "it cannot be read".into() };
+            DbError::Settings(Fault::other(format!("the connection string: {why}")))
+        })?
     } else {
         let mut cfg = Config::new();
         cfg.host(&c.host).port(c.port).user(&c.user).dbname(&c.database);

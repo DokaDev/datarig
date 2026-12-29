@@ -7,6 +7,10 @@
 //! fields). Userinfo, database and query values are percent-decoded on parse and encoded on
 //! format; IPv6 hosts are written in brackets. Multi-host URLs are rejected.
 
+mod shown;
+
+pub use shown::{Address, address, certain, host_port, misread, secret_of_field, secrets, splits};
+
 use std::fmt;
 
 /// Which database a URL is for, by its scheme.
@@ -233,7 +237,7 @@ pub fn format(d: &Dsn) -> String {
 }
 
 /// Byte ranges of `text` that must not be shown: the password part of the userinfo
-/// (`user:<secret>@host`). Used to mask the DSN field while the user is typing one.
+/// (`user:<secret>@host`) of a URL that is written as it has to be. For the screen: [`secrets`].
 pub fn secret_span(text: &str) -> Option<(usize, usize)> {
     let t = text.trim_start();
     let lead = text.len() - t.len();

@@ -12,6 +12,7 @@
 mod common;
 
 mod app_flows;
+mod flows_address;
 mod flows_cell_kinds;
 mod flows_chart;
 // Its password command is a shell's.

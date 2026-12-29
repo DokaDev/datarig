@@ -80,7 +80,7 @@ fn url_dsn_becomes_fields_other_dsn_kept() {
     assert_eq!(a.display_dsn(), "postgres://u@[::1]:5432/db?sslmode=require");
     assert_eq!(a.endpoint(), ("[::1]:5432".into(), "db".into(), "require".into()));
     assert_eq!(cfg.connections[1].endpoint(), ("h".into(), "db".into(), String::new()));
-    assert_eq!(cfg.connections[2].endpoint(), ("host=h port=1".into(), String::new(), String::new()));
+    assert_eq!(cfg.connections[2].endpoint(), ("h:1".into(), String::new(), String::new()));
 }
 
 #[test]

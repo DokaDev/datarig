@@ -125,6 +125,11 @@ fn a_dsns_tls_parameters_are_left_out_of_what_tokio_postgres_reads() {
 #[test]
 fn the_tls_settings_reach_the_connection_settings() {
     use datarig_core::tls::TlsProblem;
+    // A password in the server's name would go to the name server.
+    for text in ["postgres://u:a@b@h/d?application_name=x", "host=h;password=x dbname=d"] {
+        let c = ConnectionConfig { dsn: Some(text.into()), ..ConnectionConfig::default() };
+        assert!(matches!(pg_config(&c), Err(DbError::Settings(_))), "{text}");
+    }
     let mode = |c: &ConnectionConfig| pg_config(c).map(|(cfg, _)| cfg.get_ssl_mode());
     let base = ConnectionConfig::test_db();
     assert_eq!(mode(&base), Ok(SslMode::Disable));

@@ -564,6 +564,8 @@ impl FieldError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DsnProblem {
     Parse(DsnError),
+    /// It has a part that may be a piece of the password ([`dsn::certain`]).
+    Unclear,
     Param(String),
     /// A parameter in a `mysql://` URL, which takes none.
     MySqlParam(String),
@@ -575,10 +577,12 @@ impl DsnProblem {
         match self {
             DsnProblem::Parse(e) => match e {
                 DsnError::Scheme => Label::DsnErrScheme.into(),
-                DsnError::Port(p) => Msg::DsnErrPort { value: p.clone() },
+                // Never what is written there: it may be a piece of the password.
+                DsnError::Port(_) => Label::DsnErrPort.into(),
                 DsnError::Encoding => Label::DsnErrEncoding.into(),
-                DsnError::Host(h) => Msg::DsnErrHost { value: h.clone() },
+                DsnError::Host(_) => Label::DsnErrHost.into(),
             },
+            DsnProblem::Unclear => Label::DsnErrUnclear.into(),
             DsnProblem::Param(p) => Msg::DsnErrParam { name: p.clone() },
             DsnProblem::MySqlParam(p) => Msg::DsnErrParamMysql { name: p.clone() },
             DsnProblem::SslMode(v) => Msg::DsnErrSslmode { value: v.clone() },
@@ -1588,15 +1592,35 @@ impl ProfileForm {
         self.dsn_problem = None;
     }
 
+    /// What was typed of a password so far may have read as a server or a database, and stands in the
+    /// fields then.
+    fn forget_pieces(&mut self) {
+        let text = self.dsn.text().to_string();
+        let hidden: Vec<&str> = dsn::secrets(&text).into_iter().map(|(from, to)| &text[from..to]).collect();
+        for input in [&mut self.host, &mut self.port, &mut self.user, &mut self.database] {
+            let field = input.text();
+            if !field.is_empty() && hidden.iter().any(|h| h.contains(field)) {
+                input.set("");
+            }
+        }
+    }
+
     /// DSN -> fields. On error the fields are left untouched and the problem is shown.
     fn sync_fields(&mut self) {
         let d = match dsn::parse(self.dsn.text()) {
             Ok(d) => d,
             Err(e) => {
+                self.forget_pieces();
                 self.dsn_problem = Some(DsnProblem::Parse(e));
                 return;
             }
         };
+        // One that is not known for certain is not taken apart: a piece of the password may be anywhere.
+        if !dsn::certain(self.dsn.text()) {
+            self.forget_pieces();
+            self.dsn_problem = Some(DsnProblem::Unclear);
+            return;
+        }
         // The URL's parameters first: one the fields cannot hold leaves everything as it is
         // (the driver too).
         if d.scheme == Scheme::MySql

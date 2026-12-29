@@ -388,7 +388,7 @@ impl App {
         self.test_seq += 1;
         let seq = self.test_seq;
         let mut targets: Vec<(String, u16)> = Vec::new();
-        for c in self.preset_users(&p.name) {
+        for c in self.preset_users(&p.name).into_iter().filter(|c| !c.misread_address()) {
             let (addr, _, _) = c.endpoint();
             let target = match addr.rsplit_once(':') {
                 Some((h, port)) if c.dsn.is_none() => {

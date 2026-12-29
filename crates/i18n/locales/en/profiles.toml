@@ -28,9 +28,10 @@
 "validate.name_taken" = "name already used"
 
 "dsn.err.scheme" = "must start with postgres://, postgresql://, mysql:// or mariadb://"
-"dsn.err.port" = "invalid port “{value}”"
+"dsn.err.port" = "invalid port"
 "dsn.err.encoding" = "invalid %-escape"
-"dsn.err.host" = "invalid host “{value}”"
+"dsn.err.host" = "invalid host"
+"dsn.err.unclear" = "it cannot be told where the password ends: write its special characters as %XX"
 "dsn.err.param" = "unsupported parameter “{name}” (only sslmode, sslrootcert, sslcert, sslkey)"
 "dsn.err.param_mysql" = "unsupported parameter “{name}” (a mysql:// URL takes none)"
 "dsn.err.sslmode" = "unknown sslmode “{value}”"
