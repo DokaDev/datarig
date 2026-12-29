@@ -14,6 +14,7 @@ pub enum MonitorFormat {
     Postgres(PgMonitor),
     MySql(MySqlMonitor),
     MariaDb(MariaDbMonitor),
+    SqlServer(MssqlMonitor),
 }
 
 /// The oldest PostgreSQL the monitor reads (`server_version_num`).
@@ -197,6 +198,20 @@ impl MariaDbMonitor {
             flavour: self.flavour,
         }
     }
+}
+
+/// A SQL Server, as its probe found it. Only a login that sees the server's other sessions gets
+/// one ([`crate::monitor::decode::mssql::probe`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MssqlMonitor {
+    /// The first number of `ProductVersion` (16 for SQL Server 2022); Azure SQL Managed Instance
+    /// says 12 whatever it runs.
+    pub version: u32,
+    /// The login holds `ALTER ANY CONNECTION`: it may end sessions (without it not even its own
+    /// login's).
+    pub may_end: bool,
+    /// Azure's for a Managed Instance.
+    pub flavour: Flavour,
 }
 
 /// Whether a MySQL monitor session's own facts confirm the server its probe read at `version`

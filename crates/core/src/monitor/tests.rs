@@ -1935,4 +1935,5 @@ fn a_user_level_lock_held_outside_a_transaction_still_blocks() {
     assert_eq!(blame(8606, 8604), Some(Blame::CannotTell));
 }
 mod mariadb;
+mod mssql;
 mod replication;

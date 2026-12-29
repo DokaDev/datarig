@@ -115,6 +115,19 @@ pub enum Holder {
         id: String,
         sessionless: bool,
     },
+    /// An owner SQL Server names by a negative number, which is no session.
+    NoSession(NoSession),
+}
+
+/// An owner of a lock that is no session, as SQL Server's negative session numbers say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum NoSession {
+    /// -2: a distributed transaction whose session has gone.
+    Distributed,
+    /// -3: a transaction whose recovery the server put off.
+    DeferredRecovery,
+    /// Another negative number: what it stands for is not known.
+    Unknown(i64),
 }
 
 /// A prepared transaction: it holds its locks until someone runs `COMMIT PREPARED` or
@@ -421,6 +434,7 @@ pub fn edges(sessions: Option<&SessionList>, locks: Option<&LockList>, complete:
                 match b {
                     Blocker::Session(id) if *id == waiter => {}
                     Blocker::Session(id) => out.push(waiter, Holder::Session(*id), Blame::Proven),
+                    Blocker::NoSession(n) => out.push(waiter, Holder::NoSession(*n), Blame::Proven),
                     Blocker::PreparedTransaction => {
                         // Told apart by the lock read when it has this very wait: of the
                         // prepared transactions holding a lock on its object, those whose lock
@@ -708,6 +722,9 @@ impl Tree {
             Holder::Prepared(Some(p)) => (1, 0, p.gid.clone()),
             Holder::Prepared(None) => (1, 0, String::new()),
             Holder::Transaction { id, .. } => (2, 0, id.clone()),
+            Holder::NoSession(NoSession::Distributed) => (3, 2, String::new()),
+            Holder::NoSession(NoSession::DeferredRecovery) => (3, 3, String::new()),
+            Holder::NoSession(NoSession::Unknown(id)) => (3, id.saturating_neg(), String::new()),
         };
         for cs in children.values_mut() {
             cs.sort_by(|a, b| memo[b].cmp(&memo[a]).then_with(|| key(a).cmp(&key(b))));

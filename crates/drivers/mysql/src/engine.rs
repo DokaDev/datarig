@@ -441,7 +441,7 @@ pub(crate) fn monitor_set_up(probed: MonitorFormat, marker: Option<&Marker>, fac
         MonitorFormat::MySql(my) => monitor_format(crate::monitor::set_up(my, marker, facts)),
         MonitorFormat::MariaDb(m) => MonitorFormat::MariaDb(MariaDbMonitor { unconfirmed: marker.is_none(), ..m }),
         // Never a MySQL-family probe's answer.
-        pg @ MonitorFormat::Postgres(_) => pg,
+        other @ (MonitorFormat::Postgres(_) | MonitorFormat::SqlServer(_)) => other,
     }
 }
 
@@ -451,7 +451,7 @@ pub(crate) fn monitor_reads(format: &MonitorFormat) -> Option<&dyn Reads> {
     match format {
         MonitorFormat::MySql(my) => Some(my),
         MonitorFormat::MariaDb(m) => Some(m),
-        MonitorFormat::Postgres(_) => None,
+        MonitorFormat::Postgres(_) | MonitorFormat::SqlServer(_) => None,
     }
 }
 

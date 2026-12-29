@@ -7,6 +7,7 @@
 //! NULL is read as "not there" only where the statement says it may be.
 
 pub mod mariadb;
+pub mod mssql;
 pub mod mysql;
 pub mod pg;
 
@@ -38,6 +39,9 @@ pub enum DecodeError {
     Unsupported(String),
     /// The server is a product the monitor does not read at any version (`MariaDB 11.4.13`).
     NotRead(String),
+    /// The login sees only its own session, so the views would be empty rather than refused: the
+    /// permission that shows the others.
+    NeedsGrant(&'static str),
     /// The probe's first statement failed, so nothing is known of the server.
     ProbeFailed(String),
     /// A read failed for another reason than a privilege refused: what it would show is not
@@ -51,6 +55,7 @@ impl fmt::Display for DecodeError {
             DecodeError::Malformed { what, detail } => write!(f, "unexpected monitor rows ({what}): {detail}"),
             DecodeError::Unsupported(version) => write!(f, "server not supported by the monitor: {version}"),
             DecodeError::NotRead(server) => write!(f, "server not read by the monitor: {server}"),
+            DecodeError::NeedsGrant(grant) => write!(f, "only its own session is shown to the login without {grant}"),
             DecodeError::ProbeFailed(message) => write!(f, "monitor probe failed: {message}"),
             DecodeError::Failed(message) => write!(f, "monitor read failed: {message}"),
         }
@@ -66,6 +71,7 @@ impl DecodeError {
         match self {
             DecodeError::Unsupported(server) => DbError::VersionUnsupported { server, needed: oldest.to_owned() },
             DecodeError::NotRead(server) => DbError::MonitorUnsupported(server),
+            DecodeError::NeedsGrant(grant) => DbError::MonitorNeeds(grant),
             DecodeError::ProbeFailed(message) | DecodeError::Failed(message) => DbError::Server(message.into()),
             e @ DecodeError::Malformed { .. } => DbError::Connection(Fault::other(e.to_string())),
         }
