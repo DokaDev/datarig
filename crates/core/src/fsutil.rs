@@ -56,7 +56,7 @@ pub const LOCK_WAIT: Duration = Duration::from_secs(2);
 /// How often [`change`] starts again because the file changed under it.
 const CHANGE_TRIES: usize = 5;
 /// An editor may move the file away before it puts the new one there.
-const GONE_WAIT: Duration = Duration::from_millis(100);
+pub(crate) const GONE_WAIT: Duration = Duration::from_millis(100);
 
 /// How long the tries to read a file that is refused for now, and then those to replace it, wait
 /// together ([`Patience`]). Less than a second for both, as the interface waits meanwhile.
@@ -235,6 +235,17 @@ fn is_left(m: &fs::Metadata, age: Duration) -> bool {
     let mine = true;
     let since = m.modified().ok().and_then(|t| std::time::SystemTime::now().duration_since(t).ok());
     is_plain_file(m) && mine && since.is_some_and(|since| since >= age)
+}
+
+/// The text of the file at `path`, links followed (`None`: there is none). Not of a pipe or a device,
+/// which could keep the reader waiting for good, nor of a folder.
+pub(crate) fn read_plain(path: &Path) -> io::Result<Option<String>> {
+    Patience::new().run(|| match fs::metadata(path) {
+        Ok(m) if !m.is_file() => Err(io::Error::new(io::ErrorKind::InvalidInput, "it is not a file")),
+        Ok(_) => read_if_there(path),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    })
 }
 
 /// The text of the file at `path` (`None`: there is none).
