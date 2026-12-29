@@ -1617,7 +1617,7 @@ impl ProfileForm {
             }
         };
         // One that is not known for certain is not taken apart: a piece of the password may be anywhere.
-        if !dsn::certain(self.dsn.text()) {
+        if !dsn::readable(self.dsn.text()) {
             self.forget_pieces();
             self.dsn_problem = Some(DsnProblem::Unclear);
             return;

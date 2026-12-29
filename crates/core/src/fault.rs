@@ -4,6 +4,7 @@
 //!
 //! Database server messages are not faults: they are data and are shown as they are.
 
+use crate::profile::UNSHOWN;
 use crate::profile::barrier::Barrier;
 use std::fmt;
 use std::io::{self, Write};
@@ -36,7 +37,7 @@ pub enum FaultKind {
     /// The config file is empty, and was not.
     ConfigEmptied,
     /// A TOML file has a key, or a word as a key's value, that this version does not know: a later
-    /// one may have written it.
+    /// one may have written it. Such a value is not in `name`, only its key.
     Unknown { name: String, line: usize },
     /// No new password is stored, as the config file has `name` in `[secrets]`, which this version does
     /// not know ([`crate::secret::Kept`]). The store itself was not asked.
@@ -125,12 +126,13 @@ impl Fault {
 
     /// `text` does not parse as TOML (or has a value of the wrong type): the line of `span`.
     pub fn toml(text: &str, span: Option<std::ops::Range<usize>>, message: &str) -> Self {
-        let line = span.map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
-        let kind = match (unknown(message), line) {
+        let line = span.clone().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
+        let at = span.clone().and_then(|s| text.get(..s.start)).unwrap_or_default();
+        let kind = match (unknown(message, at), line) {
             (Some(name), Some(line)) => FaultKind::Unknown { name, line },
             _ => FaultKind::Toml { line },
         };
-        Self::new(kind, without_value(message.trim()))
+        Self::new(kind, without_value(message.trim(), span.and_then(|s| text.get(s)).unwrap_or_default()))
     }
 
     /// A `toml` (serde) error of `text`.
@@ -163,7 +165,10 @@ impl Fault {
 
 /// Parser message `message` without the value of the wrong type or the wrong kind that it repeats: it can be
 /// a password, or have one in it.
-fn without_value(message: &str) -> String {
+fn without_value(message: &str, value: &str) -> String {
+    if let Some((_, known)) = message.strip_prefix("unknown variant `").and_then(|m| m.rsplit_once("`, expected ")) {
+        return format!("unknown variant, expected {known}");
+    }
     for start in ["invalid type: ", "invalid value: "] {
         // `string "...", expected ...`: the value can have anything in it, so the last one counts.
         if let Some((what, expected)) = message.strip_prefix(start).and_then(|m| m.rsplit_once(", expected ")) {
@@ -171,16 +176,28 @@ fn without_value(message: &str) -> String {
             return format!("{start}{what}, expected {expected}");
         }
     }
-    message.to_string()
+    // Any other: an unknown key is named by it, a value is not.
+    let value = value.trim().trim_matches(['"', '\'']);
+    match value.len() < 3 || message.starts_with("unknown field `") {
+        true => message.to_string(),
+        false => message.replace(value, UNSHOWN),
+    }
 }
 
-/// The key or the value that parser message `message` says is not known (serde's words for both),
-/// as it can stand in a line of text.
-fn unknown(message: &str) -> Option<String> {
-    let rest = ["unknown field `", "unknown variant `"].iter().find_map(|w| message.trim().strip_prefix(w))?;
-    // What it knows instead follows; the name may have a quote of its own.
-    let end = rest.find("`, expected").or_else(|| rest.find("`, there are no")).or_else(|| rest.rfind('`'))?;
-    let name: String = rest[..end].chars().filter(|c| !c.is_control()).collect();
+/// What parser message `message` says is not known (serde's words), as it can stand in a line of text: a key,
+/// or for a value its key, which ends the text `at` before it. The value can be a password.
+fn unknown(message: &str, at: &str) -> Option<String> {
+    let message = message.trim();
+    let name: String = if message.starts_with("unknown variant `") {
+        let before = at.trim_end().strip_suffix('=').unwrap_or_default().trim_end();
+        let key = before.rsplit(|c: char| !(c.is_ascii_alphanumeric() || "_-".contains(c))).next().unwrap_or_default();
+        format!("{key} = {UNSHOWN}")
+    } else {
+        let rest = message.strip_prefix("unknown field `")?;
+        // What it knows instead follows; the name may have a quote of its own.
+        let end = rest.find("`, expected").or_else(|| rest.find("`, there are no")).or_else(|| rest.rfind('`'))?;
+        rest[..end].chars().filter(|c| !c.is_control()).collect()
+    };
     Some(match name.char_indices().nth(NAME_MAX) {
         Some((cut, _)) => format!("{}…", &name[..cut]),
         None => name,

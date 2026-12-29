@@ -27,9 +27,9 @@
 
 use super::password::{EnvLookup, Secret};
 use super::*;
-use datarig_core::profile::shown_server;
 use datarig_core::profile::ssh::{SshAuth, SshSettings};
 use datarig_core::profile::tunnel::{Route, RouteError, TunnelId, TunnelPreset, route};
+use datarig_core::profile::{shown_name, shown_server};
 use datarig_core::secret::Lookup;
 use datarig_core::secret::source::{self, SwitchError};
 use datarig_core::transport::{BoxedStream, DialError, Dialer, DialerRef};
@@ -416,8 +416,8 @@ impl App {
     pub(super) fn route_error_notice(&self, name: &str, e: &RouteError) -> Notice {
         let name = name.to_string();
         let msg = match e {
-            RouteError::NotFound(tunnel) => Msg::TunnelNotFound { name, tunnel: tunnel.clone() },
-            RouteError::Both { tunnel } => Msg::TunnelBoth { name, tunnel: tunnel.clone() },
+            RouteError::NotFound(tunnel) => Msg::TunnelNotFound { name, tunnel: shown_name(tunnel) },
+            RouteError::Both { tunnel } => Msg::TunnelBoth { name, tunnel: shown_name(tunnel) },
         };
         Notice::new(msg, Level::Error)
     }
@@ -541,7 +541,7 @@ impl App {
         let abort = match (self.driver(&cfg.driver), self.tunnels.clone(), self.tx.clone()) {
             (None, _, _) => {
                 state = TestState::Failed(
-                    self.i18n.msg(&Msg::ConnUnknownDriver { driver: cfg.driver.clone() }).to_string(),
+                    self.i18n.msg(&Msg::ConnUnknownDriver { driver: shown_name(&cfg.driver) }).to_string(),
                 );
                 None
             }

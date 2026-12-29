@@ -10,8 +10,8 @@
 mod shown;
 
 pub use shown::{
-    Address, address, certain, decode_lossy, holds_password, host_port, known_options, misread, misread_server, names,
-    option_name, secret_of_field, secrets, secrets_of_server, splits,
+    Address, address, certain, decode_lossy, holds_password, host_port, known_options, misread, misread_database,
+    misread_server, names, option_name, readable, secret_of_field, secret_of_user, secrets, secrets_of_server, splits,
 };
 
 use std::fmt;

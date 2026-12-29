@@ -13,8 +13,10 @@ use datarig_core::profile::tunnel::TunnelPreset;
 use datarig_core::profile::{ConnectionConfig, dsn};
 use datarig_core::transport::{BoxedStream, DialError, Dialer, DialerRef};
 use datarig_i18n::Lang;
+use datarig_tui::app::TabKind;
 use datarig_tui::app::explorer::RowKind;
 use datarig_tui::app::overlay::OverlayKind;
+use datarig_tui::app::tabs::TableRef;
 use futures::future::BoxFuture;
 use ratatui::crossterm::event::KeyCode;
 use std::sync::Arc;
@@ -538,12 +540,18 @@ async fn no_screen_and_no_line_of_the_log_has_a_piece_of_a_password() {
         h.command("conn.quick_connect");
         look(&mut h, "quick connect");
         h.key(KeyCode::Esc);
-        for e in [error, library, server] {
+        // A table tab that has read nothing yet says in its body why the connection does not open.
+        h.app.tab_mut().doc.table = Some(TableRef { schema: "shop".into(), name: "users".into() });
+        h.app.tab_mut().kind = TabKind::Table;
+        let errors = [error, library, server];
+        for e in errors.clone() {
             h.explore("one");
             h.key(KeyCode::Enter);
             look(&mut h, "connecting");
             h.meta_db("one", DbEvent::ConnectFailed { error: e.clone(), auth: false });
             look(&mut h, "the failure");
+            let screen = h.screen(200, 50);
+            assert!(screen.contains("Not loaded: "), "{i} {name} {dsn:?}: the table tab's body\n{screen}");
             h.command("messages");
             look(&mut h, "the messages");
             h.key(KeyCode::Esc);
@@ -559,6 +567,21 @@ async fn no_screen_and_no_line_of_the_log_has_a_piece_of_a_password() {
             h.key(KeyCode::Esc);
             h.key(KeyCode::Esc);
         }
+        // The server monitor opens a connection of its own, and has a screen of its own.
+        h.explore("one");
+        h.key(KeyCode::Enter);
+        h.meta_db("one", DbEvent::Connected);
+        h.driver.monitor.store(true, std::sync::atomic::Ordering::SeqCst);
+        h.command("monitor");
+        assert!(h.app.tab().kind == TabKind::Monitor, "{i} {name} {dsn:?}: no monitor");
+        look(&mut h, "the monitor, opening");
+        for e in errors {
+            for ev in [DbEvent::ConnectFailed { error: e.clone(), auth: false }, DbEvent::Lost { error: e }] {
+                h.monitor_db(ev);
+                look(&mut h, "the monitor");
+                h.command("monitor.read");
+            }
+        }
         h.app.focus = datarig_tui::app::Focus::Tree;
         h.event(ratatui::crossterm::event::Event::Paste(dsn.clone()));
         look(&mut h, "a paste");
@@ -566,5 +589,110 @@ async fn no_screen_and_no_line_of_the_log_has_a_piece_of_a_password() {
         assert!(!leaks(&log), "{i} {name} {dsn:?}: {log}");
         assert!(log.contains("left out"), "{i} {name} {dsn:?}: the library's words came to the log:\n{log}");
         let _ = std::fs::remove_dir_all(&state);
+    }
+}
+
+/// The app as it starts with config file `text`, also one that it cannot read.
+fn started(dir: &std::path::Path, text: &str) -> Harness {
+    let path = dir.join("config.toml");
+    std::fs::write(&path, text).unwrap();
+    let (cfg, error) = datarig_core::config::load(Some(path));
+    let mut app = datarig_tui::app::App::new(&cfg, error, Lang::En);
+    app.tips.paused = true;
+    app.whats_new_paused = true;
+    let clock = FakeClock::new();
+    let c = clock.clone();
+    app.set_clock(Arc::new(move || c.now()));
+    let store = Arc::new(datarig_core::secret::MemoryStore::new());
+    app.set_secret_store(store.clone());
+    app.set_paths(datarig_core::paths::Paths { data: None, state: Some(dir.join("state")) });
+    let driver = FakeDriver::default();
+    let mut h = Harness { app, cancelled: driver.any_cancel.clone(), driver, store, clock }.with_fake_driver();
+    h.app.launch(datarig_tui::app::Startup::Normal);
+    h
+}
+
+/// A password, or an address with one, in a line of the config file where it does not belong.
+#[test]
+fn a_value_in_the_wrong_line_of_the_config_is_on_no_screen_and_not_in_the_log() {
+    let dir = std::env::temp_dir().join(format!("datarig-wrong-line-{}", std::process::id()));
+    let addresses = [format!("ssh://me:{SECRET}@h"), format!("me:{SECRET}@h"), format!("Server=h;Pwd={SECRET}")];
+    let words = ["password_source", "password_env", "password_command", "color", "id", "sslmode", "port"];
+    let names = ["tunnel", "policy", "startup", "driver"];
+    let hop = |line: &str| format!("[tunnels.hop]\nid = \"7f0c6d1e-2b4a-4c1e-9a53-0d1f6a7b2c02\"\n{line}\n");
+    let mut lines: Vec<(String, String)> = Vec::new();
+    for key in words {
+        lines.push((format!("{key} = \"{SECRET}\""), String::new()));
+    }
+    lines.push((format!("password = \"\"\npassword_source = \"env\"\npassword_env = \"{SECRET}\""), String::new()));
+    lines.push((format!("password_source = \"command\"\npassword_command = \"{SECRET}\""), String::new()));
+    lines.push((format!("ssh = {{ enabled = true, host = \"h\", user = \"u\", auth = \"{SECRET}\" }}"), String::new()));
+    lines.push((format!("ssh = {{ enabled = true, host = \"h\", user = \"me:{SECRET}\" }}"), String::new()));
+    for key in names.iter().chain(&words) {
+        lines.extend(addresses.iter().map(|a| (format!("{key} = \"{a}\""), String::new())));
+    }
+    let through = "tunnel = \"hop\"";
+    for line in [
+        "user = \"me:PW\"\nhost = \"h\"",
+        "user = \"u\"\nhost = \"me:PW@h\"",
+        "host = \"h\"\nuser = \"u\"\nauth = \"PW\"",
+    ] {
+        lines.push((through.into(), hop(&line.replace("PW", SECRET))));
+    }
+    for (line, tables) in lines {
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("state")).unwrap();
+        let has = |key: &str| line.starts_with(key) || line.contains(&format!("\n{key} "));
+        let mut text = "version = 2\n\n[[connections]]\nname = \"one\"\nhost = \"h\"\nuser = \"u\"\n".to_string();
+        for (key, value) in [("id", "8f0c6d1e-2b4a-4c1e-9a53-0d1f6a7b2c01"), ("driver", "postgres")] {
+            if !has(key) {
+                text += &format!("{key} = \"{value}\"\n");
+            }
+        }
+        text += &format!("{line}\n\n{tables}");
+        let mut h = started(&dir, &text);
+        let look = |h: &mut Harness, place: &str| {
+            for (w, rows) in [(80, 24), (200, 50)] {
+                let screen = h.screen(w, rows);
+                assert!(!leaks(&screen), "{line} {tables} on {place}:\n{screen}");
+            }
+        };
+        look(&mut h, "the start");
+        h.key(KeyCode::Esc);
+        h.key(KeyCode::Esc);
+        h.app.tunnels_expanded = true;
+        look(&mut h, "the explorer");
+        if h.app.profiles.iter().any(|p| p.name == "one") {
+            h.explore("one");
+            h.key(KeyCode::Enter);
+            look(&mut h, "connecting");
+            h.key(KeyCode::Esc);
+        }
+        h.command("messages");
+        look(&mut h, "the messages");
+        let log = std::fs::read_to_string(dir.join("state").join("errors.log")).unwrap_or_default();
+        assert!(!leaks(&log), "{line} {tables}: {log}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The answer of the command line does not repeat an address that was typed there.
+#[test]
+fn an_address_on_the_command_line_is_not_repeated() {
+    let mut h = Harness::with_config(&config("postgres", "host=x"), Lang::En);
+    for before in ["", "conn ", "monitor ", "scripts "] {
+        for address in
+            [format!("postgres://me:{SECRET}@h/d"), format!("me:{SECRET}@h"), format!("host=h;password={SECRET}")]
+        {
+            h.command(&format!("{before}{address}"));
+            let said = h.cmdline().and_then(|c| c.error.as_ref()).map(|e| e.render(&h.app.i18n).to_string());
+            assert!(!leaks(&said.unwrap_or_default()), "{before}{address}");
+            while h.app.overlays.command_line_mut().is_some() {
+                h.key(KeyCode::Esc);
+            }
+            h.command("messages");
+            assert!(!leaks(&h.screen(200, 50)), "{before}{address}");
+            h.key(KeyCode::Esc);
+        }
     }
 }

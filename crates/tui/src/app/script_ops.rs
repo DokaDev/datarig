@@ -212,7 +212,9 @@ impl App {
                 self.open_script(&p);
                 Ok(())
             }
-            None => Err(Notice::new(Msg::ScriptsUnknown { name: input.to_string() }, Level::Error)),
+            None => {
+                Err(Notice::new(Msg::ScriptsUnknown { name: datarig_core::profile::shown_name(input) }, Level::Error))
+            }
         }
     }
 

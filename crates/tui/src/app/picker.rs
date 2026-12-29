@@ -512,7 +512,9 @@ impl App {
                             marked(out, self.unread_reason(&Effect::Environment(name.clone())))
                         }
                         None => {
-                            let label = i18n.msg(&Msg::FormEnvMissing { name: name.clone() }).to_string();
+                            let label = i18n
+                                .msg(&Msg::FormEnvMissing { name: datarig_core::profile::shown_name(name) })
+                                .to_string();
                             let mut e = entry(c, None, label, i18n.label(Label::FormEnvMissingHint).to_string());
                             e.mark = Some(("✕ ".to_string(), theme::cur().error));
                             e

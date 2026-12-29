@@ -672,7 +672,9 @@ pub(crate) fn draw_profile_form(app: &mut App, area: Rect, buf: &mut Buffer) -> 
                         rules_tones(i18n, &e.policy, icons_on)
                     }
                     (EnvChoice::Named(name) | EnvChoice::Preset(name), None) => {
-                        let missing = i18n.msg(&Msg::FormEnvMissing { name: name.clone() }).to_string();
+                        let missing = i18n
+                            .msg(&Msg::FormEnvMissing { name: datarig_core::profile::shown_name(name) })
+                            .to_string();
                         parts.push((missing, Style::new().fg(th.error)));
                         vec![(i18n.label(Label::FormEnvMissingHint).to_string(), RuleTone::Dim)]
                     }
@@ -851,9 +853,8 @@ pub(crate) fn draw_profile_form(app: &mut App, area: Rect, buf: &mut Buffer) -> 
                 use datarig_core::profile::dsn;
                 let hide = match f {
                     Field::Host | Field::SshHost => dsn::secrets_of_server(inp.text()),
-                    Field::User | Field::SshUser | Field::Database => {
-                        dsn::secret_of_field(inp.text()).into_iter().collect()
-                    }
+                    Field::User | Field::SshUser => dsn::secret_of_user(inp.text()).into_iter().collect(),
+                    Field::Database => dsn::secret_of_field(inp.text()).into_iter().collect(),
                     _ => Vec::new(),
                 };
                 let at = Rect::new(x, y, input_w, 1);

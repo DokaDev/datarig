@@ -16,9 +16,9 @@ use super::profiles::{FormKind, ProfileForm};
 use super::tunnel::{Probe, secret_store};
 use super::*;
 use datarig_core::config::part::{Effect, Unread};
-use datarig_core::profile::shown_server;
 use datarig_core::profile::ssh::SshSettings;
 use datarig_core::profile::tunnel::{self as preset, TunnelId, TunnelPreset};
+use datarig_core::profile::{shown_server, shown_user};
 use datarig_core::secret::source;
 
 /// At most this many database addresses are tried by a preset's test.
@@ -94,10 +94,7 @@ impl App {
     /// `user@host[:port]` of `s`, as the explorer and the profile form show a bastion.
     pub fn bastion_text(s: &SshSettings) -> String {
         let port = if s.port == 22 { String::new() } else { format!(":{}", s.port) };
-        let user = match datarig_core::profile::dsn::secret_of_field(&s.user) {
-            Some(_) => datarig_core::profile::HIDDEN_DSN,
-            None => s.user.trim(),
-        };
+        let user = shown_user(&s.user);
         format!("{user}@{}{port}", shown_server(&s.host))
     }
 

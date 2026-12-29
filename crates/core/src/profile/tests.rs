@@ -147,3 +147,14 @@ fn a_database_file_is_never_exposed_and_its_path_is_its_address() {
     assert!(!pg.opens_file() && pg.exposed());
     assert_eq!(pg.endpoint().0, "db.example:5432");
 }
+
+#[test]
+fn a_name_with_something_else_in_it_is_not_repeated() {
+    assert_eq!((shown_user("me"), shown_user("me:pw")), ("me".to_string(), "me:…".to_string()));
+    for name in ["ssh://me:pw@h", "me:pw@h", "Server=h;Pwd=pw", "host=h password=pw"] {
+        assert_eq!(shown_name(name), HIDDEN_DSN, "{name}");
+    }
+    for name in ["bastion", "me@bastion", "a;b", "10:30"] {
+        assert_eq!(shown_name(name), name);
+    }
+}

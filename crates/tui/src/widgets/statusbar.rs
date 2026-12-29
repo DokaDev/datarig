@@ -39,7 +39,7 @@ pub(crate) fn environment_parts(
             }
         },
         None => {
-            let missing = app.i18n.msg(&Msg::FormEnvMissing { name });
+            let missing = app.i18n.msg(&Msg::FormEnvMissing { name: datarig_core::profile::shown_name(&name) });
             vec![(format!(" · {missing}"), Style::new().fg(th.error).bg(bg).add_modifier(Modifier::BOLD))]
         }
     }

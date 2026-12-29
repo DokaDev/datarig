@@ -32,7 +32,10 @@ impl App {
         c.prompted = false;
         c.idle_closed = None;
         if self.driver(&conn.driver).is_none() {
-            let m = Notice::new(Msg::ConnUnknownDriver { driver: conn.driver.clone() }, Level::Error);
+            let m = Notice::new(
+                Msg::ConnUnknownDriver { driver: datarig_core::profile::shown_name(&conn.driver) },
+                Level::Error,
+            );
             return self.attempt_failed(id, m);
         }
         // Something about it is not known here: nothing is asked, run or sent.
@@ -1091,7 +1094,9 @@ impl App {
         let abort = match (self.driver(&cfg.driver), self.tx.clone()) {
             (None, _) => {
                 state = TestState::Failed(
-                    self.i18n.msg(&Msg::ConnUnknownDriver { driver: cfg.driver.clone() }).to_string(),
+                    self.i18n
+                        .msg(&Msg::ConnUnknownDriver { driver: datarig_core::profile::shown_name(&cfg.driver) })
+                        .to_string(),
                 );
                 None
             }

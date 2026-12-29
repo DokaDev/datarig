@@ -4,8 +4,8 @@ use crate::app::persist;
 use crate::app::*;
 use datarig_core::driver::{CancelFailure, DbError};
 use datarig_core::fault::FaultKind;
-use datarig_core::profile::HIDDEN_DSN;
 use datarig_core::profile::file::Refused;
+use datarig_core::profile::{HIDDEN_DSN, UNSHOWN};
 use datarig_core::tls::{FileProblem, TlsFile, TlsProblem};
 use datarig_core::transport::{DialError, Refusal};
 
@@ -386,7 +386,8 @@ impl App {
         // A path that the connection string names.
         let shown = |path: &str| if self.barrier.holds(path) { HIDDEN_DSN.to_string() } else { path.to_string() };
         let msg: Msg = match p {
-            TlsProblem::UnknownMode(mode) => Msg::TlsUnknownMode { mode: mode.clone() },
+            // Never the word itself: a password may have been written there.
+            TlsProblem::UnknownMode(_) => Msg::TlsUnknownMode { mode: UNSHOWN.to_string() },
             TlsProblem::DsnUnreadable => Label::TlsDsnUnreadable.into(),
             TlsProblem::NeedsCaFile => Label::TlsNeedsCa.into(),
             TlsProblem::CertWithoutKey => Label::TlsCertWithoutKey.into(),

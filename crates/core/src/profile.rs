@@ -73,7 +73,7 @@ impl fmt::Debug for ProfileId {
 impl<'de> Deserialize<'de> for ProfileId {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let s = String::deserialize(d)?;
-        ProfileId::parse(&s).ok_or_else(|| serde::de::Error::custom(format!("id = {s:?} is not a UUID")))
+        ProfileId::parse(&s).ok_or_else(|| serde::de::Error::custom("the id is not a UUID"))
     }
 }
 
@@ -109,6 +109,26 @@ pub const MISREAD_ADDRESS: &str =
 pub fn shown_server(host: &str) -> &str {
     if dsn::misread_server(host) { HIDDEN_DSN } else { host.trim() }
 }
+
+/// User `user` of a field, for the user to see: without the password that was written after it.
+pub fn shown_user(user: &str) -> String {
+    let user = user.trim();
+    dsn::secret_of_user(user).map_or_else(|| user.to_string(), |(from, _)| format!("{}{UNSHOWN}", &user[..from]))
+}
+
+/// Name `name` of something that is not there, for the user to see: [`HIDDEN_DSN`] when an address with a
+/// login, or options with a password, stand in its place.
+pub fn shown_name(name: &str) -> String {
+    let login = name.rsplit_once('@').is_some_and(|(before, _)| before.contains(':'));
+    match name.contains("://") || login || dsn::secret_of_field(name).is_some() {
+        true => HIDDEN_DSN.to_string(),
+        false => name.to_string(),
+    }
+}
+
+/// In place of a value of the config file that is not valid where it stands: it may be a password that was
+/// written into the wrong line.
+pub const UNSHOWN: &str = "…";
 
 /// In place of a connection string of which nothing can be shown for certain.
 pub const HIDDEN_DSN: &str = "(DSN)";
@@ -443,7 +463,7 @@ impl ConnectionConfig {
     pub fn misread_address(&self) -> bool {
         match &self.dsn {
             Some(text) => dsn::misread(text),
-            None => dsn::misread_server(&self.host) || dsn::secret_of_field(&self.database).is_some(),
+            None => dsn::misread_server(&self.host) || dsn::misread_database(&self.database),
         }
     }
 

@@ -43,8 +43,8 @@ fn a_name_that_is_not_known_is_told_from_other_errors() {
     assert_eq!(of("[grid]\ncell_colors = \"on\"\nstripes = \"on\"\n"), unknown("stripes", 3));
     let connection = "[[connections]]\nname = \"a\"\n";
     assert_eq!(of(&format!("{connection}mask = true\n")), unknown("mask", 3));
-    assert_eq!(of(&format!("{connection}password_source = \"vault\"\n")), unknown("vault", 3));
-    assert_eq!(of(&format!("{connection}[connections.ssh]\nauth = \"token\"\n")), unknown("token", 4));
+    assert_eq!(of(&format!("{connection}password_source = \"vault\"\n")), unknown("password_source = …", 3));
+    assert_eq!(of(&format!("{connection}[connections.ssh]\nauth = \"token\"\n")), unknown("auth = …", 4));
     assert_eq!(of("[policy.prod]\nmask = true\n"), unknown("mask", 2));
     // A name in a file can be anything: cut, on one line, its own quotes kept.
     assert_eq!(of("\"a`b\\nc\" = 1\n"), unknown("a`bc", 1));

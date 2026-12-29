@@ -105,6 +105,10 @@ pub fn source_error_msg(i18n: &I18n, e: &SourceError) -> Msg {
             CommandError::NoOutput => Label::SecretErrorCommandNoOutput.into(),
             CommandError::NotUtf8 => Label::SecretErrorCommandNotUtf8.into(),
         },
+        // A word that is not written as variables are may be the password itself.
+        SourceError::EnvMissing(name) if name.contains(|c: char| c.is_lowercase()) => {
+            Msg::SecretErrorEnvMissing { name: datarig_core::profile::UNSHOWN.to_string() }
+        }
         SourceError::EnvMissing(name) => Msg::SecretErrorEnvMissing { name: name.clone() },
     }
 }
