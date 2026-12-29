@@ -12,6 +12,7 @@ use datarig_core::config::look::{Ask, Known, Looker, Reader, Refused, Reply};
 use datarig_core::config::now::Change;
 use datarig_core::config::take::Offer;
 use datarig_core::fault::FaultKind;
+use datarig_core::profile::tunnel::TunnelPreset;
 use futures::future::BoxFuture;
 
 /// What an attempt goes on with after the look.
@@ -149,7 +150,7 @@ impl App {
                 // Over what a reconnect just said of the disconnect.
                 self.flash(m.clone());
                 if let Some(offer) = offer {
-                    self.as_the_user(user, |app| app.offer_file(id, offer, wanted, &m));
+                    self.offer_file(id, offer, wanted, &m);
                 }
             }
         }
@@ -185,7 +186,7 @@ impl App {
     /// where nothing of this window is lost or left on the old ones: no change that is not saved, no cell
     /// edits, and nothing open on what changes with it. A connection that is in the way is named.
     fn offer_file(&mut self, id: ProfileId, offer: Box<Offer>, wanted: (Option<bool>, bool), why: &Notice) {
-        self.offered = None;
+        self.offered.retain(|(of, ..)| *of != id);
         if !self.may_take(id, &offer) {
             return;
         }
@@ -207,9 +208,12 @@ impl App {
         }
         let Some(name) = self.profile(id).map(|p| p.name.clone()) else { return };
         let changes = self.offer_text(&offer);
-        self.offered = Some((id, offer, wanted));
-        self.make_way_for_question();
-        self.overlays.push(Overlay::Confirm(Confirm {
+        self.offered.push((id, offer, wanted));
+        // By itself, whoever began the attempt: a key that was pressed before it was there to be read,
+        // such as a second `y` as it shows something else, must not answer it.
+        self.by_itself(|app| app.make_way_for_question());
+        self.overlays.set_held(self.status_holds());
+        let ask = Overlay::Confirm(Confirm {
             title: Label::ConfigTakeTitle,
             text: Msg::ConfigTakeText { name },
             details: Vec::new(),
@@ -221,7 +225,8 @@ impl App {
             // Shown whole, and scrolled when it does not fit: no line of it is left out.
             statement: Some(super::overlay::ConfirmStatement::new(changes)),
             buttons: Default::default(),
-        }));
+        });
+        self.overlays.push_own(ask, false);
     }
 
     /// Nothing that was changed here is unsaved, nor are cells of a tab that goes with it.
@@ -271,8 +276,9 @@ impl App {
     /// `y`: the file is looked at once more, and taken over only if it says what was shown. Until then
     /// nothing of the new settings is asked, run or sent.
     pub(super) fn take_confirmed(&mut self, id: ProfileId) {
-        let Some((of, offer, (console, expand))) = self.offered.take() else { return };
-        if of != id || !self.may_take(id, &offer) || offer.others.iter().any(|o| self.in_use(*o)) {
+        let Some(at) = self.offered.iter().position(|(of, ..)| *of == id) else { return };
+        let (_, offer, (console, expand)) = self.offered.remove(at);
+        if !self.may_take(id, &offer) || offer.others.iter().any(|o| self.in_use(*o)) {
             return self.flash(Notice::new(Label::ConfigTakeMoved, Level::Warning));
         }
         let c = self.conns.entry(id);
@@ -302,9 +308,7 @@ impl App {
         for p in offer.others.iter().chain([&id]) {
             self.forget_for_file(*p);
         }
-        if let Some(f) = new.folder_path() {
-            self.folders.insert(&f);
-        }
+        self.take_folders(&cfg.folders);
         let name = new.name.clone();
         self.profiles[at] = new;
         for e in cfg.policies.environments() {
@@ -314,13 +318,18 @@ impl App {
                 None => self.policies.environments_mut().push(e.clone()),
             }
         }
+        let mine = std::mem::take(&mut self.presets);
         for t in &cfg.tunnels {
-            let named = self.presets.iter().any(|x| x.name == t.name);
-            match self.presets.iter_mut().find(|x| x.id == t.id) {
-                Some(x) => *x = t.clone(),
-                // One without an id in the file has another one at each reading.
-                None if named => {}
-                None => self.presets.push(t.clone()),
+            // One without an id in the file has another one at each reading, and is not a new one.
+            let same = |x: &&TunnelPreset| x.id != t.id && x.name == t.name && offer.tunnel != Some(t.id);
+            self.presets.push(mine.iter().find(same).unwrap_or(t).clone());
+        }
+        // What this run remembers for a tunnel was typed for the server that it had, whatever connection
+        // used it, or uses it now.
+        for t in mine.iter().chain(&self.presets) {
+            let stays = |all: &[TunnelPreset]| all.iter().any(|x| x.id == t.id && x.settings == t.settings);
+            if !stays(&mine) || !stays(&self.presets) {
+                self.secrets.forget(&t.id.account());
             }
         }
         self.presets.sort_by_key(|t| t.name.to_lowercase());
@@ -342,6 +351,18 @@ impl App {
         self.notices.push(done.clone());
         self.flash(done);
         self.go_on(id, Step::Password(None));
+    }
+
+    /// The folders of the file, each open or closed as it was here.
+    fn take_folders(&mut self, folders: &datarig_core::profile::folder::Folders) {
+        let mut folders = folders.clone();
+        for f in folders.iter().cloned().collect::<Vec<_>>() {
+            let known = self.folders.iter().any(|x| *x == f);
+            if known && folders.is_expanded(&f) != self.folders.is_expanded(&f) {
+                folders.toggle(&f);
+            }
+        }
+        self.folders = folders;
     }
 
     /// What this run remembers of profile `id` for the server that it had: its passwords, the tunnel's

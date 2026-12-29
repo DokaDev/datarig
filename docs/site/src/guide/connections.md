@@ -238,13 +238,13 @@ opens a tunnel for it:
 - **To use the new settings without a restart**, open the connection: datarig shows what is different, what
   this window has and what the file has, and marks what allows more. `y` takes the settings of the file over
   for this connection and opens it, `Enter` and `Esc` leave it closed. Nothing of the new settings is used
-  before that, and a password that this window remembers for the connection is dropped, as the server may be
-  another one.
+  before that, and a password that this window remembers for the connection or for a changed tunnel is
+  dropped, as the server may be another one.
 - An environment, a tunnel or a Startup SQL is taken over as a whole, so the other connections that use it
   change as well. They are named, and have to be disconnected first.
 - Start datarig again instead when it does not ask: when the default rules or a setting at the top of the
-  file changed, when a change of yours in this window is not saved yet, or when a connection string cannot
-  be shown without its password.
+  file changed, when a change of yours in this window is not saved yet, when a new tunnel has no `id` in
+  the file, or when a connection string has a part that datarig cannot tell from a password.
 - A file that is missing, empty, not valid or not readable at that moment opens nothing either, as datarig
   cannot tell what its rules are. It has 5 seconds to answer. After that nobody waits for it again for half
   a minute, and what is opened meanwhile is refused at once.

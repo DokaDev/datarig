@@ -130,6 +130,33 @@ fn a_tunnel_that_goes_or_is_another_one_and_a_weaker_tls_are_said() {
     let known = view(&tls);
     let o = offer(&known, &view(&with("port = 5432", "port = 5432\nsslmode = \"prefer\"")), &known.here(0)).unwrap();
     assert_eq!(o.rows, [row("sslmode", "verify-full", "prefer", true)]);
+    // Also one that lacks its file, and so never connected.
+    let known = view(&with("port = 5432", "port = 5432\nsslmode = \"verify-ca\""));
+    let o = offer(&known, &view(&with("port = 5432", "port = 5432\nsslmode = \"disable\"")), &known.here(0)).unwrap();
+    assert_eq!(o.rows, [row("sslmode", "verify-ca", "disable", true)]);
+}
+
+#[test]
+fn another_name_is_said() {
+    let o = offered(&with("name = \"orders\"", "name = \"live\"").replace("port = 5432", "port = 1")).unwrap();
+    assert_eq!(o.rows, [row("name", "orders", "live", false), row("port", "5432", "1", false)]);
+}
+
+/// A tunnel that was made anew under the name of the old one is told by its id. Without one it could not
+/// be told from the old one, which would be used in its place.
+#[test]
+fn a_new_tunnel_of_the_same_name_is_taken_with_its_id() {
+    let (old, new) = ("0d1f6a7b2c04", "0d1f6a7b2c09");
+    let now = with("bastion", "elsewhere").replace(old, new);
+    let o = offered(&now).unwrap();
+    assert_eq!(o.rows, [row("tunnels.hop.host", "bastion", "elsewhere", false)]);
+    assert!(o.then == now && o.tunnel.unwrap().to_string().ends_with(new));
+    let line = |id: &str| format!("id = \"8f0c6d1e-2b4a-4c1e-9a53-{id}\"\n");
+    assert_eq!(offered(&now.replace(&line(new), "")), None);
+    // It never had one, and is as it was.
+    let known = view(&FILE.replace(&line(old), ""));
+    let o = offer(&known, &view(&known.text.replace("port = 5432", "port = 1")), &known.here(0)).unwrap();
+    assert_eq!((o.rows, o.tunnel), (vec![row("port", "5432", "1", false)], None));
 }
 
 #[test]
@@ -191,10 +218,56 @@ fn a_dsn_shows_its_servers_and_no_password() {
     let got = o("host=a user=u password=hunter2", "host=evil user=u password=hunter2").unwrap();
     assert!(!format!("{got:?}").contains("hunter2"));
     assert!(matches!(&got.rows[0].values, Values::Shown(_, b) if b.contains("evil")));
-    assert_eq!(
-        o("postgres://u:hun/ter2@a,b/d?application_name=x", "postgres://u:hun/ter2@a,evil/d?application_name=x"),
-        None
-    );
+    // SQL Server's too.
+    let got = o("sqlserver://sa:hunter2@h1:1433/d?encrypt=true", "sqlserver://sa:hunter2@h2:1433/d?encrypt=true");
+    let shown = |h: &str| format!("sqlserver://sa@{h}:1433/d encrypt=true");
+    assert_eq!(got.unwrap().rows, [row("dsn", &shown("h1"), &shown("h2"), false)]);
+    // Written in another way, or left out.
+    for from in [
+        "postgres://u@HOST/d?pass%77ord=hunter2&application_name=x",
+        "postgres://u@HOST/d?PASSWORD=hunter2",
+        "mssql://sa@HOST/d?pwd=hunter2",
+        "host=HOST PASSWORD=hunter2",
+    ] {
+        let got = o(&from.replace("HOST", "a"), &from.replace("HOST", "evil")).unwrap();
+        let Values::Shown(_, there) = &got.rows[0].values else { panic!("{got:?}") };
+        assert!(there.contains("evil") && !format!("{got:?}").contains("hunter2"), "{got:?}");
+    }
+    // Where a password is cannot be told for certain.
+    for from in [
+        "postgres://u:hun/ter2@HOST/d?application_name=x",
+        "postgres://u:1/hunter2@HOST/d?application_name=x",
+        "postgres://u:1?hunter2@HOST/d",
+        "postgres://u:hunter2@x@HOST/d?application_name=x",
+        "postgres://u%3Ahunter2@HOST/d?application_name=x",
+        "postgres://hunter2:x,HOST/d",
+        "postgres://u@HOST/d?key=hunter2",
+        "host=HOST secret=hunter2",
+        "sqlserver:/sa:hunter2@HOST/d",
+    ] {
+        assert_eq!(o(&from.replace("HOST", "a"), &from.replace("HOST", "evil")), None, "{from}");
+    }
+}
+
+/// What was written after a user, or pasted into another field, may be a password: the question leaves it out,
+/// and there is none when it is in the field for a server.
+#[test]
+fn a_field_with_more_in_it_than_its_value_is_not_shown() {
+    let port = "port = 5432";
+    for line in [
+        "user = \"app:hunter2\"",
+        "database = \"d;password=hunter2\"",
+        "sslrootcert = \"ca.pem;pwd=hunter2\"",
+        "sslcert = \"postgres://u:hunter2@h/d\"",
+    ] {
+        let rows = offered(&with(port, &format!("{port}\n{line}"))).unwrap().rows;
+        assert!(rows.iter().any(|r| line.starts_with(&r.key) && r.values == Values::Hidden), "{line}: {rows:?}");
+        assert!(!format!("{rows:?}").contains("hunter2"), "{rows:?}");
+    }
+    let rows = offered(&with("user = \"me\"", "user = \"me:hunter2\"")).unwrap().rows;
+    assert_eq!(rows, [Row { key: "tunnels.hop.user".into(), values: Values::Hidden, looser: false }]);
+    assert_eq!(offered(&with("host = \"db\"", "host = \"db;password=hunter2\"")), None);
+    assert_eq!(offered(&with("host = \"bastion\"", "host = \"me:hunter2@bastion\"")), None);
 }
 
 /// A save after it writes nothing of what was taken, and still tells what others changed besides.

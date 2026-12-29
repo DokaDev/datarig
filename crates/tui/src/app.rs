@@ -567,7 +567,7 @@ pub struct App {
     /// The settings of the file that the user is asked about, for which connection, and the console and
     /// the tree that its attempt was to open.
     #[allow(clippy::type_complexity)]
-    offered: Option<(ProfileId, Box<datarig_core::config::take::Offer>, (Option<bool>, bool))>,
+    offered: Vec<(ProfileId, Box<datarig_core::config::take::Offer>, (Option<bool>, bool))>,
     /// Where the file allows more than this window does, by connection: each is said once.
     config_looser: std::collections::HashSet<(ProfileId, String)>,
     /// How things were after the last save, to go back to when the next one is refused.
@@ -919,7 +919,7 @@ impl App {
             config_base: cfg.base.clone(),
             config_known: config_look::known(&cfg.base),
             config_looker: None,
-            offered: None,
+            offered: Vec::new(),
             config_looser: Default::default(),
             kept: dispatch::Kept::default(),
             prefs: cfg.prefs,

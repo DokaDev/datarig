@@ -424,6 +424,45 @@ pub fn address(text: &str) -> Option<Address> {
     })
 }
 
+/// Connection string `text` for the user to see, without its passwords. `None` when it is not known for
+/// certain ([`certain`]), or not to everyone who reads it: the server shown is the one that is used. Nor with
+/// an option that is not known here: that may be a password.
+pub fn without_passwords(text: &str) -> Option<String> {
+    let text = text.trim();
+    if !certain(text) || misread(text, Reader::Own) || misread(text, Reader::Library) {
+        return None;
+    }
+    let Some(u) = url(text) else {
+        let mut out = Vec::new();
+        for p in pairs(text)? {
+            if !holds_password(&p.key)? {
+                out.push(format!("{}={:?}", p.key, p.value));
+            }
+        }
+        return Some(out.join(" "));
+    };
+    let mut out = text[..text.find("://")? + 3].to_string();
+    if let Some(login) = &u.login {
+        let user = login.start..u.password_at().unwrap_or(login.end);
+        // One that is encoded is the user's own to every reader, or a password that was pasted with it.
+        if text[user.end..].starts_with('%') {
+            return None;
+        }
+        out.push_str(&text[user]);
+        out.push('@');
+    }
+    out.push_str(&text[u.hosts.start..u.database.end]);
+    let mut before = ' ';
+    for o in u.options.iter().filter(|o| !o.is_empty()) {
+        if !u.option(o)? {
+            out.push(before);
+            out.push_str(&text[o.clone()]);
+            before = '&';
+        }
+    }
+    Some(out)
+}
+
 /// `host:port`, an IPv6 address in brackets.
 pub fn host_port(host: &str, port: Option<u16>) -> String {
     // The folder of a socket is no address.

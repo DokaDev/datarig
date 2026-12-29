@@ -400,13 +400,16 @@ pub(super) fn facts(here: &Here) -> Vec<Fact> {
         origin: _,
     } = here.connection;
     let mut out = Vec::new();
+    // Settings that do not fit together, such as a check without its file, still name their mode.
+    let mode = here.connection.tls().map(|t| t.mode).ok();
+    let mode = mode.or_else(|| TlsMode::parse(here.connection.scheme(), sslmode.trim()));
     let mut own = |key: &'static str, value: Vec<String>| {
         let shown = match key {
-            "dsn" => dsn.as_deref().map_or(Some(String::new()), dsn_shown),
+            "dsn" => dsn.as_deref().map_or(Some(String::new()), dsn::without_passwords),
             "password_command" | "password_env" => None,
             // As the driver spells it, and not how the mode is called here.
-            "sslmode" => here.connection.tls().ok().map(|t| t.mode.name(here.connection.scheme()).to_string()),
-            _ => value.first().cloned().or(Some(String::new())),
+            "sslmode" => mode.map(|m| m.name(here.connection.scheme()).to_string()),
+            _ => field_shown(key, value.first()),
         };
         let decides = matches!(key, "host" | "port" | "path" | "dsn" | "driver");
         let holds = Holds::Exactly(value);
@@ -427,7 +430,7 @@ pub(super) fn facts(here: &Here) -> Vec<Fact> {
     own("server_public_key_file", optional(server_public_key_file));
     // The mode that counts: one that is written out as the default is no change. After the files, as they
     // make another mode of it.
-    own("sslmode", vec![here.connection.tls().map_or_else(|_| sslmode.clone(), |t| format!("{:?}", t.mode))]);
+    own("sslmode", vec![mode.map_or(sslmode.clone(), |m| format!("{m:?}"))]);
     own("allow_public_key_retrieval", vec![allow_public_key_retrieval.to_string()]);
     own("statement_cache", vec![statement_cache.to_string()]);
     let [command, env] = runs(&here.connection.source());
@@ -446,40 +449,43 @@ pub(super) fn facts(here: &Here) -> Vec<Fact> {
     out
 }
 
-/// A DSN for the user to see: without its passwords, and `None` when it cannot be told where one is.
-fn dsn_shown(text: &str) -> Option<String> {
-    let clean = bare(text).trim().to_string();
-    let after = match dsn::is_url(text) {
-        true => clean.split_once("://")?.1.split_once(['/', '?', ' ']).map_or("", |(_, rest)| rest),
-        false => dsn::conninfo(text).map(|_| "")?,
+/// The value of field `key` for the user to see. `None` when something else may be in it, as after an address
+/// was pasted there: that can have a password.
+fn field_shown(key: &str, value: Option<&String>) -> Option<String> {
+    let Some(value) = value else { return Some(String::new()) };
+    let more = match key {
+        "host" => dsn::misread_server(value),
+        "user" => dsn::secret_of_user(value).is_some(),
+        "driver" => crate::profile::shown_name(value) != value,
+        _ => value.contains("://") || dsn::secret_of_field(value).is_some(),
     };
-    // A password with a slash in it ends the server's part of a URL too early.
-    (!after.contains('@')).then_some(clean)
+    (!more).then(|| value.clone())
 }
 
-/// A DSN without its passwords, in either of its forms.
+/// What a DSN says but for its passwords, to be compared and never shown.
 fn bare(text: &str) -> String {
-    let secret = |key: &str| matches!(key, "password" | "sslpassword");
-    if !dsn::is_url(text) {
-        return match dsn::conninfo(text) {
-            Some(pairs) => {
-                let rest = pairs.iter().filter(|p| !secret(&p.key));
-                rest.map(|p| format!("{}={:?}", p.key, p.value)).collect::<Vec<_>>().join(" ")
-            }
-            None => text.to_string(),
-        };
+    if let Some(shown) = dsn::without_passwords(text) {
+        return shown;
     }
-    let text = match dsn::secret_span(text) {
+    let secret = |key: &str| dsn::holds_password(key) == Some(true);
+    let Some((server, options)) = text.split_once('?').filter(|_| text.contains("://")) else {
+        return match dsn::conninfo(text) {
+            Some(all) if !text.contains("://") => {
+                all.iter().filter(|p| !secret(&p.key)).map(|p| format!("{}={:?} ", p.key, p.value)).collect()
+            }
+            _ => without_login(text),
+        };
+    };
+    let rest = options.split('&').filter(|p| !secret(p.split('=').next().unwrap_or_default()));
+    format!("{} {}", without_login(server), rest.collect::<Vec<_>>().join("&"))
+}
+
+/// URL `text` without the password before its server.
+fn without_login(text: &str) -> String {
+    match dsn::secret_span(text) {
         // With the colon before it.
         Some((from, to)) => format!("{}{}", &text[..from - 1], &text[to..]),
         None => text.to_string(),
-    };
-    match text.split_once('?') {
-        Some((server, params)) => {
-            let rest = params.split('&').filter(|p| !secret(p.split('=').next().unwrap_or_default()));
-            format!("{server} {}", rest.collect::<Vec<_>>().join("&"))
-        }
-        None => format!("{text} "),
     }
 }
 
@@ -527,7 +533,9 @@ fn route(here: &Here, tunnel: Option<&str>, out: &mut Vec<Fact>) {
             Some(name) => vec![Place::Entry("tunnels", name.to_string(), key), Place::Own(vec!["tunnel"])],
             None => vec![Place::Own(vec!["ssh", key])],
         };
-        let shown = (!key.starts_with("secret_")).then(|| value.first().cloned().unwrap_or_default());
+        // Without a tunnel there is nothing to say of it, not even what it would be by default.
+        let first = value.first().filter(|_| how != "direct");
+        let shown = field_shown(key, first).filter(|_| !key.starts_with("secret_"));
         let decides = matches!(key, "host" | "port");
         out.push(Fact { decides, ..Fact::new(Holds::Exactly(value), places).shown(shown) });
     };

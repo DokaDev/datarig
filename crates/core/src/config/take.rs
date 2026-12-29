@@ -13,12 +13,13 @@
 //! The user has to see what changes. So there is none either when a value that decides on the server
 //! cannot be shown without a password, or when there is more than fits.
 
-use super::merge::{container, plain, rest};
+use super::merge::{container, entries, plain, rest};
 use super::now::{Fact, Here, Holds, Verdict, View, facts, judge, shown_less};
 use super::{Base, Config, ConfigError, part};
 use crate::fault::ConfigItem;
 use crate::profile::ProfileId;
 use crate::profile::session::SessionRef;
+use crate::profile::tunnel::TunnelId;
 use toml_edit::{DocumentMut, Item, Table};
 
 /// The most lines that are shown.
@@ -49,6 +50,8 @@ pub struct Offer {
     pub rows: Vec<Row>,
     /// The other connections that change with it.
     pub others: Vec<ProfileId>,
+    /// The tunnel that the connection names, by the id that stands in the file.
+    pub tunnel: Option<TunnelId>,
     /// The file as this process knew it, and as it knows it then.
     was: String,
     then: String,
@@ -78,9 +81,20 @@ pub(super) fn offer(known: &View, now: &View, here: &Here) -> Option<Offer> {
     if let Some(name) = c.policy.as_deref().filter(|n| *n != crate::policy::DEFAULT) {
         take(&mut doc, &now.doc, ConfigItem::Environment, name)?;
     }
+    let mut tunnel = None;
     if let Some(name) = c.tunnel.as_deref() {
-        // Under another name here: it is renamed.
+        let find = |v: &View| entries(&v.doc, ConfigItem::Tunnel).into_iter().find(|e| e.name == name);
+        let entry = find(now)?;
         let its = there.tunnels.iter().find(|t| t.name == name)?.id;
+        match entry.id {
+            Some(_) => tunnel = Some(its),
+            // It gets another id at each reading, so it could not be told from the one that is here.
+            None if find(known).is_none_or(|old| old.id.is_some() || plain(&old.item) != plain(&entry.item)) => {
+                return None;
+            }
+            None => {}
+        }
+        // Under another name here: it is renamed.
         let old = here.tunnels.iter().find(|t| t.id == its && t.name != name).map(|t| t.name.clone());
         if let (Some(old), Some(all)) = (old, doc.get_mut("tunnels").and_then(Item::as_table_like_mut)) {
             all.remove(&old);
@@ -121,7 +135,7 @@ pub(super) fn offer(known: &View, now: &View, here: &Here) -> Option<Offer> {
     }
     let rows = rows(&facts(here), &facts(&mine), here, &mine)?;
     let all = rest(&doc) == rest(&now.doc);
-    (!rows.is_empty() && rows.len() <= MOST).then(|| Offer { rows, others, was: known.text.clone(), then, all })
+    (!rows.is_empty() && rows.len() <= MOST).then(|| Offer { rows, others, tunnel, was: known.text.clone(), then, all })
 }
 
 /// The item `name` of `kind` as `from` has it, into `doc`.
@@ -146,6 +160,10 @@ fn rows(old: &[Fact], new: &[Fact], here: &Here, then: &Here) -> Option<Vec<Row>
     let name = |h: &Here| h.connection.policy.clone().unwrap_or_else(|| crate::policy::DEFAULT.to_string());
     if name(here) != name(then) {
         out.push(Row { key: "policy".into(), values: Values::Shown(name(here), name(then)), looser: false });
+    }
+    if here.connection.name != then.connection.name {
+        let values = Values::Shown(here.connection.name.clone(), then.connection.name.clone());
+        out.push(Row { key: "name".into(), values, looser: false });
     }
     let direct = here.connection.inline_ssh().is_some() || here.connection.tunnel.is_some();
     let direct = direct && then.connection.inline_ssh().is_none() && then.connection.tunnel.is_none();
