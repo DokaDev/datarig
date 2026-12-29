@@ -153,3 +153,22 @@ fn files_left_beside_are_found_in_another_case_and_a_failed_look_is_an_error() {
     }
     fs::remove_dir_all(&d).unwrap();
 }
+
+/// A link is where the old file was: the library keeps its files beside the one it leads to, so what was
+/// left beside the link is in nobody's way.
+#[cfg(unix)]
+#[test]
+fn files_left_beside_a_link_are_not_those_of_the_file_it_leads_to() {
+    let d = dir("link-after");
+    let (db, other) = (d.join("f.db"), d.join("other.db"));
+    for name in ["f.db", "f.db-wal", "other.db"] {
+        fs::write(d.join(name), "rows").unwrap();
+    }
+    let hold = Hold::on(&db).unwrap();
+    hold.may_write();
+    drop(hold);
+    fs::remove_file(&db).unwrap();
+    std::os::unix::fs::symlink(&other, &db).unwrap();
+    assert_eq!((left_beside(&other).unwrap(), left_beside(&db).unwrap()), (None, None));
+    fs::remove_dir_all(&d).unwrap();
+}

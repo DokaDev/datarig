@@ -141,14 +141,18 @@ impl Held {
         self.sessions > 0
     }
 
+    /// Whether `id`, which `path` leads to, is the file.
+    fn is_at(&self, path: &Path, id: &Id) -> bool {
+        // Once it is closed, a file made anew may get its number.
+        *id == self.id && (self.live() || born(path) == self.born)
+    }
+
     /// Where `path` leads now: `None` to the file, `Some(true)` to another one, `Some(false)` to
     /// none. A path that cannot be looked at for another reason than that nothing is there says
     /// nothing.
     fn elsewhere(&self, path: &Path) -> Option<bool> {
         match Id::of(path) {
-            // Once it is closed, a file made anew may get its number.
-            Ok(id) if id == self.id && (self.live() || born(path) == self.born) => None,
-            Ok(_) => Some(true),
+            Ok(id) => (!self.is_at(path, &id)).then_some(true),
             Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Some(false),
             Err(_) => None,
         }
@@ -460,13 +464,19 @@ pub fn left_beside(path: &Path) -> io::Result<Option<Astray>> {
     let real = real_path(path)?;
     let mut all = held();
     all.retain(|h| h.live() || !h.beside(true).is_empty());
-    // The new file may be named in another case, where the file system does not tell them apart.
-    let there = |h: &&Held| h.path == real || real_path(&h.path).is_ok_and(|p| p == real);
+    if all.is_empty() {
+        return Ok(None);
+    }
+    let id = Id::of(&real)?;
+    // The library finds them by the name of the database. That may be written in another case than the old
+    // one's, where the file system does not tell them apart.
+    let theirs = |h: &Held, end: &&str| same_file(&with(&h.path, end), &with(&real, end));
+    let there = |h: &&Held| h.path == real || ENDS.iter().any(|end| theirs(h, end));
     Ok(all.iter().filter(there).find_map(|h| {
-        let at = match h.elsewhere(&real) {
-            Some(_) => At::Another,
-            None if h.changed() => At::Changed,
-            None => return None,
+        let at = match h.is_at(&real, &id) {
+            false => At::Another,
+            true if h.changed() => At::Changed,
+            true => return None,
         };
         let beside = h.beside(true);
         (!beside.is_empty()).then(|| Astray { path: path.display().to_string(), at, beside })
