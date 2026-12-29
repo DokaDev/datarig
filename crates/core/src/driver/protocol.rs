@@ -1630,11 +1630,12 @@ pub struct ColumnMeta {
     /// another one than the server holds, so such a value is not used where it must be the value
     /// itself (an SQL copy or export, a condition, an edit's row); it is still shown.
     pub ascii_whole_only: bool,
-    /// Of a text column: a value of it the driver could not decode is shown as [`not_decoded`]
-    /// writes it (U+FFFD, then its bytes), which is not its text: such a value is not used where
-    /// it must be the value itself (a copy or an export, a condition, an edit's row). A SQL Server
-    /// `char`, `varchar` or `text` column, whose code page may have no table in the driver or a
-    /// table that leaves bytes undefined.
+    /// Of a text column: a value of it the driver could not read as text is shown as
+    /// [`not_decoded`] writes it (U+FFFD, then its bytes) or [`not_utf16`] does, which is not its
+    /// text: such a value is not used where it must be the value itself (a copy or an export, a
+    /// condition, an edit's row). A SQL Server `char`, `varchar` or `text` column, whose code page
+    /// may have no table in the driver or a table that leaves bytes undefined, and an `nchar`,
+    /// `nvarchar`, `ntext` or `xml` one, which holds any 16-bit units.
     pub undecodable: bool,
     /// Its values may have come cut: the session limited how much of each value of its type the
     /// server sends when the result was read (SQL Server's `TEXTSIZE`, for `varchar(max)`,
@@ -1881,12 +1882,43 @@ pub fn not_decoded(bytes: &[u8]) -> String {
 /// What [`not_decoded`] writes before the bytes.
 const NOT_DECODED: &str = "\u{FFFD}0x";
 
-/// The bytes `v` shows (`0x` and the digits) when it is a value [`not_decoded`] wrote: U+FFFD,
-/// `0x` and an even number of upper-case hexadecimal digits.
-pub fn not_decoded_bytes(v: &str) -> Option<&str> {
+/// How a value that is not valid UTF-16 is shown (a SQL Server `nvarchar` with half of a surrogate
+/// pair, which the server stores as it comes): U+FFFD and `UTF-16:`, then its text with U+FFFD in
+/// place of each unit that is none. As [`not_decoded`], it is not the value, and a column that may
+/// hold one says so ([`ColumnMeta::undecodable`]). `bytes` is little-endian.
+pub fn not_utf16(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    format!("{NOT_UTF16}{}", String::from_utf16_lossy(&units))
+}
+
+/// Whether `text`, written from several values, has one in it that [`not_utf16`] shows: a statement
+/// so written names or holds something else than the server does.
+pub fn holds_not_utf16(text: &str) -> bool {
+    text.contains(NOT_UTF16)
+}
+
+/// What [`not_utf16`] writes before the text.
+const NOT_UTF16: &str = "\u{FFFD}UTF-16:";
+
+/// What a value the driver could not read as text shows of it ([`undecoded`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Undecoded<'v> {
+    /// Its bytes, `0x` and the digits ([`not_decoded`]).
+    Bytes(&'v str),
+    /// Its text with U+FFFD in place of what is not valid UTF-16 ([`not_utf16`]).
+    Utf16(&'v str),
+}
+
+/// What `v` shows when it is a value [`not_decoded`] or [`not_utf16`] wrote: by its form alone, so
+/// it is asked of a column that may hold one ([`ColumnMeta::undecodable`]). U+FFFD elsewhere in a
+/// text, or at its start, is a character as any other.
+pub fn undecoded(v: &str) -> Option<Undecoded<'_>> {
+    if let Some(text) = v.strip_prefix(NOT_UTF16) {
+        return Some(Undecoded::Utf16(text));
+    }
     let digits = v.strip_prefix(NOT_DECODED)?;
     let whole = digits.len() % 2 == 0 && digits.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F'));
-    whole.then(|| &v['\u{FFFD}'.len_utf8()..])
+    whole.then(|| Undecoded::Bytes(&v['\u{FFFD}'.len_utf8()..]))
 }
 
 #[derive(Clone, Debug)]

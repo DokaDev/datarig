@@ -217,6 +217,55 @@ fn an_empty_text_is_the_empty_string_and_ctrl_n_ctrl_d_set_null_and_default() {
     assert_eq!(said(&mut h), refused("email has no default"));
 }
 
+/// The first two nicknames could not be read as text: one is not valid UTF-16, one not decoded.
+fn unread_nicknames() -> Harness {
+    let mut h = Harness::connected(Lang::En);
+    h.db(DbEvent::Keys(Ok(shop_keys())));
+    let mut columns = users_columns();
+    columns[2].undecodable = true;
+    let mut rows = users_rows();
+    rows[0][2] = s("\u{FFFD}UTF-16:a\u{FFFD}b");
+    rows[1][2] = s("\u{FFFD}0xC9A1");
+    answer(&mut h, "SELECT id, email, nickname FROM shop.users", columns, rows);
+    h.sent();
+    h.keys("lle");
+    structure(&mut h, Ok(users_structure()));
+    h
+}
+
+/// What is shown for a value that could not be read is never the text the editor starts with: it
+/// starts empty, says so, and with nothing typed changes no cell, of several selected none either.
+#[test]
+fn the_editor_never_starts_with_what_is_shown_for_a_value_not_read() {
+    let mut h = unread_nicknames();
+    for row in [0, 1] {
+        assert_eq!((editor_text(&h), h.app.key_context()), (String::new(), Ctx::CellEdit), "row {row}");
+        assert!(h.screen(120, 30).contains("the value could not be read as text"), "{}", h.screen(120, 30));
+        h.key(KeyCode::Enter);
+        assert_eq!(said(&mut h), Some(Label::EditUnreadStays.into()));
+        assert!(edits(&h).batch.is_empty());
+        h.keys("je");
+    }
+    assert_eq!(editor_text(&h), "cy", "a value read as text is edited as before");
+    h.key(KeyCode::Esc);
+    // The cursor on one, others selected with it.
+    h.keys("vkke");
+    assert_eq!(editor_text(&h), "");
+    h.key(KeyCode::Enter);
+    assert!(edits(&h).batch.is_empty(), "{:?}", value(&h, 2, 2));
+    // What is typed replaces the value, and is then edited as any other.
+    h.key(KeyCode::Esc);
+    h.keys("gglle");
+    h.type_text("x");
+    h.key(KeyCode::Enter);
+    assert_eq!(value(&h, 0, 2), Some(Value::Text("x".into())));
+    h.keys("e");
+    assert_eq!(editor_text(&h), "x");
+    clear(&mut h);
+    h.key(KeyCode::Enter);
+    assert_eq!(value(&h, 0, 2), Some(Value::Text(String::new())));
+}
+
 #[test]
 fn esc_cancels_and_a_paste_of_several_lines_is_refused() {
     let mut h = ready(Lang::En);

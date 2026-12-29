@@ -440,6 +440,12 @@ pub struct CellEdit {
     /// one its column takes.
     pub error: Option<String>,
     pub invalid: bool,
+    /// It opened empty over a value that what is shown for it is not: one that could not be read as
+    /// text ([`Column::not_decoded`]), or bytes where text is written ([`bytes_or_text`]). It stays
+    /// unless something is typed.
+    ///
+    /// [`Column::not_decoded`]: crate::widgets::grid::Column::not_decoded
+    pub over_unread: bool,
 }
 
 impl CellEdit {
@@ -612,6 +618,16 @@ fn class_kept(d: Dialect, rs: &ResultSet, row: Option<usize>, col: usize, text: 
     let Ok(tc) = target.allows(col, Write::Insert) else { return false };
     let kind = datarig_core::export::Kind::from(tc.kind);
     class != StorageClass::TextNotUtf8 && d.engine().spec().values.literal_class(kind, text) == Some(class)
+}
+
+/// Whether what is shown for the value `v` at `(row, col)`, as read, would be stored as the other of
+/// bytes and text (SQLite, where a column holds values of any kind): bytes, or text that is not UTF-8,
+/// where an edit writes text (`0xABCD` as those six characters), or text where it writes bytes.
+fn bytes_or_text(d: Dialect, rs: &ResultSet, (row, col): (usize, usize), v: &str, target: &EditTarget) -> bool {
+    use datarig_core::driver::StorageClass as S;
+    let (Some(class), Ok(c)) = (rs.class(row, col, v), target.allows(col, Write::Update)) else { return false };
+    let written = d.engine().spec().values.literal_class(datarig_core::export::Kind::from(c.kind), v);
+    class == S::TextNotUtf8 || (class == S::Blob) != (written == Some(S::Blob))
 }
 
 /// Whether value `text` of column `col` (as read) is shown whole, so a copy of it is the value
@@ -1084,7 +1100,16 @@ impl App {
                                 .then(|| self.i18n.msg(&Msg::EditWhyNoDefault { column }).to_string())
                         });
                         self.open_cell_edit(
-                            CellEdit { result, at: (at, col), cells, input, lines: None, error, invalid },
+                            CellEdit {
+                                result,
+                                at: (at, col),
+                                cells,
+                                input,
+                                lines: None,
+                                error,
+                                invalid,
+                                over_unread: false,
+                            },
                             &text,
                             lines,
                         );
@@ -1105,17 +1130,39 @@ impl App {
                         self.open_cell_picker(&c, cells, result, current, false);
                     }
                     EditAction::Cell => {
+                        // What is shown for a value that could not be read, or for bytes where text
+                        // is written, is not its text: the editor starts empty and says so.
+                        let over = stored.as_deref().filter(|_| pending.is_none()).and_then(|v| {
+                            match rs.columns[col].not_decoded(v) {
+                                Some(_) => Some(Label::EditOverUnread),
+                                None => bytes_or_text(self.tab_dialect(t.id), rs, (row, col), v, target)
+                                    .then_some(Label::EditOverOtherKind),
+                            }
+                        });
                         let text = match pending {
                             Some(Value::Text(s)) => s,
                             Some(Value::Null | Value::Default) => String::new(),
+                            None if over.is_some() => String::new(),
                             None => stored.unwrap_or_default(),
                         };
                         let at = (RowAt::Read(row), col);
                         let lines = text.contains(['\n', '\r']) || in_lines(&c);
-                        let error = self.invalid_reason(at.0, col);
+                        let error = match over {
+                            Some(why) => Some(self.i18n.label(why).to_string()),
+                            None => self.invalid_reason(at.0, col),
+                        };
                         let invalid = error.is_some();
                         let input = TextInput::new(&text);
-                        let e = CellEdit { result, at, cells, input, lines: None, error, invalid };
+                        let e = CellEdit {
+                            result,
+                            at,
+                            cells,
+                            input,
+                            lines: None,
+                            error,
+                            invalid,
+                            over_unread: over.is_some(),
+                        };
                         self.open_cell_edit(e, &text, lines);
                     }
                     _ => {}
@@ -1646,6 +1693,11 @@ impl App {
             return;
         };
         let text = self.tab().cell_edit.as_ref().map(CellEdit::text).unwrap_or_default();
+        // Nothing typed over a value that could not be read: no cell takes the empty text for it.
+        if text.is_empty() && self.tab().cell_edit.as_ref().is_some_and(|e| e.over_unread) {
+            self.tabs.active_mut().cell_edit = None;
+            return self.flash(Notice::new(Label::EditUnreadStays, Level::Info));
+        }
         let d = self.tab_dialect(self.tab().id);
         let new = cells.iter().any(|(at, _)| matches!(at, RowAt::New(_)));
         let target = self.target_style_refusal(cells.iter().map(|&(_, c)| c)).map(|m| self.i18n.msg(&m).to_string());
@@ -1747,6 +1799,7 @@ impl App {
             I::Octal { type_name } => Msg::EditInvalidOctal { type_name },
             I::NextNumber => Label::EditInvalidNextNumber.into(),
             I::TrailingSpaces => Label::EditInvalidTrailingSpaces.into(),
+            I::Unread => Label::EditInvalidUnread.into(),
             I::CodePage => Label::EditInvalidCodePage.into(),
             I::NotInCodePage { character, code_page } => Msg::EditInvalidNotInCodePage {
                 character: crate::text::escape_controls(&character.to_string()),

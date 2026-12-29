@@ -19,11 +19,14 @@
 //!   while all ASCII when the code page is not known ([`ascii_whole_only`]). A value the table
 //!   does not decode, or of a code page without one, is shown as its bytes marked not decoded,
 //!   unless they are all ASCII ([`code_page_text`]).
+//! * `nchar`, `nvarchar`, `ntext` and `xml` as their text; a value that is not valid UTF-16 (half of a
+//!   surrogate pair, which the server stores as it comes, or sends where it cuts a long `FOR JSON`
+//!   result into rows) is shown marked, with U+FFFD in place of what is not ([`not_utf16`]).
 //! * A `(max)`, `text`, `ntext` or `image` column read while the session's `TEXTSIZE` limits
 //!   (or may limit) how much of each such value the server sends is marked: its values may have
 //!   come cut ([`cut_type`], [`ColumnMeta::may_be_cut`]).
 
-use datarig_core::driver::{Cell, CellKind, CellRule, ColumnMeta, ValueKind, not_decoded};
+use datarig_core::driver::{Cell, CellKind, CellRule, ColumnMeta, ValueKind, not_decoded, not_utf16};
 use datarig_core::engine::{mssql_decode, mssql_text_read_whole};
 use tiberius::numeric::Numeric;
 use tiberius::time::{Date, DateTime, DateTime2, DateTimeOffset, SmallDateTime, Time};
@@ -40,7 +43,9 @@ pub(crate) fn columns(columns: &[Column], limited: bool) -> Vec<ColumnMeta> {
             let (type_name, kind) = type_of(c.column_type());
             ColumnMeta {
                 ascii_whole_only: ascii_whole_only(c.column_type(), c.collation()),
-                undecodable: code_page_type(c.column_type()) || c.column_type() == ColumnType::SSVariant,
+                undecodable: code_page_type(c.column_type())
+                    || utf16_type(c.column_type())
+                    || c.column_type() == ColumnType::SSVariant,
                 may_be_cut: limited && cut_type(c),
                 second_digits: c.time_scale(),
                 cells: CellRule::Is(cell_kind(c.column_type())),
@@ -90,6 +95,12 @@ fn code_page(k: Collation) -> Option<u32> {
 /// not be decoded ([`code_page_text`]).
 pub(crate) fn code_page_type(t: ColumnType) -> bool {
     matches!(t, ColumnType::BigVarChar | ColumnType::BigChar | ColumnType::Text)
+}
+
+/// Whether a column of type `t` holds UTF-16 text (`nchar`, `nvarchar`, `ntext`, `xml`): the server
+/// stores any 16-bit units in it, so a value of it may not be text ([`not_utf16`]).
+pub(crate) fn utf16_type(t: ColumnType) -> bool {
+    matches!(t, ColumnType::NVarchar | ColumnType::NChar | ColumnType::NText | ColumnType::Xml)
 }
 
 /// The type's name and kind of a column of type `t`. The wire's variable-length forms
@@ -219,6 +230,7 @@ pub(crate) fn cell(v: &ColumnData<'_>) -> Cell {
         ColumnData::DateTime2(d) => d.map(datetime2),
         ColumnData::DateTimeOffset(d) => d.map(datetimeoffset),
         ColumnData::VariantText(k, b) => Some(variant_text(*k, b)),
+        ColumnData::InvalidUtf16(b) => Some(not_utf16(b)),
     }
 }
 

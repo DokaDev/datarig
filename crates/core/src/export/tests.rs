@@ -1080,6 +1080,42 @@ fn a_value_not_decoded_is_never_copied() {
     }
 }
 
+/// A value that is not valid UTF-16 is shown with U+FFFD in each broken place, behind a mark that
+/// says so, and refused wherever the value itself must be. U+FFFD in any other text, alone, first
+/// or before `UTF-16`, is a character as any other.
+#[test]
+fn a_value_that_is_not_utf16_is_never_copied() {
+    use crate::driver::{ValueKind as V, not_utf16, undecoded};
+    let bytes = |units: &[u16]| units.iter().flat_map(|u| u.to_le_bytes()).collect::<Vec<u8>>();
+    // The first half alone, the second alone, the two the wrong way round, and a whole pair between.
+    for (units, text) in [
+        (&[0xD83D][..], "\u{FFFD}"),
+        (&[0x61, 0xDE00, 0x62], "a\u{FFFD}b"),
+        (&[0xDE00, 0xD83D], "\u{FFFD}\u{FFFD}"),
+        (&[0xD83D, 0xD83D, 0xDE00, 0xAC00], "\u{FFFD}\u{1F600}\u{AC00}"),
+    ] {
+        let shown = not_utf16(&bytes(units));
+        assert_eq!(shown, format!("\u{FFFD}UTF-16:{text}"));
+        assert_eq!(undecoded(&shown), Some(crate::driver::Undecoded::Utf16(text)));
+        let refused = Refused { column: "v".into(), why: NotWhole::NotUtf16 };
+        for ascii_whole_only in [false, true] {
+            let col = SqlColumn { undecodable: true, ascii_whole_only, ..sqlc("v", "nvarchar", V::Text) };
+            let cells = sql_cells(Dialect::Mssql, &[col], &crate::driver::ReadIn::Unknown, None).expect("per value");
+            assert_eq!(cells.cell(0, &shown), Err(refused.clone()));
+            assert_eq!(cells.literal(0, &shown, &crate::engine::Fact::Known(())), Err(refused.clone()));
+            assert_eq!(code_page_refused("v", ascii_whole_only, true, &shown), Some(refused.clone()));
+        }
+        assert_eq!(code_page_refused("v", false, false, &shown), None, "a column that holds none");
+    }
+    let col = SqlColumn { undecodable: true, ..sqlc("v", "nvarchar", V::Text) };
+    let cells = sql_cells(Dialect::Mssql, &[col], &crate::driver::ReadIn::Unknown, None).expect("per value");
+    for v in ["\u{FFFD}", "\u{FFFD}a", "a\u{FFFD}UTF-16:b", "\u{FFFD}UTF-16", "\u{FFFD}\u{FFFD}0xAB", "UTF-16:a"] {
+        assert_eq!(undecoded(v), None, "{v:?}");
+        assert_eq!(cells.cell(0, v).as_deref(), Ok(v));
+        assert_eq!(code_page_refused("v", false, true, v), None, "{v:?}");
+    }
+}
+
 /// A column whose values may have come cut (SQL Server's `TEXTSIZE`): every value of it is
 /// refused in every SQL copy and every text format, whatever it holds and whatever its other
 /// marks, on any engine the mark is given on; NULL is copied; an unmarked column as before.

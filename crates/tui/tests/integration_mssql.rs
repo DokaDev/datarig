@@ -3388,3 +3388,109 @@ async fn an_import_asks_for_a_key_as_its_index_does() {
     };
     dropped_after(&url, &p, test).await;
 }
+
+/// Drops what [`text_that_is_not_utf16_is_never_written_as_if_it_were_the_value`] makes.
+const DROP_UTF16: &str = "DROP TABLE IF EXISTS dbo.zz_utf16";
+
+/// A value with half of a surrogate pair is shown marked. It is in no copy and no export, and a row it is the
+/// key of is not edited by it; a row found otherwise is, and a U+FFFD the server holds is a character
+/// as any other. Makes table `dbo.zz_utf16` and drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn text_that_is_not_utf16_is_never_written_as_if_it_were_the_value() {
+    use datarig_tui::app::Results;
+    use datarig_tui::app::action::Action;
+    use datarig_tui::app::edit::EditAction;
+    let Some(url) = url("text_that_is_not_utf16_is_never_written_as_if_it_were_the_value") else { return };
+    let _schema = SCHEMA.write().await;
+    setup(
+        &url,
+        &[
+            DROP_UTF16,
+            "CREATE TABLE dbo.zz_utf16 (k nvarchar(10) COLLATE Latin1_General_BIN2 NOT NULL PRIMARY KEY, v nvarchar(10))",
+            "INSERT dbo.zz_utf16 VALUES (N'a' + NCHAR(55357), N'broken'), (N'a' + NCHAR(65533), N'held'), (N'z', N'last')",
+        ],
+    )
+    .await;
+    let _undo = Undo(url.clone(), vec![DROP_UTF16.into()]);
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.clone()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let kept = KeptClipboard::default();
+    let open = kept.clone();
+    app.set_clipboard(Arc::new(move || Ok(Box::new(open.clone()) as Box<dyn datarig_tui::clipboard::SystemClipboard>)));
+    app.set_env_lookup(Arc::new(|_: &str| None));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    pump(&mut app, &mut rx, 30, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let told = |a: &App| {
+        let flashed = a.transient.as_ref().map(|(n, _)| n.render(&a.i18n).to_string()).unwrap_or_default();
+        format!("{} / {flashed}", tab_status(a))
+    };
+    let pending = |a: &App| match &a.tab().results {
+        Results::Rows(rs) => rs.edit.batch.counts().total(),
+        _ => 0,
+    };
+    const ROWS: &str = "SELECT k, v FROM dbo.zz_utf16 ORDER BY k";
+    app.run(vec![ROWS.into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
+    assert_eq!(cell(&app).as_deref(), Some("\u{FFFD}UTF-16:a\u{FFFD}"), "{}", told(&app));
+    let reason = "column \u{201c}k\u{201d} has a value that is not valid UTF-16";
+    for text in ["copy insert all", "copy csv all", "copy json all"] {
+        command(&mut app, text);
+        assert!(told(&app).contains(reason), "{text}: {}", told(&app));
+        assert!(kept.0.lock().unwrap().is_empty(), "{text}: nothing copied");
+    }
+    let dir = std::env::temp_dir().join(format!("datarig-utf16-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (text, ext) in [("export fetched", "csv"), ("export fetched", "sql"), ("export", "json")] {
+        let path = dir.join(format!("k.{ext}"));
+        command(&mut app, &format!("{text} {}", path.display()));
+        pump(&mut app, &mut rx, 20, |a| !a.exporting(a.tab().id)).await;
+        assert!(told(&app).contains(reason), "{text} {ext}: {}", told(&app));
+        assert!(!path.exists(), "{text} {ext}: nothing written");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    // Each row's `v` set to NULL and applied: only the row whose key is text is changed.
+    app.focus = datarig_tui::app::Focus::Results;
+    for (row, changed) in [(0, false), (1, true)] {
+        app.run(vec![ROWS.into()]);
+        pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
+        app.focus = datarig_tui::app::Focus::Results;
+        (app.tab_mut().grid.row, app.tab_mut().grid.col) = (row, 1);
+        app.dispatch(Action::Edit(EditAction::SetNull));
+        let _ = tokio::time::timeout(Duration::from_secs(5), async {
+            while pending(&app) == 0 {
+                let ev = rx.recv().await.expect("an event");
+                app.on_app_event(ev);
+            }
+        })
+        .await;
+        if pending(&app) == 1 {
+            app.dispatch(Action::Edit(EditAction::Apply));
+            pump(&mut app, &mut rx, 15, |a| a.ask.is_some()).await;
+            let _ = screen(&mut app, 120, 30);
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            key(&mut app, KeyCode::Char('y'));
+            let done = |a: &App| pending(a) == 0 || !told(a).contains("Applying") && idle(a) && a.ask.is_none();
+            pump(&mut app, &mut rx, 15, done).await;
+        }
+        assert_eq!(told(&app).contains("Applied 1 change"), changed, "row {row}: {}", told(&app));
+        if pending(&app) > 0 {
+            app.dispatch(Action::Edit(EditAction::Discard));
+            key(&mut app, KeyCode::Char('y'));
+        }
+    }
+    drop(app);
+    let (session, mut events) = query_session(&url).await;
+    let held = "IF (SELECT COUNT(*) FROM dbo.zz_utf16 WHERE v IS NULL) <> 1 OR NOT EXISTS (SELECT 1 FROM dbo.zz_utf16 \
+                WHERE v IS NULL AND UNICODE(SUBSTRING(k, 2, 1)) = 65533) THROW 50000, N'another row was changed', 1";
+    execute(&session, &mut events, 1, held).await;
+    session.close();
+}

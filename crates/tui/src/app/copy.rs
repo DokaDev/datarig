@@ -1472,6 +1472,7 @@ impl App {
             export::NotWhole::NotShownWhole => self.i18n.label(Label::CopySqlWhyNotShownWhole).to_string(),
             export::NotWhole::ShownAlike => self.i18n.label(Label::CopySqlWhyShownAlike).to_string(),
             export::NotWhole::NotDecoded => self.i18n.label(Label::CopySqlWhyNotDecoded).to_string(),
+            export::NotWhole::NotUtf16 => self.i18n.label(Label::CopySqlWhyNotUtf16).to_string(),
             export::NotWhole::Variant => self.i18n.label(Label::CopySqlWhyVariant).to_string(),
             export::NotWhole::BinaryResults => self.i18n.label(Label::CopySqlWhyBinaryResults).to_string(),
             export::NotWhole::MayBeCut => self.i18n.label(Label::CopySqlWhyMayBeCut).to_string(),

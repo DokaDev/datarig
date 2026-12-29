@@ -3,7 +3,7 @@ use std::{borrow::Cow, sync::Arc};
 use crate::{
     sql_read_bytes::SqlReadBytes,
     xml::{XmlData, XmlSchema},
-    ColumnData, VarLenType,
+    ColumnData,
 };
 
 pub(crate) async fn decode<R>(
@@ -14,9 +14,12 @@ pub(crate) async fn decode<R>(
 where
     R: SqlReadBytes + Unpin,
 {
-    let xml = super::string::decode(src, VarLenType::Xml, len, None)
-        .await?
-        .map(|data| {
+    // datarig: a value that is not valid UTF-16 as its bytes.
+    let text = match super::string::decode_utf16(src, len).await? {
+        Ok(text) => text,
+        Err(bytes) => return Ok(bytes),
+    };
+    let xml = text.map(|data| {
             let mut data = XmlData::new(data);
 
             if let Some(schema) = schema {

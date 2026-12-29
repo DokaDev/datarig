@@ -190,8 +190,11 @@ where
                 return Err(Error::Protocol("sql_variant: invalid nchar length".into()));
             }
 
-            let buf: Vec<u16> = buf.chunks(2).map(LittleEndian::read_u16).collect();
-            ColumnData::String(Some(String::from_utf16(&buf)?.into()))
+            // datarig: a value that is not valid UTF-16 as its bytes.
+            match super::string::utf16(&buf)? {
+                Some(text) => ColumnData::String(Some(text.into())),
+                None => ColumnData::InvalidUtf16(buf.into()),
+            }
         }
         VarLenType::BigBinary | VarLenType::BigVarBin => {
             // propData = max length (2 bytes)
@@ -520,6 +523,12 @@ pub(crate) fn encode(dst: &mut BytesMut, data: ColumnData<'_>) -> crate::Result<
             body.put_u16_le(max_len);
             body.extend_from_slice(&bytes);
             true
+        }
+        // datarig: read, never sent.
+        ColumnData::InvalidUtf16(_) => {
+            return Err(Error::Conversion(
+                "text that is not valid UTF-16 is not sent".into(),
+            ));
         }
         ColumnData::Xml(Some(_)) => {
             return Err(Error::Conversion(

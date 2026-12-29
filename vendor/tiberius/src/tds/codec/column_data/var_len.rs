@@ -23,9 +23,11 @@ where
         // datarig: `char` and `varchar` through `string::decode_code_page`, which keeps a value
         // its code page does not decode as its bytes.
         BigChar | BigVarChar => super::string::decode_code_page(src, len, collation).await?,
-        NChar | NVarchar => {
-            ColumnData::String(super::string::decode(src, ty, len, collation).await?)
-        }
+        // datarig: a value that is not valid UTF-16 as its bytes.
+        NChar | NVarchar => match super::string::decode_utf16(src, len).await? {
+            Ok(text) => ColumnData::String(text.map(Into::into)),
+            Err(bytes) => bytes,
+        },
         Money => {
             let len = src.read_u8().await?;
             super::money::decode(src, len).await?

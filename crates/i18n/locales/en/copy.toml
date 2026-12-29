@@ -44,6 +44,7 @@
 "copy.sql_why.not_shown_whole" = "has a value that is not shown whole"
 "copy.sql_why.shown_alike" = "has a value shown the same as a value of another kind (SQLite shows bytes and text alike as 0x…, a float's infinity and the text Inf alike, and the number 1 and the text '1' alike in a BLOB or ANY column or one without a type)"
 "copy.sql_why.not_decoded" = "has a value its code page could not decode (shown as its bytes)"
+"copy.sql_why.not_utf16" = "has a value that is not valid UTF-16 (shown with a mark in each broken place, which is not the value)"
 "copy.sql_why.variant" = "is a sql_variant, whose values would be written as text, not as the types they hold"
 "copy.sql_why.binary_results" = "was read while the session's results were binary, which sends text, and MariaDB's INET6, UUID and INET4, as bytes (SET NAMES utf8mb4 to copy it)"
 "copy.sql_why.may_be_cut" = "may have values cut short by this session's TEXTSIZE: SET TEXTSIZE 2147483647 and run the query again"

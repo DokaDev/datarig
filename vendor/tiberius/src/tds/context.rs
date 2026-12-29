@@ -126,6 +126,9 @@ impl Context {
     /// losslessly (replacing invalid sequences with U+FFFD) rather than
     /// erroring. See
     /// [`Config::lossy_utf16_decoding`](crate::Config::lossy_utf16_decoding).
+    ///
+    /// datarig: no longer read: such a value is `ColumnData::InvalidUtf16` whatever it says.
+    #[allow(dead_code)]
     pub(crate) fn lossy_utf16(&self) -> bool {
         self.lossy_utf16
     }

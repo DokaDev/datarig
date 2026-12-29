@@ -169,6 +169,23 @@ fn a_modules_text_says_the_settings_it_was_made_under_that_differ() {
     );
 }
 
+/// What is shown for a name that is not valid UTF-16 is another name, and the statement with it
+/// would run.
+#[test]
+fn a_table_with_a_name_that_is_not_utf16_has_no_ddl() {
+    let shown = datarig_core::driver::not_utf16(&[0x63, 0, 0x3D, 0xD8]);
+    let refused = Err(DbError::KindUnsupported(NOT_UTF16_KIND.into()));
+    let mut t = orders();
+    t.columns.push(column(&shown, "nvarchar(20)", true));
+    assert_eq!(write_table(&t), refused);
+    let mut t = orders();
+    t.name = shown;
+    assert_eq!(write_table(&t), refused);
+    let mut t = orders();
+    t.columns.push(column("c\u{FFFD}", "nvarchar(20)", true));
+    assert!(write_table(&t).is_ok(), "a name the server holds");
+}
+
 #[test]
 fn a_typed_name_is_read_as_sql_server_reads_names() {
     let parts = typed_name;

@@ -135,7 +135,7 @@ fn text_of_a_code_page_not_known_to_agree_is_read_whole_only_in_ascii() {
 /// of any other type are as before.
 #[test]
 fn a_value_its_code_page_does_not_decode_is_marked_not_decoded() {
-    use datarig_core::driver::{ReadIn, not_decoded_bytes};
+    use datarig_core::driver::{ReadIn, Undecoded, undecoded};
     use datarig_core::export::{NotWhole, Refused, SqlColumn, code_page_refused, sql_cells};
     use datarig_core::sql::dialect::Dialect;
     let bytes = |b: &[u8]| ColumnData::Binary(Some(b.to_vec().into()));
@@ -167,7 +167,7 @@ fn a_value_its_code_page_does_not_decode_is_marked_not_decoded() {
     assert_eq!(decoded(&[b'a', 0xD6], 936).as_deref(), Some("\u{FFFD}0x61D6"));
     // A code page without a table read from the server is not decoded with another's.
     assert_eq!(decoded(&[0xA2, 0xE3], 949).as_deref(), Some("\u{FFFD}0xA2E3"));
-    assert_eq!(not_decoded_bytes("\u{FFFD}0xC9A1"), Some("0xC9A1"));
+    assert_eq!(undecoded("\u{FFFD}0xC9A1"), Some(Undecoded::Bytes("0xC9A1")));
     // Only text in a code page can be not decoded.
     for (t, marked) in [
         (ColumnType::BigVarChar, true),
@@ -196,6 +196,22 @@ fn a_value_its_code_page_does_not_decode_is_marked_not_decoded() {
     assert_eq!(cells.cell(0, "\u{ac00}").as_deref(), Ok("\u{ac00}"));
     assert_eq!(code_page_refused("v", false, true, "\u{FFFD}0xC9A1"), refused.clone().err());
     assert_eq!(code_page_refused("v", false, true, "\u{ac00}"), None);
+}
+
+/// The columns of UTF-16 text say that a value of theirs may not be text, and such a value is
+/// shown marked; a column of numbers, dates or bytes never says it.
+#[test]
+fn a_column_of_utf16_text_says_a_value_may_not_be_text() {
+    use tiberius::Column;
+    let marked = |t| columns(&[Column::new("c".into(), t)], false)[0].undecodable;
+    for t in [ColumnType::NVarchar, ColumnType::NChar, ColumnType::NText, ColumnType::Xml, ColumnType::SSVariant] {
+        assert!(marked(t), "{t:?}");
+    }
+    for t in [ColumnType::Int4, ColumnType::Datetime2, ColumnType::BigVarBin, ColumnType::Guid, ColumnType::Udt] {
+        assert!(!marked(t), "{t:?}");
+    }
+    let half = ColumnData::InvalidUtf16(vec![0x61, 0, 0x3D, 0xD8].into());
+    assert_eq!(cell(&half).as_deref(), Some("\u{FFFD}UTF-16:a\u{FFFD}"));
 }
 
 /// Only `(max)` types, `text`, `ntext` and `image` are cut by the session's `TEXTSIZE`, and

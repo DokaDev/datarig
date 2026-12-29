@@ -32,8 +32,8 @@ fn read_b_varchar(cur: &mut Cursor<&[u8]>) -> crate::Result<String> {
         units.push(cur.read_u16::<LittleEndian>()?);
     }
 
-    String::from_utf16(&units)
-        .map_err(|_| Error::Protocol("Login ACK: ProgName is not valid UTF-16".into()))
+    // datarig: a name to show: an invalid unit is replaced. Upstream failed the login.
+    Ok(String::from_utf16_lossy(&units))
 }
 
 impl TokenLoginAck {

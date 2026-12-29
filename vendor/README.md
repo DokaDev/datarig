@@ -500,6 +500,22 @@ Every change in the source is marked with a `datarig:` comment.
   `Error::Encoding` for a code page without a table (437, 850) or bytes a table does not define.
   ASCII bytes are text as before. Written back into a `sql_variant` (`sql_variant::encode`) it
   is the `varchar` it came as; it is never sent without that type.
+- `src/tds/codec/column_data.rs`, `src/tds/codec/column_data/string.rs`,
+  `src/tds/codec/column_data/var_len.rs`, `src/tds/codec/column_data/text.rs`,
+  `src/tds/codec/column_data/xml.rs`, `src/tds/codec/column_data/sql_variant.rs`: an `nchar`,
+  `nvarchar`, `ntext` or `xml` value that is not valid UTF-16, also one held in a `sql_variant`,
+  is `ColumnData::InvalidUtf16`, a new value form: its bytes, for the caller to mark. The server
+  stores any 16-bit units (half of a surrogate pair among them), and sends such a half of valid
+  text where it cuts a long `FOR JSON` or `FOR XML` result into rows. Upstream failed the whole
+  result with `Error::Protocol`, which no caller can tell from a stream out of step, so the
+  connection had to be dropped; with `Config::lossy_utf16_decoding` it put U+FFFD in place of the
+  unit without a word, so the caller took another text for the value. That setting does nothing
+  here. A value of an odd number of bytes stays an error. It is never sent.
+- `src/sql_read_bytes.rs`, `src/tds/codec/token/token_error.rs`,
+  `src/tds/codec/token/token_env_change.rs`, `src/tds/codec/token/token_col_info.rs`,
+  `src/tds/codec/token/token_tab_name.rs`, `src/tds/codec/token/token_login_ack.rs`: a name (a result column's, a database's) or the text
+  of an error or a `PRINT` that is not valid UTF-16 is read with U+FFFD in place of each invalid
+  unit. Upstream failed the connection.
 - `src/tds/collation.rs`: `Collation::code_page`, the number of the collation's code page
   (65001 for UTF-8, 437 and 850 by the sort order, else of the table it decodes with; `None`
   when not known). A collation with the UTF-8 flag (`fUTF8`) is UTF-8 (`Collation::encoding`);

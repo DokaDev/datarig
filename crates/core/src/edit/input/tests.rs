@@ -752,6 +752,14 @@ fn sql_server_text_is_taken_where_the_columns_code_page_keeps_it() {
     assert_eq!(check_input(MS, &unknown, "plain ~"), OK);
     assert_eq!(check_input(MS, &unknown, "\u{4e2d}"), Err(Invalid::CodePage));
     assert_eq!(check_input(MS, &column("varchar(10)", ValueKind::Text, &[]), "caf\u{e9}"), Err(Invalid::CodePage));
+    // What a result shows for a value it could not read, whole or typed on: never stored.
+    let wide = column("nvarchar(40)", ValueKind::Text, &[]);
+    for shown in ["\u{FFFD}UTF-16:a\u{FFFD}b", "\u{FFFD}UTF-16:a\u{FFFD}bx", "\u{FFFD}0xC9A1"] {
+        assert_eq!(check_input(MS, &wide, shown), Err(Invalid::Unread), "{shown}");
+    }
+    for text in ["\u{FFFD}", "a\u{FFFD}b", "UTF-16:a"] {
+        assert_eq!(check_input(MS, &wide, text), Ok(()), "{text}");
+    }
     // A Unicode type keeps every character.
     let unicode = mssql_text("nvarchar(10)", None);
     assert_eq!(check_input(MS, &unicode, "caf\u{e9} \u{d55c}\u{1f600}"), OK);

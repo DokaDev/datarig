@@ -1005,6 +1005,52 @@ async fn a_cloned_or_pasted_row_holds_the_blob_it_came_from() {
     assert_eq!(held(&path, "SELECT count(*) FROM c"), ["Integer(4)"], "nothing more written");
 }
 
+/// Bytes in a `TEXT` column are shown as `0x…`, which there is six characters of text: the cell editor
+/// never starts with it, nor other cells selected with it take it, so an edit cannot store it in
+/// place of the bytes. The same of text in a `BLOB` column that spells bytes. A blob in a `BLOB`
+/// column is edited as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_editor_never_writes_shown_bytes_as_text() {
+    use datarig_tui::app::action::Action;
+    use datarig_tui::app::edit::EditAction;
+    let dir = Scratch::new("shown-bytes");
+    let path = dir.db("CREATE TABLE s(id INTEGER PRIMARY KEY, t TEXT, b BLOB);
+         INSERT INTO s VALUES (1, 'x', X'01'), (2, X'C9A1', '0xABCD'), (3, CAST(X'61FF' AS TEXT), X'ABCD');");
+    let (mut app, mut rx) = app_with(profile(&path));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let before = held(&path, "SELECT t, b FROM s ORDER BY id");
+    let open = |a: &App| a.cell_edit_open();
+    let text = |a: &App| a.tab().cell_edit.as_ref().map(|e| e.input.text().to_string());
+    // The cell, the row selected with it, and what the editor starts with.
+    for (row, col, with, starts) in
+        [(1, 1, None, ""), (1, 1, Some(0), ""), (2, 1, Some(0), ""), (1, 2, Some(0), ""), (2, 2, None, "0xABCD")]
+    {
+        app.run(vec!["SELECT * FROM s ORDER BY id".into()]);
+        pump(&mut app, &mut rx, 10, |a| idle(a) && matches!(a.tab().results, datarig_tui::app::Results::Rows(_))).await;
+        app.focus = datarig_tui::app::Focus::Results;
+        let g = &mut app.tab_mut().grid;
+        (g.row, g.col, g.anchor) = (row, col, with.map(|r| (r, col)));
+        press(&mut app, 'e');
+        pump(&mut app, &mut rx, 10, open).await;
+        assert_eq!(text(&app).as_deref(), Some(starts), "{row} {col} {with:?}");
+        key(&mut app, KeyCode::Enter);
+        assert!(!open(&app) && !pending(&app), "{row} {col} {with:?}: nothing typed, nothing changed");
+    }
+    assert_eq!(held(&path, "SELECT t, b FROM s ORDER BY id"), before);
+    // Typed text replaces the bytes.
+    app.tab_mut().grid.anchor = None;
+    (app.tab_mut().grid.row, app.tab_mut().grid.col) = (1, 1);
+    press(&mut app, 'e');
+    press(&mut app, 'n');
+    key(&mut app, KeyCode::Enter);
+    app.dispatch(Action::Edit(EditAction::Apply));
+    press(&mut app, 'y');
+    pump(&mut app, &mut rx, 10, |a| idle(a) && !pending(a)).await;
+    assert_eq!(held(&path, "SELECT typeof(t) = 'text' AND t = 'n' FROM s WHERE id = 2"), ["Integer(1)"]);
+}
+
 /// Values typed, pasted, set to NULL and filled in a grid whose columns were moved (#365), one of
 /// them hidden, a new row and a row deleted, applied: each value is in the column it was put in on
 /// screen.

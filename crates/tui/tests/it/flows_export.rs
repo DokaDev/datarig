@@ -1984,6 +1984,42 @@ fn a_value_not_decoded_is_marked_and_never_copied_or_exported() {
     assert_eq!(clip.last().as_deref(), Some("1\t\u{ac00}\n3\t0xC9A1"));
 }
 
+/// A value that is not valid UTF-16 (half of a surrogate pair) is shown behind a mark in the look
+/// of NULL, with U+FFFD where it is broken; the viewer says so in words. No copy or export takes
+/// it. A value that holds U+FFFD itself is text, and is copied.
+#[test]
+fn a_value_that_is_not_utf16_is_marked_and_never_copied_or_exported() {
+    use datarig_tui::widgets::grid::viewer_text_of;
+    let dir = scratch("not-utf16");
+    let mut h = Harness::connected(Lang::En);
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    let half = "\u{FFFD}UTF-16:a\u{FFFD}b";
+    undecoded_result(&mut h, &[("1", half), ("2", "a\u{FFFD}b")]);
+    h.key(KeyCode::Tab);
+    assert!(h.screen(80, 24).contains(half));
+    let datarig_tui::app::Results::Rows(rs) = &h.app.tab().results else { panic!("rows") };
+    let viewed = |row| viewer_text_of(rs, row, 1, &h.app.i18n).expect("a cell").1;
+    assert_eq!(viewed(0), "(not valid UTF-16, shown with a mark in each broken place) a\u{FFFD}b");
+    assert_eq!(viewed(1), "a\u{FFFD}b");
+    let copies = || clip.texts.lock().unwrap().len();
+    let reason = "column “ko” has a value that is not valid UTF-16";
+    for format in ["tsv", "csv", "json"] {
+        h.command(&format!("copy {format} all"));
+        assert!(told(&h).contains(reason), "{format}: {}", told(&h));
+        assert_eq!(copies(), 0, "{format}: nothing copied");
+    }
+    for ext in ["json", "csv"] {
+        let path = dir.join(format!("half.{ext}"));
+        h.command(&format!("export fetched {}", path.display()));
+        pump_until(&mut h, "the end", done);
+        assert!(status(&h).contains(reason), "{ext}: {}", status(&h));
+        assert!(!path.exists(), "{ext}: nothing written");
+    }
+    undecoded_result(&mut h, &[("2", "a\u{FFFD}b")]);
+    h.command("copy tsv all");
+    assert_eq!(clip.last().as_deref(), Some("2\ta\u{FFFD}b"));
+}
+
 /// A result whose `nv` column's values may have come cut (a SQL Server `nvarchar(max)` read
 /// under a limited `TEXTSIZE`), its rows `rows`; nothing sent since.
 fn cut_result(h: &mut Harness, rows: &[(&str, Option<&str>)]) {
