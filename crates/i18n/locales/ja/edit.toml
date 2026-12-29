@@ -123,7 +123,7 @@
 "edit.preview.not_whole" = "{column} が全体表示されていないため、行を再特定できません"
 "edit.preview.invalid" = "{column} に許容されない値が入っています。修正するか元に戻してください"
 "edit.preview.not_counted" = "カウントされていません"
-"edit.preview.no_one_of_k" = "同一の行が {count} 件一致しますが、このデータベースでは 1 件だけ変更できません"
+"edit.preview.no_one_of_k" = "同一の行が {count} 件一致しますが、このデータベースではそのうち 1 件だけを変更することはできません"
 "edit.preview.internal" = "SQL 文を正しく生成できなかったため、何も適用できません"
 "edit.preview.choose" = "同一の行が {count} 件一致します"
 "edit.preview.unseen" = "同一に見える行が {count} 件一致しますが、このアカウントから見えない列がテーブルにある可能性があり (権限がテーブル全体に及んでいません)、実際には異なる行かもしれません"
