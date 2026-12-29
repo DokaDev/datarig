@@ -1,8 +1,9 @@
 # Server monitor
 
 The Monitor tab shows what a connection's server says about its load and its sessions:
-PostgreSQL 12 or later, MySQL 8.0.17 or later (Amazon Aurora MySQL from version 3) and
-MariaDB 10.6 or later, self-managed or a managed service. On an older server the tab says there
+PostgreSQL 12 or later, MySQL 8.0.17 or later (Amazon Aurora MySQL from version 3),
+MariaDB 10.6 or later and SQL Server 2017 or later, self-managed or a managed service (what differs
+on SQL Server is [below](#sql-server)). On an older server the tab says there
 is no server monitor there and why; `r` tries again. It reads, and acts on the server only when you
 ask it to: `c` cancels a session's statement and `X` ends
 a session (see [Cancelling and ending sessions](#cancelling-and-ending-sessions)).
@@ -314,6 +315,9 @@ lists both, dimmed with the reason when they cannot be sent:
   action to different servers). A monitor connection not confirmed when it opened offers no
   action at all.
 
+Until the server answers, the status bar says what is waited for and for how long. On SQL Server an
+answer that does not come within about eight seconds counts as lost, and the monitor connects again.
+
 Sent is not done. The answer says what the server said: refused (with the privilege it needs),
 nothing sent (the session ended, another session took its id, it runs another statement),
 sent, or sent with its answer lost. A sent action is then confirmed by reads of the session 1, 3
@@ -335,6 +339,7 @@ On managed services:
 | Azure Database for PostgreSQL | none | `azure_pg_admin` or `pg_signal_backend` |
 | MySQL | none | `CONNECTION_ADMIN` |
 | Amazon RDS and Aurora MySQL | `mysql.rds_kill_query`, `mysql.rds_kill` | `CONNECTION_ADMIN` |
+| SQL Server | none | `ALTER ANY CONNECTION` |
 
 The provider is read from the server: on PostgreSQL Amazon RDS, Aurora, Google Cloud SQL,
 AlloyDB and Azure are recognised, on MySQL Amazon RDS and Aurora. Another managed MySQL service
@@ -386,6 +391,46 @@ read as on MySQL; what differs:
   Amazon RDS for MariaDB a refused `KILL` goes through `mysql.rds_kill_query` and
   `mysql.rds_kill`. A refused action names `CONNECTION ADMIN`, the grant that allows it.
 
+## SQL Server
+
+The views and keys are the same. What differs:
+
+- **Permission.** A SQL Server login without `VIEW SERVER PERFORMANCE STATE` (`VIEW SERVER STATE` before SQL
+  Server 2022) sees only its own session, so the tab says which one it needs and shows nothing else. Once it
+  is granted, `r` reads again. Taken away while the tab is open, the tab clears and says so.
+- **Overview.** Batches per second (a batch may hold several statements), sessions by state, cache hits,
+  pages read and written, lock waits and deadlocks. The server counts neither rows nor statements by type,
+  so those charts are not there.
+- **Batch age.** The server tells when a batch arrived, not when the statement in it started, so the
+  column counts from the batch. The statement shown is the one that runs now, not the whole batch. A
+  statement with simple values may be shown as the server keeps it, with `@1` in place of a value.
+- **Idle sessions** show their last batch. That need not be the one that took a lock they still hold.
+  For a query tab of datarig it is often datarig's own question about the transaction: the list then says
+  so, or, for a tab of this window, names the tab and what it did last:
+  the statement it ran, or the changes of a result it applied after it.
+- **Locks** are read with every read of the view. Each waiting session is shown with everyone the server
+  names as blocking it (one of them may itself only be ahead in the queue), and with the table and index it waits
+  for. A name the login may not read is shown by its number. Two owners that are no session have a line
+  of their own: a distributed transaction whose session has gone, and one whose recovery the server put off. They
+  cannot be ended here.
+- **`c` is not there**: SQL Server has no command that stops only another session's statement. `X` ends the
+  session.
+- **`X`** runs `KILL`, which needs `ALTER ANY CONNECTION`, for your login's own other sessions too. It is sent
+  only if the session still has the connection and the login the row showed, as the server gives a number again at
+  once. The check and the `KILL` are two statements of one batch, so a very short moment between them remains.
+- **The rollback** after it can take as long as the changes did, and the locks stay until it is done. The reads
+  after it say how far it is by the server's estimate. For a session that ran nothing the server shows no
+  rollback, so datarig says that it may still be going on.
+- **Connection pools.** A pool that hands a connection to its next user gives it a new login time. Such a
+  session is not ended, as it is no longer what the row showed; read the list again.
+- **Replication** is not read yet ([#1289](https://github.com/DokaDev/datarig/issues/1289)): the view says so, and
+  that whether the server replicates is not known.
+- **Azure.** Azure SQL Managed Instance is read as SQL Server is, but it is not tested. Azure SQL Database, and
+  a server whose engine edition datarig does not know, are refused
+  ([#1290](https://github.com/DokaDev/datarig/issues/1290)).
+- Times are worked out by the server from its local clock. When that clock is moved (daylight saving time), an age
+  that spans the change is off by as much, or not shown.
+
 ## What the account sees
 
 What the account may not see is said in the tab, with what would show it, never shown as
@@ -405,4 +450,6 @@ nothing:
 | PostgreSQL | `pg_read_all_stats` | WAL senders and the WAL receiver without their state and positions (a standby's received and replayed positions still show) |
 | MySQL | `REPLICATION CLIENT` | that whether the server takes changes from another is not known |
 | MySQL | `PROCESS` | that the servers taking changes from it are not known (only the account's own sessions are listed) |
+| SQL Server | `VIEW SERVER PERFORMANCE STATE`, or `VIEW SERVER STATE` before SQL Server 2022 | nothing but the permission it needs |
+| SQL Server | access to a database, or to a table in it | what a session waits for by its number there, without its name |
 | MySQL | `SELECT` on `performance_schema` | that each channel's last heartbeat and last transaction, and a group's members, are not known |
