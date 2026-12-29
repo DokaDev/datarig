@@ -6,6 +6,8 @@ use datarig_core::driver::{Capabilities, DbError, EditFormat, ExplainFormat};
 use datarig_core::engine::{
     EngineFacts, EngineId, EngineSpec, Fact, MssqlFacts, PingIdentity, Provider, ServerFacts, Topology, Version, Why,
 };
+use datarig_core::monitor::MonitorFormat;
+use datarig_core::monitor::format::MssqlMonitor;
 use datarig_core::sql::dialect::Dialect;
 
 /// The dialect its text is read and written in.
@@ -67,9 +69,16 @@ pub(crate) const NAMES_SQL: &str = "SELECT CASE WHEN N'abcdefghijklmnopqrstuvwxy
 
 /// Which session the connection is: its number, when it logged in, and whether its login may see
 /// the other sessions of the server (without that permission it sees its own only, and one that
-/// is not listed says nothing). Read in one batch with [`NAMES_SQL`].
+/// is not listed says nothing): `VIEW SERVER STATE` shows them, and so does SQL Server 2022's `VIEW
+/// SERVER PERFORMANCE STATE` alone. Read in one batch with [`NAMES_SQL`].
 pub(crate) const SESSION_SQL: &str = "SELECT CAST(@@SPID AS int), CONVERT(varchar(23), s.login_time, 126), \
-     HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER STATE') FROM sys.dm_exec_sessions s WHERE s.session_id = @@SPID";
+     CASE WHEN HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER STATE') = 1 \
+     OR HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER PERFORMANCE STATE') = 1 THEN 1 ELSE 0 END FROM sys.dm_exec_sessions s WHERE s.session_id = @@SPID";
+
+/// What the monitor reads the server with, from what its probe found.
+pub(crate) fn monitor_format(m: MssqlMonitor) -> MonitorFormat {
+    MonitorFormat::SqlServer(m)
+}
 
 /// The query that says whether session `id`, logged in at `login`, is still on its server: the
 /// server gives a number again, not with the same login. `None` when the login does not see it

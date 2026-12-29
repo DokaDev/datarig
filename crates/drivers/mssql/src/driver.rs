@@ -38,8 +38,8 @@ impl Driver for MssqlDriver {
         ENGINES
     }
 
-    /// A query or metadata session; a monitor session fails at once (not built), and a session
-    /// of a read-only profile too, before anything is sent.
+    /// A query, metadata or monitor session; one of a read-only profile opens only when its login
+    /// is proved to write nothing.
     fn connect(
         &self,
         cfg: &ConnectionConfig,
@@ -103,12 +103,6 @@ fn internal_error() -> DbError {
     DbError::Connection(Fault::other("internal error in the SQL Server driver (it panicked)"))
 }
 
-/// Why a session of `role` does not open before anything is sent: a monitor session (not
-/// built).
-fn refused_at_once(role: SessionRole) -> Option<DbError> {
-    (role == SessionRole::Monitor).then_some(DbError::NotSupported)
-}
-
 async fn run_session(
     cfg: &ConnectionConfig,
     role: SessionRole,
@@ -121,9 +115,6 @@ async fn run_session(
     let failed = |error: DbError, auth: bool| {
         let _ = events.send(DbEvent::ConnectFailed { error, auth });
     };
-    if let Some(error) = refused_at_once(role) {
-        return failed(error, false);
-    }
     let mut target = match Target::of(cfg) {
         Ok(target) => target,
         Err(error) => return failed(error, false),
@@ -194,7 +185,10 @@ async fn run_session(
     let mut served = Served::new(conn, events, rx, opts.page_size, &canceller, target.database.clone());
     served.read_only = opts.read_only;
     drop(canceller);
-    session::serve(served, role).await;
+    match role {
+        SessionRole::Monitor => crate::monitor::serve(served).await,
+        SessionRole::Query | SessionRole::Meta => session::serve(served, role).await,
+    }
 }
 
 #[cfg(test)]

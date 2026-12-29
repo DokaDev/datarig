@@ -115,13 +115,7 @@ pub fn cases() -> Vec<Case<Opening>> {
         Case {
             name: "monitor session, confirmed",
             input: Opening { role: SessionRole::Monitor, proof: Proof::Confirmed },
-            expect: &[
-                (Pg, "Open"),
-                (MySql, "Open"),
-                (MariaDb, "Open"),
-                (Sqlite, "Open"),
-                (Engine::SqlServer, "Refused(\"the session's read-only setting was not confirmed\")"),
-            ],
+            expect: &[(Pg, "Open"), (MySql, "Open"), (MariaDb, "Open"), (Sqlite, "Open"), (Engine::SqlServer, "Open")],
         },
         Case {
             name: "monitor session, read-only per transaction",
@@ -142,7 +136,7 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (MySql, "OpenUnconfirmed(\"what the server answered\")"),
                 (MariaDb, "OpenUnconfirmed(\"what the server answered\")"),
                 (Sqlite, "Refused(\"what the server answered\")"),
-                (Engine::SqlServer, "Refused(\"the session's read-only setting was not confirmed\")"),
+                (Engine::SqlServer, "Refused(\"what the server answered\")"),
             ],
         },
         Case {

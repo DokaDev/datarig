@@ -1,0 +1,419 @@
+//! The monitor session (`SessionRole::Monitor`) against a real SQL Server (2022 and 2025 in CI's
+//! `integration (SQL Server)` jobs).
+//!
+//! `DATARIG_TEST_MSSQL_URL` and `DATARIG_TEST_MSSQL_ADMIN_URL` as for `integration_mssql.rs`;
+//! unset, each test prints `SKIPPED` (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). The
+//! monitor only reads. What it should see the tests make with sessions of their own, in a
+//! database `zz_mon_<pid>` and with a login of that name, both dropped after each test. The tests
+//! run one at a time ([`SERIAL`]).
+
+use datarig_core::driver::{
+    ConnectOptions, DbCommand, DbError, DbEvent, Driver, PagingMode, Session, SessionRole, TxRule,
+};
+use datarig_core::monitor::locks::{self, Holder, Tree};
+use datarig_core::monitor::{
+    Blocker, FullText, GaugeKind, MonitorFormat, SessionList, SessionRow, SessionState, SessionsWanted, Snapshot,
+    TextAsk, Tx, Want,
+};
+use datarig_core::profile::ConnectionConfig;
+use datarig_driver_mssql::MssqlDriver;
+use std::io::Write;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+/// Held by each test while it runs.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+const PASSWORD: &str = "Zz-mon-pw-1";
+
+const TICK: Want =
+    Want { sessions: Some(SessionsWanted { idle: true }), locks: true, server: true, limit: Duration::from_secs(10) };
+
+fn admin_url(test: &str) -> Option<String> {
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    match (var("DATARIG_TEST_MSSQL_URL"), var("DATARIG_TEST_MSSQL_ADMIN_URL")) {
+        (Some(_), Some(admin)) => Some(admin),
+        _ => {
+            if std::env::var("DATARIG_REQUIRE_MSSQL").is_ok_and(|v| v == "1") {
+                panic!(
+                    "DATARIG_TEST_MSSQL_URL and DATARIG_TEST_MSSQL_ADMIN_URL must be set when DATARIG_REQUIRE_MSSQL=1"
+                );
+            }
+            let _ = writeln!(std::io::stderr(), "SKIPPED {test}: see integration_mssql.rs for the server to start");
+            None
+        }
+    }
+}
+
+/// The login and the database of this process's tests.
+fn name() -> String {
+    format!("zz_mon_{}", std::process::id())
+}
+
+/// `url` in database `db`, with its own login or another.
+fn at(url: &str, login: Option<&str>, db: &str) -> String {
+    let (_, rest) = url.split_once("://").expect("a URL");
+    let (own, server) = rest.rsplit_once('@').expect("a URL with a login");
+    let (server, _) = server.split_once('/').unwrap_or((server, ""));
+    let login = login.map_or(own.to_string(), |l| format!("{l}:{PASSWORD}"));
+    format!("mssql://{login}@{server}/{db}")
+}
+
+struct Conn {
+    session: Session,
+    rx: UnboundedReceiver<DbEvent>,
+    /// What the monitor's probe found, and the query for a query session's own session.
+    monitor: Option<Result<MonitorFormat, DbError>>,
+    there: Option<String>,
+    next: u64,
+}
+
+impl Conn {
+    async fn try_open(url: &str, role: SessionRole, tag: &str, read_only: bool) -> Result<Conn, DbError> {
+        let cfg = ConnectionConfig {
+            name: "zz_mssql".into(),
+            driver: "sqlserver".into(),
+            dsn: Some(url.to_string()),
+            sslmode: "require".into(),
+            ..ConnectionConfig::default()
+        };
+        let (events, rx) = unbounded_channel();
+        let mut opts = ConnectOptions::new(500, role, tag);
+        opts.read_only = read_only;
+        let session = MssqlDriver.connect(&cfg, role, opts, events);
+        let mut c = Conn { session, rx, monitor: None, there: None, next: 0 };
+        loop {
+            match c.event().await {
+                DbEvent::ConnectFailed { error, .. } => return Err(error),
+                DbEvent::Connected if role != SessionRole::Monitor => {}
+                DbEvent::SessionQuery { sql, .. } => {
+                    c.there = sql;
+                    return Ok(c);
+                }
+                DbEvent::Monitor(found) => {
+                    c.monitor = Some(found);
+                    return Ok(c);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    async fn open(url: &str, tag: &str) -> Conn {
+        Conn::try_open(url, SessionRole::Query, tag, false).await.expect("a query session")
+    }
+
+    async fn monitor(url: &str) -> Conn {
+        Conn::try_open(url, SessionRole::Monitor, "zz-mon", false).await.expect("a monitor session")
+    }
+
+    async fn event(&mut self) -> DbEvent {
+        tokio::time::timeout(Duration::from_secs(60), self.rx.recv())
+            .await
+            .expect("an event in time")
+            .expect("an event")
+    }
+
+    /// Sends `sql` without waiting for its answer.
+    fn send(&mut self, sql: &str) -> u64 {
+        self.next += 1;
+        self.session.send(DbCommand::Execute {
+            id: self.next,
+            statements: vec![sql.to_string()],
+            paging: PagingMode::Hold,
+            tx: TxRule::Auto,
+            max_rows: None,
+        });
+        self.next
+    }
+
+    async fn answer(&mut self, id: u64) -> Result<(), DbError> {
+        loop {
+            match self.event().await {
+                DbEvent::Done { id: i, .. } | DbEvent::Page { id: i, .. } if i == id => return Ok(()),
+                DbEvent::Failed { id: i, error, .. } if i == id => return Err(error),
+                _ => {}
+            }
+        }
+    }
+
+    async fn run(&mut self, sql: &str) {
+        let id = self.send(sql);
+        if let Err(e) = self.answer(id).await {
+            panic!("{sql}: {e:?}");
+        }
+    }
+
+    async fn tick(&mut self, want: Want) -> Result<Snapshot, DbError> {
+        self.next += 1;
+        let asked = self.next;
+        self.session.send(DbCommand::MonitorTick { request: asked, want });
+        match self.event().await {
+            DbEvent::MonitorSnapshot { request, result } if request == asked => result,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The first tick whose sessions satisfy `ready`, within ten seconds.
+    async fn when(&mut self, ready: impl Fn(&SessionList) -> bool) -> Snapshot {
+        let start = Instant::now();
+        loop {
+            let s = self.tick(TICK).await.expect("a tick");
+            if ready(s.sessions.as_ref().expect("sessions")) {
+                return s;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "not seen in time: {:?}", s.sessions);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    async fn text(&mut self, ask: TextAsk) -> FullText {
+        self.next += 1;
+        self.session.send(DbCommand::MonitorQueryText { request: self.next, ask });
+        match self.event().await {
+            DbEvent::MonitorQueryText { result, .. } => result.expect("the text"),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// The row of the test's query session opened as `tag`.
+fn of<'a>(list: &'a SessionList, tag: &str) -> Option<&'a SessionRow> {
+    let application = format!("datarig-q-{tag}");
+    list.rows.iter().find(|r| r.application.as_deref() == Some(application.as_str()))
+}
+
+fn waits(list: &SessionList, application: &str) -> bool {
+    of(list, application).is_some_and(SessionRow::waits_for_lock)
+}
+
+fn ask(s: &Snapshot, application: &str) -> TextAsk {
+    let list = s.sessions.as_ref().unwrap();
+    let r = of(list, application).unwrap();
+    TextAsk {
+        session: r.key,
+        query_started: r.query_started,
+        start: r.query.as_ref().map(|q| q.text.clone()).unwrap_or_default(),
+        seen: list.time,
+        stamp: r.statement.clone(),
+    }
+}
+
+/// Runs `body` with the administrator's URL in a database of the tests' own, which is dropped
+/// after it, whatever became of it.
+async fn with_database<F, Fut>(test: &str, body: F)
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let Some(url) = admin_url(test) else { return };
+    let _one = SERIAL.lock().await;
+    let n = name();
+    let clean = [
+        format!("IF DB_ID('{n}') IS NOT NULL ALTER DATABASE [{n}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE"),
+        format!("DROP DATABASE IF EXISTS [{n}]"),
+        format!("IF SUSER_ID('{n}') IS NOT NULL DROP LOGIN [{n}]"),
+    ];
+    let mut admin = Conn::open(&at(&url, None, "master"), "zz-mon-admin").await;
+    for sql in &clean {
+        admin.run(sql).await;
+    }
+    admin.run(&format!("CREATE DATABASE [{n}]")).await;
+    let done = tokio::spawn(body(at(&url, None, &n))).await;
+    // A session that just closed may still be on the server: its login is dropped once it is not.
+    for sql in &clean {
+        let start = Instant::now();
+        loop {
+            let id = admin.send(sql);
+            match admin.answer(id).await {
+                Ok(()) => break,
+                Err(e) if start.elapsed() > Duration::from_secs(15) => panic!("{sql}: {e:?}"),
+                Err(_) => tokio::time::sleep(Duration::from_millis(200)).await,
+            }
+        }
+    }
+    admin.session.close();
+    if let Err(e) = done {
+        std::panic::resume_unwind(e.into_panic());
+    }
+}
+
+/// Two thousand rows, a page of which a parallel read waits for.
+const TABLE: &str = "CREATE TABLE dbo.zz_t (id int PRIMARY KEY, v int NOT NULL, pad char(200) NOT NULL DEFAULT 'x'); \
+     INSERT dbo.zz_t (id, v) SELECT TOP 2000 ROW_NUMBER() OVER (ORDER BY (SELECT 1)), 0 \
+     FROM sys.all_columns a CROSS JOIN sys.all_columns b";
+
+#[tokio::test]
+async fn the_sessions_show_who_waits_for_whom_behind_a_sleeping_head() {
+    with_database("the_sessions_show_who_waits_for_whom_behind_a_sleeping_head", |url| async move {
+        let mut head = Conn::open(&url, "zz-mon-head").await;
+        head.run(TABLE).await;
+        head.run("BEGIN TRAN; UPDATE dbo.zz_t SET v = 1 WHERE id = 1").await;
+        let mut writer = Conn::open(&url, "zz-mon-writer").await;
+        writer.send("SET LOCK_TIMEOUT 30000; BEGIN TRAN; UPDATE dbo.zz_t SET v = 2 WHERE id = 1; ROLLBACK");
+        let mut reader = Conn::open(&url, "zz-mon-reader").await;
+        reader.send(
+            "SET LOCK_TIMEOUT 30000; SELECT SUM(v), COUNT(DISTINCT pad) FROM dbo.zz_t \
+             OPTION (USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'), MAXDOP 4)",
+        );
+        let mut m = Conn::monitor(&url).await;
+        assert!(matches!(m.monitor, Some(Ok(MonitorFormat::SqlServer(_)))), "{:?}", m.monitor);
+        let s = m.when(|l| waits(l, "zz-mon-writer") && waits(l, "zz-mon-reader")).await;
+        let list = s.sessions.as_ref().unwrap();
+        let head_row = of(list, "zz-mon-head").unwrap();
+        let writer_row = of(list, "zz-mon-writer").unwrap();
+        assert_eq!(head_row.state, SessionState::IdleInTx);
+        assert!(matches!(head_row.tx, Tx::Since(_)));
+        assert!(head_row.query.is_some(), "its last batch");
+        assert!(writer_row.query.as_ref().unwrap().text.starts_with("UPDATE"), "{:?}", writer_row.query);
+        assert_eq!(writer_row.blocked_by, Some(vec![Blocker::Session(head_row.key.id)]));
+        // The reader may wait behind the writer, which is ahead of it in the queue: either way the
+        // sleeping session is at the root.
+        let tree = Tree::build(&locks::edges(Some(list), s.locks.as_ref(), true));
+        for waiter in [writer_row, of(list, "zz-mon-reader").unwrap()] {
+            assert!(!waiter.blocked_by.as_ref().unwrap().is_empty());
+            let at = tree.lines.iter().position(|l| l.node == Holder::Session(waiter.key.id)).unwrap();
+            let (root, sure) = tree.root_of(at).unwrap();
+            assert_eq!((tree.lines[root].node.clone(), sure), (Holder::Session(head_row.key.id), true));
+        }
+        let waiting = s.gauges.iter().find(|g| g.kind == GaugeKind::StateWaiting).unwrap().value;
+        assert!(waiting >= 2, "{waiting}");
+        assert_eq!(list.rows.iter().filter(|r| r.monitor).count(), 1);
+        // The next batches are the monitor's own, one for each read.
+        let own = s.sample.own.statements;
+        assert_eq!(m.tick(TICK).await.unwrap().sample.own.statements, own + 1);
+        head.run("ROLLBACK").await;
+        m.when(|l| !waits(l, "zz-mon-writer") && !waits(l, "zz-mon-reader")).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_open_schema_change_holds_up_no_read() {
+    with_database("an_open_schema_change_holds_up_no_read", |url| async move {
+        let mut change = Conn::open(&url, "zz-mon-change").await;
+        change.run(TABLE).await;
+        change.run("BEGIN TRAN; ALTER TABLE dbo.zz_t ADD w int").await;
+        let mut m = Conn::monitor(&url).await;
+        let start = Instant::now();
+        let s = m.tick(TICK).await.expect("a tick beside an open ALTER TABLE");
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(of(s.sessions.as_ref().unwrap(), "zz-mon-change").unwrap().state, SessionState::IdleInTx);
+        change.run("ROLLBACK").await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_read_past_its_limit_fails_alone() {
+    with_database("a_read_past_its_limit_fails_alone", |url| async move {
+        let mut m = Conn::monitor(&url).await;
+        let limit = Duration::from_micros(1);
+        let slow = m.tick(Want { limit, ..TICK }).await;
+        assert_eq!(slow.unwrap_err(), DbError::NoAnswer(limit));
+        m.tick(TICK).await.expect("the connection still reads");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_login_is_told_the_permission_it_needs_and_sees_all_once_it_has_it() {
+    with_database("a_login_is_told_the_permission_it_needs", |url| async move {
+        const NEEDS: &str = "VIEW SERVER PERFORMANCE STATE";
+        let n = name();
+        let mut admin = Conn::open(&at(&url, None, "master"), "zz-mon-granting").await;
+        admin.run(&format!("CREATE LOGIN [{n}] WITH PASSWORD = '{PASSWORD}', CHECK_POLICY = OFF")).await;
+        let login = at(&url, Some(&n), "master");
+        let refused = Conn::monitor(&login).await;
+        assert_eq!(refused.monitor, Some(Err(DbError::MonitorNeeds(NEEDS))));
+        for permission in [NEEDS, "VIEW SERVER STATE"] {
+            admin.run(&format!("GRANT {permission} TO [{n}]")).await;
+            let mut m = Conn::monitor(&login).await;
+            let sees = |s: Snapshot| of(&s.sessions.unwrap(), "zz-mon-granting").is_some();
+            assert!(sees(m.tick(TICK).await.expect(permission)));
+            // Taken away while the connection is open: said, and never an empty list.
+            admin.run(&format!("REVOKE {permission} FROM [{n}]")).await;
+            assert_eq!(m.tick(TICK).await.unwrap_err(), DbError::MonitorNeeds(NEEDS));
+            // Given back: the same connection reads on.
+            admin.run(&format!("GRANT {permission} TO [{n}]")).await;
+            assert!(sees(m.tick(TICK).await.expect("given back")));
+            admin.run(&format!("REVOKE {permission} FROM [{n}]")).await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_statements_whole_text_is_read_only_while_it_is_the_one_shown() {
+    with_database("a_statements_whole_text_is_read_only_while_it_is_the_one_shown", |url| async move {
+        let mut side = Conn::open(&url, "zz-mon-side").await;
+        // Two statements of one batch, the first long to read and short to run.
+        side.send(&format!("WAITFOR /* {} zz_end */ DELAY '00:00:03'; WAITFOR DELAY '00:00:30'", "y".repeat(400)));
+        let mut m = Conn::monitor(&url).await;
+        let s = m.when(|l| of(l, "zz-mon-side").is_some_and(|r| r.state == SessionState::Active)).await;
+        let shown = ask(&s, "zz-mon-side");
+        assert!(of(s.sessions.as_ref().unwrap(), "zz-mon-side").unwrap().query.as_ref().unwrap().shortened);
+        match m.text(shown.clone()).await {
+            FullText::Text { text } => {
+                assert!(text.text.contains("zz_end") && !text.text.contains("00:00:30"), "{text:?}");
+                assert!(!text.shortened);
+            }
+            other => panic!("{other:?}"),
+        }
+        let start = Instant::now();
+        while m.text(shown.clone()).await != FullText::Moved {
+            assert!(start.elapsed() < Duration::from_secs(10), "the first statement still runs");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        side.session.close();
+        let start = Instant::now();
+        while m.text(shown.clone()).await != FullText::Gone {
+            assert!(start.elapsed() < Duration::from_secs(40), "the session is still there");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_read_only_profile_monitors_with_a_login_proved_to_write_nothing() {
+    with_database("a_read_only_profile_monitors", |url| async move {
+        let n = name();
+        let writes = Conn::try_open(&url, SessionRole::Monitor, "zz-mon", true).await;
+        assert!(matches!(writes.map(|_| ()), Err(DbError::ReadOnlyWrites { .. })));
+        let mut admin = Conn::open(&at(&url, None, "master"), "zz-mon-granting").await;
+        admin.run(&format!("CREATE LOGIN [{n}] WITH PASSWORD = '{PASSWORD}', CHECK_POLICY = OFF")).await;
+        admin.run(&format!("GRANT VIEW SERVER PERFORMANCE STATE TO [{n}]")).await;
+        let login = at(&url, Some(&n), "master");
+        let mut m = Conn::try_open(&login, SessionRole::Monitor, "zz-mon", true).await.expect("a proved login");
+        m.tick(TICK).await.expect("a tick");
+    })
+    .await;
+}
+
+/// The permission of SQL Server 2022 alone shows other sessions, so whether a lost session is
+/// still there can be asked.
+#[tokio::test]
+async fn a_login_with_the_newer_permission_alone_can_ask_for_a_lost_session() {
+    with_database("a_login_with_the_newer_permission_alone", |url| async move {
+        let n = name();
+        let mut admin = Conn::open(&at(&url, None, "master"), "zz-mon-granting").await;
+        admin.run(&format!("CREATE LOGIN [{n}] WITH PASSWORD = '{PASSWORD}', CHECK_POLICY = OFF")).await;
+        let login = at(&url, Some(&n), "master");
+        assert_eq!(Conn::open(&login, "zz-mon-login").await.there, None, "it sees itself only");
+        admin.run(&format!("GRANT VIEW SERVER PERFORMANCE STATE TO [{n}]")).await;
+        assert!(Conn::open(&login, "zz-mon-login").await.there.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_monitor_session_runs_no_statement() {
+    with_database("the_monitor_session_runs_no_statement", |url| async move {
+        let mut m = Conn::monitor(&url).await;
+        let id = m.send("SELECT 1");
+        assert_eq!(m.answer(id).await, Err(DbError::NotSupported));
+        m.tick(TICK).await.expect("it still reads");
+    })
+    .await;
+}

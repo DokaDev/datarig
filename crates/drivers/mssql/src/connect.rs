@@ -237,7 +237,7 @@ pub(crate) fn path(default: Option<String>) -> Vec<String> {
 }
 
 /// Sets what a session of `role` runs with: [`SESSION_OPTIONS`], then its lock wait limit (a
-/// metadata session never waits for a lock; a query session waits `lock_wait`, else as the
+/// metadata or monitor session never waits for a lock; a query session waits `lock_wait`, else as the
 /// server says), then for a query session what it starts with, each statement judged again
 /// (`sql::risk::mssql::session_set`) and run alone.
 pub(crate) async fn settle(
