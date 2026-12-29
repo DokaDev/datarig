@@ -28,7 +28,7 @@ impl Target {
     pub(crate) fn of(cfg: &ConnectionConfig) -> Result<Self, DbError> {
         let settings = |why: String| DbError::Settings(Fault::other(why));
         if cfg.misread_address() {
-            return Err(DbError::Settings(Fault::other(datarig_core::profile::MISREAD_ADDRESS)));
+            return Err(DbError::Settings(datarig_core::profile::misread_fault()));
         }
         let tls = cfg.tls().map_err(DbError::Tls)?;
         match &cfg.dsn {

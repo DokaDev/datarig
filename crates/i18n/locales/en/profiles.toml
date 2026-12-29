@@ -31,7 +31,7 @@
 "dsn.err.port" = "invalid port"
 "dsn.err.encoding" = "invalid %-escape"
 "dsn.err.host" = "invalid host"
-"dsn.err.unclear" = "it cannot be told where the password ends: write its special characters as %XX"
+"dsn.err.unclear" = "unclear; write @ as %40, / as %2F, ? as %3F, = as %3D"
 "dsn.err.param" = "unsupported parameter “{name}” (only sslmode, sslrootcert, sslcert, sslkey)"
 "dsn.err.param_mysql" = "unsupported parameter “{name}” (a mysql:// URL takes none)"
 "dsn.err.sslmode" = "unknown sslmode"

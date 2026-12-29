@@ -15,6 +15,7 @@ pub mod ssh;
 pub mod tunnel;
 
 use crate::engine::{self, Expected};
+use crate::fault::{Fault, FaultKind};
 use crate::secret::{PasswordSource, SourceKind};
 use crate::tls::{TlsFile, TlsMode, TlsProblem, TlsSettings};
 use serde::{Deserialize, Deserializer};
@@ -103,6 +104,11 @@ fn redact_dsn(text: &str) -> String {
 
 /// Why a connection with [`ConnectionConfig::misread_address`] is not opened.
 pub const MISREAD_ADDRESS: &str = "the name of the server has something else in it, such as options after a semicolon";
+
+/// The fault of a connection with [`ConnectionConfig::misread_address`].
+pub fn misread_fault() -> Fault {
+    Fault::new(FaultKind::ServerUnclear, MISREAD_ADDRESS)
+}
 
 /// Server `host` of a field, for the user to see: [`HIDDEN_DSN`] when it has more in it than a name.
 pub fn shown_server(host: &str) -> &str {

@@ -367,7 +367,11 @@ impl App {
             DbError::NotRepeatable(r) => return self.i18n.msg(&crate::app::pages::why(r)).to_string(),
             DbError::Settings(f) => {
                 self.error_log().record("db.settings", f);
-                Label::DbSettings
+                match f.kind {
+                    // What to do about it: such a connection may have worked in an earlier version.
+                    FaultKind::ServerUnclear => Label::DbServerUnclear,
+                    _ => Label::DbSettings,
+                }
             }
             DbError::Transport(e) => return self.dial_error_text(e),
             DbError::Connection(f) => {

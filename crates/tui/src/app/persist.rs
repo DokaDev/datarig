@@ -836,6 +836,7 @@ pub fn fault_reason(f: &Fault) -> Msg {
     match &f.kind {
         FaultKind::Io(kind) => io_reason(*kind),
         FaultKind::HostNotFound => Label::DbHostNotFound.into(),
+        FaultKind::ServerUnclear => Label::DbServerUnclear.into(),
         FaultKind::Toml { line: Some(line) } => Msg::FaultTomlLine { line: line.to_string() },
         FaultKind::Toml { line: None } => Label::FaultToml.into(),
         FaultKind::NotStored { name, line } => Msg::SecretErrorNoNew { key: name.clone(), line: line.to_string() },

@@ -18,6 +18,9 @@ pub enum FaultKind {
     Io(io::ErrorKind),
     /// A host name could not be resolved to an address.
     HostNotFound,
+    /// Which part of a connection's address is the server cannot be told for certain
+    /// ([`crate::profile::ConnectionConfig::misread_address`]): nothing was looked up.
+    ServerUnclear,
     /// A TOML file does not parse (or a value has the wrong type); the line (1-based) when
     /// known.
     Toml { line: Option<usize> },

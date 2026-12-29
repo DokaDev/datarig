@@ -790,3 +790,41 @@ fn a_reason_is_told_without_the_words_that_are_left_out() {
         assert!(said.contains(says) && !said.contains("hunterX9"), "{says}: {said}");
     }
 }
+
+/// Who is not let in has a connection that may have worked before: it is said how to write the address, as it
+/// opens and in the form, and nothing of the address.
+#[tokio::test]
+async fn a_refused_address_says_how_it_has_to_be_written() {
+    for (name, dsn) in [
+        ("mysql", "mysql://me:zzMARK@srv/shop@x"),
+        ("sqlserver", "sqlserver://me:password=zzMARK@srv/shop"),
+        ("postgres", "postgres://me:zzMARK@srv/a@x"),
+    ] {
+        for (lang, says) in [(Lang::En, "write @ as %40, / as %2F, ? as %3F"), (Lang::Ko, "@는 %40, /는 %2F, ?는 %3F")]
+        {
+            let cfg = config(name, dsn);
+            let (error, asked) = said(&cfg.connections[0], name).await;
+            assert!(asked.is_empty(), "{dsn} looks up {asked:?}");
+            // Written as it is told, it leads to the server.
+            let right = dsn.replace("shop@", "shop%40").replace("/a@", "/a%40").replace("password=", "password%3D");
+            let (_, asked) = said(&config(name, &right).connections[0], name).await;
+            assert_eq!(asked, ["srv"], "{right}");
+            let mut h = Harness::with_config(&cfg, lang);
+            h.explore("one");
+            h.key(KeyCode::Enter);
+            h.meta_db("one", DbEvent::ConnectFailed { error, auth: false });
+            let why = h.node_error("one").unwrap_or_default();
+            assert!(why.contains(says) && !why.contains(MARK), "{dsn}: {why}");
+            h.command("messages");
+            let screen = h.screen(260, 40);
+            assert!(screen.contains("%2F"), "{dsn}: not in the messages\n{screen}");
+            h.key(KeyCode::Esc);
+            h.explore("one");
+            h.keys("e");
+            for (w, rows) in [(80, 24), (120, 40)] {
+                let form = h.screen(w, rows);
+                assert!(form.contains("%40") && form.contains("%3D") && !form.contains(MARK), "{dsn}, {w}:\n{form}");
+            }
+        }
+    }
+}

@@ -29,7 +29,7 @@
 "dsn.err.port" = "잘못된 포트"
 "dsn.err.encoding" = "잘못된 %-이스케이프"
 "dsn.err.host" = "잘못된 호스트"
-"dsn.err.unclear" = "비밀번호가 어디서 끝나는지 알 수 없습니다. 비밀번호의 특수 문자는 %XX로 적으세요"
+"dsn.err.unclear" = "@는 %40, /는 %2F, ?는 %3F, =는 %3D로 쓰세요(모호함)"
 "dsn.err.param" = "지원하지 않는 매개변수 “{name}” (sslmode, sslrootcert, sslcert, sslkey만 가능)"
 "dsn.err.param_mysql" = "지원하지 않는 매개변수 “{name}” (mysql:// URL은 매개변수를 받지 않음)"
 "dsn.err.sslmode" = "알 수 없는 sslmode"
