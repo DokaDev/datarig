@@ -56,6 +56,7 @@
 "db.file_not_found" = "no file there (connecting never creates one)"
 "db.file_not_a_file" = "not a regular file"
 "db.file_unreadable" = "it cannot be read (permissions or a broken link)"
+"db.file_replaced_now" = "another program was replacing it at that moment: connect again"
 "db.refused" = "the connection was refused (is the server running?)"
 "db.host_not_found" = "the host name could not be resolved"
 "db.cut" = "the connection was cut"

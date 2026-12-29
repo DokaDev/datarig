@@ -140,7 +140,7 @@ impl FileId {
         }
         #[cfg(not(unix))]
         {
-            Ok(FileId(fs::canonicalize(path)?))
+            Ok(FileId(crate::fsutil::real_path(path)?))
         }
     }
 }

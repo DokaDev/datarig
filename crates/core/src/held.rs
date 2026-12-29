@@ -21,8 +21,9 @@
 //! has it open. The session goes on with the old one, so what it writes is not in the file that its
 //! path leads to: [`Hold::astray`] says so, and the driver asks before and after it writes.
 //!
-//! Looking a file up (`metadata`, `canonicalize`, listing its folder) opens nothing.
+//! Looking a file up (`metadata`, [`real_path`], listing its folder) opens nothing that has locks.
 
+use crate::fsutil::real_path;
 use std::fs::{self, File};
 use std::io;
 use std::ops::Deref;
@@ -55,7 +56,7 @@ impl Id {
 
     #[cfg(not(unix))]
     fn of(path: &Path) -> io::Result<Self> {
-        fs::canonicalize(path).map(Self)
+        real_path(path).map(Self)
     }
 }
 
@@ -288,7 +289,7 @@ pub struct Hold {
 impl Hold {
     pub fn on(path: &Path) -> io::Result<Self> {
         let named = path.to_path_buf();
-        let path = fs::canonicalize(path)?;
+        let path = real_path(path)?;
         let mut all = held();
         let id = Id::of(&path)?;
         match all.iter_mut().find(|h| h.id == id && h.live()) {
@@ -453,11 +454,15 @@ pub fn astray(path: &Path) -> Option<Astray> {
 /// the old rows over it. Known for as long as the program runs, or until they are gone. Only what a
 /// session here saw counts: files that a program left beside its own database as it was killed are
 /// the library's to repair, and no reason to keep the database shut.
-pub fn left_beside(path: &Path) -> Option<Astray> {
-    let real = fs::canonicalize(path).ok()?;
+///
+/// An error: it cannot be told now, and nothing may be opened there.
+pub fn left_beside(path: &Path) -> io::Result<Option<Astray>> {
+    let real = real_path(path)?;
     let mut all = held();
     all.retain(|h| h.live() || !h.beside(true).is_empty());
-    all.iter().filter(|h| h.path == real).find_map(|h| {
+    // The new file may be named in another case, where the file system does not tell them apart.
+    let there = |h: &&Held| h.path == real || real_path(&h.path).is_ok_and(|p| p == real);
+    Ok(all.iter().filter(there).find_map(|h| {
         let at = match h.elsewhere(&real) {
             Some(_) => At::Another,
             None if h.changed() => At::Changed,
@@ -465,7 +470,7 @@ pub fn left_beside(path: &Path) -> Option<Astray> {
         };
         let beside = h.beside(true);
         (!beside.is_empty()).then(|| Astray { path: path.display().to_string(), at, beside })
-    })
+    }))
 }
 
 /// Whether a session still has the file open that it opened by `path`.

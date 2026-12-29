@@ -109,14 +109,14 @@ fn a_file_moved_during_a_look_and_put_back_is_not_changed() {
     });
     assert_eq!(at(), Some(At::Another));
     fs::rename(&away, &db).unwrap();
-    assert_eq!((at(), left_beside(&db)), (None, None));
+    assert_eq!((at(), left_beside(&db).unwrap()), (None, None));
 
     // Nothing is there when the file's size and time are read.
     fs::rename(&db, &away).unwrap();
     hold.note();
     assert_eq!(at(), Some(At::Nothing));
     fs::rename(&away, &db).unwrap();
-    assert_eq!((at(), left_beside(&db)), (None, None));
+    assert_eq!((at(), left_beside(&db).unwrap()), (None, None));
 
     // Written to while it was away, it is still told.
     fs::rename(&db, &away).unwrap();
@@ -124,7 +124,32 @@ fn a_file_moved_during_a_look_and_put_back_is_not_changed() {
     fs::write(&away, "more rows").unwrap();
     fs::rename(&away, &db).unwrap();
     hold.note();
-    assert_eq!((at(), left_beside(&db).map(|a| a.at)), (Some(At::Changed), Some(At::Changed)));
+    assert_eq!((at(), left_beside(&db).unwrap().map(|a| a.at)), (Some(At::Changed), Some(At::Changed)));
     drop(hold);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// The new file may be named in another case than the old one, where the file system does not tell them
+/// apart. A path that cannot be looked up is not said to be clean.
+#[test]
+fn files_left_beside_are_found_in_another_case_and_a_failed_look_is_an_error() {
+    let d = dir("case");
+    let db = d.join("f.db");
+    for name in ["f.db", "f.db-wal"] {
+        fs::write(d.join(name), "rows").unwrap();
+    }
+    let hold = Hold::on(&db).unwrap();
+    hold.may_write();
+    drop(hold);
+    fs::remove_file(&db).unwrap();
+    assert_eq!(left_beside(&db).unwrap_err().kind(), io::ErrorKind::NotFound);
+    let upper = d.join("F.DB");
+    fs::write(&upper, "another one").unwrap();
+    if db.exists() {
+        for path in [&db, &upper] {
+            let a = left_beside(path).unwrap().expect("its -wal file is there");
+            assert_eq!((a.at, a.beside), (At::Another, vec!["f.db-wal".to_string()]));
+        }
+    }
     fs::remove_dir_all(&d).unwrap();
 }

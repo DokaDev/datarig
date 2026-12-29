@@ -736,3 +736,49 @@ fn an_error_says_which_step_it_was() {
     assert_eq!((e.kind(), e.to_string().starts_with("could not read the file: ")), (io::ErrorKind::InvalidData, true));
     fs::remove_dir_all(d).unwrap();
 }
+
+/// Answers from the moment a file is replaced are not taken, and one that never settles is an error.
+#[test]
+fn a_path_counts_once_it_is_said_twice() {
+    let ask = |answers: &[Result<&str, io::ErrorKind>]| {
+        let mut left = answers.iter().cycle();
+        let r = settled(|| left.next().unwrap().map(PathBuf::from).map_err(Into::into), |e| e.kind() == Denied);
+        r.map(|p| p.display().to_string()).map_err(|e| e.kind())
+    };
+    use io::ErrorKind::{NotFound, PermissionDenied as Denied, ResourceBusy};
+    assert_eq!(ask(&[Ok("f")]), Ok("f".into()));
+    assert_eq!(ask(&[Ok("deleted/1"), Ok("f"), Ok("deleted/2"), Err(Denied), Ok("f"), Ok("f")]), Ok("f".into()));
+    assert_eq!(ask(&[Ok("deleted/1"), Ok("f")]), Err(ResourceBusy));
+    assert_eq!(ask(&[Err(Denied)]), Err(Denied));
+    assert_eq!(ask(&[Ok("deleted/1"), Err(NotFound), Ok("f")]), Err(NotFound), "said at once");
+}
+
+/// A file keeps its path while it is replaced all the time.
+#[test]
+fn a_replaced_file_keeps_its_path() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let d = change_dir("path-of-replaced");
+    let (path, over) = (d.join("f"), AtomicBool::new(false));
+    fs::write(&path, "0").unwrap();
+    let real = fs::canonicalize(&path).unwrap();
+    let mut said = std::collections::BTreeMap::<String, u32>::new();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            while !over.load(Ordering::SeqCst) {
+                change(&path, true, |_| write("1")).unwrap();
+            }
+        });
+        let until = Instant::now() + Duration::from_millis(1000);
+        while Instant::now() < until {
+            let answer = match real_path(&path) {
+                Ok(p) if p == real => "right".to_string(),
+                Ok(p) => format!("wrong: {}", p.display()),
+                Err(e) => format!("none: {:?}", e.kind()),
+            };
+            *said.entry(answer).or_default() += 1;
+        }
+        over.store(true, Ordering::SeqCst);
+    });
+    assert!(said.contains_key("right") && !said.keys().any(|k| k.starts_with("wrong")), "{said:?}");
+    fs::remove_dir_all(d).unwrap();
+}
