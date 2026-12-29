@@ -77,6 +77,12 @@ pub(crate) async fn login(
     Ok(LoggedIn { conn, encryption })
 }
 
+/// Runs `sql`, a `COMMIT` or `ROLLBACK` of the driver's own that returns no rows: it takes as long as the
+/// server needs, which sends nothing meanwhile.
+pub(crate) async fn end(conn: &mut Conn, sql: &str) -> Result<(), tiberius::error::Error> {
+    conn.simple_query_unlimited(sql).await?.into_results().await.map(drop)
+}
+
 /// How a connection whose PRELOGIN took `taken` goes, for a profile in `mode`: `OFF` encrypts
 /// the login only, which is shown as plain (the rest is).
 pub(crate) fn encryption(mode: TlsMode, taken: Option<EncryptionLevel>) -> Encryption {

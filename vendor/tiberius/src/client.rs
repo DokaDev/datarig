@@ -235,6 +235,32 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
         Ok(result)
     }
 
+    /// datarig: [`query`], its answer waited for as long as it takes: `Config::command_timeout` does
+    /// not hold for it.
+    ///
+    /// [`query`]: #method.query
+    pub async fn query_unlimited<'a, 'b>(
+        &'a mut self,
+        query: impl Into<Cow<'b, str>>,
+        params: &'b [&'b dyn ToSql],
+    ) -> crate::Result<QueryStream<'a>>
+    where
+        'a: 'b,
+    {
+        self.connection.flush_stream().await?;
+        let rpc_params = Self::rpc_params(query);
+
+        let params = params.iter().map(|p| p.to_sql());
+        self.rpc_perform_query(RpcProcId::ExecuteSQL, rpc_params, params)
+            .await?;
+
+        let ts = TokenStream::new(&mut self.connection);
+        let mut result = QueryStream::new(ts.try_unfold_within(None));
+        result.forward_to_metadata().await?;
+
+        Ok(result)
+    }
+
     /// Execute multiple queries, delimited with `;` and return multiple result
     /// sets; one for each query.
     ///
@@ -289,6 +315,32 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
         let ts = TokenStream::new(&mut self.connection);
 
         let mut result = QueryStream::new(ts.try_unfold());
+        result.forward_to_metadata().await?;
+
+        Ok(result)
+    }
+
+    /// datarig: [`simple_query`], its answer waited for as long as it takes: `Config::command_timeout`
+    /// does not hold for it.
+    ///
+    /// [`simple_query`]: #method.simple_query
+    pub async fn simple_query_unlimited<'a, 'b>(
+        &'a mut self,
+        query: impl Into<Cow<'b, str>>,
+    ) -> crate::Result<QueryStream<'a>>
+    where
+        'a: 'b,
+    {
+        self.connection.flush_stream().await?;
+
+        let req = BatchRequest::new(query, self.connection.context().transaction_descriptor());
+
+        let id = self.connection.context_mut().next_packet_id();
+        self.connection.send(PacketHeader::batch(id), req).await?;
+
+        let ts = TokenStream::new(&mut self.connection);
+
+        let mut result = QueryStream::new(ts.try_unfold_within(None));
         result.forward_to_metadata().await?;
 
         Ok(result)

@@ -275,7 +275,7 @@ async fn rows(
 /// Every row of the first result set of `sql`'s response, read to its end, and whether a column
 /// of that set may have values cut.
 async fn read_all(s: &mut Served, sql: &str) -> Result<(Vec<Vec<Cell>>, bool), Stop> {
-    let mut stream = match s.io.watched(s.conn.simple_query(sql)).await {
+    let mut stream = match s.io.watched(s.conn.simple_query_unlimited(sql)).await {
         Watched::Done(Ok(stream)) => stream,
         Watched::Done(Err(e)) => return Err(Stop::Failed(e)),
         Watched::Stopped => return Err(Stop::Cancel),
@@ -318,7 +318,7 @@ async fn read_described(s: &mut Served, sql: &str, max: usize) -> Result<(Peeked
 /// At most `max` rows of the first result set of `sql`'s response, and whether the response
 /// was read to its end (`false`: a row past them came, and the response is where it stopped).
 async fn read_capped(s: &mut Served, sql: &str, max: usize) -> Result<(PeekedRows, bool), Stop> {
-    let mut stream = match s.io.watched(s.conn.simple_query(sql)).await {
+    let mut stream = match s.io.watched(s.conn.simple_query_unlimited(sql)).await {
         Watched::Done(Ok(stream)) => stream,
         Watched::Done(Err(e)) => return Err(Stop::Failed(e)),
         Watched::Stopped => return Err(Stop::Cancel),
@@ -367,7 +367,7 @@ async fn sent(
     sink: &ExportSink,
     batch: usize,
 ) -> Result<(ExportRead, bool), Result<Stop, Own>> {
-    let mut stream = match s.io.watched(s.conn.simple_query(sql)).await {
+    let mut stream = match s.io.watched(s.conn.simple_query_unlimited(sql)).await {
         Watched::Done(Ok(stream)) => stream,
         Watched::Done(Err(e)) => return Err(Ok(Stop::Failed(e))),
         Watched::Stopped => return Err(Ok(Stop::Cancel)),
