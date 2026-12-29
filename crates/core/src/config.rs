@@ -84,6 +84,7 @@ pub mod look;
 mod merge;
 pub mod now;
 pub mod part;
+pub mod take;
 
 pub use merge::{Base, Saved};
 

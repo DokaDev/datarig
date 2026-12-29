@@ -32,18 +32,19 @@ use crate::profile::session::{SessionPreset, SessionRef};
 use crate::profile::ssh::SshSettings;
 use crate::profile::tunnel::{self, Route, TunnelPreset};
 use crate::secret::PasswordSource;
+use crate::tls::TlsMode;
 use std::time::Duration;
 use toml_edit::{Document, DocumentMut, Item};
 
 /// A config file's text, read as far as this version knows it.
 pub struct View {
-    text: String,
+    pub(super) text: String,
     config: Config,
     unread: Vec<Unread>,
     /// The connections in the file's order, as [`Config::connections`]: with the ids that are written there.
     /// One without gets another id at each reading.
-    written: Vec<Entry>,
-    doc: DocumentMut,
+    pub(super) written: Vec<Entry>,
+    pub(super) doc: DocumentMut,
 }
 
 /// What a connection opens with in this process.
@@ -95,7 +96,7 @@ impl View {
         self.written.iter().enumerate().filter_map(of).collect()
     }
 
-    fn here(&self, i: usize) -> Here<'_> {
+    pub(super) fn here(&self, i: usize) -> Here<'_> {
         self.with(&self.config.connections[i])
     }
 
@@ -112,7 +113,7 @@ impl View {
     }
 
     /// What keeps connection `i` closed as this version does not know it.
-    fn closed(&self, i: usize) -> Option<&Unread> {
+    pub(super) fn closed(&self, i: usize) -> Option<&Unread> {
         self.unread.iter().find(|u| u.closes(&self.config.connections[i], &self.config.policies))
     }
 
@@ -246,8 +247,14 @@ fn differ(
 }
 
 /// One thing that holds for a connection.
-struct Fact {
-    holds: Holds,
+pub(super) struct Fact {
+    pub(super) holds: Holds,
+    /// Its value for the user to see. `None`: it can hold a password, or is not one value.
+    pub(super) shown: Option<String>,
+    /// It decides on the server that is reached: it has to be seen.
+    pub(super) decides: bool,
+    /// It names something that is not there.
+    pub(super) missing: bool,
     /// The keys that it may come from, the closest first.
     places: Vec<Place>,
 }
@@ -259,6 +266,42 @@ enum Place {
     /// Of an entry of a table of entries: `[policy.<name>]`.
     Entry(&'static str, String, &'static str),
     Top(&'static str),
+}
+
+impl Fact {
+    fn new(holds: Holds, places: Vec<Place>) -> Self {
+        Self { holds, shown: None, decides: false, missing: false, places }
+    }
+
+    fn shown(mut self, shown: Option<String>) -> Self {
+        self.shown = shown;
+        self
+    }
+
+    /// Where it comes from first, as the user knows it.
+    pub(super) fn key(&self) -> String {
+        let key = self.places.first().map(|p| named(&p.path(0))).unwrap_or_default();
+        key.strip_prefix("connections.").map_or(key.clone(), str::to_string)
+    }
+}
+
+/// Whether `there` allows more or protects less than `here`, as far as it can be told: also of what only
+/// counts as another one in [`judge`].
+pub(super) fn shown_less(there: &Fact, here: &Fact) -> bool {
+    let key = there.key();
+    // Whatever the driver calls them.
+    let rank = |f: &Fact| match &f.holds {
+        Holds::Exactly(v) => TlsMode::ALL.iter().position(|m| v.first().is_some_and(|v| *v == format!("{m:?}"))),
+        _ => None,
+    };
+    match (&there.holds, key.as_str()) {
+        (Holds::Exactly(_), "sslmode") => rank(there) < rank(here),
+        (Holds::Exactly(v), "tunnel") => v.iter().any(|v| v == "direct"),
+        (Holds::Exactly(v), "allow_public_key_retrieval") => v.iter().any(|v| v == "true"),
+        (Holds::Exactly(v), "server_public_key_file" | "sslrootcert") => v.is_empty(),
+        (Holds::Exactly(_), _) => false,
+        _ => matches!(there.holds.against(&here.holds), Against::Looser),
+    }
 }
 
 impl Place {
@@ -276,7 +319,7 @@ impl Place {
 
 /// No `Debug`: it can hold a password.
 #[derive(PartialEq, Eq)]
-enum Holds {
+pub(super) enum Holds {
     /// Has no order: any other one is stricter.
     Exactly(Vec<String>),
     /// On is the stricter one.
@@ -318,7 +361,7 @@ impl Holds {
 }
 
 /// What holds for a connection, always the same things in the same order.
-fn facts(here: &Here) -> Vec<Fact> {
+pub(super) fn facts(here: &Here) -> Vec<Fact> {
     let ConnectionConfig {
         id: _,
         name: _,
@@ -358,7 +401,16 @@ fn facts(here: &Here) -> Vec<Fact> {
     } = here.connection;
     let mut out = Vec::new();
     let mut own = |key: &'static str, value: Vec<String>| {
-        out.push(Fact { holds: Holds::Exactly(value), places: vec![Place::Own(vec![key])] });
+        let shown = match key {
+            "dsn" => dsn.as_deref().map_or(Some(String::new()), dsn_shown),
+            "password_command" | "password_env" => None,
+            // As the driver spells it, and not how the mode is called here.
+            "sslmode" => here.connection.tls().ok().map(|t| t.mode.name(here.connection.scheme()).to_string()),
+            _ => value.first().cloned().or(Some(String::new())),
+        };
+        let decides = matches!(key, "host" | "port" | "path" | "dsn" | "driver");
+        let holds = Holds::Exactly(value);
+        out.push(Fact { decides, ..Fact::new(holds, vec![Place::Own(vec![key])]).shown(shown) });
     };
     let optional = |v: &Option<String>| v.iter().cloned().collect::<Vec<_>>();
     own("driver", vec![driver.clone()]);
@@ -386,11 +438,23 @@ fn facts(here: &Here) -> Vec<Fact> {
     let name = policy.as_deref().unwrap_or(policy::DEFAULT);
     let found = here.policies.get(Some(name)).ok();
     let there = vec![Place::Own(vec!["policy"])];
-    out.push(Fact { holds: Holds::Exactly(vec![found.is_some().to_string()]), places: there });
+    let missing = found.is_none();
+    out.push(Fact { missing, ..Fact::new(Holds::Exactly(vec![found.is_some().to_string()]), there) });
     let rules = found.unwrap_or_default();
     startup(here, name, &rules, session, session_sql, &mut out);
     self::rules(here, name, &rules, &mut out);
     out
+}
+
+/// A DSN for the user to see: without its passwords, and `None` when it cannot be told where one is.
+fn dsn_shown(text: &str) -> Option<String> {
+    let clean = bare(text).trim().to_string();
+    let after = match dsn::is_url(text) {
+        true => clean.split_once("://")?.1.split_once(['/', '?', ' ']).map_or("", |(_, rest)| rest),
+        false => dsn::conninfo(text).map(|_| "")?,
+    };
+    // A password with a slash in it ends the server's part of a URL too early.
+    (!after.contains('@')).then_some(clean)
 }
 
 /// A DSN without its passwords, in either of its forms.
@@ -439,7 +503,8 @@ fn route(here: &Here, tunnel: Option<&str>, out: &mut Vec<Fact>) {
         Err(_) => ("wrong", &none),
     };
     let which = [vec!["tunnel"], vec!["ssh", "enabled"], vec!["ssh"]].map(Place::Own);
-    out.push(Fact { holds: Holds::Exactly(vec![how.to_string()]), places: which.into() });
+    let way = Fact::new(Holds::Exactly(vec![how.to_string()]), which.into()).shown(Some(how.to_string()));
+    out.push(Fact { missing: how == "wrong", decides: true, ..way });
     let SshSettings {
         enabled: _,
         host,
@@ -462,7 +527,9 @@ fn route(here: &Here, tunnel: Option<&str>, out: &mut Vec<Fact>) {
             Some(name) => vec![Place::Entry("tunnels", name.to_string(), key), Place::Own(vec!["tunnel"])],
             None => vec![Place::Own(vec!["ssh", key])],
         };
-        out.push(Fact { holds: Holds::Exactly(value), places });
+        let shown = (!key.starts_with("secret_")).then(|| value.first().cloned().unwrap_or_default());
+        let decides = matches!(key, "host" | "port");
+        out.push(Fact { decides, ..Fact::new(Holds::Exactly(value), places).shown(shown) });
     };
     hop("host", vec![host.clone()]);
     hop("port", vec![port.to_string()]);
@@ -494,9 +561,10 @@ fn startup(here: &Here, env: &str, rules: &Policy, session: &SessionRef, own: &[
     places.extend([table, old_ref].map(|k| Place::Entry("policy", env.to_string(), k)));
     // Or the one of another environment that the connection has now.
     places.push(Place::Own(vec!["policy"]));
-    out.push(Fact { holds: Holds::Exactly(says), places });
+    let missing = matches!(preset, Some(None));
+    out.push(Fact { missing, ..Fact::new(Holds::Exactly(says), places) });
     let places = [own_key, old_own].map(|k| Place::Own(vec![k])).into();
-    out.push(Fact { holds: Holds::Exactly(own.to_vec()), places });
+    out.push(Fact::new(Holds::Exactly(own.to_vec()), places));
 }
 
 /// The rules that its environment `env` comes to.
@@ -528,7 +596,20 @@ fn rules(here: &Here, env: &str, rules: &Policy, out: &mut Vec<Fact>) {
         }
         // The rule may be the one of another environment that the connection has now.
         places.push(Place::Own(vec!["policy"]));
-        out.push(Fact { holds, places });
+        let shown = match (&holds, key) {
+            (Holds::Guard(on), "confirm") => if *on { "writes" } else { "destructive" }.to_string(),
+            (Holds::Guard(on), "commit") => if *on { "manual" } else { "auto" }.to_string(),
+            (Holds::Guard(on), "paging") => if *on { "no_hold" } else { "hold" }.to_string(),
+            (Holds::Guard(on), _) => on.to_string(),
+            // Nothing is held, so nothing is closed.
+            (Holds::Limit(Some(Duration::ZERO)), _) => String::new(),
+            (Holds::Limit(d), _) => policy::format_timeout(*d),
+            // Nothing is refused, so nothing has to be allowed.
+            (Holds::Allowed(None), _) => "*".to_string(),
+            (Holds::Allowed(Some(all)), _) => all.join(", "),
+            (Holds::Exactly(_), _) => String::new(),
+        };
+        out.push(Fact::new(holds, places).shown(Some(shown)));
     };
     rule("read_only", Holds::Guard(*read_only));
     rule("confirm", Holds::Guard(confirm.writes()));

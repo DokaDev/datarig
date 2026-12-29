@@ -110,6 +110,17 @@ impl Base {
         self.known.as_deref()
     }
 
+    /// What was told of the changes of others stays told: as `before` had it.
+    pub(super) fn seen_as(&mut self, before: &Self) {
+        self.seen.clone_from(&before.seen);
+    }
+
+    /// Everything that was changed here is saved (but for the last used connection).
+    pub fn all_saved(&self, settings: Settings, profiles: Profiles) -> bool {
+        let now = render(&self.ours, settings, Some(profiles)).and_then(|t| parse(&t));
+        matches!((parse(&self.ours), now), (Ok(saved), Ok(now)) if rest(&saved) == rest(&now))
+    }
+
     /// Write what changed here into the file at `path`: see the module's docs. Creates the file and
     /// its directory if needed. A symbolic link (dotfiles) is written through to its target, and the
     /// write is atomic ([`crate::fsutil::atomic_write`]). On an error nothing was written.
@@ -352,7 +363,7 @@ impl Entry {
 }
 
 /// The table of the file that holds the items of `kind`, by the name it has there.
-fn container(doc: &DocumentMut, kind: ConfigItem) -> &'static str {
+pub(super) fn container(doc: &DocumentMut, kind: ConfigItem) -> &'static str {
     match kind {
         ConfigItem::Tunnel => "tunnels",
         ConfigItem::Environment | ConfigItem::DefaultRules => "policy",
