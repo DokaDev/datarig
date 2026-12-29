@@ -1051,6 +1051,7 @@ impl App {
     pub fn set_paths(&mut self, paths: Paths) {
         self.spill = paths.state.as_deref().map(|s| Arc::new(datarig_core::results::spill::SpillDir::new(s)));
         self.paths = paths;
+        datarig_core::fault::ErrorLog::new(self.paths.errors_log()).restrict();
         if let Some(f) = self.config_fault.take() {
             datarig_core::fault::ErrorLog::new(self.paths.errors_log()).record("error.config", &f);
         }

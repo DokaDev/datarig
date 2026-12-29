@@ -54,3 +54,50 @@ fn a_name_that_is_not_known_is_told_from_other_errors() {
     assert_eq!(of("[grid]\ncell_colors = 1\n"), FaultKind::Toml { line: Some(2) });
     assert_eq!(of("a = [\n"), FaultKind::Toml { line: Some(1) });
 }
+
+#[cfg(unix)]
+#[test]
+fn the_log_is_for_the_user_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("datarig-fault-mode-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("errors.log");
+    let log = ErrorLog::new(Some(path.clone()));
+    let mode = || std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    log.restrict();
+    assert!(!path.exists(), "none is made for it");
+    log.record("a", &Fault::other("new"));
+    assert_eq!(mode(), 0o600);
+    // One of an earlier version, whether something is written to it or not.
+    for writes in [false, true] {
+        std::fs::write(&path, "what was there\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        if writes {
+            log.record("a", &Fault::other("more"))
+        } else {
+            log.restrict()
+        }
+        assert_eq!(mode(), 0o600);
+        assert!(std::fs::read_to_string(&path).unwrap().starts_with("what was there\n"));
+    }
+    // What a link leads to is not touched.
+    let other = dir.join("other");
+    std::fs::rename(&path, &other).unwrap();
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::os::unix::fs::symlink(&other, &path).unwrap();
+    log.restrict();
+    log.record("a", &Fault::other("through the link"));
+    assert_eq!(mode(), 0o644);
+    // A pipe nobody reads holds nothing up.
+    std::fs::remove_file(&path).unwrap();
+    if std::process::Command::new("mkfifo").arg(&path).status().is_ok_and(|s| s.success()) {
+        let (done, said) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            log.restrict();
+            let _ = done.send(());
+        });
+        assert!(said.recv_timeout(std::time::Duration::from_secs(10)).is_ok(), "it waits for a reader");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

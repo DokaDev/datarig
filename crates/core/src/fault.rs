@@ -196,9 +196,24 @@ impl From<io::Error> for Fault {
     }
 }
 
+/// The plain file at `path` is for the user alone from now on. Best effort: one of somebody else's stays as
+/// it is, and so does what a link leads to. It is not opened: a pipe would wait for a reader.
+#[cfg(unix)]
+fn only_for_the_user(path: &Path) {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let Ok(m) = std::fs::symlink_metadata(path) else { return };
+    if m.is_file() && m.uid() == rustix::process::geteuid().as_raw() && m.mode() & 0o077 != 0 {
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(m.mode() & 0o700));
+    }
+}
+
+#[cfg(not(unix))]
+fn only_for_the_user(_: &Path) {}
+
 /// `<state>/errors.log`: the raw detail of every failure the UI reported in words, one line
 /// each (`<unix seconds> <context>: <detail>`), so nothing is lost by keeping the status line
-/// short. Appending is best effort; without a state directory nothing is written.
+/// short. Appending is best effort; without a state directory nothing is written. On Unix it is for the
+/// user alone: a driver's words can have more in them than others should read.
 #[derive(Clone, Debug, Default)]
 pub struct ErrorLog {
     path: Option<PathBuf>,
@@ -227,8 +242,20 @@ impl ErrorLog {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create(true).append(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        only_for_the_user(path);
+        if let Ok(mut f) = opts.open(path) {
             let _ = f.write_all(line.as_bytes());
+        }
+    }
+
+    /// A log that is there already is for the user alone from now on, as a new one is. What is in it stays.
+    pub fn restrict(&self) {
+        if let Some(path) = &self.path {
+            only_for_the_user(path);
         }
     }
 }
