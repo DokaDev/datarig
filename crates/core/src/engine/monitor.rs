@@ -18,6 +18,7 @@ impl MonitorFormat {
             MonitorFormat::Postgres(_) => EngineId::Postgres,
             MonitorFormat::MySql(_) => EngineId::MySql,
             MonitorFormat::MariaDb(_) => EngineId::MariaDb,
+            MonitorFormat::SqlServer(_) => EngineId::SqlServer,
         }
     }
 
@@ -27,6 +28,7 @@ impl MonitorFormat {
             MonitorFormat::Postgres(pg) => pg.flavour,
             MonitorFormat::MySql(my) => my.flavour,
             MonitorFormat::MariaDb(m) => m.flavour,
+            MonitorFormat::SqlServer(m) => m.flavour,
         }
     }
 

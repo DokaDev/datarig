@@ -42,6 +42,10 @@ pub enum StatementStamp {
     /// whole `INFO`, and `TIME` in seconds. The same text may be a new run of it, so a match is
     /// never proof.
     MySqlWeak { command: String, info_md5: Option<String>, time: u64 },
+    /// SQL Server: when the request arrived, its batch's handle and where in it the running
+    /// statement stands, as the server wrote them; for an idle session its last batch's. Compared
+    /// only as a whole.
+    Mssql { mark: String },
 }
 
 impl StatementStamp {
@@ -78,6 +82,13 @@ impl StatementStamp {
             ) => {
                 if c == d && m == n && u >= t {
                     Same::Weak
+                } else {
+                    Same::Other
+                }
+            }
+            (StatementStamp::Mssql { mark: a }, Some(StatementStamp::Mssql { mark: b })) => {
+                if a == b {
+                    Same::Yes
                 } else {
                     Same::Other
                 }
@@ -136,7 +147,8 @@ pub struct ActionTarget {
     pub key: SessionKey,
     /// The account the session runs as.
     pub user: Option<String>,
-    /// MySQL `performance_schema` `THREAD_ID`, when readable.
+    /// MySQL `performance_schema` `THREAD_ID`, when readable; SQL Server the mark of its login
+    /// ([`SessionRow::thread`]).
     pub thread: Option<u64>,
     /// The statement it ran; a terminate needs none (except behind a pooler).
     pub stamp: Option<StatementStamp>,
@@ -616,6 +628,14 @@ pub fn confirm(kind: ActionKind, target: &ActionTarget, follow: &FollowUp) -> Co
     };
     match same_session(target, row) {
         Some(true) => {}
+        // SQL Server: the same connection with a new login. A pool handed it on, and it has not
+        // ended.
+        Some(false) if row.key == target.key && row.key.started.is_some() => {
+            return match kind {
+                ActionKind::Terminate => Confirmation::StillThere,
+                ActionKind::Cancel => Confirmation::Unknown,
+            };
+        }
         Some(false) => return Confirmation::Gone,
         // A hidden start is no proof the session went.
         None => return Confirmation::Unknown,

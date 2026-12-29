@@ -2,6 +2,7 @@
 //! account may not see said as such.
 
 use super::action::StatementStamp;
+use super::locks::NoSession;
 
 /// A moment on the server's clock, in microseconds since the Unix epoch. Every age and rate is
 /// worked out on this clock, read in the same statement as what it measures, so the app's own
@@ -79,6 +80,21 @@ pub enum ExtraKey {
     QuerySize,
     /// PostgreSQL `wal_level`.
     WalLevel,
+    /// SQL Server: the client's machine, as the client says (`host_name`).
+    HostName,
+    /// SQL Server: how many requests the session runs at once, when more than one (the row shows
+    /// one of them).
+    Requests,
+    /// SQL Server: the statement is in an encrypted module, so the server does not give its text.
+    Encrypted,
+    /// SQL Server `SERVERPROPERTY('Edition')`.
+    Edition,
+    /// SQL Server: the memory it holds, in kilobytes (`committed_target_kb`).
+    CommittedMemory,
+    /// SQL Server `cpu_count`.
+    CpuCount,
+    /// SQL Server `SERVERPROPERTY('IsHadrEnabled')`: availability groups may be used.
+    Hadr,
 }
 
 impl ExtraKey {
@@ -100,6 +116,13 @@ impl ExtraKey {
             ExtraKey::TrackCounts => "track_counts",
             ExtraKey::QuerySize => "track_activity_query_size",
             ExtraKey::WalLevel => "wal_level",
+            ExtraKey::HostName => "host_name",
+            ExtraKey::Requests => "requests",
+            ExtraKey::Encrypted => "encrypted",
+            ExtraKey::Edition => "Edition",
+            ExtraKey::CommittedMemory => "committed_target_kb",
+            ExtraKey::CpuCount => "cpu_count",
+            ExtraKey::Hadr => "IsHadrEnabled",
         }
     }
 }
@@ -120,6 +143,9 @@ pub enum CounterKind {
     /// Statements clients sent, the monitor's own taken out ([`Own::statements`]). MySQL
     /// `Questions`.
     Statements,
+    /// Batches clients sent, the monitor's own taken out ([`Own::statements`]); a batch may hold
+    /// several statements. SQL Server `Batch Requests/sec`.
+    Batches,
     /// Rows the server read. PostgreSQL `tup_returned`; MySQL `Innodb_rows_read`.
     RowsRead,
     /// Rows inserted, updated and deleted. PostgreSQL `tup_inserted + tup_updated +
@@ -131,12 +157,16 @@ pub enum CounterKind {
     /// Pages the page cache did not have and read from storage (or the OS cache). PostgreSQL
     /// `blks_read`; MySQL `Innodb_buffer_pool_reads`.
     PageReads,
+    /// Pages written to storage. SQL Server `Page writes/sec`.
+    PageWrites,
     /// Bytes received from clients. MySQL `Bytes_received`.
     BytesIn,
     /// Bytes sent to clients. MySQL `Bytes_sent`.
     BytesOut,
     /// Deadlocks detected. PostgreSQL `deadlocks`.
     Deadlocks,
+    /// Lock requests that had to wait, of every kind. SQL Server `Lock Waits/sec`.
+    LockWaits,
     /// Row lock waits. MySQL `Innodb_row_lock_waits`.
     RowLockWaits,
     /// Bytes written to temporary files. PostgreSQL `temp_bytes`.
@@ -287,7 +317,8 @@ pub struct Gauge {
 }
 
 /// A server session as the monitor tells it apart: an id and, where the server says, when the
-/// session started (PostgreSQL pid and `backend_start`). MySQL gives a connection id only: ids
+/// session started (PostgreSQL pid and `backend_start`; SQL Server `session_id` and its
+/// connection's `connect_time`, a mark to compare and no moment to show). MySQL gives a connection id only: ids
 /// are handed out in order but wrap, so a later session may take the id of one that ended (the
 /// `performance_schema` thread, [`SessionRow::thread`], tells them apart where it is read).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -325,6 +356,9 @@ pub enum SessionState {
     IdleInTxAborted,
     /// One of the server's own processes, which serves no client and so has no client state.
     Background,
+    /// Being rolled back, after its end was asked for or by itself (SQL Server): how far, by the
+    /// server's estimate in percent, where it gives one.
+    RollingBack(Option<u8>),
     /// The account may not see it ([`Visibility::Hidden`]).
     Unknown,
     /// Another state, in the server's words.
@@ -447,6 +481,8 @@ pub enum Blocker {
     Session(i64),
     /// A prepared transaction, which has no session (PostgreSQL pid 0).
     PreparedTransaction,
+    /// An owner that is no session (SQL Server's negative session numbers).
+    NoSession(NoSession),
 }
 
 /// Whether the account sees a session in full.
@@ -484,7 +520,9 @@ pub struct SessionRow {
     pub monitor: bool,
     pub visible: Visibility,
     pub extra: Vec<Extra>,
-    /// MySQL `performance_schema.threads.THREAD_ID`, `None` where it is not read.
+    /// MySQL `performance_schema.threads.THREAD_ID`, `None` where it is not read. SQL Server: a mark
+    /// of the session's login (`login_time`), which a connection pool sets anew each time it hands
+    /// the connection on.
     pub thread: Option<u64>,
     /// The identity of the statement it runs (PostgreSQL: or last ran), which an action on it
     /// carries; `None` when the account cannot see it, or (MySQL) no statement runs.

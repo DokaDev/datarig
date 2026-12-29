@@ -254,6 +254,9 @@ impl App {
             DbError::MonitorUnsupported(server) => {
                 return self.i18n.msg(&Msg::DbMonitorUnsupported { server: server.clone() }).to_string();
             }
+            DbError::MonitorNeeds(grant) => {
+                return self.i18n.msg(&Msg::DbMonitorNeeds { grant: (*grant).to_string() }).to_string();
+            }
             DbError::AuthUnsupported(name) => {
                 return self.i18n.msg(&Msg::DbAuthUnsupported { name: name.clone() }).to_string();
             }

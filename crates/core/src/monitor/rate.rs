@@ -51,7 +51,7 @@ pub struct Pending {
 impl Pending {
     fn of(&mut self, kind: CounterKind) -> Option<&mut u64> {
         match kind {
-            CounterKind::Statements => Some(&mut self.statements),
+            CounterKind::Statements | CounterKind::Batches => Some(&mut self.statements),
             CounterKind::Commits => Some(&mut self.transactions),
             CounterKind::Selects => Some(&mut self.selects),
             _ => None,
@@ -102,7 +102,7 @@ fn delta(
     pending: Option<&mut u64>,
 ) -> Result<u64, Gap> {
     let own = match kind {
-        CounterKind::Statements => (before.own.statements, now.own.statements),
+        CounterKind::Statements | CounterKind::Batches => (before.own.statements, now.own.statements),
         CounterKind::Commits => (before.own.transactions, now.own.transactions),
         CounterKind::Selects => (before.own.selects, now.own.selects),
         _ => (0, 0),

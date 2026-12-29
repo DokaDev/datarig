@@ -243,7 +243,7 @@ impl MonitorRules for MysqlMonitorRules {
     fn reads(&self, f: &MonitorFormat) -> bool {
         match f {
             MonitorFormat::MySql(_) => true,
-            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) => false,
+            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) | MonitorFormat::SqlServer(_) => false,
         }
     }
 
@@ -251,7 +251,9 @@ impl MonitorRules for MysqlMonitorRules {
     fn acts(&self, f: &MonitorFormat) -> Result<(), Why> {
         match f {
             MonitorFormat::MySql(_) => Ok(()),
-            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) => Err(Why::EnginesDisagree),
+            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) | MonitorFormat::SqlServer(_) => {
+                Err(Why::EnginesDisagree)
+            }
         }
     }
 
@@ -260,7 +262,7 @@ impl MonitorRules for MysqlMonitorRules {
     fn unconfirmed(&self, f: &MonitorFormat) -> bool {
         match f {
             MonitorFormat::MySql(my) => my.unconfirmed,
-            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) => true,
+            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) | MonitorFormat::SqlServer(_) => true,
         }
     }
 
@@ -273,7 +275,7 @@ impl MonitorRules for MysqlMonitorRules {
     fn performance_schema_off(&self, f: &MonitorFormat) -> bool {
         match f {
             MonitorFormat::MySql(my) => !my.performance_schema,
-            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) => false,
+            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) | MonitorFormat::SqlServer(_) => false,
         }
     }
 
@@ -282,7 +284,7 @@ impl MonitorRules for MysqlMonitorRules {
     fn identifies(&self, f: &MonitorFormat, _: &SessionRow) -> bool {
         match f {
             MonitorFormat::MySql(_) => true,
-            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) => false,
+            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) | MonitorFormat::SqlServer(_) => false,
         }
     }
 
@@ -295,7 +297,7 @@ impl MonitorRules for MysqlMonitorRules {
     fn pooled(&self, f: &MonitorFormat) -> bool {
         match f {
             MonitorFormat::MySql(_) => false,
-            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) => true,
+            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) | MonitorFormat::SqlServer(_) => true,
         }
     }
 
@@ -305,7 +307,7 @@ impl MonitorRules for MysqlMonitorRules {
     fn ask(&self, f: &MonitorFormat, row: &SessionRow, kind: ActionKind) -> Ask {
         match f {
             MonitorFormat::MySql(_) => family_ask(row, kind),
-            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) => Ask::Modal {
+            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) | MonitorFormat::SqlServer(_) => Ask::Modal {
                 warnings: vec![
                     Warning::WeakIdentity,
                     Warning::MySqlMaintenance,
@@ -330,7 +332,7 @@ impl MonitorRules for MysqlMonitorRules {
     fn denied(&self, f: &MonitorFormat, target: &ActionTarget, via: Via, e: NativeError) -> Option<Denied> {
         let my = match f {
             MonitorFormat::MySql(my) => my,
-            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) => return None,
+            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) | MonitorFormat::SqlServer(_) => return None,
         };
         let errno = match e {
             NativeError::MySql { errno } => errno,

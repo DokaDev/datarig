@@ -1,0 +1,3 @@
+[
+ {"code": 300, "error": "VIEW SERVER PERFORMANCE STATE permission was denied on object 'server', database 'master'."}
+]

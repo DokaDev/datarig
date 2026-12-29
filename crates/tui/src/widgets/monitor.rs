@@ -18,8 +18,8 @@ use crate::widgets::{panel, put, sparkline};
 use datarig_core::engine::{Charts, MonitorTerms, RoleWords, SessionIdName, VersionLine, WaitsAsked};
 use datarig_core::monitor::locks::{Blame, Holder, LockObject};
 use datarig_core::monitor::{
-    CounterKind, ExtraKey, FullText, GaugeKind, Hidden, MAX_WAITERS, Need, Part, SessionKind, SessionRow, SessionState,
-    Timestamp, Tx, Visibility, WaitClass,
+    CounterKind, ExtraKey, FullText, GaugeKind, Hidden, MAX_WAITERS, Need, NoSession, Part, SessionKind, SessionRow,
+    SessionState, Timestamp, Tx, Visibility, WaitClass,
 };
 use datarig_i18n::{I18n, Label, Msg};
 use ratatui::buffer::Buffer;
@@ -615,13 +615,16 @@ impl Cx<'_> {
                 CounterKind::ExplicitCommits => Label::MonitorMetricExplicitCommits,
                 CounterKind::ExplicitRollbacks => Label::MonitorMetricExplicitRollbacks,
                 CounterKind::Statements => Label::MonitorMetricStatements,
+                CounterKind::Batches => Label::MonitorMetricBatches,
                 CounterKind::RowsRead => Label::MonitorMetricRowsRead,
                 CounterKind::RowsWritten => Label::MonitorMetricRowsWritten,
                 CounterKind::PageRequests => Label::MonitorMetricPageRequests,
                 CounterKind::PageReads => Label::MonitorMetricPageReads,
+                CounterKind::PageWrites => Label::MonitorMetricPageWrites,
                 CounterKind::BytesIn => Label::MonitorMetricBytesIn,
                 CounterKind::BytesOut => Label::MonitorMetricBytesOut,
                 CounterKind::Deadlocks => Label::MonitorMetricDeadlocks,
+                CounterKind::LockWaits => Label::MonitorMetricLockWaits,
                 CounterKind::RowLockWaits => Label::MonitorMetricRowLockWaits,
                 CounterKind::TempBytes => Label::MonitorMetricTempBytes,
                 CounterKind::TempDiskTables => Label::MonitorMetricTempDiskTables,
@@ -1335,6 +1338,7 @@ impl Cx<'_> {
             Holder::Transaction { id, sessionless: false } => {
                 self.msg(Msg::MonitorLockTransactionUnknown { id: id.clone() })
             }
+            Holder::NoSession(n) => self.no_session(*n),
         };
         let mut text = format!("{lead}{marks}{head}");
         for p in parts {
@@ -1351,6 +1355,16 @@ impl Cx<'_> {
             Holder::Prepared(Some(p)) => self.msg(Msg::MonitorLockPrepared { gid: p.gid.clone() }),
             Holder::Prepared(None) => self.label(Label::MonitorPreparedTx),
             Holder::Transaction { id, .. } => id.clone(),
+            Holder::NoSession(n) => self.no_session(*n),
+        }
+    }
+
+    /// An owner of a lock that is no session.
+    fn no_session(&self, n: NoSession) -> String {
+        match n {
+            NoSession::Distributed => self.label(Label::MonitorLockDistributed),
+            NoSession::DeferredRecovery => self.label(Label::MonitorLockDeferredRecovery),
+            NoSession::Unknown(id) => self.msg(Msg::MonitorLockNoSession { id: id.to_string() }),
         }
     }
 
@@ -1573,6 +1587,7 @@ impl Cx<'_> {
                 .map(|b| match b {
                     datarig_core::monitor::Blocker::Session(id) => id.to_string(),
                     datarig_core::monitor::Blocker::PreparedTransaction => self.label(Label::MonitorPreparedTx),
+                    datarig_core::monitor::Blocker::NoSession(n) => self.no_session(*n),
                 })
                 .collect::<Vec<_>>()
                 .join(", ")
@@ -1734,6 +1749,10 @@ pub(crate) fn state_text(i18n: &I18n, r: &SessionRow) -> String {
         (SessionState::IdleInTx, _) => l(Label::MonitorStateIdleInTx),
         (SessionState::IdleInTxAborted, _) => l(Label::MonitorStateIdleInTxAborted),
         (SessionState::Background, _) => l(Label::MonitorStateBackground),
+        (SessionState::RollingBack(Some(p)), _) => {
+            i18n.msg(&Msg::MonitorStateRollingBackPercent { percent: p.to_string() }).to_string()
+        }
+        (SessionState::RollingBack(None), _) => l(Label::MonitorStateRollingBack),
         (SessionState::Unknown, _) => "?".into(),
         (SessionState::Other(s), _) => s.clone(),
     }

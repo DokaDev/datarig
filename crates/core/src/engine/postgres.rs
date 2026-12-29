@@ -150,7 +150,7 @@ impl MonitorRules for PgMonitorRules {
     fn reads(&self, f: &MonitorFormat) -> bool {
         match f {
             MonitorFormat::Postgres(_) => true,
-            MonitorFormat::MySql(_) | MonitorFormat::MariaDb(_) => false,
+            MonitorFormat::MySql(_) | MonitorFormat::MariaDb(_) | MonitorFormat::SqlServer(_) => false,
         }
     }
 
@@ -158,7 +158,9 @@ impl MonitorRules for PgMonitorRules {
     fn acts(&self, f: &MonitorFormat) -> Result<(), Why> {
         match f {
             MonitorFormat::Postgres(_) => Ok(()),
-            MonitorFormat::MySql(_) | MonitorFormat::MariaDb(_) => Err(Why::EnginesDisagree),
+            MonitorFormat::MySql(_) | MonitorFormat::MariaDb(_) | MonitorFormat::SqlServer(_) => {
+                Err(Why::EnginesDisagree)
+            }
         }
     }
 
@@ -166,7 +168,7 @@ impl MonitorRules for PgMonitorRules {
     fn unconfirmed(&self, f: &MonitorFormat) -> bool {
         match f {
             MonitorFormat::Postgres(_) => false,
-            MonitorFormat::MySql(_) | MonitorFormat::MariaDb(_) => true,
+            MonitorFormat::MySql(_) | MonitorFormat::MariaDb(_) | MonitorFormat::SqlServer(_) => true,
         }
     }
 
@@ -185,7 +187,7 @@ impl MonitorRules for PgMonitorRules {
     fn identifies(&self, f: &MonitorFormat, row: &SessionRow) -> bool {
         match f {
             MonitorFormat::Postgres(_) => row.visible != Visibility::Hidden && row.key.started.is_some(),
-            MonitorFormat::MySql(_) | MonitorFormat::MariaDb(_) => false,
+            MonitorFormat::MySql(_) | MonitorFormat::MariaDb(_) | MonitorFormat::SqlServer(_) => false,
         }
     }
 
@@ -198,7 +200,7 @@ impl MonitorRules for PgMonitorRules {
     fn pooled(&self, f: &MonitorFormat) -> bool {
         match f {
             MonitorFormat::Postgres(pg) => pg.route != Route::Direct,
-            MonitorFormat::MySql(_) | MonitorFormat::MariaDb(_) => true,
+            MonitorFormat::MySql(_) | MonitorFormat::MariaDb(_) | MonitorFormat::SqlServer(_) => true,
         }
     }
 
@@ -210,9 +212,10 @@ impl MonitorRules for PgMonitorRules {
             (MonitorFormat::Postgres(_), ActionKind::Terminate) => {
                 Ask::Modal { warnings: if self.pooled(f) { pooled } else { Vec::new() } }
             }
-            (MonitorFormat::MySql(_) | MonitorFormat::MariaDb(_), ActionKind::Cancel | ActionKind::Terminate) => {
-                Ask::Modal { warnings: pooled }
-            }
+            (
+                MonitorFormat::MySql(_) | MonitorFormat::MariaDb(_) | MonitorFormat::SqlServer(_),
+                ActionKind::Cancel | ActionKind::Terminate,
+            ) => Ask::Modal { warnings: pooled },
         }
     }
 
@@ -229,7 +232,7 @@ impl MonitorRules for PgMonitorRules {
     fn denied(&self, f: &MonitorFormat, target: &ActionTarget, _: Via, e: NativeError) -> Option<Denied> {
         let pg = match f {
             MonitorFormat::Postgres(pg) => pg,
-            MonitorFormat::MySql(_) | MonitorFormat::MariaDb(_) => return None,
+            MonitorFormat::MySql(_) | MonitorFormat::MariaDb(_) | MonitorFormat::SqlServer(_) => return None,
         };
         let sqlstate = match e {
             NativeError::Pg { sqlstate } => sqlstate,

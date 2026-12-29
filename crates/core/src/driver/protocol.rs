@@ -362,6 +362,9 @@ pub enum DbError {
     /// The monitor does not read this kind of server at any version: `server` is what it is
     /// (`MariaDB 11.4.13`).
     MonitorUnsupported(String),
+    /// The login sees only its own session on this server (SQL Server), so the monitor would show
+    /// nothing of the others: the permission that shows them.
+    MonitorNeeds(&'static str),
     /// A MySQL-family server's answer to `VERSION()` confirms no engine (no row, `NULL`, not
     /// text, or blank): `greeting` is what the greeting says. Nothing but the version read ran on
     /// the session.
@@ -677,6 +680,7 @@ impl DbError {
             | DbError::KindUnsupported(_)
             | DbError::VersionUnsupported { .. }
             | DbError::MonitorUnsupported(_)
+            | DbError::MonitorNeeds(_)
             | DbError::EngineUnconfirmed { .. }
             | DbError::TlsRequired
             | DbError::KeyRetrievalRefused
