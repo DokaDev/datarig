@@ -352,6 +352,7 @@ impl App {
             .server_idle(server_idle.map(|d| d + super::idle::SERVER_IDLE_MARGIN))
             .session_sql(session_sql)
             .kept(self.conns.get(cfg.id).map(|c| c.keep.kept()).unwrap_or_default());
+        self.barrier.learn(cfg);
         Some(driver.connect(cfg, role, opts, etx))
     }
 
@@ -1086,6 +1087,7 @@ impl App {
         self.test_seq += 1;
         let seq = self.test_seq;
         let mut state = TestState::Running;
+        self.barrier.learn(&cfg);
         let abort = match (self.driver(&cfg.driver), self.tx.clone()) {
             (None, _) => {
                 state = TestState::Failed(
@@ -1225,11 +1227,14 @@ impl App {
         let Some(d) = self.driver(&cfg.driver) else {
             return self.start_test(cfg);
         };
+        let barrier = self.barrier.clone();
         let task = tokio::spawn(async move {
             let r = tokio::task::spawn_blocking(move || command::run(&cmd, command::TIMEOUT)).await;
             match r {
                 Ok(Ok(pw)) => {
-                    let result = d.ping(&ConnectionConfig { password: pw, ..cfg }, TEST_TIMEOUT, None).await;
+                    let cfg = ConnectionConfig { password: pw, ..cfg };
+                    barrier.learn(&cfg);
+                    let result = d.ping(&cfg, TEST_TIMEOUT, None).await;
                     let _ = tx.send(AppEvent::Ping { seq, result });
                 }
                 Ok(Err(e)) => {
@@ -1275,7 +1280,7 @@ impl App {
 
     pub(super) fn on_ping(&mut self, seq: u64, result: Result<PingInfo, PingError>) {
         let failed = match &result {
-            Err(PingError::Failed(e)) => self.db_error_text(e),
+            Err(PingError::Failed(e)) => self.connect_error_text(e),
             _ => String::new(),
         };
         let Some(t) = self.conn_test.as_mut() else { return };

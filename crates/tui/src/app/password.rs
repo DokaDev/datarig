@@ -13,7 +13,7 @@ use super::keychain::AfterSave;
 use super::persist::fault_reason;
 use super::*;
 use crate::app::profiles::source_name;
-use datarig_core::fault::{ErrorLog, Fault, FaultKind, KeychainFault};
+use datarig_core::fault::{Fault, FaultKind, KeychainFault};
 use datarig_core::secret::command::{self, CommandError};
 use datarig_core::secret::file::FileError;
 use datarig_core::secret::source::{self, Switched};
@@ -120,7 +120,7 @@ impl App {
     /// [`source_error_msg`] in the UI language; the raw detail of a fault inside goes to the
     /// error log.
     pub(super) fn source_error(&self, e: &SourceError) -> Msg {
-        let log = ErrorLog::new(self.paths.errors_log());
+        let log = self.error_log();
         match e {
             SourceError::Keychain(f) | SourceError::File(FileError::Io(f)) => log.record("secret.error", f),
             SourceError::Command(CommandError::Start { error, .. }) => log.record("secret.error.command_start", error),
@@ -294,7 +294,7 @@ impl App {
 
     pub(super) fn on_keychain_probed(&mut self, r: Option<Fault>) {
         let Some(reason) = r else { return };
-        ErrorLog::new(self.paths.errors_log()).record("secret.unavailable", &reason);
+        self.error_log().record("secret.unavailable", &reason);
         self.secrets.unavailable = Some(reason);
         self.forms_follow_keychain();
     }

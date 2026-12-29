@@ -27,7 +27,6 @@
 
 use super::password::{EnvLookup, Secret};
 use super::*;
-use datarig_core::fault::ErrorLog;
 use datarig_core::profile::shown_server;
 use datarig_core::profile::ssh::{SshAuth, SshSettings};
 use datarig_core::profile::tunnel::{Route, RouteError, TunnelId, TunnelPreset, route};
@@ -492,8 +491,10 @@ impl App {
         owner: Owner,
         typed: Option<String>,
     ) -> TunnelRequest {
+        let session_secret = typed.or_else(|| self.secrets.session(&account).map(str::to_string));
+        self.barrier.learn_secret(session_secret.as_deref().unwrap_or_default());
         TunnelRequest {
-            session_secret: typed.or_else(|| self.secrets.session(&account).map(str::to_string)),
+            session_secret,
             account,
             settings,
             stores: self.secrets.stores().clone(),
@@ -551,6 +552,7 @@ impl App {
             (Some(d), Some(tunnels), Some(tx)) => {
                 let request = self.tunnel_request(account, settings, tx.clone(), Owner::Test(seq), typed);
                 let open = tunnels.open(request);
+                let barrier = self.barrier.clone();
                 let task = tokio::spawn(async move {
                     let start = Instant::now();
                     let t = match open.await {
@@ -575,6 +577,7 @@ impl App {
                         }
                     }
                     let dialer = Some(DialerRef(t.clone() as Arc<dyn Dialer>));
+                    barrier.learn(&cfg);
                     let result = d.ping(&cfg, TEST_TIMEOUT, dialer).await;
                     t.close().await;
                     let _ = tx.send(AppEvent::Ping { seq, result });
@@ -794,8 +797,7 @@ impl App {
             Loss::Failed(_) | Loss::ClosedByApp => Msg::SshLostFailed { host },
         };
         if let Loss::Closed(detail) | Loss::Failed(detail) = loss {
-            ErrorLog::new(self.paths.errors_log())
-                .record("ssh.lost", &datarig_core::fault::Fault::other(detail.clone()));
+            self.error_log().record("ssh.lost", &datarig_core::fault::Fault::other(detail.clone()));
         }
         Notice::new(msg, Level::Error)
     }
@@ -1228,8 +1230,7 @@ impl App {
         let server = shown_server(&e.host);
         let host = format!("{server}:{}", e.port);
         let log = |detail: &str| {
-            ErrorLog::new(self.paths.errors_log())
-                .record("ssh.failed", &datarig_core::fault::Fault::other(format!("{host}: {detail}")))
+            self.error_log().record("ssh.failed", &datarig_core::fault::Fault::other(format!("{host}: {detail}")))
         };
         let msg = match &e.kind {
             ErrorKind::HostNotFound(f) => {

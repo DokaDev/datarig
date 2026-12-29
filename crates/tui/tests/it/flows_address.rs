@@ -5,15 +5,20 @@
 use crate::common;
 use common::*;
 use datarig_core::config::Config;
-use datarig_core::driver::DbEvent;
-use datarig_core::profile::ConnectionConfig;
+use datarig_core::driver::{DbError, DbEvent, Driver, PingError, ServerMessage};
+use datarig_core::fault::{Fault, FaultKind};
 use datarig_core::profile::session::{Dbms, SessionPreset};
 use datarig_core::profile::ssh::SshSettings;
 use datarig_core::profile::tunnel::TunnelPreset;
+use datarig_core::profile::{ConnectionConfig, dsn};
+use datarig_core::transport::{BoxedStream, DialError, Dialer, DialerRef};
 use datarig_i18n::Lang;
 use datarig_tui::app::explorer::RowKind;
 use datarig_tui::app::overlay::OverlayKind;
+use futures::future::BoxFuture;
 use ratatui::crossterm::event::KeyCode;
+use std::sync::Arc;
+use std::time::Duration;
 
 const MARK: &str = "zzMARK";
 
@@ -282,5 +287,284 @@ fn a_connection_string_typed_in_the_form_shows_no_password() {
         l.h.app.focus = datarig_tui::app::Focus::Tree;
         l.h.event(ratatui::crossterm::event::Event::Paste(dsn.to_string()));
         l.at("a paste");
+    }
+}
+
+// Addresses at random: no list of forms to forget one in.
+
+const SECRET: &str = "QzXj7Vw9Kp3N";
+
+/// Whether `text` has four characters in a row of [`SECRET`].
+fn leaks(text: &str) -> bool {
+    let (text, secret) = (text.to_lowercase(), SECRET.to_lowercase());
+    (0..=secret.len() - 4).any(|i| text.contains(&secret[i..i + 4]))
+}
+
+/// The same addresses in each run, from a number that a failure names.
+struct Dice(u64);
+
+impl Dice {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 20) as usize % n
+    }
+
+    fn one<'a>(&mut self, of: &[&'a str]) -> &'a str {
+        of[self.below(of.len())]
+    }
+
+    /// The password: whole or with other characters in it, some of them encoded.
+    fn password(&mut self) -> String {
+        const BREAKS: [&str; 30] = [
+            "@", ":", "/", "?", "#", "&", ";", "=", "%", "'", "\"", "\\", ",", "+", "{", "}", "[", "]", "|", "$", "!",
+            " ", "%40", "%2F", "%3f", "%", "://", "=x&", ";a=", "\t",
+        ];
+        let mut out = self.one(&["", "", "x", "1", "12", "5432", "1/", "1?", "@"]).to_string();
+        let mut rest = SECRET;
+        for _ in 0..self.below(3) {
+            let (piece, after) = rest.split_at(self.below(rest.len() + 1));
+            out += piece;
+            out += self.one(&BREAKS);
+            rest = after;
+        }
+        out + rest
+    }
+
+    fn url(&mut self) -> String {
+        const SCHEMES: [&str; 22] = [
+            "postgres://",
+            "postgresql://",
+            "mysql://",
+            "mariadb://",
+            "sqlserver://",
+            "mssql://",
+            "POSTGRES://",
+            "MySQL://",
+            "postgre://",
+            "postgres:/",
+            "postgres:",
+            "postgres//",
+            " postgres://",
+            "jdbc:postgresql://",
+            "jdbc:mysql://",
+            "jdbc:sqlserver://",
+            "jdbc:postgres://",
+            "http://",
+            "://",
+            "//",
+            "odbc:",
+            "psql postgres://",
+        ];
+        // Half of them are right but for the password: those lead furthest.
+        let right = self.below(2) == 0;
+        let scheme = if right { self.one(&SCHEMES[..6]) } else { self.one(&SCHEMES) };
+        let server = if right {
+            self.one(&["srv", "srv:1", "10.0.0.1:1"])
+        } else {
+            self.one(&["srv", "srv:1", "srv:x", "10.0.0.1:1", "[::1]:1", "[::1", "a,b", "a:1,b:2", "", "s%72v"])
+        };
+        let database = if right { "/shop" } else { self.one(&["", "/", "/shop", "/shop%zz", "/a/b"]) };
+        let login = match self.below(4) {
+            0 => String::new(),
+            _ => format!("{}:{}@", self.one(&["me", "", "m%65", "me@corp"]), self.password()),
+        };
+        let mut out = format!("{scheme}{login}{server}{database}");
+        let mut join = self.one(&["?", ";", "&", "?", "/?"]);
+        for _ in 0..self.below(if right { 2 } else { 4 }) {
+            out += join;
+            out += &self.option(false);
+            join = self.one(&["&", ";", "&", "?"]);
+        }
+        // One without a password says nothing.
+        if login.is_empty() {
+            out += join;
+            out += &self.option(true);
+        }
+        out
+    }
+
+    /// `key=value`, with the password when `secret`.
+    fn option(&mut self, secret: bool) -> String {
+        const PASSWORDS: [&str; 7] = ["password", "Password", "PWD", "Pwd", "sslpassword", "pass", "passwd"];
+        const OTHERS: [&str; 14] = [
+            "user=me",
+            "User Id=sa",
+            "sslmode=require",
+            "sslmode=nonsense",
+            "sslrootcert=ca.pem",
+            "sslcert=/none.pem",
+            "application_name=x",
+            "nosuch=1",
+            "options=-c x=1",
+            "port=1",
+            "port=x",
+            "connect_timeout=x",
+            "encrypt=true",
+            "alone",
+        ];
+        if !secret {
+            return self.one(&OTHERS).to_string();
+        }
+        let is = self.one(&["=", "=", "=", " = ", "= "]);
+        let (open, close) = [("", ""), ("", ""), ("'", "'"), ("'", ""), ("\"", "\""), ("{", "}")][self.below(6)];
+        format!("{}{is}{open}{}{close}", self.one(&PASSWORDS), self.password())
+    }
+
+    fn pairs(&mut self) -> String {
+        const SERVERS: [&str; 9] = [
+            "host=srv",
+            "hostaddr=10.0.0.1",
+            "host=a,b",
+            "Server=srv,1",
+            "Data Source=srv",
+            "Host=srv",
+            "host='srv",
+            "host=/tmp",
+            "",
+        ];
+        let join = self.one(&[" ", " ", ";", "; ", "&", "\n", ","]);
+        let mut all = vec![self.one(&SERVERS).to_string(), self.option(true)];
+        for _ in 0..self.below(4) {
+            let at = self.below(all.len() + 1);
+            let more = self.option(false);
+            all.insert(at, more);
+        }
+        all.join(join) + self.one(&["", "", ";", " ", "'"])
+    }
+
+    fn address(&mut self) -> String {
+        if self.below(3) == 0 { self.pairs() } else { self.url() }
+    }
+}
+
+/// A way to servers that leads nowhere, and says so in the words of a library: with the name.
+#[derive(Default)]
+struct Nowhere(std::sync::Mutex<Vec<String>>);
+
+impl Dialer for Nowhere {
+    fn dial(&self, host: &str, port: u16) -> BoxFuture<'static, Result<BoxedStream, DialError>> {
+        self.0.lock().unwrap().push(host.to_string());
+        let fault = Fault::new(FaultKind::HostNotFound, format!("no address for {host}:{port}"));
+        Box::pin(std::future::ready(Err(DialError::Failed(fault))))
+    }
+}
+
+fn rounds(few: usize) -> usize {
+    std::env::var("DATARIG_ADDRESS_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(few)
+}
+
+const ENGINES: [&str; 4] = ["postgres", "mysql", "mariadb", "sqlserver"];
+
+fn driver(name: &str) -> Arc<dyn Driver> {
+    match name {
+        "postgres" => Arc::new(datarig_driver_postgres::PgDriver),
+        "sqlserver" => Arc::new(datarig_driver_mssql::MssqlDriver),
+        _ => Arc::new(datarig_driver_mysql::MyDriver),
+    }
+}
+
+/// What the real drivers say of `c`, and the names that they look up on the way.
+async fn said(c: &ConnectionConfig, name: &str) -> (DbError, Vec<String>) {
+    let nowhere = Arc::new(Nowhere::default());
+    let through = Some(DialerRef(nowhere.clone() as Arc<dyn Dialer>));
+    let error = match driver(name).ping(c, Duration::from_secs(5), through).await {
+        Err(PingError::Failed(e)) => e,
+        other => panic!("{name} {:?}: {other:?}", c.dsn),
+    };
+    let names = nowhere.0.lock().unwrap().clone();
+    (error, names)
+}
+
+#[tokio::test]
+async fn no_driver_says_or_looks_up_a_piece_of_a_password() {
+    // How many were tried, had the password in them, and led to a server's name.
+    let mut seen = (0, 0, 0);
+    for i in 0..rounds(4000) {
+        let mut dice = Dice(0x9E37_79B9_7F4A_7C15 ^ (i as u64 + 1));
+        let dsn = dice.address();
+        for name in ENGINES {
+            let c = ConnectionConfig { driver: name.into(), dsn: Some(dsn.clone()), ..ConnectionConfig::default() };
+            // What lists and titles have of it, and the form.
+            let mut open = dsn.as_str();
+            let mut shown = vec![format!("{:?}", c.endpoint()), c.display_dsn()];
+            for (from, to) in dsn::secrets(&dsn).into_iter().rev() {
+                shown.push(open.get(to..).unwrap_or_default().to_string());
+                open = &open[..from.min(open.len())];
+            }
+            shown.push(open.to_string());
+            assert!(!shown.iter().any(|t| leaks(t)), "{i} {name} {dsn:?}: {shown:?}");
+            let (error, names) = said(&c, name).await;
+            assert!(!leaks(&format!("{error:?}")), "{i} {name} {dsn:?}: {error:?}");
+            assert!(!leaks(&names.join(" ")), "{i} {name} {dsn:?} looks up {names:?}");
+            seen = (seen.0 + 1, seen.1 + usize::from(leaks(&dsn)), seen.2 + usize::from(!names.is_empty()));
+        }
+    }
+    assert!(seen.1 * 10 > seen.0 * 9 && seen.2 * 50 > seen.0, "they try too little: {seen:?}");
+    println!("{seen:?}");
+}
+
+/// Every text of the app, with what the real driver says, and with what a library might: all of the address.
+#[tokio::test]
+async fn no_screen_and_no_line_of_the_log_has_a_piece_of_a_password() {
+    for i in 0..rounds(40) {
+        let mut dice = Dice(0xD1B5_4A32_D192_ED03 ^ (i as u64 + 1));
+        let dsn = dice.address();
+        let name = ENGINES[dice.below(ENGINES.len())];
+        // As it is read from a file: an address may become fields there.
+        let quoted: String = dsn.chars().map(|c| format!("\\U{:08X}", c as u32)).collect();
+        let text = format!(
+            "version = 2\n[[connections]]\nname = \"one\"\ndriver = \"{name}\"\npassword_source = \"prompt\"\ndsn = \"{quoted}\"\n"
+        );
+        let mut cfg = datarig_core::config::parse(&text).unwrap();
+        cfg.connections[0].password = SECRET.into();
+        let c = cfg.connections[0].clone();
+        let (error, _) = said(&c, name).await;
+        let library = DbError::Connection(Fault::other(format!("cannot connect with {dsn}")));
+        let server = DbError::Server(ServerMessage::from(format!("login {SECRET} failed")));
+
+        let state = std::env::temp_dir().join(format!("datarig-dice-{}-{i}", std::process::id()));
+        std::fs::create_dir_all(&state).unwrap();
+        let mut h = Harness::with_config(&cfg, Lang::En);
+        h.app.set_paths(datarig_core::paths::Paths { data: None, state: Some(state.clone()) });
+        let look = |h: &mut Harness, place: &str| {
+            for (w, rows) in [(80, 24), (200, 50)] {
+                let screen = h.screen(w, rows);
+                assert!(!leaks(&screen), "{i} {name} {dsn:?} on {place}:\n{screen}");
+            }
+        };
+        look(&mut h, "the start");
+        h.command("conn.quick_connect");
+        look(&mut h, "quick connect");
+        h.key(KeyCode::Esc);
+        for e in [error, library, server] {
+            h.explore("one");
+            h.key(KeyCode::Enter);
+            look(&mut h, "connecting");
+            h.meta_db("one", DbEvent::ConnectFailed { error: e.clone(), auth: false });
+            look(&mut h, "the failure");
+            h.command("messages");
+            look(&mut h, "the messages");
+            h.key(KeyCode::Esc);
+            h.explore("one");
+            h.keys("e");
+            look(&mut h, "the form");
+            h.ctrl('t');
+            // A form that is not complete starts no test.
+            if h.app.conn_test.is_some() {
+                h.ping(Err(PingError::Failed(e)));
+            }
+            look(&mut h, "the form's test");
+            h.key(KeyCode::Esc);
+            h.key(KeyCode::Esc);
+        }
+        h.app.focus = datarig_tui::app::Focus::Tree;
+        h.event(ratatui::crossterm::event::Event::Paste(dsn.clone()));
+        look(&mut h, "a paste");
+        let log = std::fs::read_to_string(state.join("errors.log")).unwrap_or_default();
+        assert!(!leaks(&log), "{i} {name} {dsn:?}: {log}");
+        assert!(log.contains("left out"), "{i} {name} {dsn:?}: the library's words came to the log:\n{log}");
+        let _ = std::fs::remove_dir_all(&state);
     }
 }

@@ -566,10 +566,11 @@ pub enum DsnProblem {
     Parse(DsnError),
     /// It has a part that may be a piece of the password ([`dsn::certain`]).
     Unclear,
+    /// What a parameter is called is [`dsn::option_name`]'s to say.
     Param(String),
     /// A parameter in a `mysql://` URL, which takes none.
     MySqlParam(String),
-    SslMode(String),
+    SslMode,
 }
 
 impl DsnProblem {
@@ -578,14 +579,14 @@ impl DsnProblem {
             DsnProblem::Parse(e) => match e {
                 DsnError::Scheme => Label::DsnErrScheme.into(),
                 // Never what is written there: it may be a piece of the password.
-                DsnError::Port(_) => Label::DsnErrPort.into(),
+                DsnError::Port => Label::DsnErrPort.into(),
                 DsnError::Encoding => Label::DsnErrEncoding.into(),
-                DsnError::Host(_) => Label::DsnErrHost.into(),
+                DsnError::Host => Label::DsnErrHost.into(),
             },
             DsnProblem::Unclear => Label::DsnErrUnclear.into(),
             DsnProblem::Param(p) => Msg::DsnErrParam { name: p.clone() },
             DsnProblem::MySqlParam(p) => Msg::DsnErrParamMysql { name: p.clone() },
-            DsnProblem::SslMode(v) => Msg::DsnErrSslmode { value: v.clone() },
+            DsnProblem::SslMode => Label::DsnErrSslmode.into(),
         }
     }
 }
@@ -1626,7 +1627,7 @@ impl ProfileForm {
         if d.scheme == Scheme::MySql
             && let Some((k, _)) = d.params.first()
         {
-            self.dsn_problem = Some(DsnProblem::MySqlParam(k.clone()));
+            self.dsn_problem = Some(DsnProblem::MySqlParam(dsn::option_name(self.dsn.text(), k)));
             return;
         }
         let mut sslmode = None;
@@ -1636,7 +1637,7 @@ impl ProfileForm {
                 "sslmode" => match SSL_MODES.iter().position(|m| m == v) {
                     Some(i) => sslmode = Some(i),
                     None => {
-                        self.dsn_problem = Some(DsnProblem::SslMode(v.clone()));
+                        self.dsn_problem = Some(DsnProblem::SslMode);
                         return;
                     }
                 },
@@ -1644,7 +1645,7 @@ impl ProfileForm {
                 "sslcert" => files[1] = Some(v),
                 "sslkey" => files[2] = Some(v),
                 _ => {
-                    self.dsn_problem = Some(DsnProblem::Param(k.clone()));
+                    self.dsn_problem = Some(DsnProblem::Param(dsn::option_name(self.dsn.text(), k)));
                     return;
                 }
             }

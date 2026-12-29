@@ -15,7 +15,7 @@ fn toml_faults_know_their_line() {
 fn the_log_keeps_the_raw_detail_on_one_line() {
     let dir = std::env::temp_dir().join(format!("datarig-fault-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let log = ErrorLog::new(Some(dir.join("errors.log")));
+    let log = ErrorLog::new(Some(dir.join("errors.log")), Default::default());
     let e = io::Error::new(io::ErrorKind::PermissionDenied, "Permission denied (os error 13)");
     log.record("workspace.broken", &Fault::io_at(&e, Path::new("/x/workspace.toml")));
     log.record("config.error", &Fault::other("line one\nline two"));
@@ -63,7 +63,7 @@ fn the_log_is_for_the_user_alone() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("errors.log");
-    let log = ErrorLog::new(Some(path.clone()));
+    let log = ErrorLog::new(Some(path.clone()), Default::default());
     let mode = || std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
     log.restrict();
     assert!(!path.exists(), "none is made for it");
@@ -100,4 +100,38 @@ fn the_log_is_for_the_user_alone() {
         assert!(said.recv_timeout(std::time::Duration::from_secs(10)).is_ok(), "it waits for a reader");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_config_error_does_not_repeat_the_value() {
+    #[derive(Debug, serde::Deserialize)]
+    struct Only {
+        #[serde(rename = "password")]
+        _password: String,
+        #[serde(rename = "port")]
+        _port: u16,
+    }
+    for (text, says) in [
+        ("password = 12345678\nport = 1", "invalid type: integer, expected a string"),
+        ("password = 'x'\nport = 'postgres://u:hidden, expected@h'", "invalid type: string, expected u16"),
+    ] {
+        let e = toml::from_str::<Only>(text).unwrap_err();
+        assert_eq!(Fault::toml_de(text, &e).detail, says);
+    }
+}
+
+#[test]
+fn a_line_with_a_piece_of_a_password_is_left_out() {
+    let dir = std::env::temp_dir().join(format!("datarig-barrier-log-{}", std::process::id()));
+    let path = dir.join("errors.log");
+    let barrier = crate::profile::barrier::Barrier::default();
+    let log = ErrorLog::new(Some(path.clone()), barrier.clone());
+    // What is learnt later counts as well.
+    barrier.learn_secret("hiddenWord");
+    log.record("db.connection", &Fault::other("option `enWo` is not known"));
+    log.record("db.connection", &Fault::other("refused"));
+    let text = std::fs::read_to_string(&path).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(text.contains("db.connection: Other: (left out") && text.contains("Other: refused"), "{text}");
+    assert!(!text.contains("enWo"), "{text}");
 }

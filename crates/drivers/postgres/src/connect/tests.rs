@@ -148,9 +148,14 @@ fn an_error_in_a_connection_string_names_no_piece_of_a_password() {
     .filter(|e| e.contains("zzMARK"))
     .collect();
     assert!(shown.is_empty(), "{shown:#?}");
-    // One that cannot be of a password is named.
-    for text in ["host=h nosuch=1 password=x", "postgres://u:p@h/d?nosuch=1"] {
-        assert!(format!("{:?}", why(text)).contains("nosuch"), "{text}: {:?}", why(text));
+    // An option is named when it is a known one, else by its number.
+    for (text, says) in [
+        ("host=h nosuch=1 password=x", "option #2 is not supported"),
+        ("postgres://u:p@h/d?application_name=x&nosuch=1", "option #2 is not supported"),
+        ("host=h passfile=/x", "option passfile is not supported"),
+        ("host=h port=x", "option port has a value that is not valid"),
+    ] {
+        assert!(format!("{:?}", why(text)).contains(says), "{text}: {:?}", why(text));
     }
 }
 

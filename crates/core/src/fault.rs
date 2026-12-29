@@ -4,6 +4,7 @@
 //!
 //! Database server messages are not faults: they are data and are shown as they are.
 
+use crate::profile::barrier::Barrier;
 use std::fmt;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -129,7 +130,7 @@ impl Fault {
             (Some(name), Some(line)) => FaultKind::Unknown { name, line },
             _ => FaultKind::Toml { line },
         };
-        Self::new(kind, message.trim().to_string())
+        Self::new(kind, without_value(message.trim()))
     }
 
     /// A `toml` (serde) error of `text`.
@@ -158,6 +159,19 @@ impl Fault {
     pub fn other(detail: impl Into<String>) -> Self {
         Self::new(FaultKind::Other, detail)
     }
+}
+
+/// Parser message `message` without the value of the wrong type or the wrong kind that it repeats: it can be
+/// a password, or have one in it.
+fn without_value(message: &str) -> String {
+    for start in ["invalid type: ", "invalid value: "] {
+        // `string "...", expected ...`: the value can have anything in it, so the last one counts.
+        if let Some((what, expected)) = message.strip_prefix(start).and_then(|m| m.rsplit_once(", expected ")) {
+            let what = what.split([' ', '"', '`']).next().unwrap_or_default();
+            return format!("{start}{what}, expected {expected}");
+        }
+    }
+    message.to_string()
 }
 
 /// The key or the value that parser message `message` says is not known (serde's words for both),
@@ -210,6 +224,9 @@ fn only_for_the_user(path: &Path) {
 #[cfg(not(unix))]
 fn only_for_the_user(_: &Path) {}
 
+/// In place of a detail that has a piece of a password or of a connection string in it ([`Barrier`]).
+const LEFT_OUT: &str = "(left out: it has a part of the connection string or its password in it)";
+
 /// `<state>/errors.log`: the raw detail of every failure the UI reported in words, one line
 /// each (`<unix seconds> <context>: <detail>`), so nothing is lost by keeping the status line
 /// short. Appending is best effort; without a state directory nothing is written. On Unix it is for the
@@ -217,11 +234,13 @@ fn only_for_the_user(_: &Path) {}
 #[derive(Clone, Debug, Default)]
 pub struct ErrorLog {
     path: Option<PathBuf>,
+    barrier: Barrier,
 }
 
 impl ErrorLog {
-    pub fn new(path: Option<PathBuf>) -> Self {
-        Self { path }
+    /// `barrier`: what no line may have in it.
+    pub fn new(path: Option<PathBuf>, barrier: Barrier) -> Self {
+        Self { path, barrier }
     }
 
     /// Where it writes.
@@ -235,9 +254,14 @@ impl ErrorLog {
         let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let detail = fault.detail.replace('\n', " | ");
         // A fault without a detail says so instead of ending the line after its kind.
+        let kind = match format!("{:?}", fault.kind) {
+            k if self.barrier.holds(&k) => "Other".to_string(),
+            k => k,
+        };
         let line = match detail.trim() {
-            "" => format!("{secs} {context}: {:?} (no detail given)\n", fault.kind),
-            _ => format!("{secs} {context}: {:?}: {detail}\n", fault.kind),
+            "" => format!("{secs} {context}: {kind} (no detail given)\n"),
+            d if self.barrier.holds(d) => format!("{secs} {context}: {kind}: {LEFT_OUT}\n"),
+            _ => format!("{secs} {context}: {kind}: {detail}\n"),
         };
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);

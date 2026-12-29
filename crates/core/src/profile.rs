@@ -4,6 +4,7 @@
 //! never live here at rest (see [`crate::secret`]; a profile only says where its password comes
 //! from, [`ConnectionConfig::source`]); `Debug` output is redacted.
 
+pub mod barrier;
 pub mod color;
 pub mod dsn;
 pub mod file;
@@ -520,6 +521,8 @@ impl ConnectionConfig {
         let pinned = self.server_public_key_file.as_deref().is_some_and(|k| !k.trim().is_empty());
         let mut mode = self.sslmode.clone();
         let mut files = [self.sslrootcert.clone(), self.sslcert.clone(), self.sslkey.clone()];
+        // Which of the mode and the files the connection string names.
+        let (mut mode_in_dsn, mut in_dsn) = (false, [false; 3]);
         if let (dsn::Scheme::Postgres, Some(text)) = (scheme, &self.dsn) {
             // A URL's parameters, also of one with several hosts; a `key=value` string's pairs.
             let params = match dsn::is_url(text) {
@@ -528,22 +531,29 @@ impl ConnectionConfig {
             };
             let params = params.ok_or(TlsProblem::DsnUnreadable)?;
             for (k, v) in params {
-                match k.as_str() {
-                    "sslmode" => mode = v,
-                    "sslrootcert" => files[0] = Some(v),
-                    "sslcert" => files[1] = Some(v),
-                    "sslkey" => files[2] = Some(v),
-                    _ => {}
-                }
+                let i = match k.as_str() {
+                    "sslmode" => {
+                        (mode, mode_in_dsn) = (v, true);
+                        continue;
+                    }
+                    "sslrootcert" => 0,
+                    "sslcert" => 1,
+                    "sslkey" => 2,
+                    _ => continue,
+                };
+                (files[i], in_dsn[i]) = (Some(v), true);
             }
         }
         let [ca, cert, key] = &files;
         let read = TlsSettings::new(scheme, &mode, [ca.as_deref(), cert.as_deref(), key.as_deref()], pinned);
-        // A problem names what is written, which may be a piece of a password.
-        match &self.dsn {
-            Some(text) if !dsn::certain(text) => read.map_err(|_| TlsProblem::DsnUnreadable),
-            _ => read,
-        }
+        // A problem names what is written, which in a connection string may be a piece of a password.
+        read.map_err(|e| match e {
+            TlsProblem::UnknownMode(_) if mode_in_dsn => TlsProblem::DsnUnreadable,
+            TlsProblem::PathRelative { file, .. } if in_dsn[file as usize] => {
+                TlsProblem::PathRelative { file, path: HIDDEN_DSN.to_string() }
+            }
+            e => e,
+        })
     }
 
     /// Whether the profile's connection goes through the network on its own: directly (no SSH

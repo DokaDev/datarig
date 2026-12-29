@@ -34,7 +34,7 @@
 "dsn.err.unclear" = "it cannot be told where the password ends: write its special characters as %XX"
 "dsn.err.param" = "unsupported parameter “{name}” (only sslmode, sslrootcert, sslcert, sslkey)"
 "dsn.err.param_mysql" = "unsupported parameter “{name}” (a mysql:// URL takes none)"
-"dsn.err.sslmode" = "unknown sslmode “{value}”"
+"dsn.err.sslmode" = "unknown sslmode"
 
 # Password sources: the profile form's storage selector, the errors of each
 # source, the source-change confirmation and the `secrets.default_source` setting.

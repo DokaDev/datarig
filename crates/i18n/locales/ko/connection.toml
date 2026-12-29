@@ -65,6 +65,7 @@
 "dial.prohibited" = "터널에서 {target} 포워딩이 허용되지 않습니다"
 "dial.unreachable" = "터널이 {target}에 도달하지 못했습니다"
 "dial.refused" = "터널에서 {target} 연결을 거부했습니다"
+"db.left_out" = "연결 문자열이나 비밀번호의 일부가 들어 있어 이유를 표시하지 않습니다"
 "db.connection" = "서버와 통신하지 못했습니다(자세한 내용은 errors.log)"
 "db.not_supported" = "이 세션은 SQL 문을 실행할 수 없습니다"
 "db.not_built" = "datarig는 아직 이 엔진의 연결을 지원하지 않습니다: 아무것도 열지 않았습니다"

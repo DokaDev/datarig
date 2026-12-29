@@ -34,7 +34,7 @@ use datarig_core::edit::Value;
 use datarig_core::edit::paste::MAX_ROWS as MAX_PASTE_ROWS;
 use datarig_core::engine::{ResultTables, Why};
 use datarig_core::export::{self, Kind, Target};
-use datarig_core::fault::{ErrorLog, Fault};
+use datarig_core::fault::Fault;
 use datarig_core::sql::dialect::Dialect;
 use datarig_i18n::fmt_count;
 use std::ops::Range;
@@ -1284,11 +1284,11 @@ impl App {
             match self.system_copy(text) {
                 Ok(()) => return Ok(Method::System),
                 Err(e) if plan == Plan::System => {
-                    ErrorLog::new(self.paths.errors_log()).record("copy.system", &Fault::other(e));
+                    self.error_log().record("copy.system", &Fault::other(e));
                     return Err(Msg::CopyFailed { error: self.i18n.label(Label::CopySystemUnavailable).to_string() });
                 }
                 Err(e) => {
-                    ErrorLog::new(self.paths.errors_log()).record("copy.system", &Fault::other(e));
+                    self.error_log().record("copy.system", &Fault::other(e));
                 }
             }
         }
@@ -1338,7 +1338,7 @@ impl App {
         match self.system_paste() {
             Ok(text) => Some(text),
             Err(e) => {
-                ErrorLog::new(self.paths.errors_log()).record("paste.system", &Fault::other(e.clone()));
+                self.error_log().record("paste.system", &Fault::other(e.clone()));
                 self.flash(Notice::new(Msg::EditorClipboardReadFailed { error: e }, Level::Warning));
                 None
             }

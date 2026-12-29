@@ -28,7 +28,7 @@ use crate::widgets::list_picker::{Entry as Item, ListPicker, Outcome};
 use crate::widgets::text_input::TextInput;
 use datarig_core::config::FilterHistory;
 use datarig_core::config::part::Careful;
-use datarig_core::fault::{Fault, FaultKind};
+use datarig_core::fault::{ErrorLog, Fault, FaultKind};
 use datarig_core::filter_history::{self as fh, Entry, History, TableKey, Unreadable};
 use datarig_core::query::{KeyOrigin, Query};
 use ratatui::style::{Modifier, Style};
@@ -85,7 +85,7 @@ pub(super) struct Write {
     pub(super) seq: u64,
     pub(super) out: Out,
     /// The error log a failure is recorded in (what failed and the path).
-    pub(super) log: Option<PathBuf>,
+    pub(super) log: ErrorLog,
     /// The answer of the write, as the app gets it.
     pub(super) event: fn(Saved) -> AppEvent,
     /// What a failure is recorded as in the error log (a message key).
@@ -94,7 +94,7 @@ pub(super) struct Write {
 
 /// A line for the error log: where, its context (a message key) and what failed.
 pub(super) struct LogLine {
-    pub(super) log: PathBuf,
+    pub(super) log: ErrorLog,
     pub(super) context: &'static str,
     pub(super) fault: Fault,
 }
@@ -124,7 +124,7 @@ impl Logger {
                 for item in rx {
                     match item {
                         ToLog::Line(l) => {
-                            datarig_core::fault::ErrorLog::new(Some(l.log)).record(l.context, &l.fault);
+                            l.log.record(l.context, &l.fault);
                         }
                         ToLog::Drained(done) => {
                             let _ = done.send(());
@@ -250,7 +250,7 @@ fn run_writer(shared: &Shared, write_file: &WriteFile, logger: Option<&Logger>) 
             let result = write_file(&path, &text);
             let failed = result.as_ref().err().map(|e| Fault::io_at(e, &path));
             out.send(event(Saved { seq, path, result }));
-            if let (Some(fault), Some(log), Some(logger)) = (failed, log, logger) {
+            if let (Some(fault), Some(logger)) = (failed, logger) {
                 logger.log(LogLine { log, context, fault });
             }
         }
@@ -366,9 +366,8 @@ impl App {
                 (Fault::other(format!("{at}: not a plain file")), Msg::TableHistoryNotAFile { path: at.clone() })
             }
         };
-        if let Some(log) = self.paths.errors_log()
-            && let Some(w) = self.filter_history_writer()
-        {
+        let log = self.error_log();
+        if let Some(w) = self.filter_history_writer() {
             w.log(LogLine { log, context: "filter_history.unreadable", fault });
         }
         why
@@ -429,7 +428,7 @@ impl App {
         let out = self.filter_history_out();
         self.filter_history.seq += 1;
         let seq = self.filter_history.seq;
-        let log = self.paths.errors_log();
+        let log = self.error_log();
         let Some(writer) = self.filter_history_writer() else {
             // It cannot start: said as a failed write.
             let error = std::io::Error::other("the writer thread cannot start");

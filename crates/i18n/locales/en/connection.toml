@@ -67,6 +67,7 @@
 "dial.prohibited" = "the tunnel may not forward to {target}"
 "dial.unreachable" = "the tunnel could not reach {target}"
 "dial.refused" = "the tunnel refused a connection to {target}"
+"db.left_out" = "the reason is left out, as it has a part of the connection string or its password in it"
 "db.connection" = "could not talk to the server (details in errors.log)"
 "db.not_supported" = "this session does not run statements"
 "db.not_built" = "datarig does not open connections to this engine yet: nothing was opened"

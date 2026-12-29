@@ -15,44 +15,108 @@ pub struct Address {
     pub sslmode: String,
 }
 
+/// Options that hold no password.
+const PLAIN: [&str; 30] = [
+    "host",
+    "hostaddr",
+    "port",
+    "user",
+    "dbname",
+    "options",
+    "application_name",
+    "fallback_application_name",
+    "connect_timeout",
+    "tcp_user_timeout",
+    "keepalives",
+    "keepalives_idle",
+    "keepalives_interval",
+    "keepalives_retries",
+    "keepalives_count",
+    "target_session_attrs",
+    "load_balance_hosts",
+    "channel_binding",
+    "client_encoding",
+    "sslmode",
+    "sslnegotiation",
+    "sslrootcert",
+    "sslcert",
+    "sslkey",
+    "gssencmode",
+    "replication",
+    "ssl-mode",
+    "charset",
+    "encrypt",
+    "trustservercertificate",
+];
+
+/// Options that hold a password, or lead to one.
+const PASSWORDS: [&str; 6] = ["password", "sslpassword", "passwd", "pwd", "pass", "passfile"];
+
+/// The names of the options that are known here.
+pub fn known_options() -> impl Iterator<Item = &'static str> {
+    PLAIN.into_iter().chain(PASSWORDS)
+}
+
 /// Whether option `key` holds a password. `None`: it is not known here, so it may.
-fn holds_password(key: &str) -> Option<bool> {
-    const PLAIN: [&str; 29] = [
-        "host",
-        "hostaddr",
-        "port",
-        "user",
-        "dbname",
-        "application_name",
-        "fallback_application_name",
-        "connect_timeout",
-        "tcp_user_timeout",
-        "keepalives",
-        "keepalives_idle",
-        "keepalives_interval",
-        "keepalives_retries",
-        "keepalives_count",
-        "target_session_attrs",
-        "load_balance_hosts",
-        "channel_binding",
-        "client_encoding",
-        "sslmode",
-        "sslnegotiation",
-        "sslrootcert",
-        "sslcert",
-        "sslkey",
-        "gssencmode",
-        "replication",
-        "ssl-mode",
-        "charset",
-        "encrypt",
-        "trustservercertificate",
-    ];
-    let key = key.to_ascii_lowercase();
-    match key.as_str() {
-        "password" | "sslpassword" | "passwd" | "pwd" | "pass" | "passfile" => Some(true),
-        key => PLAIN.contains(&key).then_some(false),
+pub fn holds_password(key: &str) -> Option<bool> {
+    let is = |k: &&str| k.eq_ignore_ascii_case(key);
+    if PASSWORDS.iter().any(is) { Some(true) } else { PLAIN.iter().any(is).then_some(false) }
+}
+
+/// How an error text calls option `key` of connection string `text`: by its name when that is one of
+/// [`known_options`], which says nothing about the text, else by its number, never as it is written: it can be
+/// the end of a password.
+pub fn option_name(text: &str, key: &str) -> String {
+    if let Some(known) = known_options().find(|k| k.eq_ignore_ascii_case(key)) {
+        return known.to_string();
     }
+    let all: Vec<String> = match url(text) {
+        Some(_) => url_params(text).unwrap_or_default().into_iter().map(|(k, _)| k).collect(),
+        None => conninfo(text).unwrap_or_default().into_iter().map(|p| p.key).collect(),
+    };
+    all.iter().position(|k| k == key).map_or_else(|| "?".into(), |i| format!("#{}", i + 1))
+}
+
+/// The servers, the users and the databases of connection string `text`, as written and decoded. None when it
+/// is not known for certain ([`certain`]).
+pub fn names(text: &str) -> Vec<String> {
+    if !certain(text) {
+        return Vec::new();
+    }
+    let Some(u) = url(text) else {
+        let named = |p: &ConninfoPair| ["host", "hostaddr", "port", "user", "dbname"].contains(&p.key.as_str());
+        return conninfo(text).unwrap_or_default().into_iter().filter(named).map(|p| p.value).collect();
+    };
+    let user = u.login.as_ref().map(|l| l.start..u.password_at().unwrap_or(l.end));
+    let written = [Some(u.hosts.clone()), Some(u.database.clone()), user].into_iter().flatten().map(|r| &text[r]);
+    written.flat_map(|t| [t.to_string(), decode_lossy(t)]).collect()
+}
+
+/// `text` with every `%XX` that can be read as what it stands for.
+pub fn decode_lossy(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = text.get(i + 1..i + 3).filter(|h| b[i] == b'%' && h.bytes().all(|c| c.is_ascii_hexdigit()));
+        let byte = hex.and_then(|h| u8::from_str_radix(h, 16).ok());
+        out.push(byte.unwrap_or(b[i]));
+        i += if byte.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Where the value begins that follows the name of a password and an equals sign, whatever is before it.
+fn after_a_password_key(text: &str) -> Option<usize> {
+    let lower = text.to_ascii_lowercase();
+    let value = |key: &str| {
+        let mut ends = lower.match_indices(key).map(|(i, _)| i + key.len());
+        ends.find_map(|i| {
+            let equals = lower[i..].find(|c: char| !c.is_whitespace())? + i;
+            lower[equals..].starts_with('=').then_some(equals + 1)
+        })
+    };
+    PASSWORDS.into_iter().filter_map(value).min()
 }
 
 /// What ends a part of a URL for other programs, or began one that is not encoded: a password may be next to
@@ -78,7 +142,9 @@ pub fn secrets_of_server(text: &str) -> Vec<(usize, usize)> {
 
 /// `text` has a password as an option after a semicolon, as other programs write them.
 fn lists_options(text: &str) -> bool {
-    let mut all = text.split(';').skip(1);
+    // Before a question mark an ampersand joins no options either.
+    let server = text.split('?').next().unwrap_or_default().split([';', '&']).skip(1);
+    let mut all = server.chain(text.split_once(';').map_or("", |(_, o)| o).split([';', '&']));
     all.any(|o| o.split_once('=').is_some_and(|(k, _)| holds_password(k.trim()) == Some(true)))
 }
 
@@ -98,7 +164,7 @@ pub fn misread(text: &str) -> bool {
         Some(u) => {
             // A driver may take the first at sign for the one before the server.
             let login = u.login.as_ref().map_or("", |l| &text[l.clone()]);
-            !splits(text) || u.with_options().next().is_some() || login.contains('@')
+            !splits(text) || u.with_options().next().is_some() || login.contains('@') || u.at_sign_later()
         }
         None => conninfo(text).is_some_and(|all| {
             let named = |p: &&ConninfoPair| matches!(p.key.as_str(), "host" | "hostaddr" | "dbname");
@@ -130,7 +196,14 @@ struct Url<'a> {
 }
 
 fn url(text: &str) -> Option<Url<'_>> {
-    let from = text.find("://")? + 3;
+    let scheme = text.find("://")?;
+    // One further on is in a value, or in a password.
+    let name = text[..scheme].trim_start().to_ascii_lowercase();
+    let name = name.strip_prefix("jdbc:").unwrap_or(&name);
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c)) {
+        return None;
+    }
+    let from = scheme + 3;
     let query = text[from..].find('?').map(|i| from + i);
     let end = query.unwrap_or(text.len());
     let slash = text[from..end].find('/').map_or(end, |i| from + i);
@@ -171,8 +244,11 @@ impl Url<'_> {
         let hosts = &self.text[self.hosts.clone()];
         let option = |o: &Range<usize>| {
             let o = &self.text[o.clone()];
-            let key = o.split('=').next().unwrap_or_default();
-            !o.contains(ENDS) && decode(key).is_ok_and(|k| k.is_empty() || is_key(&k)) && decode(o).is_ok()
+            let (key, value) = o.split_once('=').unwrap_or((o, ""));
+            after_a_password_key(value).is_none()
+                && !o.contains(ENDS)
+                && decode(key).is_ok_and(|k| k.is_empty() || is_key(&k))
+                && decode(o).is_ok()
         };
         // The user's name has no at sign: the form takes a typed password out at the first one, and a
         // second one comes from the password.
@@ -195,6 +271,15 @@ impl Url<'_> {
         let user = self.login.as_ref().map(|l| l.start..self.password_at().unwrap_or(l.end));
         let lists = |r: &Range<usize>| decode(&self.text[r.clone()]).is_ok_and(|t| secret_of_field(&t).is_some());
         [Some(self.database.clone()), user].into_iter().flatten().filter(move |r| lists(r))
+    }
+
+    /// An at sign after the servers that a driver can take for the one before them, or that is that one, with
+    /// a piece of the password before it: what is between would be looked up. In the value of a known option
+    /// after a whole login it is only a character.
+    fn at_sign_later(&self) -> bool {
+        let has = |r: &Range<usize>| self.text[r.clone()].contains('@');
+        has(&self.database)
+            || self.options.iter().any(|o| has(o) && (self.login.is_none() || self.option(o) != Some(false)))
     }
 
     /// The options that are not known and may be the end of a password that is not encoded, their names as
@@ -247,7 +332,10 @@ fn pairs(text: &str) -> Option<Vec<ConninfoPair>> {
     let known = |p: &ConninfoPair| match p.key.as_str() {
         "host" | "hostaddr" => p.value.split(',').all(host),
         "port" => p.value.split(',').all(|p| p.is_empty() || p.parse::<u16>().is_ok()),
-        key => is_key(key) && (holds_password(key) == Some(true) || !p.value.contains(';')),
+        key => {
+            let options = p.value.contains(';') || after_a_password_key(&p.value).is_some();
+            is_key(key) && (holds_password(key) == Some(true) || !options)
+        }
     };
     (!all.is_empty() && all.iter().all(known)).then_some(all)
 }
@@ -313,8 +401,20 @@ pub fn secrets(text: &str) -> Vec<(usize, usize)> {
         Some(u) => of_url(&u),
         None => of_pairs(text),
     };
+    if !certain(text) {
+        // Whatever the form is, what follows the name of a password is one.
+        out.extend(after_a_password_key(text).map(|from| (from, text.len())));
+    }
     out.retain(|(from, to)| from < to);
     out.sort_unstable();
+    // Each place once.
+    out.dedup_by(|next, last| {
+        let joined = next.0 <= last.1;
+        if joined {
+            last.1 = last.1.max(next.1);
+        }
+        joined
+    });
     out
 }
 

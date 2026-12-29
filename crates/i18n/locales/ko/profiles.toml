@@ -32,7 +32,7 @@
 "dsn.err.unclear" = "비밀번호가 어디서 끝나는지 알 수 없습니다. 비밀번호의 특수 문자는 %XX로 적으세요"
 "dsn.err.param" = "지원하지 않는 매개변수 “{name}” (sslmode, sslrootcert, sslcert, sslkey만 가능)"
 "dsn.err.param_mysql" = "지원하지 않는 매개변수 “{name}” (mysql:// URL은 매개변수를 받지 않음)"
-"dsn.err.sslmode" = "알 수 없는 sslmode “{value}”"
+"dsn.err.sslmode" = "알 수 없는 sslmode"
 
 # Password sources
 "form.field.source" = "비밀번호 저장"

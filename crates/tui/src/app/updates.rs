@@ -321,8 +321,7 @@ impl App {
         match update::change(&path, self.install_home(), change) {
             Ok(changed) => Some(changed),
             Err(e) => {
-                datarig_core::fault::ErrorLog::new(self.paths.errors_log())
-                    .record("update.save", &datarig_core::fault::Fault::io(&e));
+                self.error_log().record("update.save", &datarig_core::fault::Fault::io(&e));
                 None
             }
         }

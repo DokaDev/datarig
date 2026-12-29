@@ -980,7 +980,7 @@ impl App {
                 }
             }
             DbEvent::ConnectFailed { error, .. } => {
-                (Msg::TestSessionFailed { error: self.db_error_text(&error) }, Level::Error)
+                (Msg::TestSessionFailed { error: self.connect_error_text(&error) }, Level::Error)
             }
             _ => return,
         };
