@@ -154,6 +154,8 @@ syn = { version = "2.0", default-features = false, features = ["full", "parsing"
 # `chrono` / `time` / decimal conversions (values are read as the driver decodes them).
 tiberius = { version = "0.13", default-features = false, features = ["tds80", "rustls"] }
 tokio = "1"
+# The keepalive of a SQL Server connection (in the tree through tokio).
+socket2 = { version = "0.6", features = ["all"] }
 # tokio streams as futures-io ones, for tiberius (in the tree through it).
 tokio-util = "0.7"
 # OSC 11: whether the terminal's background is light or dark (for theme families).

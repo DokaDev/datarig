@@ -904,6 +904,7 @@ dependencies = [
  "datarig-tls",
  "futures",
  "rustls",
+ "socket2",
  "tiberius",
  "tokio",
  "tokio-util",

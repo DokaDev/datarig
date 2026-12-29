@@ -33,6 +33,13 @@
 //! A session the app dropped stops its statement the same way. A cancel the server does not
 //! acknowledge loses the session.
 //!
+//! **How long it waits.** For what the user may cancel, as long as it takes (`Io::watched` around
+//! `simple_query_unlimited`), and for a `COMMIT` or `ROLLBACK`, which nothing stops, too: the server
+//! sends nothing while a statement waits for a lock, works before its first row, or undoes changes. A
+//! question of the driver's own between them, which nobody can cancel, has the library's limit (30
+//! seconds without a word), after which the session is lost. A server that is gone without a word is
+//! noticed by the connection's keepalive ([`crate::target`]).
+//!
 //! **Errors.** A statement that waited for a lock past `LOCK_TIMEOUT` (1222) is a lock wait
 //! timeout, unless it may not have waited at all (the session's wait 0 or none, or
 //! [`may_skip_lock_wait`]): then the server's message is said as it is. An error of severity 20
@@ -520,7 +527,7 @@ impl Served {
             return next;
         };
         let sql = "IF @@TRANCOUNT > 0 BEGIN ROLLBACK TRANSACTION SELECT 1 END ELSE SELECT 0";
-        match query::one_number(&mut self.conn, sql).await {
+        match query::rolled_back(&mut self.conn, sql).await {
             Ok(rolled) => {
                 let _ = self.conn.take_transaction_events();
                 if rolled == 1 {
@@ -551,7 +558,7 @@ impl Served {
             true => "WHILE @@TRANCOUNT > 0 COMMIT TRANSACTION SELECT @@TRANCOUNT",
             false => "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION SELECT @@TRANCOUNT",
         };
-        let ended = async { self.conn.simple_query(sql).await?.into_row().await }.await;
+        let ended = async { self.conn.simple_query_unlimited(sql).await?.into_row().await }.await;
         let e = match ended {
             Ok(row) => {
                 let _ = self.conn.take_transaction_events();

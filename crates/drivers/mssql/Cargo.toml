@@ -16,6 +16,7 @@ publish.workspace = true
 datarig-core.workspace = true
 datarig-tls.workspace = true
 futures.workspace = true
+socket2.workspace = true
 tiberius.workspace = true
 tokio = { workspace = true, features = ["sync", "rt", "net", "time", "macros"] }
 tokio-util = { workspace = true, features = ["compat"] }

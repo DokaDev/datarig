@@ -228,7 +228,7 @@ async fn planned(s: &mut Served, sql: &str) -> Came {
 /// The response of `sql`: its first result set of the plan's column ([`COLUMN`]), the others
 /// read and dropped.
 async fn read_plan(s: &mut Served, sql: &str) -> Result<Came, Read<std::convert::Infallible>> {
-    let mut stream = match s.io.watched(s.conn.simple_query(sql)).await {
+    let mut stream = match s.io.watched(s.conn.simple_query_unlimited(sql)).await {
         Watched::Done(Ok(stream)) => stream,
         Watched::Done(Err(e)) => return Err(Read::Failed(e)),
         Watched::Stopped => return Err(Read::Stopped),
@@ -315,7 +315,7 @@ pub(crate) fn not_undone_sql(names: &[String]) -> String {
 
 /// Every row of `sql`'s first result set, read to its end.
 async fn catalogue(s: &mut Served, sql: &str) -> Result<Vec<Vec<Cell>>, Read<std::convert::Infallible>> {
-    let mut stream = match s.io.watched(s.conn.simple_query(sql)).await {
+    let mut stream = match s.io.watched(s.conn.simple_query_unlimited(sql)).await {
         Watched::Done(Ok(stream)) => stream,
         Watched::Done(Err(e)) => return Err(Read::Failed(e)),
         Watched::Stopped => return Err(Read::Stopped),

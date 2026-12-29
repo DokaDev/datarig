@@ -133,7 +133,7 @@ for `g p`. NULL is written as `NULL`, and the CSV and JSON exports write every v
 | Query plans | Yes | The XML showplan; with `ANALYZE` measured with `STATISTICS XML` and rolled back, with the refusals below ([Plans](plans.md#sql-server)). |
 | Row estimates | Yes | The root's estimate of the plan, never run. |
 | Startup SQL | Partly | Only `SET` of `DEADLOCK_PRIORITY`, `LOCK_TIMEOUT`, `NOCOUNT`, `XACT_ABORT` and `TRANSACTION ISOLATION LEVEL` ([Startup SQL](startup-sql.md)). |
-| Cancel a running statement | Yes | TDS's attention signal on the session's own connection; the tab's connection stays open. |
+| Cancel a running statement | Yes | TDS's attention signal on the session's own connection; the tab's connection stays open. Without a cancel a statement runs for as long as it takes. |
 | Server monitor | Partly | The load, the sessions, who waits for whom, and ending a session. The login needs `VIEW SERVER PERFORMANCE STATE` (`VIEW SERVER STATE` before SQL Server 2022), and `ALTER ANY CONNECTION` to end one. Replication is not read yet, a statement alone cannot be cancelled, and Azure SQL Database is refused ([Server monitor](monitoring.md#sql-server)). |
 
 ## Plans and `ANALYZE`
