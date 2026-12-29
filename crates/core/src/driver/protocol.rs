@@ -1891,6 +1891,12 @@ pub fn not_utf16(bytes: &[u8]) -> String {
     format!("{NOT_UTF16}{}", String::from_utf16_lossy(&units))
 }
 
+/// Whether `text`, written from several values, has one in it that [`not_utf16`] shows: a statement
+/// so written names or holds something else than the server does.
+pub fn holds_not_utf16(text: &str) -> bool {
+    text.contains(NOT_UTF16)
+}
+
 /// What [`not_utf16`] writes before the text.
 const NOT_UTF16: &str = "\u{FFFD}UTF-16:";
 

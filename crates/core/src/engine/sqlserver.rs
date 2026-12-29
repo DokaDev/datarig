@@ -580,8 +580,11 @@ impl InputRules for MssqlInput {
     /// code page is not known, ASCII alone. There `char(n)` and `varchar(n)` hold `n` bytes of
     /// the code page; `nchar(n)` and `nvarchar(n)` hold `n` UTF-16 code units ([`units`]). A type
     /// of the user's is checked as the type it is over. A column that drops the spaces at the end of its
-    /// values takes none there.
+    /// values takes none there. What a result shows for a value it could not read is no text to store.
     fn text(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
+        if crate::driver::undecoded(s).is_some() {
+            return Err(Invalid::Unread);
+        }
         let ty = TypeName::read(c.column.checked_type());
         let Some(page) = code_page(c, &ty) else {
             units(&ty, s)?;

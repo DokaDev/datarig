@@ -14,9 +14,9 @@
 use super::structure::{self, Column, IndexRow, Object, checks, foreign_keys, indexes};
 use super::{flag, int, name, rows, text};
 use crate::connect::Conn;
-use datarig_core::driver::DbError;
 use datarig_core::driver::ddl::{DdlObject, DdlSource, ObjectKind, RoutineKind};
 use datarig_core::driver::structure::{CheckConstraint, ForeignKey};
+use datarig_core::driver::{DbError, holds_not_utf16};
 use datarig_core::sql::dialect::Dialect;
 use datarig_core::sql::ident::mssql::quote_ident;
 use datarig_core::sql::lexer::{Tok, Token, lex_in};
@@ -28,6 +28,9 @@ pub(crate) const TABLE_HEADER: &str = "-- Written by datarig from the catalogue\
 
 /// The kinds of index (`sys.indexes.type_desc`) a table's DDL writes.
 const WRITTEN_INDEXES: &[&str] = &["CLUSTERED", "NONCLUSTERED", "CLUSTERED COLUMNSTORE", "NONCLUSTERED COLUMNSTORE"];
+
+/// What a table is said to be when a name or an expression of it is not valid UTF-16.
+const NOT_UTF16_KIND: &str = "table with a name or an expression that is not valid UTF-16";
 
 /// The batch separator after each statement.
 const GO: &str = "GO";
@@ -303,6 +306,10 @@ pub(crate) fn write_table(t: &TableParts) -> Result<String, DbError> {
         out.push('\n');
         out.push_str(GO);
         out.push('\n');
+    }
+    // What is shown for such a name would run, and make a table with another one.
+    if holds_not_utf16(&out) {
+        return Err(DbError::KindUnsupported(NOT_UTF16_KIND.into()));
     }
     Ok(out)
 }

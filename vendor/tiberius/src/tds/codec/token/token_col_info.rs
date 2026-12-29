@@ -115,12 +115,9 @@ impl TokenColInfo {
                 }
                 consumed += name_bytes;
 
-                // Strict decode with a descriptive protocol error, matching the
-                // sibling string decoders (TABNAME, the varchar readers) rather
-                // than silently substituting replacement characters.
-                Some(String::from_utf16(&units).map_err(|_| {
-                    crate::error::Error::Protocol("COLINFO ColName is not valid UTF-16".into())
-                })?)
+                // datarig: a name, never a value: an invalid unit is replaced. Upstream failed
+                // the connection.
+                Some(String::from_utf16_lossy(&units))
             } else {
                 None
             };
@@ -288,10 +285,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn decode_rejects_invalid_utf16_colname() {
-        // A different-name column whose ColName is a lone high surrogate is not
-        // valid UTF-16. Strict decoding must reject it with a protocol error
-        // rather than lossily substituting a replacement character.
+    async fn decode_replaces_invalid_utf16_in_a_colname() {
+        // datarig: a lone surrogate in a name is replaced (upstream: an error).
         let mut body = BytesMut::new();
         body.put_u8(1); // ColNum
         body.put_u8(0); // TableNum
@@ -304,10 +299,7 @@ mod tests {
         buf.extend_from_slice(&body);
 
         let mut reader = buf.into_sql_read_bytes();
-        let err = TokenColInfo::decode(&mut reader)
-            .await
-            .expect_err("invalid UTF-16 ColName must be rejected");
-        assert!(matches!(err, crate::error::Error::Protocol(_)));
+        assert!(TokenColInfo::decode(&mut reader).await.is_ok());
     }
 
     #[tokio::test]

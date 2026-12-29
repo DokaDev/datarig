@@ -54,6 +54,9 @@ pub enum Invalid {
     /// A number the column's floating-point type does not hold as typed: it would be stored
     /// as `stored`.
     Rounded { type_name: String, stored: String },
+    /// What a result shows for a value the driver could not read as text
+    /// ([`crate::driver::undecoded`]): stored, it would be a text of its own.
+    Unread,
     /// Text ending in spaces for a MySQL `CHAR` column, which drops them.
     TrailingSpaces,
     /// Text with a character outside ASCII for a SQL Server column of a code page (`char`,

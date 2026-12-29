@@ -440,6 +440,11 @@ pub struct CellEdit {
     /// one its column takes.
     pub error: Option<String>,
     pub invalid: bool,
+    /// It opened empty over a value that could not be read as text ([`Column::not_decoded`]),
+    /// which stays unless something is typed.
+    ///
+    /// [`Column::not_decoded`]: crate::widgets::grid::Column::not_decoded
+    pub over_unread: bool,
 }
 
 impl CellEdit {
@@ -1084,7 +1089,16 @@ impl App {
                                 .then(|| self.i18n.msg(&Msg::EditWhyNoDefault { column }).to_string())
                         });
                         self.open_cell_edit(
-                            CellEdit { result, at: (at, col), cells, input, lines: None, error, invalid },
+                            CellEdit {
+                                result,
+                                at: (at, col),
+                                cells,
+                                input,
+                                lines: None,
+                                error,
+                                invalid,
+                                over_unread: false,
+                            },
                             &text,
                             lines,
                         );
@@ -1105,17 +1119,25 @@ impl App {
                         self.open_cell_picker(&c, cells, result, current, false);
                     }
                     EditAction::Cell => {
+                        // What is shown for a value that could not be read is not its text: the
+                        // editor starts empty and says so.
+                        let unread = |v: &String| rs.columns[col].not_decoded(v).is_some();
+                        let over_unread = pending.is_none() && stored.as_ref().is_some_and(unread);
                         let text = match pending {
                             Some(Value::Text(s)) => s,
                             Some(Value::Null | Value::Default) => String::new(),
+                            None if over_unread => String::new(),
                             None => stored.unwrap_or_default(),
                         };
                         let at = (RowAt::Read(row), col);
                         let lines = text.contains(['\n', '\r']) || in_lines(&c);
-                        let error = self.invalid_reason(at.0, col);
+                        let error = match over_unread {
+                            true => Some(self.i18n.label(Label::EditOverUnread).to_string()),
+                            false => self.invalid_reason(at.0, col),
+                        };
                         let invalid = error.is_some();
                         let input = TextInput::new(&text);
-                        let e = CellEdit { result, at, cells, input, lines: None, error, invalid };
+                        let e = CellEdit { result, at, cells, input, lines: None, error, invalid, over_unread };
                         self.open_cell_edit(e, &text, lines);
                     }
                     _ => {}
@@ -1646,6 +1668,11 @@ impl App {
             return;
         };
         let text = self.tab().cell_edit.as_ref().map(CellEdit::text).unwrap_or_default();
+        // Nothing typed over a value that could not be read: no cell takes the empty text for it.
+        if text.is_empty() && self.tab().cell_edit.as_ref().is_some_and(|e| e.over_unread) {
+            self.tabs.active_mut().cell_edit = None;
+            return self.flash(Notice::new(Label::EditUnreadStays, Level::Info));
+        }
         let d = self.tab_dialect(self.tab().id);
         let new = cells.iter().any(|(at, _)| matches!(at, RowAt::New(_)));
         let target = self.target_style_refusal(cells.iter().map(|&(_, c)| c)).map(|m| self.i18n.msg(&m).to_string());
@@ -1747,6 +1774,7 @@ impl App {
             I::Octal { type_name } => Msg::EditInvalidOctal { type_name },
             I::NextNumber => Label::EditInvalidNextNumber.into(),
             I::TrailingSpaces => Label::EditInvalidTrailingSpaces.into(),
+            I::Unread => Label::EditInvalidUnread.into(),
             I::CodePage => Label::EditInvalidCodePage.into(),
             I::NotInCodePage { character, code_page } => Msg::EditInvalidNotInCodePage {
                 character: crate::text::escape_controls(&character.to_string()),

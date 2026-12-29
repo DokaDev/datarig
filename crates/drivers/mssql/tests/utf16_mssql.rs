@@ -154,6 +154,13 @@ async fn a_name_or_a_message_with_half_of_a_pair_is_shown_with_a_mark() {
     c.run("BEGIN TRAN").await;
     let (columns, rows) = c.run("DECLARE @s nvarchar(99) = N'SELECT 1 AS [a' + NCHAR(55357) + N'b]'; EXEC (@s)").await;
     assert_eq!((columns[0].name.as_str(), rows.len()), ("a\u{FFFD}b", 1));
+    // The server says a read's tables and base columns by name when it is asked to.
+    c.run("CREATE TABLE #zz_named (id int)").await;
+    c.run("DECLARE @s nvarchar(99) = N'ALTER TABLE #zz_named ADD [q' + NCHAR(55357) + N'] int'; EXEC (@s)").await;
+    c.run("SET NO_BROWSETABLE ON").await;
+    let renamed = "DECLARE @s nvarchar(99) = N'SELECT [q' + NCHAR(55357) + N'] AS z FROM #zz_named'; EXEC (@s)";
+    assert_eq!(c.run(renamed).await.0[0].name, "z");
+    c.run("SET NO_BROWSETABLE OFF").await;
     c.run("DECLARE @m nvarchar(9) = N'p' + NCHAR(55357); PRINT @m").await;
     let failed = c.try_run("DECLARE @m nvarchar(9) = N'e' + NCHAR(56832); RAISERROR(@m, 16, 1)").await;
     match failed {

@@ -512,7 +512,8 @@ Every change in the source is marked with a `datarig:` comment.
   unit without a word, so the caller took another text for the value. That setting does nothing
   here. A value of an odd number of bytes stays an error. It is never sent.
 - `src/sql_read_bytes.rs`, `src/tds/codec/token/token_error.rs`,
-  `src/tds/codec/token/token_env_change.rs`: a name (a result column's, a database's) or the text
+  `src/tds/codec/token/token_env_change.rs`, `src/tds/codec/token/token_col_info.rs`,
+  `src/tds/codec/token/token_tab_name.rs`, `src/tds/codec/token/token_login_ack.rs`: a name (a result column's, a database's) or the text
   of an error or a `PRINT` that is not valid UTF-16 is read with U+FFFD in place of each invalid
   unit. Upstream failed the connection.
 - `src/tds/collation.rs`: `Collation::code_page`, the number of the collation's code page
