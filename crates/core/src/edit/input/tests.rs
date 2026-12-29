@@ -756,6 +756,8 @@ fn sql_server_text_is_taken_where_the_columns_code_page_keeps_it() {
     let wide = column("nvarchar(40)", ValueKind::Text, &[]);
     for shown in ["\u{FFFD}UTF-16:a\u{FFFD}b", "\u{FFFD}UTF-16:a\u{FFFD}bx", "\u{FFFD}0xC9A1"] {
         assert_eq!(check_input(MS, &wide, shown), Err(Invalid::Unread), "{shown}");
+        let variant = column("sql_variant", ValueKind::Other, &[]);
+        assert_eq!(check_new(MS, &variant, shown), Err(Invalid::Unread), "{shown}");
     }
     for text in ["\u{FFFD}", "a\u{FFFD}b", "UTF-16:a"] {
         assert_eq!(check_input(MS, &wide, text), Ok(()), "{text}");

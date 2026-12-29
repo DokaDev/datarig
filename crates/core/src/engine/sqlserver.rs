@@ -616,8 +616,12 @@ impl InputRules for MssqlInput {
     }
 
     /// A `uniqueidentifier`: `8-4-4-4-12` hexadecimal digits, also in braces, and nothing after
-    /// them, which the server would drop. Other types are left to the server.
+    /// them, which the server would drop. Other types are left to the server, but for what a result
+    /// shows for a value it could not read, which a `sql_variant` would take as text.
     fn other(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
+        if crate::driver::undecoded(s).is_some() {
+            return Err(Invalid::Unread);
+        }
         if TypeName::read(c.column.checked_type()).name != "uniqueidentifier" {
             return Ok(());
         }
