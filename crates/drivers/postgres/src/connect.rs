@@ -156,8 +156,11 @@ fn pg_config(c: &ConnectionConfig) -> Result<(Config, PgTls), DbError> {
     let settings = c.tls();
     let mut cfg = if let Some(dsn) = &c.dsn {
         Config::from_str(&without_tls_params(dsn)).map_err(|e| {
-            // The error can name a piece of it, a password among them.
-            let why = if datarig_core::profile::dsn::certain(dsn) { chain(&e) } else { "it cannot be read".into() };
+            // The error can name a piece of it, a password among them. A URL with another scheme is read as
+            // `key=value`, with all before the first `=` as the key.
+            let known = ["postgres://", "postgresql://"].iter().any(|p| dsn.starts_with(p)) || !dsn.contains("://");
+            let why =
+                if known && datarig_core::profile::dsn::certain(dsn) { chain(&e) } else { "it cannot be read".into() };
             DbError::Settings(Fault::other(format!("the connection string: {why}")))
         })?
     } else {

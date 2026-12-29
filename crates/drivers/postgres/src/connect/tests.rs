@@ -122,6 +122,38 @@ fn a_dsns_tls_parameters_are_left_out_of_what_tokio_postgres_reads() {
     }
 }
 
+/// The library names an option that it does not know: that can be the end of a password, or a whole address.
+#[test]
+fn an_error_in_a_connection_string_names_no_piece_of_a_password() {
+    let why = |text: &str| {
+        let c = ConnectionConfig { dsn: Some(text.into()), ..ConnectionConfig::default() };
+        pg_config(&c).map(|_| ()).expect_err(text)
+    };
+    let shown: Vec<_> = [
+        "host=h user=u password=x zzMARK=1",
+        "host=h password=x zzMARK=1 dbname=d",
+        "host=h sslpassword=x zzMARK=1",
+        "host=h password=x zzMARK",
+        "host=h password='x zzMARK",
+        "jdbc:postgresql://u:zzMARK@h/d?x=1",
+        "postgre://u:zzMARK@h/d?application_name=x",
+        " postgres://u:zzMARK@h/d?nosuch=1",
+        "POSTGRES://u:zzMARK@h/d?nosuch=1",
+        "postgres://u@h/d?password=x&zzMARK=1",
+        "postgres://u:x?zzMARK=1@h/d",
+        "Host=h;Username=u;Password=zzMARK;Database=d",
+    ]
+    .into_iter()
+    .map(|text| format!("{:?}", why(text)))
+    .filter(|e| e.contains("zzMARK"))
+    .collect();
+    assert!(shown.is_empty(), "{shown:#?}");
+    // One that cannot be of a password is named.
+    for text in ["host=h nosuch=1 password=x", "postgres://u:p@h/d?nosuch=1"] {
+        assert!(format!("{:?}", why(text)).contains("nosuch"), "{text}: {:?}", why(text));
+    }
+}
+
 #[test]
 fn the_tls_settings_reach_the_connection_settings() {
     use datarig_core::tls::TlsProblem;

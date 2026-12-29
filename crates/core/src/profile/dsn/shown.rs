@@ -256,7 +256,11 @@ fn pairs(text: &str) -> Option<Vec<ConninfoPair>> {
 pub fn certain(text: &str) -> bool {
     match url(text) {
         Some(u) => u.certain(),
-        None => pairs(text).is_some(),
+        None => pairs(text).is_some_and(|all| {
+            // After a password, a pair that is not known can be the end of it, with a space before.
+            let mut rest = all.iter().skip_while(|p| holds_password(&p.key) == Some(false)).skip(1);
+            rest.all(|p| holds_password(&p.key).is_some())
+        }),
     }
 }
 

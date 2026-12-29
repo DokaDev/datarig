@@ -43,6 +43,8 @@ const STRINGS: &[(&str, &str, Option<&str>)] = &[
     ("postgres", "jdbc:postgresql://srv:1/shop?user=me&password=zzMARK", Some("srv:1")),
     ("postgres", "host=srv user=me password=x zzMARK=1 dbname=shop", Some("srv")),
     ("sqlserver", "sqlserver:/sa:zzMARK@srv:1/shop?encrypt=true", None),
+    ("postgres", "jdbc:postgresql://me:zzMARK@srv:1/shop?x=1", Some("srv:1")),
+    ("postgres", "postgre://me:zzMARK@srv:1/shop?x=1", Some("srv:1")),
 ];
 
 struct Look {
