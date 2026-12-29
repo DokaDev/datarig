@@ -231,8 +231,8 @@ impl App {
                 self.on_resolved(profile, result)
             }
             AppEvent::Resolved { .. } => {}
-            AppEvent::Looked { profile, generation, answer } if self.conns.is_current(profile, generation) => {
-                self.on_looked(profile, answer)
+            AppEvent::Looked { profile, generation, reply } if self.conns.is_current(profile, generation) => {
+                self.on_looked(profile, reply)
             }
             AppEvent::Looked { .. } => {}
             AppEvent::ConfigLooser { profile, change } => self.say_looser(profile, &change),

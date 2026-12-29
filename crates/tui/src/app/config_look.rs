@@ -8,8 +8,9 @@
 //! Without a file of its own (a config that cannot be saved) there is nothing to look at.
 
 use super::*;
-use datarig_core::config::look::{Answer, Ask, Known, Looker, Reader, Refused};
+use datarig_core::config::look::{Ask, Known, Looker, Reader, Refused, Reply};
 use datarig_core::config::now::Change;
+use datarig_core::config::take::Offer;
 use datarig_core::fault::FaultKind;
 use futures::future::BoxFuture;
 
@@ -20,16 +21,19 @@ pub(super) enum Step {
     Password(Option<String>),
     /// The tunnel, for the profile with its password.
     Tunnel(Box<ConnectionConfig>),
+    /// The settings of the file, which the user was shown and said yes to: taken over if it still says
+    /// the same.
+    Take(Box<Offer>),
 }
 
-pub(super) type Looking = BoxFuture<'static, Answer>;
+pub(super) type Looking = BoxFuture<'static, Reply>;
 
 /// The app's look at the file.
 pub(super) enum Look {
     /// Nothing to look at.
     None,
     /// Headless: answered.
-    Done(Answer),
+    Done(Reply),
     /// To be waited for on a task.
     Wait(Looking),
 }
@@ -65,7 +69,8 @@ impl App {
 
     /// A look at the file for connection `c`, which opens by the rules of this window. `form`: it is one
     /// of a form, so only what it names elsewhere in the file counts.
-    pub(super) fn look(&self, c: &ConnectionConfig, form: bool) -> Look {
+    /// `offer`: when the file says something else, whether it can be taken over is asked for as well.
+    pub(super) fn look(&self, c: &ConnectionConfig, form: bool, offer: bool) -> Look {
         let Some(path) = self.config_path.as_ref() else { return Look::None };
         let ask = Ask {
             connection: c.clone(),
@@ -75,14 +80,15 @@ impl App {
             lock_wait: self.prefs.lock_wait,
             idle_disconnect: self.prefs.idle_disconnect,
             form,
+            offer,
         };
         match (&self.tx, self.config_looker.clone()) {
             (None, _) => {
                 let mut answers = Reader::new(path.clone(), self.config_known.clone()).answer(&[&ask]);
-                Look::Done(answers.pop().unwrap_or(Err(Refused::NoAnswer)))
+                Look::Done(answers.pop().unwrap_or((Err(Refused::NoAnswer), None)))
             }
             (Some(_), Some(looker)) => Look::Wait(Box::pin(async move { looker.look(ask).await })),
-            (Some(_), None) => Look::Done(Err(Refused::NoAnswer)),
+            (Some(_), None) => Look::Done((Err(Refused::NoAnswer), None)),
         }
     }
 
@@ -92,7 +98,7 @@ impl App {
         let started = self.now();
         // Asked for by the user, and not by an event.
         let user = !self.overlays.in_background();
-        match self.look(conn, false) {
+        match self.look(conn, false, true) {
             Look::None => self.go_on(id, step),
             Look::Done(answer) => {
                 self.conns.entry(id).looking = Some((step, user));
@@ -110,38 +116,52 @@ impl App {
                 });
                 let (generation, Some(tx)) = (c.generation, self.tx.clone()) else { return };
                 tokio::spawn(async move {
-                    let answer = answer.await;
-                    let _ = tx.send(AppEvent::Looked { profile: id, generation, answer });
+                    let reply = answer.await;
+                    let _ = tx.send(AppEvent::Looked { profile: id, generation, reply });
                 });
             }
         }
     }
 
     /// The look for the current attempt of profile `id` answered.
-    pub(super) fn on_looked(&mut self, id: ProfileId, answer: Answer) {
+    pub(super) fn on_looked(&mut self, id: ProfileId, (answer, offer): Reply) {
         let Some((step, user)) = self.conns.get_mut(id).and_then(|c| c.looking.take()) else { return };
         match answer {
             Ok(change) => {
                 if let Some(change) = change {
                     self.say_looser(id, &change);
                 }
-                // What it opens now, such as the prompt for the password, opens as if there had been no
-                // look: the user may type at once. Not over what was opened meanwhile.
-                let user = user && self.may_open_by_itself(false);
-                let was = self.overlays.set_background(!user && self.overlays.in_background());
-                self.go_on(id, step);
-                self.overlays.set_background(was);
+                self.as_the_user(user, |app| app.go_on(id, step));
             }
             Err(refused) => {
+                if let (Step::Take(shown), Some(now)) = (&step, &offer)
+                    && shown == now
+                {
+                    return self.as_the_user(user, |app| app.take_over(id, now));
+                }
+                let c = self.conns.entry(id);
+                let wanted = (c.console, c.expand_on_connect);
                 let name = self.profile(id).map(|p| p.name.clone()).unwrap_or_default();
                 let m = self.not_opened_notice(&name, &refused);
                 self.close_tunnel(id);
                 self.attempt_failed(id, m.clone());
                 self.status = Some(m.clone());
                 // Over what a reconnect just said of the disconnect.
-                self.flash(m);
+                self.flash(m.clone());
+                if let Some(offer) = offer {
+                    self.as_the_user(user, |app| app.offer_file(id, offer, wanted, &m));
+                }
             }
         }
+    }
+
+    /// `f` for an attempt that the `user` began: what it opens, such as the prompt for the password, opens
+    /// as if there had been no look, so the user may type at once. Not over what was opened meanwhile.
+    fn as_the_user(&mut self, user: bool, f: impl FnOnce(&mut Self)) {
+        let user = user && self.may_open_by_itself(false);
+        let was = self.overlays.set_background(!user && self.overlays.in_background());
+        f(self);
+        self.overlays.set_background(was);
     }
 
     fn go_on(&mut self, id: ProfileId, step: Step) {
@@ -153,6 +173,196 @@ impl App {
                 self.connect_with_source(conn, known);
             }
             Step::Tunnel(cfg) => self.open_tunnel(&conn, *cfg),
+            // The file is as this window has it again: nothing is taken.
+            Step::Take(_) => {
+                self.conns.entry(id).connecting = None;
+                self.connect_with_source(conn, None);
+            }
+        }
+    }
+
+    /// Asks whether connection `id` shall open with the settings of the file (`why` it was refused). Only
+    /// where nothing of this window is lost or left on the old ones: no change that is not saved, no cell
+    /// edits, and nothing open on what changes with it. A connection that is in the way is named.
+    fn offer_file(&mut self, id: ProfileId, offer: Box<Offer>, wanted: (Option<bool>, bool), why: &Notice) {
+        self.offered = None;
+        if !self.may_take(id, &offer) {
+            return;
+        }
+        let open: Vec<String> = offer
+            .others
+            .iter()
+            .filter(|o| self.in_use(**o))
+            .filter_map(|o| self.profile(*o))
+            .map(|p| p.name.clone())
+            .collect();
+        if !open.is_empty() {
+            let why = why.render(&self.i18n).to_string();
+            let m = Notice::new(Msg::ConfigTakeBlocked { why, names: open.join(", ") }, Level::Error);
+            if let Some(c) = self.conns.get_mut(id) {
+                c.error = Some(m.clone());
+            }
+            self.status = Some(m.clone());
+            return self.flash(m);
+        }
+        let Some(name) = self.profile(id).map(|p| p.name.clone()) else { return };
+        let changes = self.offer_text(&offer);
+        self.offered = Some((id, offer, wanted));
+        self.make_way_for_question();
+        self.overlays.push(Overlay::Confirm(Confirm {
+            title: Label::ConfigTakeTitle,
+            text: Msg::ConfigTakeText { name },
+            details: Vec::new(),
+            keys: Label::ConfigTakeKeys,
+            action: ConfirmAction::TakeFile(id),
+            folder: None,
+            path: None,
+            tx: None,
+            // Shown whole, and scrolled when it does not fit: no line of it is left out.
+            statement: Some(super::overlay::ConfirmStatement::new(changes)),
+            buttons: Default::default(),
+        }));
+    }
+
+    /// Nothing that was changed here is unsaved, nor are cells of a tab that goes with it.
+    fn may_take(&mut self, id: ProfileId, offer: &Offer) -> bool {
+        let with = |p: Option<ProfileId>| p.is_some_and(|p| p == id || offer.others.contains(&p));
+        let edits: u64 = self.tabs.iter().filter(|t| with(t.profile)).map(|t| self.pending_in(Some(t.id))).sum();
+        edits == 0
+            && !self.migrating
+            && !self.in_use(id)
+            && self.on_config(|base, settings, profiles| base.all_saved(settings, profiles))
+    }
+
+    /// Something of profile `id` is open, or on its way.
+    fn in_use(&self, id: ProfileId) -> bool {
+        !matches!(self.conns.state(id), NodeState::Disconnected | NodeState::Failed)
+            || self.tabs.iter().any(|t| t.profile == Some(id) && t.exec.session.is_some())
+            || self.import().is_some_and(|i| i.profile == id)
+            || self.tables_exporting_on(id)
+    }
+
+    /// The changes of `offer`, a line for each, and who changes along.
+    fn offer_text(&self, offer: &Offer) -> String {
+        use datarig_core::config::take::Values;
+        let clean = |s: &str| match crate::text::sanitize_cell(s) {
+            s if s.is_empty() => self.i18n.label(Label::ConfigTakeNotSet).to_string(),
+            s => s.to_string(),
+        };
+        let line = |r: &datarig_core::config::take::Row| {
+            let key = clean(&r.key);
+            let m = match (&r.values, r.looser) {
+                (Values::Shown(a, b), false) => Msg::ConfigTakeRow { key, here: clean(a), there: clean(b) },
+                (Values::Shown(a, b), true) => Msg::ConfigTakeRowLooser { key, here: clean(a), there: clean(b) },
+                (Values::Hidden, _) => Msg::ConfigTakeRowHidden { key },
+            };
+            self.i18n.msg(&m).to_string()
+        };
+        let mut lines: Vec<String> = offer.rows.iter().map(line).collect();
+        let others: Vec<String> =
+            offer.others.iter().filter_map(|o| self.profile(*o)).map(|p| p.name.clone()).collect();
+        if !others.is_empty() {
+            lines.push(String::new());
+            lines.push(self.i18n.msg(&Msg::ConfigTakeOthers { names: others.join(", ") }).to_string());
+        }
+        lines.join("\n")
+    }
+
+    /// `y`: the file is looked at once more, and taken over only if it says what was shown. Until then
+    /// nothing of the new settings is asked, run or sent.
+    pub(super) fn take_confirmed(&mut self, id: ProfileId) {
+        let Some((of, offer, (console, expand))) = self.offered.take() else { return };
+        if of != id || !self.may_take(id, &offer) || offer.others.iter().any(|o| self.in_use(*o)) {
+            return self.flash(Notice::new(Label::ConfigTakeMoved, Level::Warning));
+        }
+        let c = self.conns.entry(id);
+        (c.console, c.expand_on_connect) = (console, expand);
+        self.connect_or_take(id, Some(offer));
+    }
+
+    /// This window goes by the settings of `offer` from now on, and connection `id` opens.
+    fn take_over(&mut self, id: ProfileId, offer: &Offer) {
+        let known = self.config_known.clone();
+        let taken = {
+            let mut held = known.hold();
+            let taken = self.config_base.taken(offer).and_then(Result::ok);
+            if let Some(cfg) = &taken {
+                self.config_base = cfg.base.clone();
+                keep(&mut held, &self.config_base);
+            }
+            taken
+        };
+        let at = self.profiles.iter().position(|p| p.id == id);
+        let new = taken.as_ref().and_then(|c| c.connections.iter().find(|c| c.id == id)).cloned();
+        let (Some(cfg), Some(at), Some(new)) = (taken, at, new) else {
+            let m = Notice::new(Label::ConfigTakeMoved, Level::Warning);
+            self.attempt_failed(id, m.clone());
+            return self.flash(m);
+        };
+        for p in offer.others.iter().chain([&id]) {
+            self.forget_for_file(*p);
+        }
+        if let Some(f) = new.folder_path() {
+            self.folders.insert(&f);
+        }
+        let name = new.name.clone();
+        self.profiles[at] = new;
+        for e in cfg.policies.environments() {
+            match self.policies.environments_mut().iter_mut().find(|x| x.name == e.name) {
+                // The same one: what is open on it by its id stays.
+                Some(x) => *x = datarig_core::policy::Environment { id: x.id, ..e.clone() },
+                None => self.policies.environments_mut().push(e.clone()),
+            }
+        }
+        for t in &cfg.tunnels {
+            let named = self.presets.iter().any(|x| x.name == t.name);
+            match self.presets.iter_mut().find(|x| x.id == t.id) {
+                Some(x) => *x = t.clone(),
+                // One without an id in the file has another one at each reading.
+                None if named => {}
+                None => self.presets.push(t.clone()),
+            }
+        }
+        self.presets.sort_by_key(|t| t.name.to_lowercase());
+        for s in &cfg.sessions {
+            match self.session_presets.iter_mut().find(|x| x.name == s.name) {
+                Some(x) => *x = datarig_core::profile::session::SessionPreset { id: x.id, ..s.clone() },
+                None => self.session_presets.push(s.clone()),
+            }
+        }
+        self.session_checks = super::sessions::Checks::of(&self.session_presets);
+        self.keep();
+        self.set_unread(self.config_base.unread().to_vec());
+        for p in offer.others.iter().chain([&id]) {
+            self.sync_profile_tabs(*p);
+        }
+        // In place of why it was refused.
+        self.show_status(Notice::new(Msg::ConnConnecting { name: name.clone() }, Level::Info));
+        let done = Notice::new(Msg::ConfigTakeDone { name }, Level::Info);
+        self.notices.push(done.clone());
+        self.flash(done);
+        self.go_on(id, Step::Password(None));
+    }
+
+    /// What this run remembers of profile `id` for the server that it had: its passwords, the tunnel's
+    /// too, are read or asked for again, by the settings of the file.
+    fn forget_for_file(&mut self, id: ProfileId) {
+        use datarig_core::profile::ssh::SshSettings;
+        self.close_tunnel(id);
+        self.secrets.forget(&id.account());
+        self.secrets.forget(&SshSettings::account(id));
+        let tunnel = self.profile(id).and_then(|p| p.tunnel.clone());
+        if let Some(t) = tunnel.and_then(|n| self.presets.iter().find(|t| t.name == n)).map(|t| t.id.account()) {
+            self.secrets.forget(&t);
+        }
+        self.prompted = self.prompted.take().filter(|(of, _)| *of != id);
+        self.save_on_connect = self.save_on_connect.take().filter(|(of, _)| *of != id);
+        self.tunnel_saves.remove(&id);
+        self.config_looser.retain(|(of, _)| *of != id);
+        if let Some(c) = self.conns.get_mut(id) {
+            c.resolved = None;
+            c.idle_closed = None;
+            c.tunnel_wait = None;
         }
     }
 
@@ -199,9 +409,9 @@ impl App {
     /// waits for first.
     pub(super) fn look_before_test(&mut self, cfg: &ConnectionConfig) -> Result<Option<Looking>, ()> {
         let form = self.overlays.form().is_some();
-        match self.look(cfg, form) {
-            Look::None | Look::Done(Ok(_)) => Ok(None),
-            Look::Done(Err(refused)) => {
+        match self.look(cfg, form, false) {
+            Look::None | Look::Done((Ok(_), _)) => Ok(None),
+            Look::Done((Err(refused), _)) => {
                 let text = self.not_opened_notice(&cfg.name, &refused).render(&self.i18n).to_string();
                 self.test_refused(text);
                 Err(())
@@ -223,7 +433,7 @@ impl App {
 /// Whether test `seq` of `name` may go on; else the app is told.
 pub(super) async fn test_may(look: Option<Looking>, seq: u64, name: &str, tx: &UnboundedSender<AppEvent>) -> bool {
     let Some(look) = look else { return true };
-    let Err(refused) = look.await else { return true };
+    let (Err(refused), _) = look.await else { return true };
     let _ = tx.send(AppEvent::TestRefused { seq, name: name.to_string(), refused });
     false
 }

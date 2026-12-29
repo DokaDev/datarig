@@ -389,9 +389,9 @@ impl App {
         // By a connection that has nothing but this tunnel.
         let through =
             ConnectionConfig { name: p.name.clone(), tunnel: Some(p.name.clone()), ..ConnectionConfig::default() };
-        let look = match self.look(&through, true) {
+        let look = match self.look(&through, true, false) {
             super::config_look::Look::Wait(answer) => Some(answer),
-            super::config_look::Look::Done(Err(refused)) => {
+            super::config_look::Look::Done((Err(refused), _)) => {
                 let text = self.not_opened_notice(&p.name, &refused).render(&self.i18n).to_string();
                 return self.test_refused(text);
             }

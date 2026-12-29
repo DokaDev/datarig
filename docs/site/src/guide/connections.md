@@ -234,8 +234,17 @@ opens a tunnel for it:
 | a rule allows more | it opens by the stricter rule that this datarig read, and Messages says so |
 | a name, a colour, a display setting, the place of a password, or another connection | it opens |
 
-- The message names the setting and its line. Start datarig again to use the new settings. When the file
-  is as it was, the next try opens the connection without a restart.
+- The message names the setting and its line. When the file is as it was, the next try opens the connection.
+- **To use the new settings without a restart**, open the connection: datarig shows what is different, what
+  this window has and what the file has, and marks what allows more. `y` takes the settings of the file over
+  for this connection and opens it, `Enter` and `Esc` leave it closed. Nothing of the new settings is used
+  before that, and a password that this window remembers for the connection is dropped, as the server may be
+  another one.
+- An environment, a tunnel or a Startup SQL is taken over as a whole, so the other connections that use it
+  change as well. They are named, and have to be disconnected first.
+- Start datarig again instead when it does not ask: when the default rules or a setting at the top of the
+  file changed, when a change of yours in this window is not saved yet, or when a connection string cannot
+  be shown without its password.
 - A file that is missing, empty, not valid or not readable at that moment opens nothing either, as datarig
   cannot tell what its rules are. It has 5 seconds to answer. After that nobody waits for it again for half
   a minute, and what is opened meanwhile is refused at once.

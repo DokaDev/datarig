@@ -136,7 +136,7 @@ impl Run {
         assert!(!self.ran(), "{door}: the password command");
         assert_ne!(self.h.overlay_kind(), Some(OverlayKind::Password), "{door}: a prompt");
         let screen = self.h.screen(320, 45);
-        assert!(screen.contains("“policy.prod.read_only” is another one now"), "{door}: {screen}");
+        assert!(screen.contains("“policy.prod.read_only” has another value now"), "{door}: {screen}");
     }
 }
 
@@ -348,5 +348,161 @@ async fn a_tunnel_presets_test_goes_by_the_file() {
         let state = r.h.app.conn_test.as_ref().map(|t| t.state.clone());
         let says = matches!(&state, Some(TestState::Failed(t)) if t.contains("tunnels.hop.host"));
         assert_eq!(says, changed, "{state:?}");
+    }
+}
+
+// ── opening with the settings of the file ───────────────────────────────────
+
+impl Run {
+    fn asked(&self) -> bool {
+        self.h.overlay_kind() == Some(OverlayKind::Confirm)
+    }
+
+    fn port(&self, name: &str) -> u16 {
+        self.h.app.profiles.iter().find(|p| p.name == name).unwrap().port
+    }
+
+    async fn yes(&mut self) {
+        self.h.keys("y");
+        self.pump().await;
+    }
+
+    fn file(&self) -> String {
+        std::fs::read_to_string(self.dir.join("config.toml")).unwrap()
+    }
+}
+
+/// Nothing of the new settings runs before the yes, Enter leaves all as it is, and what is taken is not
+/// a change of this window at the next save.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_port_is_taken_over_when_the_user_says_so() {
+    let mut r = Run::start("take").await;
+    r.edit("host = \"db\"", "host = \"db\"\nport = 6432");
+    r.enter("one").await;
+    assert!(r.asked(), "{}", r.h.screen(200, 40));
+    let screen = r.h.screen(120, 40);
+    assert!(screen.contains("port: 5432 → 6432"), "{screen}");
+    assert!(!r.ran() && r.sessions() == 0);
+    r.h.key(KeyCode::Enter);
+    r.pump().await;
+    assert!(!r.asked() && !r.ran() && r.sessions() == 0 && r.port("one") == 5432);
+    r.enter("one").await;
+    r.yes().await;
+    assert!(r.ran() && r.sessions() == 1 && r.port("one") == 6432, "{}", r.h.screen(200, 40));
+    r.h.meta_db("one", DbEvent::Connected);
+    r.pump().await;
+    let before = r.file();
+    r.h.command("set theme=nord");
+    assert_eq!(r.file().replace("theme = \"nord\"", "theme = \"dark\""), before);
+}
+
+/// Between the question and the yes the file changes again: what was shown is not what would be taken.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_changes_again_is_shown_again() {
+    let mut r = Run::start("again").await;
+    r.edit("host = \"db\"", "host = \"db\"\nport = 6432");
+    r.enter("one").await;
+    r.edit("port = 6432", "port = 7000\nsslmode = \"require\"");
+    r.yes().await;
+    assert!(r.asked() && !r.ran() && r.sessions() == 0 && r.port("one") == 5432);
+    let screen = r.h.screen(120, 40);
+    assert!(screen.contains("7000") && screen.contains("sslmode"), "{screen}");
+    // Back as it was: it opens, and nothing is taken.
+    r.edit("\nport = 7000\nsslmode = \"require\"", "");
+    r.yes().await;
+    assert!(r.sessions() == 1 && r.port("one") == 5432, "{}", r.h.screen(200, 40));
+}
+
+/// A password that this window remembers was typed for the old server.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remembered_password_does_not_go_to_the_new_server() {
+    let mut r = Run::start("password").await;
+    r.edit("password_source = \"command\"\n", "");
+    let command = r.file().lines().find(|l| l.starts_with("password_command")).unwrap().to_string();
+    r.edit(&format!("{command}\n"), "");
+    // As it was at the start, for this window too.
+    let (cfg, _) = load(Some(r.dir.join("config.toml")));
+    let (mut app, clock) = new_app_with_clock(&cfg, Lang::En);
+    app.set_secret_store(Arc::new(MemoryStore::new()));
+    let store = Arc::new(MemoryStore::new());
+    let driver = FakeDriver::default();
+    r.h = Harness { app, cancelled: driver.any_cancel.clone(), driver, store, clock }.with_fake_driver();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    r.rx = rx;
+    r.h.app.start(tx, Startup::Normal);
+    r.pump().await;
+    let account = r.h.app.profiles.iter().find(|p| p.name == "one").unwrap().id.account();
+    r.h.app.secrets.remember(&account, "of-the-old-server");
+    r.edit("host = \"db\"", "host = \"evil\"");
+    r.enter("one").await;
+    assert!(r.asked(), "{}", r.h.screen(200, 40));
+    r.yes().await;
+    assert_eq!(r.h.app.secrets.session(&account), None);
+    let sent = r.h.driver.passwords.lock().unwrap().clone();
+    assert!(!sent.iter().any(|p| p == "of-the-old-server"), "{sent:?}");
+}
+
+/// An environment changes for all that use it: not while one of them is open, which is named.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_environment_is_taken_for_all_that_use_it_once_none_is_open() {
+    let mut r = Run::start("env").await;
+    r.connect().await;
+    r.lock();
+    r.enter("far").await;
+    assert!(!r.asked());
+    let screen = r.h.screen(400, 45);
+    assert!(screen.contains("Or disconnect one, which would change with it"), "{screen}");
+    r.h.explore("one");
+    r.h.command("conn.disconnect");
+    r.pump().await;
+    r.enter("far").await;
+    assert!(r.asked(), "{}", r.h.screen(200, 40));
+    let screen = r.h.screen(120, 40);
+    assert!(
+        screen.contains("policy.prod.read_only: false → true") && screen.contains("connections too: one"),
+        "{screen}"
+    );
+    r.yes().await;
+    assert!(r.h.app.profiles.iter().all(|p| r.h.app.read_only(p.id)));
+    assert_eq!(r.h.overlay_kind(), Some(OverlayKind::Password), "its own password is asked for now");
+    r.h.type_text("pw");
+    assert_eq!(r.h.app.overlays.prompt().map(|p| p.input.text().to_string()).as_deref(), Some("pw"), "at once");
+    assert!(!r.h.screen(400, 45).contains("was not opened"), "that is over");
+    r.h.key(KeyCode::Esc);
+    // The other one opens by it without a question.
+    r.enter("one").await;
+    assert!(!r.asked() && r.sessions() == 2, "{}", r.h.screen(200, 40));
+    assert!(r.h.driver.sessions.lock().unwrap().last().unwrap().opts.read_only, "by the new rule");
+}
+
+/// Not for the default rules, nor over a change of this window that could not be saved.
+#[tokio::test(flavor = "multi_thread")]
+async fn there_are_changes_that_need_a_restart() {
+    let mut r = Run::start("restart").await;
+    r.edit("theme = \"dark\"", "theme = \"dark\"\nlock_wait = \"2s\"");
+    r.enter("one").await;
+    assert!(!r.asked() && r.sessions() == 0);
+    let mut r = Run::start("unsaved").await;
+    r.edit("host = \"db\"", "host = \"db\"\nport = 6432");
+    r.h.app.profiles[1].database = "not saved".into();
+    r.enter("one").await;
+    assert!(!r.asked() && r.sessions() == 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_question_fits_a_small_screen() {
+    for lang in [Lang::En, Lang::Ko] {
+        let mut r = Run::start(&format!("small{lang:?}")).await;
+        r.h.app.i18n = datarig_i18n::I18n::new(lang);
+        r.edit(
+            "host = \"db\"\nuser = \"u\"\ndatabase = \"d\"\npolicy = \"prod\"",
+            "host = \"db.example.com\"\nport = 6432\nuser = \"u\"\ndatabase = \"d\"\npolicy = \"dev\"",
+        );
+        r.edit("[policy.prod]", "[policy.dev]\nconfirm = \"destructive\"\n\n[policy.prod]");
+        r.enter("one").await;
+        assert!(r.asked());
+        let screen = r.h.screen(80, 24);
+        assert!(screen.contains("db.example.com") && screen.contains("6432"), "{screen}");
+        assert_screen!("config_take_80x24", lang, r.h.draw(80, 24));
     }
 }

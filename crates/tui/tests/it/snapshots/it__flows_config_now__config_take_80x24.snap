@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_config_now.rs
+expression: backend
+---
+"╭ Explorer ────────────╮╭ Workspace ───────────────────────────────────────────╮"
+"│  ＋ New connection   ││                                                      │" Hidden by multi-width symbols: [(4, " ")]
+"│▾ Connections 2       ││  No open tabs                                        │"
+"│  ▸ ○   far SSH       ││  Pick a connection in the explorer, or press         │"
+"│  ▸ ✕   one           ││  Ctrl+O.                                             │"
+"│ ╭ Open with the settings of the file? ─────────────────────────────────────╮ │"
+"│▾│                                                                          │ │"
+"│ │ Another program changed “one” in the config file since this datarig read │ │"
+"│▾│ it. This window can go by the file for it: here → in the file            │ │"
+"│ │                                                                          │ │"
+"│ │   policy.dev.confirm: writes → destructive (allows more)                 │ │"
+"│▾│   policy: prod → dev                                                     │ │"
+"│ │   host: db → db.example.com                                              │ │"
+"│ │   port: 5432 → 6432                                                      │ │"
+"│ │                                                                          │ │"
+"│ │                      [ Cancel ]     Use and open                         │ │"
+"│ ╰────────────────────────────────────── y use and open · Enter/Esc cancel ─╯ │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
+" one was not opened: “connections.host” has another value now: anoth… · :msg EN "

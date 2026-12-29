@@ -123,6 +123,9 @@ pub enum ConfirmAction {
     /// Disconnect profile `id` (and connect again with `reconnect`) although a query runs or a
     /// transaction is open in one of its tabs.
     Disconnect { id: ProfileId, reconnect: bool },
+    /// Open profile `id` with the settings of the config file, which another program changed
+    /// (`App::offered`). Cancel is the default.
+    TakeFile(ProfileId),
     /// Delete profile `id` (its open tabs close).
     DeleteProfile(ProfileId),
     /// Delete an empty folder.
@@ -389,6 +392,7 @@ impl Confirm {
             | ConfirmAction::DeleteEnvironment(_)
             | ConfirmAction::DeleteSession(_) => (Label::DialogButtonCancel, Label::DialogButtonDelete),
             ConfirmAction::FilterHistoryClear { .. } => (Label::DialogButtonCancel, Label::DialogButtonClear),
+            ConfirmAction::TakeFile(_) => (Label::DialogButtonCancel, Label::ConfigTakeButton),
             ConfirmAction::AdoptEnvironment => (Label::DialogButtonCancel, Label::DialogButtonSave),
             ConfirmAction::AdoptPresets => (Label::DialogButtonCancel, Label::DialogButtonContinue),
             ConfirmAction::SetConnection(_) | ConfirmAction::SetContext(_) => {
