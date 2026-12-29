@@ -230,5 +230,5 @@
 "hint.monitor_pause" = "一時停止"
 "hint.monitor_root" = "ルートブロッカー"
 "hint.monitor_cancel" = "キャンセル"
-"hint.monitor_end" = "終了"
+"hint.monitor_end" = "セッション終了"
 "keyctx.overlay.import" = "インポートダイアログ"
