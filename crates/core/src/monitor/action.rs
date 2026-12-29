@@ -147,7 +147,8 @@ pub struct ActionTarget {
     pub key: SessionKey,
     /// The account the session runs as.
     pub user: Option<String>,
-    /// MySQL `performance_schema` `THREAD_ID`, when readable.
+    /// MySQL `performance_schema` `THREAD_ID`, when readable; SQL Server the mark of its login
+    /// ([`SessionRow::thread`]).
     pub thread: Option<u64>,
     /// The statement it ran; a terminate needs none (except behind a pooler).
     pub stamp: Option<StatementStamp>,
@@ -627,6 +628,14 @@ pub fn confirm(kind: ActionKind, target: &ActionTarget, follow: &FollowUp) -> Co
     };
     match same_session(target, row) {
         Some(true) => {}
+        // SQL Server: the same connection with a new login. A pool handed it on, and it has not
+        // ended.
+        Some(false) if row.key == target.key && row.key.started.is_some() => {
+            return match kind {
+                ActionKind::Terminate => Confirmation::StillThere,
+                ActionKind::Cancel => Confirmation::Unknown,
+            };
+        }
         Some(false) => return Confirmation::Gone,
         // A hidden start is no proof the session went.
         None => return Confirmation::Unknown,

@@ -317,7 +317,8 @@ pub struct Gauge {
 }
 
 /// A server session as the monitor tells it apart: an id and, where the server says, when the
-/// session started (PostgreSQL pid and `backend_start`). MySQL gives a connection id only: ids
+/// session started (PostgreSQL pid and `backend_start`; SQL Server `session_id` and its
+/// connection's `connect_time`, a mark to compare and no moment to show). MySQL gives a connection id only: ids
 /// are handed out in order but wrap, so a later session may take the id of one that ended (the
 /// `performance_schema` thread, [`SessionRow::thread`], tells them apart where it is read).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -519,7 +520,9 @@ pub struct SessionRow {
     pub monitor: bool,
     pub visible: Visibility,
     pub extra: Vec<Extra>,
-    /// MySQL `performance_schema.threads.THREAD_ID`, `None` where it is not read.
+    /// MySQL `performance_schema.threads.THREAD_ID`, `None` where it is not read. SQL Server: a mark
+    /// of the session's login (`login_time`), which a connection pool sets anew each time it hands
+    /// the connection on.
     pub thread: Option<u64>,
     /// The identity of the statement it runs (PostgreSQL: or last ran), which an action on it
     /// carries; `None` when the account cannot see it, or (MySQL) no statement runs.

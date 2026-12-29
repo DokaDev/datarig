@@ -2,8 +2,12 @@
 //!
 //! Every age comes as the server worked it out, in milliseconds up to its own clock, and the
 //! moment is that clock (UTC) less the age: the server keeps its times in local time without an
-//! offset, so a moment is never made from one of them. A login time is read as a mark to
-//! compare, never as a moment to show.
+//! offset, so a moment is never made from one of them. The times a connection opened and logged in
+//! are read as marks to compare, never as moments to show.
+//!
+//! A session is its number and when its connection opened, as the server gives a number again at
+//! once. The login time alone would not do: a connection pool that hands a connection to its next
+//! user sets it anew, so the session is still there but no longer what the row showed.
 //!
 //! Who blocks a session comes from the waiting tasks (`sys.dm_os_waiting_tasks`), never from the
 //! one session a request names: that is 0 for a parallel request whose tasks wait.
@@ -45,13 +49,14 @@ pub const COUNTERS: &[&str] = &[
 ];
 
 /// The columns of a session's row, one for each request it runs (one with NULLs for a session
-/// that runs none): `login` a mark of when it logged in, the ages in milliseconds, `mark` the
+/// that runs none): `connected` and `login` marks of when its connection opened and logged in, the ages in milliseconds, `mark` the
 /// text that tells the statement apart, `query` its first `QUERY_CHARS` characters and one more
 /// where there is more, in order.
 pub const SESSIONS: &[&str] = &[
     "now",
     "sees",
     "id",
+    "connected",
     "login",
     "is_user",
     "login_name",
@@ -76,7 +81,7 @@ pub const SESSIONS: &[&str] = &[
 
 /// The columns of a waiting task's row (the longest first; `blocker` NULL where the server
 /// names none), in order.
-pub const WAITS: &[&str] = &["now", "id", "login", "wait_type", "wait_ms", "blocker", "resource"];
+pub const WAITS: &[&str] = &["now", "id", "connected", "wait_type", "wait_ms", "blocker", "resource"];
 
 /// The most rows of waiting tasks a read gives: with as many, there may be more.
 pub const WAIT_ROWS: usize = 2000;
@@ -87,7 +92,7 @@ pub const SERVER_INFO: &[&str] =
 
 /// The columns of a row read for a statement's whole text (one for each request of the
 /// session, as [`SESSIONS`]), in order.
-pub const QUERY_TEXT: &[&str] = &["id", "login", "mark", "query", "encrypted"];
+pub const QUERY_TEXT: &[&str] = &["id", "connected", "mark", "query", "encrypted"];
 
 /// The permission that shows a login the server's other sessions, from SQL Server 2022.
 pub const VIEW_PERFORMANCE_STATE: &str = "VIEW SERVER PERFORMANCE STATE";
@@ -152,10 +157,10 @@ fn ago(now: Timestamp, ms: Option<i64>) -> Option<Timestamp> {
     now.0.checked_sub(us).map(Timestamp)
 }
 
-/// The session of a row: its number and its login's mark. A session still logging in shows a
-/// login in 1900, which tells nothing apart.
+/// The session of a row: its number and its connection's mark (the server's own sessions have
+/// none).
 fn key(row: &Row) -> Result<SessionKey, DecodeError> {
-    Ok(SessionKey { id: row.required_int("id")?, started: row.time("login")?.filter(|t| t.0 > 0) })
+    Ok(SessionKey { id: row.required_int("id")?, started: row.time("connected")?.filter(|t| t.0 > 0) })
 }
 
 /// The counters' row: the sample (with the monitor's own traffic as the driver counted it when
@@ -339,7 +344,8 @@ fn session(row: &Row, now: Timestamp) -> Result<Read, DecodeError> {
         monitor: row.required_bool("monitor")?,
         visible: Visibility::Full,
         extra,
-        thread: None,
+        // A session still logging in shows a login in 1900, which tells nothing apart.
+        thread: row.int("login")?.and_then(|t| u64::try_from(t).ok()).filter(|t| *t > 0),
         statement: row.string("mark").map(|mark| StatementStamp::Mssql { mark }),
     };
     Ok(Read { row, requests: usize::from(runs), weight: (weight, elapsed.unwrap_or(0)) })
@@ -581,9 +587,9 @@ pub fn tick(m: &MssqlMonitor, want: &Want, rows: &[Rows], names: &Names, own: Ow
     Ok(Snapshot { sample, gauges, sessions, locks: locks.filter(|_| want.locks), server, hidden: Vec::new() })
 }
 
-/// The rows read for the whole text of the statement `ask` names: given only when the session
-/// logged in when the list said (a number is given again at once) and one of its requests still
-/// is the statement the list showed.
+/// The rows read for the whole text of the statement `ask` names: given only when the session's
+/// connection is the one the list showed (a number is given again at once) and one of its requests
+/// still is the statement the list showed.
 pub fn query_text(ask: &TextAsk, rows: &Rows) -> Result<FullText, DecodeError> {
     let Some(StatementStamp::Mssql { mark }) = &ask.stamp else {
         return Ok(FullText::Unknown(None));

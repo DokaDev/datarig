@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::driver::DbError;
-use crate::monitor::action::StatementStamp;
+use crate::monitor::action::{self, NotSent, Stale, StatementStamp};
 use crate::monitor::decode::mssql::{self, Named, Names, SESSIONS, WAITS};
 use crate::monitor::format::MssqlMonitor;
 use crate::monitor::locks::NoSession;
@@ -58,6 +58,7 @@ fn session_row(cells: &[(&str, &str)]) -> Vec<crate::driver::Cell> {
         ("now", "1800000000000000"),
         ("sees", "1"),
         ("id", "70"),
+        ("connected", "1799999000000000"),
         ("login", "1799999000000000"),
         ("is_user", "1"),
         ("open_transactions", "0"),
@@ -73,7 +74,7 @@ fn wait_row(cells: &[(&str, &str)]) -> Vec<crate::driver::Cell> {
     let mut all = vec![
         ("now", "1800000000000000"),
         ("id", "70"),
-        ("login", "1799999000000000"),
+        ("connected", "1799999000000000"),
         ("wait_type", "LCK_M_S"),
         ("wait_ms", "1500"),
     ];
@@ -144,7 +145,7 @@ fn a_permission_taken_away_fails_the_read_and_never_empties_it() {
     assert_eq!(gone, Err(DecodeError::NeedsGrant("VIEW SERVER PERFORMANCE STATE")));
     // Taken away between the statements of one tick: the list says so itself.
     let mut all = rows(at!("tick"));
-    let own = all[1].iter().find(|r| r[22].as_deref() == Some("1")).cloned().unwrap();
+    let own = all[1].iter().find(|r| r[23].as_deref() == Some("1")).cloned().unwrap();
     all[1] = vec![own];
     all[1][0][1] = Some("0".into());
     let gone = mssql::tick(&server(), &ALL, &all, &names(), Own::default());
@@ -154,10 +155,10 @@ fn a_permission_taken_away_fails_the_read_and_never_empties_it() {
 #[test]
 fn a_tick_reads_the_counters_and_the_sessions_by_state() {
     let s = tick(&ALL);
-    assert_eq!(s.sample.get(CounterKind::Batches), Some(741_533));
-    assert_eq!(s.sample.get(CounterKind::PageRequests), Some(25_886_019));
-    assert_eq!(s.sample.get(CounterKind::PageWrites), Some(34_497));
-    assert_eq!(s.sample.get(CounterKind::LockWaits), Some(321));
+    assert_eq!(s.sample.get(CounterKind::Batches), Some(746_276));
+    assert_eq!(s.sample.get(CounterKind::PageRequests), Some(27_580_531));
+    assert_eq!(s.sample.get(CounterKind::PageWrites), Some(39_318));
+    assert_eq!(s.sample.get(CounterKind::LockWaits), Some(328));
     assert_eq!(s.sample.own.statements, 7);
     let gauge = |k| s.gauges.iter().find(|g| g.kind == k).map(|g| g.value);
     // The parallel reader waits too, though its request shows a wait of another kind.
@@ -190,7 +191,7 @@ fn the_sessions_say_what_they_do_and_wait_for() {
     let list = tick(&ALL).sessions.unwrap();
     let head = by_application(&list, "app-head");
     assert_eq!(head.state, SessionState::IdleInTx);
-    assert_eq!(head.tx, Tx::Since(Timestamp(list.time.0 - 3_092_000)));
+    assert_eq!(head.tx, Tx::Since(Timestamp(list.time.0 - 3_102_000)));
     assert!(head.query.as_ref().unwrap().text.starts_with("BEGIN TRAN; UPDATE dbo.zz_t"), "its last batch");
     assert_eq!((&head.wait, &head.blocked_by, head.query_started), (&None, &None, None));
     let writer = by_application(&list, "app-writer");
@@ -198,7 +199,7 @@ fn the_sessions_say_what_they_do_and_wait_for() {
     assert_eq!(writer.wait, Some(Wait { class: WaitClass::Lock, name: "LCK_M_X".into() }));
     assert_eq!(writer.blocked_by, Some(vec![Blocker::Session(57)]));
     assert!(writer.query.as_ref().unwrap().text.starts_with("UPDATE "), "the running statement, not its batch");
-    assert_eq!(writer.query_started, Some(Timestamp(list.time.0 - 3_087_000)));
+    assert_eq!(writer.query_started, Some(Timestamp(list.time.0 - 3_100_000)));
     assert_eq!(extra(writer, ExtraKey::Command), Some("UPDATE"));
     assert_eq!(extra(writer, ExtraKey::HostName), Some("app-host"));
     let monitor: Vec<i64> = list.rows.iter().filter(|r| r.monitor).map(|r| r.key.id).collect();
@@ -208,8 +209,8 @@ fn the_sessions_say_what_they_do_and_wait_for() {
 #[test]
 fn a_parallel_request_waits_for_the_lock_its_tasks_wait_for() {
     let raw = rows(at!("tick"));
-    let request = raw[1].iter().find(|r| r[7].as_deref() == Some("app-parallel")).unwrap();
-    assert_eq!(request[16].as_deref(), Some("CXSYNC_PORT"), "the request itself names no lock");
+    let request = raw[1].iter().find(|r| r[8].as_deref() == Some("app-parallel")).unwrap();
+    assert_eq!(request[17].as_deref(), Some("CXSYNC_PORT"), "the request itself names no lock");
     let list = tick(&ALL).sessions.unwrap();
     let parallel = by_application(&list, "app-parallel");
     assert!(parallel.waits_for_lock());
@@ -350,8 +351,8 @@ fn several_requests_of_a_session_are_one_row_of_the_one_that_tells_most() {
     }
     let list = read(&vec![long, short], &Vec::new(), IDLE);
     assert_eq!(list.rows[0].query.as_ref().unwrap().text, "SELECT 1", "the longest running");
-    // The same number with another login is another session.
-    let other = session_row(&[("login", "1799999500000000")]);
+    // The same number on another connection is another session.
+    let other = session_row(&[("connected", "1799999500000000")]);
     assert_eq!(read(&vec![session_row(&[]), other], &Vec::new(), IDLE).rows.len(), 2);
 }
 
@@ -359,7 +360,7 @@ fn several_requests_of_a_session_are_one_row_of_the_one_that_tells_most() {
 fn a_session_being_rolled_back_says_how_far() {
     let list = read(&single(at!("sessions_rolling_back")), &Vec::new(), IDLE);
     let killed = by_application(&list, "app-killed");
-    assert_eq!(killed.state, SessionState::RollingBack(Some(90)));
+    assert_eq!(killed.state, SessionState::RollingBack(Some(21)));
     assert!(matches!(killed.tx, Tx::Since(_)));
     // Written by hand: the older name of the command, and percentages that are none.
     for (percent, read_as) in [(None, None), (Some("-1"), None), (Some("101"), None), (Some("0"), Some(0))] {
@@ -391,7 +392,58 @@ fn an_age_the_server_cannot_tell_is_unknown() {
 #[test]
 fn a_session_still_logging_in_is_not_told_apart() {
     let list = read(&vec![session_row(&[("login", "-2208988800000000")])], &Vec::new(), IDLE);
-    assert_eq!(list.rows[0].key.started, None);
+    assert_eq!(list.rows[0].thread, None);
+}
+
+#[test]
+fn a_connection_a_pool_hands_on_is_still_there_and_never_acted_on() {
+    // On a live server a pooled client's next use kept the number and the connection's time, and
+    // only the login time was new.
+    let one = |cells: &[(&str, &str)]| {
+        let mut all = vec![("request", "0"), ("mark", "m")];
+        all.extend_from_slice(cells);
+        read(&vec![session_row(&all)], &Vec::new(), IDLE).rows.remove(0)
+    };
+    let shown = one(&[]);
+    let target =
+        ActionTarget { key: shown.key, user: shown.user.clone(), thread: shown.thread, stamp: shown.statement.clone() };
+    let after = |row: Option<SessionRow>| {
+        let sent = action::recheck(ActionKind::Terminate, &target, row.as_ref());
+        (sent, action::confirm(ActionKind::Terminate, &target, &FollowUp { row, interrupted: None }))
+    };
+    let replaced = Some(NotSent::Stale(Stale::SessionReplaced));
+    assert_eq!(after(Some(shown.clone())), (None, Confirmation::StillThere));
+    // Handed on: not what the row showed, so nothing is sent, but it has not ended.
+    let handed_on = one(&[("login", "1799999900000000")]);
+    assert_eq!(handed_on.key, shown.key, "the list keeps it selected");
+    assert_eq!(after(Some(handed_on)), (replaced.clone(), Confirmation::StillThere));
+    // Another connection has the number: the one shown has ended.
+    let other = one(&[("connected", "1799999900000000"), ("login", "1799999900000000")]);
+    assert_eq!(after(Some(other)), (replaced, Confirmation::Gone));
+    assert_eq!(after(None), (Some(NotSent::Stale(Stale::SessionGone)), Confirmation::Gone));
+}
+
+#[test]
+fn a_system_session_that_blocks_is_shown_as_the_servers_own() {
+    // Written by hand: the server's own sessions rarely hold a lock for long.
+    let system = [
+        ("now", "1800000000000000"),
+        ("sees", "1"),
+        ("id", "9"),
+        ("is_user", "0"),
+        ("open_transactions", "0"),
+        ("command", "GHOST CLEANUP"),
+        ("request", "0"),
+        ("monitor", "0"),
+    ];
+    let waits = vec![wait_row(&[("blocker", "9")])];
+    let list = read(&vec![row(SESSIONS, &system), session_row(&[("request", "0")])], &waits, NO_IDLE);
+    let locks = mssql::waits(&waits, &Names::default(), Timestamp(NOW)).unwrap();
+    let tree = Tree::build(&lk::edges(Some(&list), Some(&locks), true));
+    assert_eq!(tree.lines[0].node, Holder::Session(9));
+    let blocker = by_id(&list, 9);
+    assert_eq!(blocker.kind, SessionKind::Background("GHOST CLEANUP".into()));
+    assert_eq!((&blocker.state, blocker.key.started), (&SessionState::Background, None));
 }
 
 #[test]
@@ -435,22 +487,22 @@ fn the_whole_text_is_given_only_for_the_statement_the_list_showed() {
         stamp: r.statement.clone(),
     };
     let Some(StatementStamp::Mssql { mark }) = &r.statement else { panic!("no mark") };
-    let login = r.key.started.unwrap().0.to_string();
-    let row = |login: &str, mark: &str, text: Option<&str>| {
+    let connected = r.key.started.unwrap().0.to_string();
+    let row = |connected: &str, mark: &str, text: Option<&str>| {
         vec![vec![
             Some("58".to_owned()),
-            Some(login.to_owned()),
+            Some(connected.to_owned()),
             Some(mark.to_owned()),
             text.map(str::to_owned),
             Some("0".to_owned()),
         ]]
     };
-    let whole = mssql::query_text(&ask, &row(&login, mark, Some("UPDATE t SET a = 1"))).unwrap();
+    let whole = mssql::query_text(&ask, &row(&connected, mark, Some("UPDATE t SET a = 1"))).unwrap();
     assert!(matches!(whole, FullText::Text { text } if text.text == "UPDATE t SET a = 1" && !text.shortened));
     // Another session has the number now, at once: its text is never given.
     assert_eq!(mssql::query_text(&ask, &row("5", mark, Some("UPDATE t"))), Ok(FullText::Gone));
-    assert_eq!(mssql::query_text(&ask, &row(&login, "other", Some("UPDATE t"))), Ok(FullText::Moved));
-    assert_eq!(mssql::query_text(&ask, &row(&login, mark, None)), Ok(FullText::Unknown(None)));
+    assert_eq!(mssql::query_text(&ask, &row(&connected, "other", Some("UPDATE t"))), Ok(FullText::Moved));
+    assert_eq!(mssql::query_text(&ask, &row(&connected, mark, None)), Ok(FullText::Unknown(None)));
     assert_eq!(mssql::query_text(&ask, &Vec::new()), Ok(FullText::Gone));
     let unmarked = TextAsk { stamp: None, ..ask };
     assert_eq!(mssql::query_text(&unmarked, &Vec::new()), Ok(FullText::Unknown(None)));
@@ -460,14 +512,14 @@ fn the_whole_text_is_given_only_for_the_statement_the_list_showed() {
 fn the_server_line_names_what_it_is() {
     let s = tick(&ALL).server.unwrap();
     assert_eq!(s.version, "SQL Server 16.0.4325.4");
-    assert_eq!(s.started, Some(Timestamp(s.read_at.0 - 270_866_581_000)));
+    assert_eq!(s.started, Some(Timestamp(s.read_at.0 - 278_776_160_000)));
     assert_eq!((s.max_connections, s.cache_bytes), (Some(32_767), None));
     let extra: Vec<(&str, &str)> = s.extra.iter().map(|e| (e.key.name(), e.value.as_str())).collect();
     assert_eq!(
         extra,
         [
             ("Edition", "Developer Edition (64-bit)"),
-            ("committed_target_kb", "3026336"),
+            ("committed_target_kb", "3025160"),
             ("cpu_count", "8"),
             ("IsHadrEnabled", "off")
         ]
