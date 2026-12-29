@@ -26,6 +26,11 @@ use std::time::Duration;
 /// How long the probe may run.
 const PROBE_LIMIT: Duration = Duration::from_secs(5);
 
+/// How long the server may take to stop a read past its limit. It answers the attention signal at
+/// once; one that does not answers nothing, and the monitor's next connection tells more than
+/// waiting for this one, as does an action whose outcome is waited for.
+const STOP_WAIT: Duration = Duration::from_secs(3);
+
 /// How long the read of a statement's whole text may run.
 const TEXT_LIMIT: Duration = Duration::from_secs(5);
 
@@ -158,7 +163,7 @@ async fn read(s: &mut Served, statements: &[String], limit: Duration, own: &mut 
         Ok(Err(e)) => return Err(Failure::Failed { code: e.code(), error: db_error(&e) }),
         Err(_) => {
             let error = DbError::NoAnswer(limit);
-            return Err(match s.attend().await {
+            return Err(match s.attend_within(STOP_WAIT).await {
                 Ok(()) => Failure::Failed { code: None, error },
                 Err(_) => Failure::Lost(error),
             });
@@ -168,7 +173,7 @@ async fn read(s: &mut Served, statements: &[String], limit: Duration, own: &mut 
         let detail = format!("{} results, expected {}", sets.len(), statements.len());
         return Err(Failure::decoded(DecodeError::Malformed { what: "batch", detail }));
     }
-    Ok(sets.into_iter().map(|rows| rows.into_iter().map(values::cells).collect()).collect())
+    Ok(sets.into_iter().map(|rows| rows.into_iter().map(values::seen_cells).collect()).collect())
 }
 
 #[cfg(test)]

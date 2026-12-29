@@ -155,6 +155,23 @@ pub(crate) fn cell_kind(t: ColumnType) -> CellKind {
 
 /// The cells of a row.
 pub(crate) fn cells(row: tiberius::Row) -> Vec<Cell> {
+    cells_by(row, cell)
+}
+
+/// The cells of a row that is only looked at (the monitor's lists): as [`cells`], but text that is
+/// not valid UTF-16 without the mark, U+FFFD in each broken place. The server cuts a statement's
+/// text where it is told to, inside a surrogate pair too, and another program may have sent half of one.
+pub(crate) fn seen_cells(row: tiberius::Row) -> Vec<Cell> {
+    cells_by(row, |v| match v {
+        ColumnData::InvalidUtf16(b) => {
+            let units: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            Some(String::from_utf16_lossy(&units))
+        }
+        v => cell(v),
+    })
+}
+
+fn cells_by(row: tiberius::Row, cell: impl Fn(&ColumnData<'_>) -> Cell) -> Vec<Cell> {
     // Per column: `None` for one not of text in a code page, else its code page when known.
     let code_page: Vec<Option<Option<u32>>> = row
         .columns()

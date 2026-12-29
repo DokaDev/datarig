@@ -428,12 +428,17 @@ impl Served {
     /// still planning (`SHOWPLAN_XML`) would answer a question with a plan, so its option goes off
     /// first and [`Served::settle`] comes after. Why the session is lost, when it is.
     pub(crate) async fn attend(&mut self) -> Result<(), DbError> {
-        let acknowledged = tokio::time::timeout(CANCEL_ACK_WAIT, self.conn.cancel_query()).await;
+        self.attend_within(CANCEL_ACK_WAIT).await
+    }
+
+    /// [`Served::attend`], the acknowledgement waited for no longer than `limit`.
+    pub(crate) async fn attend_within(&mut self, limit: Duration) -> Result<(), DbError> {
+        let acknowledged = tokio::time::timeout(limit, self.conn.cancel_query()).await;
         let _ = self.conn.take_transaction_events();
         match acknowledged {
             Ok(Ok(())) => Ok(()),
             Ok(Err(e)) => Err(db_error(&e)),
-            Err(_) => Err(DbError::NoAnswer(CANCEL_ACK_WAIT)),
+            Err(_) => Err(DbError::NoAnswer(limit)),
         }
     }
 
