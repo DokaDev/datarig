@@ -2364,10 +2364,11 @@ fn shown_accepts_wrapped_japanese_and_rejects_cut_off_sentences() {
 │          │  ますか?                           │";
     assert!(common::shown(wrapped_ok, sentence));
 
-    // Wrapped with a prefix on line 0 and a suffix on the final line.
+    // Wrapped with a prefix on line 0 and a suffix on the final line inside the same box.
     let with_prefix_and_suffix = "\
 │  注意: この操作を実行すると、未保存の変  │
-│  更内容がすべて失われます。続行しますか? [Enter]  │";
+│  更内容がすべて失われます。続行しますか  │
+│  ? [Enter]                               │";
     assert!(common::shown(with_prefix_and_suffix, sentence));
 
     // Wrapped at an ASCII space inside Japanese (`wrap_words` drops the single space).
@@ -2410,4 +2411,27 @@ fn shown_accepts_wrapped_japanese_and_rejects_cut_off_sentences() {
 │  この操作を実行すると、未保存の変  │  other  │
 │  left pane                         │  更内容がすべて失われます。続行しますか?  │";
     assert!(!common::shown(cross_pane, sentence));
+
+    // Unrelated lines must not be stitched into a word that is not on the screen.
+    let english_adjacent = "\
+│  Filter        │
+│  sort by name  │";
+    assert!(!common::shown(english_adjacent, "Filters"));
+
+    let japanese_adjacent = "\
+│  接続    │
+│  先頭へ  │";
+    assert!(!common::shown(japanese_adjacent, "接続先"));
+
+    // A non-full line before a non-space break (> 4 free cells) is not a wrapped line.
+    let not_full = "\
+│  変更を保          │
+│  存します。        │";
+    assert!(!common::shown(not_full, short_sentence));
+
+    // Two boxes of different width/left edge one above the other must not be joined.
+    let stacked_boxes = "\
+│  この操作を実行すると、未保存の変  │
+     │  更内容がすべて失われます。続行しますか?  │";
+    assert!(!common::shown(stacked_boxes, sentence));
 }

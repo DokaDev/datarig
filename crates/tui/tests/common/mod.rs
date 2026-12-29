@@ -547,9 +547,8 @@ fn has_words(screen: &str, text: &str) -> bool {
 }
 
 /// `text` is on `screen`: whole, cut to fit (two characters or more, then `…`; a cut right after
-/// a space keeps the space), each space-separated word present, or wrapped across consecutive
-/// lines in the same box cell with nothing cut off (for languages without spaces, such as
-/// Japanese).
+/// a space keeps the space), each space-separated word present, or (for Japanese text with kana
+/// or kanji) wrapped across consecutive lines in the same box cell with nothing cut off.
 pub fn shown(screen: &str, text: &str) -> bool {
     let chars: Vec<char> = text.chars().collect();
     let cut = |n: usize| {
@@ -559,36 +558,78 @@ pub fn shown(screen: &str, text: &str) -> bool {
     screen.contains(text)
         || (2..chars.len()).any(cut)
         || (text.contains(' ') && text.split_whitespace().all(|w| screen.contains(w)))
-        || wrapped(screen, text)
+        || (has_kana_or_kanji(text) && wrapped(screen, text))
+}
+
+fn has_kana_or_kanji(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(
+            c as u32,
+            0x3040..=0x309F
+                | 0x30A0..=0x30FF
+                | 0x31F0..=0x31FF
+                | 0x3400..=0x4DBF
+                | 0x4E00..=0x9FFF
+                | 0xF900..=0xFAFF
+                | 0xFF65..=0xFF9F
+        )
+    })
 }
 
 fn is_box_border(c: char) -> bool {
     matches!(c, '│' | '┃' | '║')
 }
 
-/// `text` is wrapped over two or more consecutive lines of `screen` inside overlapping vertical
-/// box cells: each non-final piece reaches the end of its cell (only spaces before the border),
-/// each continuation line begins at the start of its cell (only spaces after the border), a
-/// single space in `text` may be consumed by a line break (as `wrap_words` does), and the entire
-/// `text` is matched with nothing cut off.
+/// `text` is wrapped over two or more consecutive lines of `screen` inside the same vertical box
+/// cell:
+/// - each continuation line begins at the same left edge (either the cell's text edge or line 0's
+///   start column) with only spaces after the border;
+/// - each non-final piece reaches the end of its cell (only spaces before the border), and when
+///   the break is not at a space the line is nearly full (at most 4 free cells);
+/// - no letter or digit follows directly after the last piece;
+/// - a single space in `text` may be consumed by a line break (as `wrap_words` does), and the
+///   entire `text` is matched with nothing cut off.
 fn wrapped(screen: &str, text: &str) -> bool {
     let lines: Vec<&str> = screen.lines().collect();
     if lines.len() < 2 {
         return false;
     }
-    let cell_of = |line: &str, byte_start: usize, byte_end: usize| -> (usize, usize, bool, bool) {
+    struct Span {
+        cell_x0: usize,
+        cell_x1: usize,
+        text_x0: usize,
+        piece_x0: usize,
+        at_cell_start: bool,
+        at_cell_end: bool,
+        free_cells: usize,
+    }
+    let measure = |line: &str, byte_start: usize, byte_end: usize| -> Span {
         let left_bytes =
             line[..byte_start].rfind(is_box_border).map_or(0, |b| b + line[b..].chars().next().unwrap().len_utf8());
         let right_bytes = line[byte_end..].find(is_box_border).map_or(line.len(), |off| byte_end + off);
-        let at_cell_start = line[left_bytes..byte_start].chars().all(|c| c == ' ');
-        let at_cell_end = line[byte_end..right_bytes].chars().all(|c| c == ' ');
-        let x0 = datarig_tui::text::width(&line[..left_bytes]);
-        let x1 = datarig_tui::text::width(&line[..right_bytes]);
-        (x0, x1, at_cell_start, at_cell_end)
+        let before = &line[left_bytes..byte_start];
+        let after = &line[byte_end..right_bytes];
+        let at_cell_start = before.chars().all(|c| c == ' ');
+        let at_cell_end = after.chars().all(|c| c == ' ');
+        let lead_spaces = line[left_bytes..right_bytes].bytes().take_while(|&b| b == b' ').count();
+        let cell_x0 = datarig_tui::text::width(&line[..left_bytes]);
+        let cell_x1 = datarig_tui::text::width(&line[..right_bytes]);
+        let piece_x0 = datarig_tui::text::width(&line[..byte_start]);
+        Span {
+            cell_x0,
+            cell_x1,
+            text_x0: cell_x0 + lead_spaces,
+            piece_x0,
+            at_cell_start,
+            at_cell_end,
+            free_cells: after.len(),
+        }
     };
     for start in 0..lines.len() {
         let mut rest = text;
-        let mut prev_cell: Option<(usize, usize)> = None;
+        let mut box_bounds: Option<(usize, usize)> = None;
+        let mut line0_edges: Option<(usize, usize)> = None;
+        let mut cont_x0: Option<usize> = None;
         let mut matched_lines = 0usize;
         for &line in &lines[start..] {
             if rest.is_empty() {
@@ -601,25 +642,37 @@ fn wrapped(screen: &str, text: &str) -> bool {
             } else {
                 [rest, ""]
             };
-            let mut best: Option<(&str, (usize, usize))> = None;
+            let mut best: Option<(&str, Span)> = None;
             for cand in candidates.into_iter().filter(|c| !c.is_empty()) {
                 let mut ends: Vec<usize> = cand.char_indices().skip(1).map(|(i, _)| i).collect();
                 ends.push(cand.len());
                 for &end in ends.iter().rev() {
                     let piece = &cand[..end];
                     let tail = &cand[end..];
-                    if !tail.is_empty() && piece.chars().count() < 2 && !tail.starts_with(' ') {
+                    let at_space_break = piece.ends_with(' ') || tail.starts_with(' ');
+                    if !tail.is_empty() && piece.chars().count() < 2 && !at_space_break {
                         continue;
                     }
                     let found = line.match_indices(piece).find_map(|(i, _)| {
-                        let (x0, x1, at_start, at_end) = cell_of(line, i, i + piece.len());
-                        let starts_ok = matched_lines == 0 || at_start;
-                        let ends_ok = tail.is_empty() || at_end;
-                        let overlaps = prev_cell.is_none_or(|(px0, px1)| x0 < px1 && px0 < x1);
-                        (starts_ok && ends_ok && overlaps).then_some((x0, x1))
+                        let s = measure(line, i, i + piece.len());
+                        let same_box = box_bounds.is_none_or(|(bx0, bx1)| s.cell_x0 == bx0 && s.cell_x1 == bx1);
+                        let left_ok = match matched_lines {
+                            0 => true,
+                            1 => {
+                                let (t0, p0) = line0_edges.unwrap();
+                                s.at_cell_start && (s.piece_x0 == t0 || s.piece_x0 == p0)
+                            }
+                            _ => s.at_cell_start && cont_x0 == Some(s.piece_x0),
+                        };
+                        let right_ok = if tail.is_empty() {
+                            !line[i + piece.len()..].chars().next().is_some_and(char::is_alphanumeric)
+                        } else {
+                            s.at_cell_end && (at_space_break || s.free_cells <= 4)
+                        };
+                        (same_box && left_ok && right_ok).then_some(s)
                     });
-                    if let Some(cell) = found {
-                        best = Some((tail, cell));
+                    if let Some(s) = found {
+                        best = Some((tail, s));
                         break;
                     }
                 }
@@ -627,11 +680,16 @@ fn wrapped(screen: &str, text: &str) -> bool {
                     break;
                 }
             }
-            let Some((tail, cell)) = best else {
+            let Some((tail, s)) = best else {
                 break;
             };
+            if matched_lines == 0 {
+                box_bounds = Some((s.cell_x0, s.cell_x1));
+                line0_edges = Some((s.text_x0, s.piece_x0));
+            } else if matched_lines == 1 {
+                cont_x0 = Some(s.piece_x0);
+            }
             rest = tail;
-            prev_cell = Some(cell);
             matched_lines += 1;
         }
         if rest.is_empty() && matched_lines >= 2 {

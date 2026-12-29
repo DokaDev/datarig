@@ -90,6 +90,9 @@ fn language_detection() {
     assert_eq!(detect_lang("auto", env(&[("LC_ALL", "en_US.UTF-8"), ("LANG", "ko_KR.UTF-8")])), Lang::En);
     assert_eq!(detect_lang("auto", env(&[("LC_ALL", ""), ("LC_MESSAGES", "ko_KR"), ("LANG", "C")])), Lang::Ko);
     assert_eq!(detect_lang("auto", env(&[])), Lang::En);
+    // Staged under Policy::Optional: `ja` stays unreachable until the activation PR.
+    assert_eq!(detect_lang("ja", env(&[])), Lang::En);
+    assert_eq!(detect_lang("auto", env(&[("LANG", "ja_JP.UTF-8")])), Lang::En);
 }
 
 #[test]

@@ -80,7 +80,13 @@ fn main() {
                     println!("cargo::warning={w} (falls back to English)");
                 }
             } else {
-                println!("cargo::warning={dir}: {} keys missing (fall back to English)", list.len());
+                let sample: Vec<&str> = list.iter().take(5).map(|w| w.key.as_str()).collect();
+                println!(
+                    "cargo::warning={dir}: {} keys missing (first {}: {}; fall back to English)",
+                    list.len(),
+                    sample.len(),
+                    sample.join(", ")
+                );
             }
         }
         errors.extend(errs.iter().map(ToString::to_string));
