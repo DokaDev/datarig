@@ -140,7 +140,6 @@ fn an_error_in_a_connection_string_names_no_piece_of_a_password() {
         " postgres://u:zzMARK@h/d?nosuch=1",
         "POSTGRES://u:zzMARK@h/d?nosuch=1",
         "postgres://u@h/d?password=x&zzMARK=1",
-        "postgres://u:x?zzMARK=1@h/d",
         "Host=h;Username=u;Password=zzMARK;Database=d",
     ]
     .into_iter()
@@ -157,6 +156,16 @@ fn an_error_in_a_connection_string_names_no_piece_of_a_password() {
     ] {
         assert!(format!("{:?}", why(text)).contains(says), "{text}: {:?}", why(text));
     }
+}
+
+/// A question mark in a password that is not encoded: the server is certain, so it connects, with the whole password.
+#[test]
+fn a_question_mark_in_a_password_reaches_the_server_after_it() {
+    let c = ConnectionConfig { dsn: Some("postgres://u:x?zzMARK=1@h/d".into()), ..ConnectionConfig::default() };
+    let (cfg, _) = pg_config(&c).expect("the server is certain");
+    assert_eq!(cfg.get_hosts(), [Host::Tcp("h".into())]);
+    assert_eq!(cfg.get_password(), Some("x?zzMARK=1".as_bytes()));
+    assert_eq!(cfg.get_dbname(), Some("d"));
 }
 
 #[test]
