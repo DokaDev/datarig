@@ -7,7 +7,7 @@
 "pane.results.title" = "結果"
 "pane.results.rows" = "結果 · {count} 行"
 
-"status.tx_open" = "TX 開始中"
+"status.tx_open" = "TX オープン中"
 "status.message_title" = "メッセージ"
 "status.no_message" = "まだメッセージはありません"
 "status.tx_aborted" = "TX 中断: ROLLBACK が必要"
@@ -117,7 +117,7 @@
 "external.unchanged" = "外部エディターでの変更はありませんでした"
 "external.replaced" = "外部エディターの内容に置き換えました (u で元に戻せます)"
 "external.copied" = "編集後のテキストを新しいコンソールに開きました (テーブルタブ・DDL タブの内容は保持)"
-"external.stale" = "外部エディターを開いている間にタブが切り替わったため、編集後のテキストを新しいコンソールに開きました"
+"external.stale" = "外部エディターを開いている間にタブの状態が変わったため、編集後のテキストを新しいコンソールに開きました"
 "external.no_state_dir" = "外部エディター用ファイルを置く状態ディレクトリがありません (ホームディレクトリ不明): 開きませんでした"
 "external.file" = "外部エディター用ファイルを書き込めませんでした: {error}"
 "external.terminal" = "端末を外部エディターに引き渡せませんでした: {error}"
