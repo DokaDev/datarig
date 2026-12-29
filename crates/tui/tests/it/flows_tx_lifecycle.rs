@@ -808,6 +808,7 @@ fn the_question_goes_when_the_commit_ends() {
 #[test]
 fn a_cancelled_commit_says_that_nothing_was_committed() {
     let (mut h, id) = committing(true);
+    assert!(h.status(160, 45).contains("Ctrl+C cancel"), "a file's commit can be stopped: {}", h.status(160, 45));
     h.app.dispatch(Action::CancelQuery);
     assert_eq!(status(&h), Some(Msg::Label(Label::QueryCancelling)));
     h.tab_db(0, still_open(id));

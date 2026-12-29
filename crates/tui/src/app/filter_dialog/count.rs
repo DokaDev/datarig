@@ -77,14 +77,12 @@ impl App {
 
     /// Sends the count of [`App::filter_dialog_count`]; `Err` with why it is not sent.
     fn filter_dialog_count_sql(&mut self) -> Result<(), Notice> {
-        let warn = |m: Msg| Notice::new(m, Level::Warning);
         let refused = |why: String| Notice::new(Msg::TableDialogCountRefused { why }, Level::Warning);
         let Some(d) = self.filter_dialog() else { return Ok(()) };
         let tab = d.tab;
         let Some(c) = d.column().cloned() else { return Ok(()) };
         if self.tab_busy(tab) {
-            let key = self.key_for(Action::CancelQuery, Ctx::Nav);
-            return Err(warn(Msg::QueryBusy { key }));
+            return Err(self.busy_notice(tab));
         }
         // A column `SELECT *` leaves out is counted as its catalogue says it is.
         let Some(meta) = c.meta.clone().or_else(|| c.count_meta(d.dialect)) else {

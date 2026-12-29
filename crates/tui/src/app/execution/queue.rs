@@ -19,6 +19,9 @@ impl App {
             }
             return self.tab_status(id, Notice::new(Label::QueryCancelling, Level::Info));
         }
+        if self.end_waits(id) {
+            return self.flash(Notice::new(Label::TxEndWaits, Level::Warning));
+        }
         // The writes of this run that ended already are in the transaction too.
         if let Some(t) = self.tabs.get_mut(id) {
             t.book_tx();

@@ -50,6 +50,12 @@ impl App {
             }
             return;
         }
+        // The answer to a commit or rollback: that it cannot be cancelled is no news any more.
+        if matches!(ev, DbEvent::TxEnded { .. } | DbEvent::Failed { .. } | DbEvent::Lost { .. })
+            && self.transient.as_ref().is_some_and(|(n, _)| n.msg == Msg::Label(Label::TxEndWaits))
+        {
+            self.transient = None;
+        }
         // A cancel the server did not confirm may still stop what runs next: said in the Messages
         // of the run it was for (the last one), whatever that run answered.
         if let DbEvent::CancelUnconfirmed { .. } = ev {
