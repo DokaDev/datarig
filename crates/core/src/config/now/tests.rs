@@ -223,6 +223,25 @@ fn a_dsn_counts_without_its_password() {
     let known = of("postgres://app:one@a,b/shop?application_name=x");
     assert!(view(&known).here(0).connection.dsn.is_some());
     assert_eq!(verdict(&known, &of("postgres://app:two@a,b/shop?application_name=x")), Verdict::Same);
+    // The other ways to write one.
+    for form in [
+        "host=a user=app password={}",
+        "user=app password = '{}' host=a",
+        "postgres://app@a,b/shop?password={}&connect_timeout=3",
+    ] {
+        let (one, two) = (of(&form.replace("{}", "one")), of(&form.replace("{}", "two")));
+        assert!(view(&one).here(0).connection.dsn.is_some(), "{form}");
+        assert_eq!(verdict(&one, &two), Verdict::Same, "{form}");
+        assert!(matches!(verdict(&one, &one.replace("app", "admin")), Verdict::Changed(_)), "{form}");
+    }
+    // It was moved to a store, and taken out.
+    for (with, without) in [
+        ("postgres://app:one@a,b/shop", "postgres://app@a,b/shop"),
+        ("postgres://app@a,b/shop?password=one", "postgres://app@a,b/shop"),
+        ("host=a user=app password=one", "host=a user=app"),
+    ] {
+        assert_eq!(verdict(&of(with), &of(without)), Verdict::Same, "{with}");
+    }
     let place = Change { key: "connections.dsn".into(), line: Some(5) };
     assert_eq!(verdict(&known, &of("postgres://app:one@a,c/shop?application_name=x")), Verdict::Changed(place));
 }
@@ -304,6 +323,14 @@ fn a_connection_without_an_id_is_found_by_its_name() {
     // Somebody took them out.
     assert_eq!(verdict(FILE, &display), Verdict::Same);
     assert!(matches!(verdict(FILE, &live), Verdict::Changed(_)));
+}
+
+/// Others without an id do not make a deleted one look as if it were there.
+#[test]
+fn a_new_connection_with_an_id_is_not_the_deleted_one_of_its_name() {
+    let known = format!("{FILE}\n[[connections]]\nname = \"no id\"\n");
+    let now = known.replacen(ID, "8f0c6d1e-2b4a-4c1e-9a53-0d1f6a7b2c09", 1);
+    assert_eq!(verdict(&known, &now), Verdict::Gone);
 }
 
 #[test]

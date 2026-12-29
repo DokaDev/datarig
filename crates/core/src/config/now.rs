@@ -332,10 +332,29 @@ fn facts(here: &Here) -> Vec<Fact> {
     out
 }
 
-fn bare(dsn: &str) -> String {
-    match dsn::secret_span(dsn) {
-        Some((from, to)) => format!("{}{}", &dsn[..from], &dsn[to..]),
-        None => dsn.to_string(),
+/// A DSN without its passwords, in either of its forms.
+fn bare(text: &str) -> String {
+    let secret = |key: &str| matches!(key, "password" | "sslpassword");
+    if !dsn::is_url(text) {
+        return match dsn::conninfo(text) {
+            Some(pairs) => {
+                let rest = pairs.iter().filter(|p| !secret(&p.key));
+                rest.map(|p| format!("{}={:?}", p.key, p.value)).collect::<Vec<_>>().join(" ")
+            }
+            None => text.to_string(),
+        };
+    }
+    let text = match dsn::secret_span(text) {
+        // With the colon before it.
+        Some((from, to)) => format!("{}{}", &text[..from - 1], &text[to..]),
+        None => text.to_string(),
+    };
+    match text.split_once('?') {
+        Some((server, params)) => {
+            let rest = params.split('&').filter(|p| !secret(p.split('=').next().unwrap_or_default()));
+            format!("{server} {}", rest.collect::<Vec<_>>().join("&"))
+        }
+        None => format!("{text} "),
     }
 }
 
