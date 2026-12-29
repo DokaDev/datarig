@@ -371,8 +371,12 @@ fn an_enum_value_added_in_a_transaction_is_noted() {
 
 #[test]
 fn transaction_reasons_snapshots() {
-    for lang in [Lang::En, Lang::Ko] {
-        let code = if lang == Lang::En { "en" } else { "ko" };
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
+        let code = match lang {
+            Lang::En => "en",
+            Lang::Ko => "ko",
+            Lang::Ja => "ja",
+        };
         let mut h = connected_in("stg", false, lang);
         run_all(&mut h, "VACUUM shop.users;\nDROP TABLE shop.reviews;");
         assert_eq!(h.overlay_kind(), Some(OverlayKind::RunConfirm));
@@ -493,7 +497,7 @@ fn the_open_transaction_is_in_the_warning_color_from_the_start() {
 /// Shorter forms, never cut: what goes first, and what stays, in both languages.
 #[test]
 fn a_narrow_status_bar_shortens_the_transaction_and_keeps_the_changes() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut h = connected_in("stg", false, lang);
         write(&mut h, "UPDATE shop.users SET name = 'x' WHERE id < 4", 120, true);
         let (id, ..) = sent_run(&mut h, "SELECT * FROM shop.users");
@@ -676,7 +680,7 @@ fn a_commit_that_fails_or_whose_outcome_is_unknown_says_so() {
 /// the next commit commits all of it.
 #[test]
 fn a_refused_commit_that_leaves_the_transaction_open_says_so() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut h = connected_in("stg", false, lang);
         write(&mut h, "UPDATE shop.users SET name = 'x' WHERE id < 4", 3, true);
         h.keys(" xc");
