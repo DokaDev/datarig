@@ -268,11 +268,15 @@ fn the_close_button_closes_it() {
 
 #[test]
 fn the_dialog_at_80x24_and_120x40() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut h = Harness::new(lang);
         open_fixture(&mut h);
         for (w, hh) in [(80, 24), (120, 40)] {
-            let tag = if lang == Lang::En { "en" } else { "ko" };
+            let tag = match lang {
+                Lang::En => "en",
+                Lang::Ko => "ko",
+                Lang::Ja => "ja",
+            };
             assert_screen!(format!("whats_new_{tag}_{w}x{hh}"), lang, h.draw(w, hh));
         }
         // Scrolled to the last version (as far as the end allows).

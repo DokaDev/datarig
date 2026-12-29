@@ -88,7 +88,7 @@ fn launch_at(cfg: &Config, state: &State) -> Harness {
 
 #[test]
 fn the_welcome_panel_shows_the_first_steps_until_they_are_hidden() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut h = launched(&no_profiles(), lang);
         // A first run starts on the welcome panel's first steps, not the form.
         assert!(!h.form_open());
