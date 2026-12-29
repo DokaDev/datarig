@@ -10,7 +10,7 @@
 use datarig_core::driver::{
     ConnectOptions, DbCommand, DbError, DbEvent, Driver, PagingMode, Session, SessionRole, TxRule,
 };
-use datarig_core::monitor::locks::{self, Holder, Tree};
+use datarig_core::monitor::locks::{self, Holder, LockObject, Tree};
 use datarig_core::monitor::{
     Blocker, FullText, GaugeKind, MonitorFormat, SessionList, SessionRow, SessionState, SessionsWanted, Snapshot,
     TextAsk, Tx, Want,
@@ -279,9 +279,9 @@ async fn the_sessions_show_who_waits_for_whom_behind_a_sleeping_head() {
         let waiting = s.gauges.iter().find(|g| g.kind == GaugeKind::StateWaiting).unwrap().value;
         assert!(waiting >= 2, "{waiting}");
         assert_eq!(list.rows.iter().filter(|r| r.monitor).count(), 1);
-        // The next batches are the monitor's own, one for each read.
+        // The monitor's own batches: a read, then the names of the databases and of one's objects.
         let own = s.sample.own.statements;
-        assert_eq!(m.tick(TICK).await.unwrap().sample.own.statements, own + 1);
+        assert_eq!(m.tick(TICK).await.unwrap().sample.own.statements, own + 3);
         head.run("ROLLBACK").await;
         m.when(|l| !waits(l, "zz-mon-writer") && !waits(l, "zz-mon-reader")).await;
     })
@@ -414,6 +414,68 @@ async fn the_monitor_session_runs_no_statement() {
         let id = m.send("SELECT 1");
         assert_eq!(m.answer(id).await, Err(DbError::NotSupported));
         m.tick(TICK).await.expect("it still reads");
+    })
+    .await;
+}
+
+/// What the waiting session opened as `tag` waits for, as the lock read names it.
+async fn waited_for(m: &mut Conn, tag: &str) -> LockObject {
+    let s = m.when(|l| waits(l, tag)).await;
+    let key = of(s.sessions.as_ref().unwrap(), tag).unwrap().key;
+    s.locks.unwrap().waits.into_iter().find(|w| w.waiter == key).expect("its wait").object
+}
+
+#[tokio::test]
+async fn what_a_session_waits_for_is_named_also_while_its_table_is_being_changed() {
+    with_database("what_a_session_waits_for_is_named", |url| async move {
+        let mut holder = Conn::open(&url, "zz-mon-holder").await;
+        holder.run("CREATE TABLE dbo.[zz odd]]t] (id int CONSTRAINT zz_pk PRIMARY KEY, v int)").await;
+        holder.run("INSERT dbo.[zz odd]]t] VALUES (1, 0), (2, 0)").await;
+        let mut m = Conn::monitor(&url).await;
+        let mut waiter = Conn::open(&url, "zz-mon-waiter").await;
+        holder.run("BEGIN TRAN; UPDATE dbo.[zz odd]]t] SET v = 1 WHERE id = 1").await;
+        let id = waiter.send("SELECT v FROM dbo.[zz odd]]t] WHERE id = 1");
+        let row = waited_for(&mut m, "zz-mon-waiter").await;
+        assert_eq!((row.kind.as_str(), row.name.as_deref()), ("KEY", Some("dbo.zz odd]t")));
+        assert_eq!((row.detail.as_deref(), row.database.as_deref()), (Some("zz_pk"), Some(name().as_str())));
+        holder.run("ROLLBACK").await;
+        waiter.answer(id).await.expect("the row");
+        // The table's own name is locked now: it is read as it stands, not waited for.
+        holder.run("BEGIN TRAN; ALTER TABLE dbo.[zz odd]]t] ADD w int").await;
+        let id = waiter.send("SELECT v FROM dbo.[zz odd]]t] WHERE id = 1");
+        let table = waited_for(&mut m, "zz-mon-waiter").await;
+        assert_eq!((table.kind.as_str(), table.name.as_deref()), ("OBJECT", Some("dbo.zz odd]t")));
+        holder.run("ROLLBACK").await;
+        waiter.answer(id).await.expect("the row");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_object_the_login_may_not_name_is_shown_by_its_number() {
+    with_database("an_object_the_login_may_not_name", |url| async move {
+        let n = name();
+        let mut holder = Conn::open(&url, "zz-mon-holder").await;
+        holder.run(&format!("CREATE LOGIN [{n}] WITH PASSWORD = '{PASSWORD}', CHECK_POLICY = OFF")).await;
+        holder.run("CREATE TABLE dbo.zz_t (id int PRIMARY KEY, v int)").await;
+        let mut master = Conn::open(&at(&url, None, "master"), "zz-mon-granting").await;
+        master.run(&format!("GRANT VIEW SERVER PERFORMANCE STATE TO [{n}]")).await;
+        holder.run("BEGIN TRAN; SELECT * FROM dbo.zz_t WITH (TABLOCKX)").await;
+        let mut waiter = Conn::open(&url, "zz-mon-waiter").await;
+        waiter.send("SELECT v FROM dbo.zz_t");
+        // It may not open the database; then it may, and sees no table there.
+        for access in ["", "CREATE USER [zz_u] FOR LOGIN"] {
+            if !access.is_empty() {
+                let mut admin = Conn::open(&url, "zz-mon-granting").await;
+                admin.run(&format!("{access} [{n}]")).await;
+            }
+            let mut m = Conn::monitor(&at(&url, Some(&n), "master")).await;
+            let table = waited_for(&mut m, "zz-mon-waiter").await;
+            assert_eq!((table.kind.as_str(), table.name), ("OBJECT", None));
+            assert!(table.detail.unwrap().starts_with("object_id "));
+            assert_eq!(table.database.as_deref(), Some(n.as_str()));
+        }
+        holder.run("ROLLBACK").await;
     })
     .await;
 }

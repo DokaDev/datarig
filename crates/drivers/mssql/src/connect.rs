@@ -254,6 +254,10 @@ pub(crate) async fn settle(
     if let Some(ms) = lock_timeout {
         options.push_str(&format!("; SET LOCK_TIMEOUT {ms}"));
     }
+    if role == SessionRole::Monitor {
+        // The names of what another session is changing are read as they stand, not waited for.
+        options.push_str("; SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED");
+    }
     run(conn, &options).await?;
     if role != SessionRole::Query {
         return Ok(());

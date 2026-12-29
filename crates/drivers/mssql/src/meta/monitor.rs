@@ -2,12 +2,13 @@
 //! sessions, their waits and its load. The core reads their rows (`monitor::decode::mssql`, which
 //! names the columns each gives, in order).
 //!
-//! They read the server's own views and no user's table, and the connection waits for no lock
-//! (`connect::settle`). `sys.dm_tran_locks` is never read: its cost grows with
+//! They read the server's own views and no user's table, and the connection waits for no lock and
+//! reads uncommitted (`connect::settle`). `sys.dm_tran_locks` is never read: its cost grows with
 //! the locks the server holds, while the waiting tasks name the blockers and what is waited for.
 
 use datarig_core::monitor::Want;
-use datarig_core::monitor::decode::mssql::WAIT_ROWS;
+use datarig_core::monitor::decode::mssql::{Named, WAIT_ROWS};
+use datarig_core::sql::ident::mssql::quote_ident;
 
 /// Whether the login sees the server's other sessions: either permission does (the second is
 /// SQL Server 2022's part of the first; before it, and for a name it does not know, the server
@@ -151,6 +152,44 @@ pub(crate) fn query_text(id: i64) -> String {
         "SELECT s.session_id, {CONNECTED}, {MARK}, {query}, CAST(t.encrypted AS int) {FROM} WHERE s.session_id = {id}",
         query = statement("2147483647"),
     )
+}
+
+/// The names of the databases `ids`, and whether the login may open them (`mssql::DATABASES`).
+pub(crate) fn databases(ids: &[i64]) -> String {
+    format!("SELECT database_id, name, HAS_DBACCESS(name) FROM sys.databases WHERE database_id IN ({})", list(ids))
+}
+
+/// The names of the objects `named` of the database `name` (`mssql::NAMES`). They are read from
+/// its catalogue views, uncommitted: `OBJECT_NAME()` would wait for a schema change another
+/// session has open, which is just when its table's name is needed.
+pub(crate) fn names(name: &str, named: &[Named]) -> String {
+    let db = quote_ident(name);
+    let ids = |hobts: bool| -> Vec<i64> {
+        named
+            .iter()
+            .filter_map(|n| match *n {
+                Named::Object { id, .. } => (!hobts).then_some(id),
+                Named::Hobt { id, .. } => hobts.then_some(id),
+            })
+            .collect()
+    };
+    format!(
+        "SELECT N'object', CAST(o.object_id AS bigint), s.name, o.name, CAST(NULL AS sysname) FROM {db}.sys.all_objects o \
+         JOIN {db}.sys.schemas s ON s.schema_id = o.schema_id WHERE o.object_id IN ({objects}) \
+         UNION ALL SELECT DISTINCT N'hobt', p.hobt_id, s.name, o.name, i.name FROM {db}.sys.partitions p \
+         JOIN {db}.sys.all_objects o ON o.object_id = p.object_id JOIN {db}.sys.schemas s ON s.schema_id = o.schema_id \
+         LEFT JOIN {db}.sys.indexes i ON i.object_id = p.object_id AND i.index_id = p.index_id WHERE p.hobt_id IN ({hobts})",
+        objects = list(&ids(false)),
+        hobts = list(&ids(true)),
+    )
+}
+
+/// `ids` as a list for `IN`, which takes no empty one.
+fn list(ids: &[i64]) -> String {
+    match ids.is_empty() {
+        true => "NULL".to_string(),
+        false => ids.iter().map(i64::to_string).collect::<Vec<_>>().join(", "),
+    }
 }
 
 #[cfg(test)]

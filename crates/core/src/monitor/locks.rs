@@ -599,10 +599,15 @@ impl Tree {
         tree.partial = waits.partial;
         let mut alone = waits.alone.clone();
         alone.sort_unstable();
+        // Looked up by session: on a busy server thousands may wait alone.
+        let mut at: HashMap<Holder, usize> = HashMap::new();
+        for (i, l) in tree.lines.iter().enumerate() {
+            at.entry(l.node.clone()).or_insert(i);
+        }
         for id in alone {
             let node = Holder::Session(id);
             // Already a line (a root others wait for): it waits too, for a holder not found.
-            if let Some(l) = tree.lines.iter_mut().find(|l| l.node == node) {
+            if let Some(l) = at.get(&node).and_then(|i| tree.lines.get_mut(*i)) {
                 if !l.alone && l.parent.is_none() && !l.cycle {
                     tree.waiting += 1;
                 }
@@ -610,6 +615,7 @@ impl Tree {
                 continue;
             }
             tree.waiting += 1;
+            at.insert(node.clone(), tree.lines.len());
             tree.lines.push(Line {
                 node,
                 depth: 0,

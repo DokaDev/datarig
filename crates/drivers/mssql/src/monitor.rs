@@ -17,7 +17,7 @@ use crate::meta::monitor as sql;
 use crate::session::{Served, ends_session};
 use crate::values;
 use datarig_core::driver::{DbCommand, DbError, DbEvent};
-use datarig_core::monitor::decode::mssql::{self as decode, Names};
+use datarig_core::monitor::decode::mssql::{self as decode, Named, Names};
 use datarig_core::monitor::decode::{DecodeError, Rows};
 use datarig_core::monitor::format::MssqlMonitor;
 use datarig_core::monitor::{FullText, Own, Snapshot, TextAsk, Want};
@@ -33,6 +33,15 @@ const STOP_WAIT: Duration = Duration::from_secs(3);
 
 /// How long the read of a statement's whole text may run.
 const TEXT_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long the read of the names of one database's objects may run.
+const NAMES_LIMIT: Duration = Duration::from_secs(1);
+
+/// The most databases a tick reads names of: past them, objects are shown by their numbers.
+const NAMES_DATABASES: usize = 8;
+
+/// The most objects a tick reads the names of.
+const NAMES_OBJECTS: usize = 200;
 
 /// The oldest server the monitor reads, as users read it (the driver opens no older one).
 const OLDEST: &str = "SQL Server 2017";
@@ -125,9 +134,52 @@ async fn probe(s: &mut Served, own: &mut Own) -> Result<MssqlMonitor, Failure> {
 }
 
 async fn tick(s: &mut Served, m: &MssqlMonitor, want: &Want, own: &mut Own) -> Result<Snapshot, Failure> {
-    match read(s, &sql::tick(want), want.limit, own).await {
-        Ok(rows) => decode::tick(m, want, &rows, &Names::default(), *own).map_err(Failure::decoded),
-        Err(refused) => Err(named(s, refused, own).await),
+    let rows = match read(s, &sql::tick(want), want.limit, own).await {
+        Ok(rows) => rows,
+        Err(refused) => return Err(named(s, refused, own).await),
+    };
+    // As it stood when the counters were read: the names' batches come after.
+    let counted = *own;
+    let names = match want.locks {
+        true => names(s, &decode::to_name(&rows[2]).map_err(Failure::decoded)?, own).await?,
+        false => Names::default(),
+    };
+    decode::tick(m, want, &rows, &names, counted).map_err(Failure::decoded)
+}
+
+/// The names of `all`, as far as they can be read: a name that cannot is no failure of the tick,
+/// and what it names is shown by its number. Only a lost connection is one.
+async fn names(s: &mut Served, all: &[Named], own: &mut Own) -> Result<Names, Failure> {
+    let mut names = Names::default();
+    let all = &all[..all.len().min(NAMES_OBJECTS)];
+    let mut ids: Vec<i64> = Vec::new();
+    for n in all {
+        if !ids.contains(&n.database()) && ids.len() < NAMES_DATABASES {
+            ids.push(n.database());
+        }
+    }
+    if ids.is_empty() {
+        return Ok(names);
+    }
+    let Some(rows) = optional(read(s, &[sql::databases(&ids)], NAMES_LIMIT, own).await)? else { return Ok(names) };
+    for (id, name, opens) in decode::databases(&rows[0]).map_err(Failure::decoded)? {
+        if opens {
+            let of: Vec<Named> = all.iter().copied().filter(|n| n.database() == id).collect();
+            if let Some(rows) = optional(read(s, &[sql::names(&name, &of)], NAMES_LIMIT, own).await)? {
+                names.objects.extend(decode::objects(&rows[0], id).map_err(Failure::decoded)?);
+            }
+        }
+        names.databases.insert(id, name);
+    }
+    Ok(names)
+}
+
+/// A read that may fail without failing what it is for.
+fn optional<T>(read: Result<T, Failure>) -> Result<Option<T>, Failure> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(Failure::Failed { .. }) => Ok(None),
+        Err(lost @ Failure::Lost(_)) => Err(lost),
     }
 }
 
