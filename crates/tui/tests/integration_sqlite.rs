@@ -922,6 +922,75 @@ async fn copy_and_export_as_json_write_each_value_as_what_it_holds() {
     assert_eq!(lines[1], r#"{"id":2,"u":"5","b":"5","n":"five","ok":0,"t":"05","r":"x","i":"x"}"#);
 }
 
+/// Excel (the rows held, every row read again, a table from the explorer) has a number cell for each
+/// integer and each real that it holds exactly, whatever the column's type, and a text cell for
+/// everything else: text that spells a number, a number with more digits than Excel keeps, an
+/// infinity, bytes.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_export_to_excel_writes_each_value_as_what_it_holds() {
+    use datarig_core::export::tables::Kind;
+    use datarig_export_formats::xlsx::read::{self, Cell};
+    use datarig_tui::app::export::ExportFormat;
+    let dir = Scratch::new("xlsx-kinds");
+    let path = dir.db(
+        "CREATE TABLE x(id INTEGER PRIMARY KEY, u, b BLOB, n NUMERIC, d DECIMAL(10,2), ok BOOLEAN, t TEXT, r REAL, i INTEGER);
+         INSERT INTO x VALUES
+           (1, 5, 5, 5, 12.5, 1, 5, 1.5, 5),
+           (2, '5', '5', 'five', 'x', 'true', '05', 'x', 'x'),
+           (3, 9007199254740993, 0.30000000000000004, 1234567890123456, -0.5, 0, '1.5', 0.30000000000000004, 9007199254740993),
+           (4, 123456789012345, X'41', 9e999, NULL, NULL, NULL, -9e999, -1);
+         CREATE TABLE s(id INTEGER PRIMARY KEY, a ANY) STRICT;
+         INSERT INTO s VALUES (1, 5), (2, '5'), (3, 2.0);",
+    );
+    let (mut app, mut rx) = app_with(profile(&path));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let (n, t) = (Cell::Number, |s: &str| Cell::Text(s.into()));
+    let x = vec![
+        vec![n(1.0), n(5.0), n(5.0), n(5.0), n(12.5), n(1.0), t("5"), n(1.5), n(5.0)],
+        vec![n(2.0), t("5"), t("5"), t("five"), t("x"), t("true"), t("05"), t("x"), t("x")],
+        vec![
+            n(3.0),
+            t("9007199254740993"),
+            t("0.30000000000000004"),
+            t("1234567890123456"),
+            n(-0.5),
+            n(0.0),
+            t("1.5"),
+            t("0.30000000000000004"),
+            t("9007199254740993"),
+        ],
+        vec![
+            n(4.0),
+            n(123456789012345.0),
+            t("0x41"),
+            t("Inf"),
+            Cell::Empty,
+            Cell::Empty,
+            Cell::Empty,
+            t("-Inf"),
+            n(-1.0),
+        ],
+    ];
+    let s = vec![vec![n(1.0), n(5.0)], vec![n(2.0), t("5")], vec![n(3.0), n(2.0)]];
+    for (table, want) in [("x", x), ("s", s)] {
+        let cells = |bytes: &[u8]| read::sheets(bytes).unwrap().remove(0).1.split_off(1);
+        let every =
+            tab_file(&mut app, &mut rx, "main", table, "xlsx", &dir.0.join(format!("every-{table}.xlsx"))).await;
+        assert_eq!(cells(&every), want, "{table}: every row, read again");
+        let held = dir.0.join(format!("held-{table}.xlsx"));
+        command(&mut app, &format!("export xlsx fetched {}", held.display()));
+        pump(&mut app, &mut rx, 10, |a| !a.exporting(a.tab().id)).await;
+        assert_eq!(cells(&std::fs::read(held).unwrap()), want, "{table}: the rows held");
+        let out = dir.0.join(format!("job-{table}"));
+        std::fs::create_dir(&out).unwrap();
+        export_tables(&mut app, &mut rx, "main", &[(table, Kind::Table)], ExportFormat::Xlsx, &out).await;
+        let job = std::fs::read(out.join(format!("{table}.xlsx"))).unwrap();
+        assert_eq!(cells(&job), want, "{table}: from the explorer");
+    }
+}
+
 /// A key as the grid takes it (upper case with Shift).
 fn press(app: &mut App, c: char) {
     let m = if c.is_ascii_uppercase() { KeyModifiers::SHIFT } else { KeyModifiers::NONE };

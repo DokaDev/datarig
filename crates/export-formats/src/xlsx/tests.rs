@@ -164,6 +164,34 @@ fn cells_have_their_types() {
 }
 
 #[test]
+fn a_value_whose_class_is_said_goes_by_it_and_not_by_its_column() {
+    use datarig_core::driver::StorageClass as C;
+    let columns = [col("a", Kind::Text), col("b", Kind::Number), col("c", Kind::Bool)];
+    let mut w = XlsxWriter::new(&columns, Vec::new()).unwrap();
+    w.begin().unwrap();
+    for (row, classes) in [
+        ([Some("5"), Some("1.5"), Some("1")], [Some(C::Integer), Some(C::Real), Some(C::Integer)]),
+        ([Some("5"), Some("5"), Some("true")], [Some(C::Text); 3]),
+        // More digits than Excel keeps, an infinity, bytes: text.
+        ([Some("9007199254740993"), Some("Inf"), Some("0x41")], [Some(C::Integer), Some(C::Real), Some(C::Blob)]),
+        // No class: by the column.
+        ([Some("5"), Some("5"), Some("true")], [None; 3]),
+    ] {
+        w.row_classed(&row.to_vec(), &classes).unwrap();
+    }
+    w.end().unwrap();
+    assert_eq!(w.rows_written(), 4);
+    let rows = read(&w.into_inner().unwrap()).remove(0).1.split_off(1);
+    let want = [
+        vec![n(5.0), n(1.5), n(1.0)],
+        vec![s("5"), s("5"), s("true")],
+        vec![s("9007199254740993"), s("Inf"), s("0x41")],
+        vec![s("5"), n(5.0), Data::Bool(true)],
+    ];
+    assert_eq!(rows, want);
+}
+
+#[test]
 fn a_boolean_that_is_not_one_is_text() {
     let columns = [col("ok", Kind::Bool)];
     let (bytes, _) = workbook(&columns, &[vec![Some("maybe")]], |w| w);

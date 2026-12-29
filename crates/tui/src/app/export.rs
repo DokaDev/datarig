@@ -412,6 +412,7 @@ struct Spec {
     /// The SQL and JSON formats write each value as the literal of its own storage class where
     /// the driver said it (SQLite: the result's classes are known), each column then taken as it
     /// is ([`Kind::Literal`]); a value whose class was not said, as its column's kind writes it.
+    /// An Excel cell is a number or text by it too ([`RowSink::row_classed`]).
     literals: bool,
     /// The classes the driver said of the result's rows held (for an export of them).
     held: Option<datarig_core::results::Classes>,
@@ -2838,7 +2839,7 @@ fn same_columns(spec: &Spec, cols: &[ColumnMeta]) -> bool {
 /// written into the SQL text as what the server reads, [`SqlCells::literal`]; with
 /// [`Spec::literals`], each as the literal of its own storage class where `classes` says it, by
 /// its row in `rows` and its column in the source, [`SqlCells::class_literal`]), and JSON's then
-/// as [`core_export::json_literal`] writes them. In every format, a value its code page does not let be read whole, that the driver could not decode,
+/// as [`core_export::json_literal`] writes them, and Excel is told the classes. In every format, a value its code page does not let be read whole, that the driver could not decode,
 /// or that may have come cut, fails the export too ([`core_export::code_page_refused`],
 /// [`core_export::cut_refused`]).
 fn write_rows<S: RowSink>(
@@ -2853,6 +2854,7 @@ fn write_rows<S: RowSink>(
         _ => None,
     };
     let json = spec.literals && spec.format.is_json();
+    let excel = spec.literals && spec.format == ExportFormat::Xlsx;
     // A row at a time: what is formatted and held beside the batch is one row's text, however
     // wide the rows.
     for (k, r) in rows.iter().enumerate() {
@@ -2894,7 +2896,12 @@ fn write_rows<S: RowSink>(
             Some(SqlTarget::Insert { written, .. }) => written.iter().map(|(i, _)| picked[*i].as_deref()).collect(),
             _ => picked.iter().map(|v| v.as_deref()).collect(),
         };
-        w.rows(&[out]).map_err(io)?;
+        if excel {
+            let class = |&c: &usize| r.get(c)?.as_deref().and_then(|v| classes(k, c, v));
+            w.row_classed(&out, &spec.pick.iter().map(class).collect::<Vec<_>>()).map_err(io)?;
+        } else {
+            w.rows(&[out]).map_err(io)?;
+        }
     }
     Ok(())
 }
