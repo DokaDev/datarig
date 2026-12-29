@@ -235,6 +235,37 @@ fn a_pragma_that_names_another_folder_or_file_is_refused_in_both_modes() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A heap limit is the library's own, so every session's of the program, and `count_changes` makes
+/// each change return a row (#1223): neither is set, also as the statement is only prepared, and by
+/// the function of the pragma's name. The app refuses the same ones before it sends them.
+#[test]
+fn a_pragma_no_session_may_set_is_refused_in_both_modes() {
+    use datarig_core::sql::risk::sqlite::{PRAGMAS, refused_set};
+    let names = PRAGMAS.lines().map(|l| l.split(' ').next().unwrap());
+    let refused: Vec<&str> = names.filter(|n| refused_set(&format!("PRAGMA {n} = 'x'")).is_some()).collect();
+    assert_eq!(refused, NOT_THE_SESSIONS);
+    let dir = temp_dir("limits");
+    let path = db_file(&dir, "l.sqlite");
+    for access in [Access::ReadOnly, Access::ReadWrite] {
+        let conn = open(&file_of(&path).unwrap(), access, Duration::ZERO).unwrap();
+        for name in NOT_THE_SESSIONS {
+            for sql in [
+                format!("PRAGMA {name} = 100000000"),
+                format!("PRAGMA main.{}(100000000)", name.to_uppercase()),
+                format!("EXPLAIN PRAGMA \"{name}\" = 100000000"),
+                format!("PRAGMA {name} = 0"),
+            ] {
+                let err = conn.execute_batch(&sql).expect_err(&sql).to_string();
+                assert!(err.contains("not authorized"), "{access:?} {sql}: {err}");
+            }
+            let _ = conn.execute_batch(&format!("SELECT * FROM pragma_{name}(100000000)"));
+            let set: i64 = conn.query_row(&format!("PRAGMA {name}"), [], |r| r.get(0)).unwrap();
+            assert_eq!(set, 0, "{access:?} {name}");
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn load_extension_is_refused_in_both_modes() {
     let dir = temp_dir("ext");

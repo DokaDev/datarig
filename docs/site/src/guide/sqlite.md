@@ -165,7 +165,9 @@ still read them. `ATTACH`, `DETACH`, `VACUUM INTO` and loading extensions are al
 profile reaches its own file and nothing else. So is a value for the pragmas that name a folder or a
 file: `temp_store_directory`, `data_store_directory` and `lock_proxy_file` (macOS). They can be read.
 To have SQLite keep its temporary files elsewhere, start datarig with `SQLITE_TMPDIR` set to the
-folder (macOS and Linux). A plain `VACUUM` rebuilds the file in place; SQLite
+folder (macOS and Linux). A value for `hard_heap_limit` and `soft_heap_limit` is refused too: SQLite
+keeps these limits for the whole program, so they would hold for every SQLite connection of the
+running datarig. So is one for `count_changes`, with which datarig could not apply edits. A plain `VACUUM` rebuilds the file in place; SQLite
 needs free space for a second copy of it meanwhile. `foreign_keys` is on for every session, whatever
 the library's default.
 

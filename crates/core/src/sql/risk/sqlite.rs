@@ -37,7 +37,7 @@
 //! is the engine's own: a read-only open, `query_only` and an authorizer that refuses `ATTACH`.
 
 use super::repeat::NotRepeatable;
-use super::session_set::{SessionSet, SetProblem, judge};
+use super::session_set::{Owner, SessionSet, SetProblem, judge};
 use super::{Class, Danger, Explain, Form, MAX_BYTES, NoWhere, Risk, TxStep};
 use crate::sql::lexer::sqlite::{lex, unreadable};
 use crate::sql::lexer::{Tok, Token};
@@ -58,6 +58,14 @@ pub const PRAGMAS: &str = include_str!("sqlite_pragmas.txt");
 
 /// The pragmas a session may start with ([`session_set`]): settings of the connection only.
 const STARTUP_PRAGMAS: &[&str] = &["cache_size", "foreign_keys", "recursive_triggers", "temp_store"];
+
+/// The pragmas that no session may set, and why, in byte order ([`refused_set`]): the driver refuses
+/// a value for them on every session. They can be read.
+const NOT_THE_SESSIONS: &[(&str, Owner)] = &[
+    ("count_changes", Owner::RowCounts),
+    ("hard_heap_limit", Owner::WholeProgram),
+    ("soft_heap_limit", Owner::WholeProgram),
+];
 
 /// The pragmas that do nothing inside a transaction when they are given a value, or fail there
 /// ([`Risk::no_tx_block`]): the library keeps `foreign_keys` and `journal_mode` as they were and
@@ -548,6 +556,22 @@ pub fn other_file(sql: &str) -> bool {
     statements(sql).is_ok_and(|s| s.iter().any(|ws| one(explained(ws).unwrap_or(ws))))
 }
 
+/// The first pragma that a statement of `sql` gives a value and no session may set, and why
+/// ([`NOT_THE_SESSIONS`]), also in an `EXPLAIN`, which prepares it and so sets it.
+pub fn refused_set(sql: &str) -> Option<(String, Owner)> {
+    statements(sql).ok()?.iter().find_map(|ws| {
+        let ws = explained(ws).unwrap_or(ws);
+        ws.first().filter(|w| w.is("PRAGMA"))?;
+        let (name, _) = pragma_parts(&ws[1..]).filter(|(_, value)| value.is_some())?;
+        owner_of(&name).map(|owner| (name, owner))
+    })
+}
+
+/// Why no session may set pragma `name` (lower case).
+fn owner_of(name: &str) -> Option<Owner> {
+    NOT_THE_SESSIONS.iter().find(|(n, _)| *n == name).map(|(_, owner)| *owner)
+}
+
 /// Whether `sql` is one `VACUUM` of the file in place: `VACUUM` alone or with the name of a
 /// schema, and nothing after (`VACUUM INTO` writes another file).
 pub fn plain_vacuum(sql: &str) -> bool {
@@ -637,6 +661,9 @@ pub fn session_set(sql: &str) -> Result<SessionSet, SetProblem> {
     }
     let set = ws.first().filter(|w| w.is("PRAGMA")).and_then(|_| pragma_parts(&ws[1..]));
     let Some((name, Some(value))) = set else { return Err(SetProblem::NotSet) };
+    if let Some(owner) = owner_of(&name) {
+        return Err(SetProblem::AppOwned { name, owner });
+    }
     let one = match value {
         [v] => matches!(v.kind, Tok::Number | Tok::Str | Tok::Ident | Tok::Keyword),
         [sign, v] => sign.kind == Tok::Op && (sign.text == "-" || sign.text == "+") && v.kind == Tok::Number,

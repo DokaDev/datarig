@@ -161,6 +161,8 @@ impl App {
                     Owner::SessionName => Msg::SetReasonSessionName { setting },
                     Owner::Paging => Msg::SetReasonPaging { setting },
                     Owner::Reports => Msg::SetReasonReports { setting },
+                    Owner::RowCounts => Msg::SetReasonRowCounts { setting },
+                    Owner::WholeProgram => Msg::SetReasonWholeProgram { setting },
                 };
                 return self.i18n.msg(&m).to_string();
             }

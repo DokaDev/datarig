@@ -1,5 +1,5 @@
 use super::*;
-use crate::sql::risk::{Class, Danger, Explain, NoWhere, ReadOnlyBlock, SetProblem, Why};
+use crate::sql::risk::{Class, Danger, Explain, NoWhere, Owner, ReadOnlyBlock, SetProblem, Why};
 
 fn ro(sql: &str) -> Result<(), ReadOnlyBlock> {
     classify(sql).read_only()
@@ -366,6 +366,13 @@ fn startup_statements_set_a_connection_pragma_only() {
     assert_eq!(session_set(""), Err(SetProblem::NotOne));
     assert_eq!(session_set("PRAGMA foreign_keys = 'on"), Err(SetProblem::Unread));
     assert_eq!(session_set("PRAGMA writable_schema = 1"), Err(SetProblem::Asks));
+    for (sql, name, owner) in [
+        ("PRAGMA count_changes = 1", "count_changes", Owner::RowCounts),
+        ("PRAGMA Hard_Heap_Limit(1000)", "hard_heap_limit", Owner::WholeProgram),
+        ("PRAGMA soft_heap_limit = 0", "soft_heap_limit", Owner::WholeProgram),
+    ] {
+        assert_eq!(session_set(sql), Err(SetProblem::AppOwned { name: name.into(), owner }), "{sql}");
+    }
     assert_eq!(session_set("ATTACH 'x' AS y"), Err(SetProblem::Danger(Danger::FileAccess)));
     assert_eq!(session_set("PRAGMA user_version = 1"), Err(SetProblem::Writes));
     for sql in [
@@ -490,5 +497,28 @@ fn only_a_vacuum_in_place_is_plain() {
         "",
     ] {
         assert!(!plain_vacuum(sql), "{sql}");
+    }
+}
+
+/// A value for a pragma that the app does not let a session set is told with why, however it is
+/// written, also among other statements and in an `EXPLAIN`, which prepares it. Read, it is not.
+#[test]
+fn the_pragmas_no_session_may_set_are_told_with_why() {
+    for (sql, name, owner) in [
+        ("PRAGMA count_changes = 1", "count_changes", Owner::RowCounts),
+        ("pragma main.\"COUNT_CHANGES\"(on)", "count_changes", Owner::RowCounts),
+        ("PRAGMA hard_heap_limit = 1000", "hard_heap_limit", Owner::WholeProgram),
+        ("SELECT 1; EXPLAIN PRAGMA soft_heap_limit(1000)", "soft_heap_limit", Owner::WholeProgram),
+    ] {
+        assert_eq!(refused_set(sql), Some((name.to_string(), owner)), "{sql}");
+    }
+    for sql in [
+        "PRAGMA count_changes",
+        "PRAGMA hard_heap_limit",
+        "PRAGMA cache_size = 100",
+        "SELECT 'PRAGMA count_changes = 1'",
+        "SELECT hard_heap_limit FROM t",
+    ] {
+        assert_eq!(refused_set(sql), None, "{sql}");
     }
 }

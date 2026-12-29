@@ -186,6 +186,34 @@ async fn a_statement_about_another_file_is_never_sent() {
     assert!(!format!("{:?}", app.status).contains("Error"), "{:?}", app.status);
 }
 
+/// A pragma that would hold for every session of the program, or make Apply fail, is refused with the
+/// reason before it is asked about or sent, and can still be read (#1223).
+#[tokio::test]
+async fn a_pragma_no_session_may_set_is_never_sent() {
+    let dir = Scratch::new("limits");
+    let (mut app, mut rx) = app_with(profile(&dir.db("CREATE TABLE t(a);")));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    for (sql, why) in [
+        ("PRAGMA count_changes = 1", "count_changes: each change would return a row"),
+        ("PRAGMA hard_heap_limit = 1000", "hard_heap_limit: SQLite keeps it for the whole program"),
+        ("PRAGMA soft_heap_limit(1000)", "soft_heap_limit: SQLite keeps it for the whole program"),
+    ] {
+        app.status = None;
+        app.transient = None;
+        app.run(vec!["SELECT 1".into(), sql.into()]);
+        let app_says = app.status.as_ref().map(|n| n.render(&app.i18n).to_string()).unwrap_or_default();
+        let said = format!("{app_says} {}", said(&app));
+        assert!(said.contains(&format!("Not run: {why}")), "{sql}: {said}");
+        assert!(!app.modal_open(), "{sql}: nothing is asked");
+        assert!(!app.tab_busy(app.tab().id), "{sql}: nothing was sent");
+    }
+    app.run(vec!["PRAGMA hard_heap_limit".into()]);
+    pump(&mut app, &mut rx, 10, idle).await;
+    assert!(matches!(app.tab().results, datarig_tui::app::Results::Rows(_)), "{}", said(&app));
+}
+
 fn key(app: &mut App, code: KeyCode) {
     app.handle_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
 }

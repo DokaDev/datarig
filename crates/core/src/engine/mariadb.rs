@@ -23,8 +23,8 @@ use crate::monitor::action::{
 use crate::monitor::{Flavour, MonitorFormat, SessionRow};
 use crate::profile::dsn::Scheme;
 use crate::sql::dialect::{Dialect, Language};
-use crate::sql::risk::Classifier;
 use crate::sql::risk::mysql::{Judged, MARIADB_NEWER_THAN_OLDEST};
+use crate::sql::risk::{Classifier, Owner};
 
 pub static SPEC: EngineSpec = EngineSpec {
     id: EngineId::MariaDb,
@@ -99,6 +99,11 @@ impl RiskRules for MariadbRisk {
     /// Never: a server's profile has no file of its own.
     fn other_file(&self, _: &str) -> bool {
         false
+    }
+
+    /// None: the server says what a session may set.
+    fn refused_set(&self, _: &str) -> Option<(String, Owner)> {
+        None
     }
 }
 
