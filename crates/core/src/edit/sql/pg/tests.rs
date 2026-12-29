@@ -107,6 +107,7 @@ fn run(t: &EditTarget, b: &EditBatch, matches: &[(usize, u64)], choices: &[(usiz
         b,
         &Postgres,
         &Facts {
+            class: &|_, _, _| None,
             whole: &whole,
             matches: &matches,
             choices: &choices,
@@ -202,6 +203,7 @@ fn an_identity_column_of_an_existing_row_is_never_set() {
         &b,
         &Postgres,
         &Facts {
+            class: &|_, _, _| None,
             whole: &whole,
             matches: &none,
             choices: &BTreeMap::new(),

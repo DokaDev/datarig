@@ -299,6 +299,7 @@ impl Editing {
             b,
             &*self.format,
             &Facts {
+                class: &|_, _, _| None,
                 whole: &whole,
                 matches: &matches,
                 choices: &choices,

@@ -616,6 +616,7 @@ fn plan_edits(src: &str, f: &dyn EditSql) -> Option<Plan> {
     b.delete(&[1], row);
     b.add(1, None, vec![EditValue::Text("2".into()), EditValue::Text(src.into())]);
     let facts = Facts {
+        class: &|_, _, _| None,
         whole: &|_, _| true,
         matches: &BTreeMap::new(),
         choices: &BTreeMap::new(),

@@ -9,7 +9,8 @@
 //! another kind of value is shown as too (`0x…` of bytes, `Inf` of a float) is not taken as
 //! read whole (`export`'s copy rules refuse it), so it never finds a row; nor does a value of a
 //! column whose values are stored as they come (`BLOB`, `ANY`, no type), where two values of
-//! different kinds may be shown alike.
+//! different kinds may be shown alike. Once a key finds the row, such a value is compared too, by
+//! the storage class it was read with ([`EditSql::eq_class`]), so a change made meanwhile is seen.
 //!
 //! Only the columns of the table's own definition find a row: the rowid of a table is never a
 //! key (a `VACUUM` may renumber the rows of a table without an `INTEGER PRIMARY KEY`). A change
@@ -17,8 +18,8 @@
 //! pick one in a statement, other than by the rowid.
 
 use super::{ColumnInfo, Decided, EditSql, Exactness, Inexact, Mark, Offer, Scope, Value, WhileOpen, key_now, there};
-use crate::driver::ValueKind;
 use crate::driver::structure::{RelationKind, StructureColumn};
+use crate::driver::{StorageClass, ValueKind};
 use crate::edit::plan::Where;
 use crate::edit::target::{TableColumn, TableRef};
 use crate::export::{Kind, sql_value};
@@ -44,6 +45,57 @@ fn default(e: &str) -> String {
         _ if e.contains("--") => format!("({e}\n)"),
         _ => format!("({e})"),
     }
+}
+
+/// The most bytes of a value, as shown, in one condition.
+const PIECE: usize = 32 * 1024;
+
+/// The most pieces of one value compared: of a longer one the first, the last and those between at equal
+/// distances. Each is a statement that reads the value again.
+const MOST: usize = 64;
+
+/// The pieces of `most` units at most a value of `len` is compared in, each as where it starts and its length.
+fn pieces(len: usize, most: usize) -> impl Iterator<Item = (usize, usize)> {
+    let n = len.div_ceil(most).min(MOST);
+    let last = len.saturating_sub(most);
+    let all = len <= n * most;
+    (0..n).map(move |i| {
+        let from = if all { i * most } else { last / (n - 1).max(1) * i };
+        let from = if !all && i + 1 == n { last } else { from };
+        (from, most.min(len - from))
+    })
+}
+
+/// The conditions of a long value of class `class` shown as bytes, `v` (`0x…`): `bytes` is column `col` as a
+/// blob.
+fn in_bytes(col: &str, class: &str, bytes: &str, v: &str) -> Option<Vec<String>> {
+    let digits = v.strip_prefix("0x")?;
+    let len = digits.len() / 2;
+    let whole = format!("typeof({col}) = '{class}' AND length({bytes}) = {len}");
+    let piece = |(from, n)| format!("substr({bytes}, {}, {n}) = X'{}'", from + 1, &digits[from * 2..(from + n) * 2]);
+    Some(std::iter::once(whole).chain(pieces(len, PIECE / 2).map(piece)).collect())
+}
+
+/// The bytes a file may hold for text that is not UTF-8, shown as `v` (`0x…`), as blob literals: those
+/// shown, and in a UTF-16 file (whose text the library gives as UTF-8) half a surrogate pair at the end,
+/// in either byte order: the statement does not know the file's encoding.
+fn stored(v: &str) -> Option<Vec<String>> {
+    let digits = v.strip_prefix("0x")?;
+    let bytes: Vec<u8> = (0..digits.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(digits.get(i..i + 2)?, 16).ok())
+        .collect::<Option<_>>()?;
+    let blob = |b: &[u8]| format!("X'{}'", b.iter().map(|b| format!("{b:02X}")).collect::<String>());
+    let mut out = vec![blob(&bytes)];
+    if let Some((head, &[0xED, b @ 0xA0..=0xBF, c @ 0x80..=0xBF])) = bytes.split_last_chunk::<3>()
+        && let Ok(head) = std::str::from_utf8(head)
+    {
+        let half = 0xD000 | u16::from(b & 0x3F) << 6 | u16::from(c & 0x3F);
+        let units: Vec<u16> = head.encode_utf16().chain([half]).collect();
+        out.push(blob(&units.iter().flat_map(|u| u.to_le_bytes()).collect::<Vec<u8>>()));
+        out.push(blob(&units.iter().flat_map(|u| u.to_be_bytes()).collect::<Vec<u8>>()));
+    }
+    Some(out)
 }
 
 pub struct Sqlite;
@@ -125,6 +177,53 @@ impl EditSql for Sqlite {
             true => format!("{col} = {lit} AND {col} = {lit} COLLATE BINARY"),
             false => format!("{col} = {lit}"),
         }
+    }
+
+    /// The value's class (`typeof`) and the value as that class writes it: a blob and the text that spells
+    /// it are two values, as are the integer `1` and the text `'1'`. A real is written as the shortest
+    /// text that reads back as it. Text that is not UTF-8 has no literal: its bytes are compared, as a
+    /// file stores them ([`stored`]). A long value is compared by its length and in [`pieces`].
+    fn eq_class(&self, c: &TableColumn, v: Option<&str>, class: Option<StorageClass>) -> Vec<String> {
+        let col = self.column(&c.column.name);
+        let Some(v) = v else { return vec![format!("{col} IS NULL")] };
+        let literal = |class, v: &str| D.engine().spec().values.class_literal(class, v);
+        let bytes = format!("CAST({col} AS BLOB)");
+        let same = || -> Option<Vec<String>> {
+            Some(match class? {
+                StorageClass::Integer => vec![format!("typeof({col}) = 'integer' AND {col} = {}", literal(class?, v)?)],
+                StorageClass::Real => vec![format!("typeof({col}) = 'real' AND {col} = {}", literal(class?, v)?)],
+                StorageClass::Blob if v.len() <= PIECE => {
+                    vec![format!("typeof({col}) = 'blob' AND {col} = {}", literal(class?, v)?)]
+                }
+                StorageClass::Text if v.len() <= PIECE => {
+                    vec![format!("typeof({col}) = 'text' AND {col} = {} COLLATE BINARY", literal(class?, v)?)]
+                }
+                StorageClass::Blob => in_bytes(&col, "blob", &col, v)?,
+                // `length` and `substr` read a text up to a NUL.
+                StorageClass::Text => {
+                    let ends: Vec<usize> = v.char_indices().map(|(i, _)| i).chain([v.len()]).collect();
+                    let chars = v.chars().position(|c| c == '\0').unwrap_or(ends.len() - 1);
+                    let piece = |(from, n): (usize, usize)| {
+                        let text = literal(StorageClass::Text, &v[ends[from]..ends[from + n]])?;
+                        Some(format!("substr({col}, {}, {n}) = {text} COLLATE BINARY", from + 1))
+                    };
+                    let whole = format!("typeof({col}) = 'text' AND length({col}) = {chars}");
+                    // A character is at most four bytes.
+                    let pieces = pieces(chars, PIECE / 4).map(piece);
+                    std::iter::once(Some(whole)).chain(pieces).collect::<Option<_>>()?
+                }
+                StorageClass::TextNotUtf8 => match stored(v)? {
+                    one if one.len() == 1 && v.len() > PIECE => in_bytes(&col, "text", &bytes, v)?,
+                    all if v.len() > PIECE => {
+                        // `X'…'`: two digits a byte.
+                        let lengths: Vec<String> = all.iter().map(|b| ((b.len() - 3) / 2).to_string()).collect();
+                        vec![format!("typeof({col}) = 'text' AND length({bytes}) IN ({})", lengths.join(", "))]
+                    }
+                    all => vec![format!("typeof({col}) = 'text' AND {bytes} IN ({})", all.join(", "))],
+                },
+            })
+        };
+        same().unwrap_or_default()
     }
 
     fn count(&self, t: &TableRef, w: &Where) -> String {

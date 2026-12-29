@@ -89,7 +89,7 @@ fn facts<'a>(
     choices: &'a BTreeMap<usize, Choice>,
     invalid: &'a BTreeSet<(crate::edit::Origin, usize)>,
 ) -> Facts<'a> {
-    Facts { whole, matches, choices, invalid, invalid_for: b.revision() }
+    Facts { class: &|_, _, _| None, whole, matches, choices, invalid, invalid_for: b.revision() }
 }
 
 fn run(

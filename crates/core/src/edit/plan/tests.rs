@@ -86,6 +86,7 @@ fn plan_with(
         b,
         f,
         &Facts {
+            class: &|_, _, _| None,
             whole: &all_whole,
             matches: &matches,
             choices: &choices,
@@ -130,6 +131,7 @@ fn an_inexact_or_cut_value_is_left_out_of_the_lost_update_check_but_not_out_of_t
         &b,
         &ALL,
         &Facts {
+            class: &|_, _, _| None,
             whole: &whole,
             matches: &none,
             choices: &BTreeMap::new(),
@@ -145,6 +147,7 @@ fn an_inexact_or_cut_value_is_left_out_of_the_lost_update_check_but_not_out_of_t
         &b,
         &ALL,
         &Facts {
+            class: &|_, _, _| None,
             whole: &whole,
             matches: &none,
             choices: &BTreeMap::new(),
@@ -638,6 +641,7 @@ fn problems_with(
         b,
         f,
         &Facts {
+            class: &|_, _, _| None,
             whole: &all_whole,
             matches: &matches,
             choices: &choices,
@@ -736,6 +740,7 @@ fn a_batch_the_plan_takes_has_no_problem_and_one_it_refuses_has_its_error_first(
     let whole = |row: usize, col: usize| !(row == 5 && col == 0);
     let none = BTreeMap::new();
     let facts = Facts {
+        class: &|_, _, _| None,
         whole: &whole,
         matches: &none,
         choices: &BTreeMap::new(),
@@ -755,8 +760,14 @@ fn a_cell_known_invalid_stops_the_plan_before_any_statement() {
     let n = b.add(usize::MAX, None, vec![Value::Default, text("x"), text("not a number"), Value::Default]);
     let none = BTreeMap::new();
     let with = |invalid: &BTreeSet<(Origin, usize)>| {
-        let facts =
-            Facts { whole: &all_whole, matches: &none, choices: &none_chosen(), invalid, invalid_for: b.revision() };
+        let facts = Facts {
+            class: &|_, _, _| None,
+            whole: &all_whole,
+            matches: &none,
+            choices: &none_chosen(),
+            invalid,
+            invalid_for: b.revision(),
+        };
         (plan(&keyed(), &b, &ALL, &facts), plan_problems(&keyed(), &b, &ALL, &facts))
     };
     let (p, problems) = with(&BTreeSet::new());
@@ -783,8 +794,14 @@ fn invalid_cells_found_for_another_revision_stop_the_plan() {
     b.set(&[(5, 1)], &text("not checked"), orig);
     let none = BTreeMap::new();
     let invalid = BTreeSet::new();
-    let facts =
-        Facts { whole: &all_whole, matches: &none, choices: &none_chosen(), invalid: &invalid, invalid_for: found_for };
+    let facts = Facts {
+        class: &|_, _, _| None,
+        whole: &all_whole,
+        matches: &none,
+        choices: &none_chosen(),
+        invalid: &invalid,
+        invalid_for: found_for,
+    };
     let p = plan(&keyed(), &b, &ALL, &facts);
     assert!(matches!(p, Err(PlanError::Internal(_))), "{p:?}");
     let problems = plan_problems(&keyed(), &b, &ALL, &facts);
@@ -837,6 +854,7 @@ fn no_plan_sends_an_invalid_value() {
             }
         });
         let facts = Facts {
+            class: &|_, _, _| None,
             whole: &all_whole,
             matches: &none,
             choices: &none_chosen(),
