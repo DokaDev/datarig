@@ -21,23 +21,28 @@
 //! No value leaves this module: a DSN or a command can hold a password. A [`Change`] has the key and
 //! the line.
 
+use super::merge::{Entry, entries, find, parse, place_of};
 use super::part::{Step, Unread, line_of, look, named};
 use super::{Config, ConfigError, ENV_ALIASES, STARTUP_ALIASES};
+use crate::fault::ConfigItem;
 use crate::policy::{self, CommitRule, PagingMode, Policies, Policy};
+use crate::profile::ConnectionConfig;
 use crate::profile::dsn;
 use crate::profile::session::{SessionPreset, SessionRef};
 use crate::profile::ssh::SshSettings;
 use crate::profile::tunnel::{self, Route, TunnelPreset};
-use crate::profile::{ConnectionConfig, ProfileId};
 use crate::secret::PasswordSource;
 use std::time::Duration;
-use toml_edit::Document;
+use toml_edit::{Document, Item};
 
 /// A config file's text, read as far as this version knows it.
 pub struct View {
     text: String,
     config: Config,
     unread: Vec<Unread>,
+    /// The connections in the file's order, as [`Config::connections`]: with the ids that are written there.
+    /// One without gets another id at each reading.
+    written: Vec<Entry>,
 }
 
 /// What a connection opens with in this process.
@@ -78,15 +83,14 @@ pub enum Verdict {
 impl View {
     pub fn of(text: &str) -> Result<Self, ConfigError> {
         let looked = look(text)?;
-        Ok(Self { text: text.to_string(), config: looked.config, unread: looked.left.unread })
+        let written = parse(text).map(|doc| entries(&doc, ConfigItem::Connection)).map_err(ConfigError::Syntax)?;
+        Ok(Self { text: text.to_string(), config: looked.config, unread: looked.left.unread, written })
     }
 
-    /// Connection `c`, by its id, else by its name when the file has connections without one.
-    fn find(&self, c: &ConnectionConfig) -> Option<usize> {
-        let all = &self.config.connections;
-        let name = c.origin.as_deref().unwrap_or(&c.name);
-        let by_name = || all.iter().position(|x| x.name == name).filter(|_| self.config.ids_assigned);
-        all.iter().position(|x| x.id == c.id && c.id != ProfileId::unset()).or_else(by_name)
+    /// The connections of that name that have no id in the file.
+    fn nameless(&self, name: &str) -> Vec<usize> {
+        let of = |(i, e): (usize, &Entry)| (e.id.is_none() && e.name == name).then_some(i);
+        self.written.iter().enumerate().filter_map(of).collect()
     }
 
     fn here(&self, i: usize) -> Here<'_> {
@@ -120,11 +124,46 @@ impl View {
 /// Whether the connection that would open as `here` may, with the file as it is `now`. `known`: the file
 /// as this process knows it ([`super::Base::known`]).
 pub fn judge(known: &View, now: &View, here: &Here) -> Verdict {
-    let was = known.find(here.connection);
-    let Some(is) = now.find(here.connection) else {
-        // One that was made here and could not be saved was never there.
-        return if was.is_some() { Verdict::Gone } else { Verdict::Same };
+    if known.text == now.text {
+        return Verdict::Same;
+    }
+    let c = here.connection;
+    let e = Entry {
+        id: Some(c.id.to_string()),
+        name: c.origin.clone().unwrap_or_else(|| c.name.clone()),
+        item: Item::None,
     };
+    let by_id = |all: &[Entry]| all.iter().position(|x| x.id == e.id);
+    let Some(was) = find(&known.written, &e) else {
+        // It was made here and could not be saved, so the file has it only by its id.
+        return by_id(&now.written).map_or(Verdict::Same, |is| compare(known, None, now, is, here));
+    };
+    // Several of its name and without an id: which one it is cannot be told, so none of them may have
+    // changed.
+    let (before, after) = (known.nameless(&e.name), now.nameless(&e.name));
+    if by_id(&now.written).is_none() && (after.len() > 1 || by_id(&known.written).is_none() && before.len() > 1) {
+        if before.len() != after.len() {
+            return Verdict::Gone;
+        }
+        let all = before.iter().zip(&after).map(|(w, i)| compare(known, Some(*w), now, *i, &known.here(*w)));
+        let mut looser = Verdict::Same;
+        for v in all {
+            match v {
+                Verdict::Same => {}
+                Verdict::Looser(_) => looser = v,
+                refused => return refused,
+            }
+        }
+        return looser;
+    }
+    match place_of(&known.written, &now.written, &e) {
+        Some(is) => compare(known, Some(was), now, is, here),
+        None => Verdict::Gone,
+    }
+}
+
+/// [`judge`] for the connection that is number `was` in `known` and number `is` in `now`.
+fn compare(known: &View, was: Option<usize>, now: &View, is: usize, here: &Here) -> Verdict {
     if let Some(u) = now.closed(is).filter(|_| was.is_none_or(|w| known.closed(w).is_none())) {
         return Verdict::Unknown(Change { key: u.key.clone(), line: u.line });
     }
@@ -132,6 +171,7 @@ pub fn judge(known: &View, now: &View, here: &Here) -> Verdict {
     let before = was.map(|w| facts(&known.here(w)));
     let mut looser = None;
     for (i, (there, mine)) in theirs.iter().zip(&mine).enumerate() {
+        // Nobody else changed it. If it is another one here, that is a change that could not be saved.
         if before.as_ref().is_some_and(|b| b[i].holds == there.holds) {
             continue;
         }

@@ -267,6 +267,70 @@ fn what_was_changed_only_here_is_not_the_files() {
     assert!(matches!(judge(&known, &port, &changed.here(0)), Verdict::Changed(c) if c.key == "connections.port"));
 }
 
+/// Not blamed on others: the port could not be saved here, and they only allowed more.
+#[test]
+fn an_unsaved_change_here_does_not_refuse_a_looser_rule_there() {
+    let (known, mine) = (view(FILE), view(&with("port = 5432", "port = 6432")));
+    let now = view(&with("read_only = true", "read_only = false"));
+    assert!(matches!(judge(&known, &now, &mine.here(0)), Verdict::Looser(c) if c.key == "policy.prod.read_only"));
+}
+
+/// A file that cannot be written never gets the ids: each reading makes others up.
+#[test]
+fn a_connection_without_an_id_is_found_by_its_name() {
+    let id = format!("id = \"{ID}\"\n");
+    let known = FILE.replacen(&id, "", 1);
+    let live = known.replacen("db.example.com", "db2.example.com", 1);
+    let display = known.replacen("nord", "other", 1);
+    assert_ne!(view(&known).here(0).connection.id, view(&known).here(0).connection.id);
+    assert_eq!(verdict(&known, &known), Verdict::Same);
+    assert_eq!(verdict(&known, &display), Verdict::Same);
+    assert!(matches!(verdict(&known, &live), Verdict::Changed(c) if c.key == "connections.host"));
+    assert_eq!(
+        verdict(
+            &known,
+            &known.replacen("\"shop\"\ndriver", "\"gone\"\nuser = \"x\"\ndriver", 1).replacen(
+                "user = \"app\"\n",
+                "",
+                1
+            )
+        ),
+        Verdict::Gone
+    );
+    // Another datarig wrote the ids into it.
+    assert_eq!(verdict(&known, FILE), Verdict::Same);
+    let changed = with("port = 5432", "port = 1");
+    assert!(matches!(verdict(&known, &changed), Verdict::Changed(c) if c.key == "connections.port"));
+    // Somebody took them out.
+    assert_eq!(verdict(FILE, &display), Verdict::Same);
+    assert!(matches!(verdict(FILE, &live), Verdict::Changed(_)));
+}
+
+#[test]
+fn of_several_with_one_name_and_no_id_none_may_have_changed() {
+    let of = |a: &str, b: &str| {
+        format!(
+            "version = 2\n[[connections]]\nname = \"x\"\nhost = \"{a}\"\n[[connections]]\nname = \"x\"\nhost = \"{b}\"\n"
+        )
+    };
+    let known = view(&of("a", "b"));
+    for i in [0, 1] {
+        let said = |now: &str| judge(&known, &view(now), &known.here(i));
+        assert_eq!(said(&format!("theme = \"nord\"\n{}", of("a", "b"))), Verdict::Same);
+        assert!(matches!(said(&of("a", "c")), Verdict::Changed(_)));
+        assert!(matches!(said(&of("c", "b")), Verdict::Changed(_)));
+        assert_eq!(said("version = 2\n[[connections]]\nname = \"x\"\nhost = \"a\"\n"), Verdict::Gone);
+    }
+}
+
+/// One made here that was not saved has nothing to do with another one of its name.
+#[test]
+fn one_that_was_never_saved_is_not_taken_for_another_of_its_name() {
+    let known = view("version = 2\n");
+    let now = view("version = 2\n[[connections]]\nname = \"shop\"\nhost = \"elsewhere\"\n");
+    assert_eq!(judge(&known, &now, &view(FILE).here(0)), Verdict::Same);
+}
+
 /// A looser change before a stricter one does not let it through.
 #[test]
 fn one_stricter_rule_is_enough() {

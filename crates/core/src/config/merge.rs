@@ -251,7 +251,7 @@ fn read(path: &Path) -> Result<Option<String>, Fault> {
     fsutil::read_if_there(path).map_err(|e| Fault::io_at(&e, path))
 }
 
-fn parse(text: &str) -> Result<DocumentMut, Fault> {
+pub(super) fn parse(text: &str) -> Result<DocumentMut, Fault> {
     text.parse().map_err(|e: toml_edit::TomlError| Fault::toml_edit(text, &e))
 }
 
@@ -320,11 +320,11 @@ fn merge(
 // ── items ───────────────────────────────────────────────────────────────────
 
 /// A connection, a tunnel, an environment (the default rules too) or a startup SQL preset.
-struct Entry {
+pub(super) struct Entry {
     /// Connections and tunnels have one; the others are told apart by their name.
-    id: Option<String>,
-    name: String,
-    item: Item,
+    pub id: Option<String>,
+    pub name: String,
+    pub item: Item,
 }
 
 impl Entry {
@@ -368,7 +368,7 @@ fn text_of(t: &dyn TableLike, key: &str) -> Option<String> {
     t.get(key).and_then(Item::as_str).map(str::to_string)
 }
 
-fn entries(doc: &DocumentMut, kind: ConfigItem) -> Vec<Entry> {
+pub(super) fn entries(doc: &DocumentMut, kind: ConfigItem) -> Vec<Entry> {
     let Some(all) = doc.get(container(doc, kind)) else { return Vec::new() };
     if kind == ConfigItem::Connection {
         let one = |t: &dyn TableLike, item: Item| Entry {
@@ -398,14 +398,14 @@ fn entries(doc: &DocumentMut, kind: ConfigItem) -> Vec<Entry> {
 
 /// The place of `e` in `all`: by its id, else by its name among those without one (a file from
 /// before there were ids).
-fn find(all: &[Entry], e: &Entry) -> Option<usize> {
+pub(super) fn find(all: &[Entry], e: &Entry) -> Option<usize> {
     let by_id = e.id.as_ref().and_then(|id| all.iter().position(|x| x.id.as_ref() == Some(id)));
     by_id.or_else(|| all.iter().position(|x| x.name == e.name && (x.id.is_none() || e.id.is_none())))
 }
 
 /// The place in the file of `e`. One that has no id in the file this process has `known` may have got
 /// one from another datarig since, or another name: then it is the new one that says the same.
-fn place_of(known: &[Entry], theirs: &[Entry], e: &Entry) -> Option<usize> {
+pub(super) fn place_of(known: &[Entry], theirs: &[Entry], e: &Entry) -> Option<usize> {
     find(theirs, e).or_else(|| {
         let k = find(known, e).map(|k| &known[k]).filter(|k| k.id.is_none())?;
         let new = |t: &Entry| find(known, t).is_none() && t.body() == k.body();
