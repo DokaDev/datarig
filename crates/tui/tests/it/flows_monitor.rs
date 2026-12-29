@@ -3662,6 +3662,24 @@ fn a_tab_of_this_window_that_holds_others_up_is_named_with_the_last_statement_it
     assert!(h.screen(200, 40).contains(said), "{}", h.screen(200, 40));
 }
 
+/// The changes of a result applied after the tab's last statement are what holds the locks: they
+/// are named, never the statement before them.
+#[test]
+fn a_tab_that_applied_changes_after_its_statement_is_named_with_them() {
+    let mut h = mssql_own_tab("SELECT id AS last_ran FROM orders", LOGIN);
+    let t = h.app.tabs.iter().next().unwrap().id;
+    h.app.tabs.get_mut(t).unwrap().exec.run.edits = Some(("dbo.orders".into(), 2));
+    let screen = h.screen(200, 40);
+    let said = "last done in your tab 'console 1': 2 changes applied to dbo.orders";
+    assert!(screen.contains(said) && !screen.contains("last_ran"), "{screen}");
+    // In the question before the session is ended too: ending it loses them.
+    h.keys("X");
+    let screen = h.screen(200, 40);
+    let asked = "Statement: last done in your tab 'console 1': 2 changes ";
+    assert!(screen.contains(asked) && screen.contains("applied to dbo.orders   "), "{screen}");
+    assert!(!screen.contains("last_ran"), "{screen}");
+}
+
 #[test]
 fn a_session_that_is_not_the_tabs_is_never_given_the_tabs_statement() {
     let text = "SELECT id AS last_ran FROM orders";
@@ -3704,8 +3722,19 @@ fn on_sql_server_c_is_refused_with_why_and_x_says_what_a_rollback_holds_up() {
     h.keys("y");
     let sent = actions_sent(&mut h);
     assert_eq!((sent.len(), sent[0].1, sent[0].2.thread), (1, ActionKind::Terminate, Some(LOGIN)));
+    // Until the server answers, the status bar says what is waited for, and for how long.
+    let waits = "Ending session 4310: waiting for the server's answer";
+    let screen = h.screen(120, 40);
+    assert!(screen.contains(waits), "{screen}");
+    let next = h.app.next_tick(h.app.now()).expect("its time moves");
+    assert!(next <= h.app.now() + Duration::from_millis(500));
+    h.advance(Duration::from_secs(5));
+    let later = h.screen(120, 40);
+    let status = |s: &str| s.lines().find(|l| l.contains(waits)).map(str::to_owned);
+    assert!(status(&later).is_some() && status(&later) != status(&screen), "{later}");
     h.monitor_db(DbEvent::MonitorActionDone { request: sent[0].0, outcome: ActionOutcome::OutcomeUnknown });
     assert!(said(&h).contains("its answer was lost"), "{}", said(&h));
+    assert!(!h.screen(120, 40).contains(waits));
     // One that is being rolled back already.
     select(&mut h, 4320);
     h.keys("X");

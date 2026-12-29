@@ -253,8 +253,8 @@ impl App {
     }
 
     /// What Monitor tab `id` says of each session whose last batch is a question datarig itself
-    /// asked, in place of a statement: of a tab of this window, its name and the last statement
-    /// it ran on that very session; else, that it is datarig's own question.
+    /// asked, in place of a statement: of a tab of this window, its name and what it did last on that
+    /// very session, a statement it ran or the changes of a result it applied; else, that it is datarig's own question.
     pub(crate) fn own_checks(&self, id: TabId) -> std::collections::HashMap<i64, String> {
         let list = self.monitor_of(id).and_then(|m| m.snapshot.as_ref()).and_then(|s| s.sessions.as_ref());
         let Some((list, profile)) = list.zip(self.tabs.get(id).and_then(|t| t.profile)) else {
@@ -268,14 +268,15 @@ impl App {
         let last = self.own_tab(profile, row).and_then(|t| self.tabs.get(t)).and_then(|t| {
             // A run of an earlier session of the tab's holds nothing on this one.
             let run = Some(&t.exec.run).filter(|r| r.generation == t.exec.generation)?;
+            let tab = crate::widgets::tabbar::document_name(self, t);
+            if let Some((table, count)) = run.edits.clone() {
+                return Some(Msg::MonitorOwnTabLastEdits { tab, table, count });
+            }
             let last = run
                 .statements
                 .iter()
                 .rfind(|s| !matches!(s.outcome, StatementOutcome::Waiting | StatementOutcome::NotRun))?;
-            Some(Msg::MonitorOwnTabLastRun {
-                tab: crate::widgets::tabbar::document_name(self, t),
-                statement: last.sql.trim().to_string(),
-            })
+            Some(Msg::MonitorOwnTabLastRun { tab, statement: last.sql.trim().to_string() })
         });
         self.i18n.msg(&last.unwrap_or_else(|| Label::MonitorOwnCheck.into())).to_string()
     }
@@ -625,6 +626,8 @@ impl App {
             follow: Vec::new(),
             follow_request: None,
         });
+        // What was said before it is over: the status bar says what is waited for.
+        self.transient = None;
     }
 
     /// The answer to action `request` of Monitor tab `tab`: said and kept; an answer that says
@@ -748,6 +751,18 @@ impl App {
         }
     }
 
+    /// The latest action of the shown Monitor tab that the server has not answered yet, and for how
+    /// long: what the user waits for.
+    pub(in crate::app) fn monitor_action_waits(&self) -> Option<Msg> {
+        let shown = (!self.tabs.is_empty()).then(|| self.tab().id)?;
+        let e = self.monitor_of(shown)?.actions.iter().rev().find(|e| e.answer.is_none())?;
+        let (id, elapsed) = (e.row.id.to_string(), self.now().saturating_duration_since(e.at));
+        Some(match e.kind {
+            ActionKind::Cancel => Msg::MonitorActWaitsCancel { id, elapsed },
+            ActionKind::Terminate => Msg::MonitorActWaitsEnd { id, elapsed },
+        })
+    }
+
     /// The soonest read that follows an action up, of any Monitor tab (hidden ones too).
     pub(super) fn monitor_follow_due(&self) -> Option<Instant> {
         self.tabs.iter().filter_map(|t| t.doc.monitor.as_ref()).filter_map(MonitorTab::follow_due).min()
@@ -764,7 +779,7 @@ impl App {
         });
         let answer = match &e.answer {
             Some(n) => self.i18n.msg(&n.msg).to_string(),
-            None => self.i18n.label(Label::MonitorActSending).to_string(),
+            None => self.i18n.label(Label::MonitorActWaiting).to_string(),
         };
         let mut line = format!("{when}  {what} {}  {}@{}", e.row.id, e.row.user, e.row.database);
         // The latest first: what the reads showed, then the answer.

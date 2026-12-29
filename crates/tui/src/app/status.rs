@@ -112,6 +112,10 @@ impl App {
             };
             return Some((text, if r.cancelling.is_some() { Level::Warning } else { Level::Info }, true));
         }
+        // The monitor sent a cancel or an end the server has not answered yet.
+        if let Some(m) = self.monitor_action_waits() {
+            return Some((self.i18n.msg(&m), Level::Info, true));
+        }
         // An import, or the explorer's export, runs: which table, how far.
         if let Some((text, _)) = self.import_status_line().or_else(|| self.tables_status_line()) {
             return Some((text, Level::Info, true));

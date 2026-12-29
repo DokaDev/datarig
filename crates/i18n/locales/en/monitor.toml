@@ -14,6 +14,7 @@
 "monitor.no_query" = "The selected session has no statement"
 "monitor.own_check" = "(datarig asking about its own transaction; the statement before it is not known)"
 "monitor.own_tab_last_run" = "last run in your tab '{tab}': {statement}"
+"monitor.own_tab_last_edits" = { one = "last done in your tab '{tab}': {count} change applied to {table}", other = "last done in your tab '{tab}': {count} changes applied to {table}" }
 "monitor.interval" = "This Monitor tab reads every {interval}"
 "monitor.opened" = "The statement is in a new console in database {database}, not run: that session's search path and settings are not known"
 "monitor.opened_cut" = "The statement is in a new console in database {database}, not run: only its start was read, and that session's search path and settings are not known"
@@ -378,6 +379,8 @@
 "monitor.actions.none" = "No action yet"
 "monitor.act.kind.cancel" = "cancel"
 "monitor.act.kind.end" = "end"
-"monitor.act.sending" = "sending…"
+"monitor.act.waiting" = "waiting for the server's answer"
+"monitor.act.waits_cancel" = "Cancelling the statement of session {id}: waiting for the server's answer… {elapsed}"
+"monitor.act.waits_end" = "Ending session {id}: waiting for the server's answer… {elapsed}"
 "monitor.act.state.cancel_sent" = "cancel sent"
 "monitor.act.state.end_sent" = "end sent"

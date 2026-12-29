@@ -9,6 +9,7 @@ impl App {
             || self.import_checking()
             // The explorer's export: its spinner and its time.
             || self.tables_exporting()
+            || self.monitor_action_waits().is_some()
             || self.transient.is_some()
             || self.tab().completion_due.is_some()
             || self.conns.attempt().is_some()
@@ -60,6 +61,7 @@ impl App {
         let fine = self.any_running()
             || self.import_checking()
             || self.tables_exporting()
+            || self.monitor_action_waits().is_some()
             || self.transient.is_some()
             || self.tab().completion_due.is_some()
             || self.conns.attempt().is_some()

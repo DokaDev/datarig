@@ -95,6 +95,14 @@ pub struct ApplyWait {
     pub rows: u64,
 }
 
+/// The table the changes of `rs` go to, as it is named to the user; empty when it is not known.
+pub(super) fn edited_table(rs: &ResultSet) -> String {
+    match &rs.edit.target {
+        Target::Ready(x) => crate::text::escape_controls(&format!("{}.{}", x.table.schema, x.table.name)),
+        _ => String::new(),
+    }
+}
+
 impl App {
     /// How tab `t` stands to a transaction: in a block, which one, and whether manual commit
     /// opens one.
@@ -237,10 +245,7 @@ impl App {
         let i18n = &self.i18n;
         let c = rs.edit.batch.counts();
         let count = c.total() as u64;
-        let table = match &rs.edit.target {
-            Target::Ready(x) => crate::text::escape_controls(&format!("{}.{}", x.table.schema, x.table.name)),
-            _ => String::new(),
-        };
+        let table = edited_table(rs);
         let summary = m.summary.clone();
         let tx = match () {
             _ if t.exec.user_tx() => Some(Label::EditAskTxInside),
