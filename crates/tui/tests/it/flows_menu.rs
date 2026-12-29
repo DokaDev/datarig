@@ -299,6 +299,21 @@ fn korean_is_typed_into_the_filter() {
     assert_eq!(selected(&h), label);
 }
 
+#[test]
+fn japanese_is_typed_into_the_filter() {
+    let mut h = Harness::connected(Lang::Ja);
+    h.explore("local-pg");
+    h.keys("  ");
+    let label = datarig_i18n::I18n::new(Lang::Ja).label(Label::ActionConnTest).to_string();
+    h.type_text(&label);
+    assert_eq!(h.app.overlays.menu().unwrap().filter.text(), label, "taken as typed, not as QWERTY keys");
+    assert_eq!(selected(&h), label);
+    // English words find items while the UI is in Japanese.
+    h.key_mod(KeyCode::Char('u'), KeyModifiers::CONTROL);
+    h.type_text("test con");
+    assert_eq!(selected(&h), label);
+}
+
 /// A menu opened on a cell whose result was replaced since (a run that was going on delivered
 /// its rows): its items run on nothing, and say so.
 #[test]

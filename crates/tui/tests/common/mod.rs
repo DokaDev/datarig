@@ -503,10 +503,15 @@ pub fn check_localized(name: &str, lang: Lang, buf: &Buffer) {
     use datarig_i18n::Label;
     let screen = buffer_text(buf);
     let translated = |l: &Label| l.text(Lang::En) != l.text(lang);
+    // While an optional locale is landing area by area, another untranslated file may legitimately
+    // render the same English string a translated file defines (e.g. `dialog.button.open_console`
+    // vs `menu.short.ddl.open_console`).
+    let untranslated_en: std::collections::HashSet<&str> =
+        Label::ALL.iter().filter(|l| !translated(l)).map(|l| l.text(Lang::En)).collect();
     for l in Label::ALL.iter().filter(|l| translated(l)) {
         let en = l.text(Lang::En);
         assert!(
-            en.split_whitespace().count() < 2 || !has_words(&screen, en),
+            en.split_whitespace().count() < 2 || untranslated_en.contains(en) || !has_words(&screen, en),
             "{name}: “{en}” ({}) is in English on a {lang:?} screen:\n{screen}",
             l.key()
         );
@@ -520,7 +525,7 @@ pub fn check_localized(name: &str, lang: Lang, buf: &Buffer) {
     if let Some(en_screen) = ENGLISH_SCREENS.with(|m| m.borrow().get(&english).cloned()) {
         for l in Label::ALL.iter().filter(|l| translated(l)) {
             let (en, text) = (l.text(Lang::En), l.text(lang));
-            if en.split_whitespace().count() < 2 || !has_words(&en_screen, en) {
+            if en.split_whitespace().count() < 2 || untranslated_en.contains(en) || !has_words(&en_screen, en) {
                 continue;
             }
             expected += 1;
