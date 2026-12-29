@@ -468,6 +468,10 @@ fn a_statement_is_cut_to_what_the_list_holds() {
     assert_eq!((text(&whole).text.len(), text(&whole).shortened), (QUERY_CHARS, false));
     let more = "x".repeat(QUERY_CHARS + 1);
     assert_eq!((text(&more).text.len(), text(&more).shortened), (QUERY_CHARS, true));
+    // The server's empty list of parameters is no part of what was sent; one with parameters stays.
+    assert_eq!(text("()SELECT 1").text, "SELECT 1");
+    assert_eq!(text("(@P1 int)SELECT @P1").text, "(@P1 int)SELECT @P1");
+    assert!(text(&format!("(){}", "x".repeat(QUERY_CHARS))).shortened);
     // Two units each, as the server counts: never half a character.
     let wide = "\u{1F600}".repeat(QUERY_CHARS / 2 + 1);
     assert_eq!((text(&wide).text.chars().count(), text(&wide).shortened), (QUERY_CHARS / 2, true));
@@ -499,6 +503,8 @@ fn the_whole_text_is_given_only_for_the_statement_the_list_showed() {
     };
     let whole = mssql::query_text(&ask, &row(&connected, mark, Some("UPDATE t SET a = 1"))).unwrap();
     assert!(matches!(whole, FullText::Text { text } if text.text == "UPDATE t SET a = 1" && !text.shortened));
+    let sent = mssql::query_text(&ask, &row(&connected, mark, Some("()UPDATE t"))).unwrap();
+    assert!(matches!(sent, FullText::Text { text } if text.text == "UPDATE t"));
     // Another session has the number now, at once: its text is never given.
     assert_eq!(mssql::query_text(&ask, &row("5", mark, Some("UPDATE t"))), Ok(FullText::Gone));
     assert_eq!(mssql::query_text(&ask, &row(&connected, "other", Some("UPDATE t"))), Ok(FullText::Moved));

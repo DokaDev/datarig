@@ -351,10 +351,17 @@ fn session(row: &Row, now: Timestamp) -> Result<Read, DecodeError> {
     Ok(Read { row, requests: usize::from(runs), weight: (weight, elapsed.unwrap_or(0)) })
 }
 
+/// `text` without the empty list of parameters the server keeps before a batch that was sent as one
+/// with parameters and has none (`()SELECT …`).
+fn as_sent(text: &str) -> &str {
+    text.strip_prefix("()").unwrap_or(text)
+}
+
 /// A statement's text as the list holds it: its first [`QUERY_CHARS`] characters, counted as the
 /// server counts them (UTF-16 units), of the one more it is asked for.
 fn listed(text: &str) -> QueryText {
     let shortened = text.encode_utf16().count() > QUERY_CHARS;
+    let text = as_sent(text);
     let mut units = 0;
     let end = text
         .char_indices()
@@ -611,7 +618,7 @@ pub fn query_text(ask: &TextAsk, rows: &Rows) -> Result<FullText, DecodeError> {
         if row.text("mark") != Some(mark.as_str()) {
             continue;
         }
-        return Ok(match row.text("query") {
+        return Ok(match row.text("query").map(as_sent) {
             Some(text) if text.starts_with(&ask.start) => FullText::Text {
                 text: QueryText { text: text.to_owned(), shortened: false, maybe_cut_by_server: false },
             },
