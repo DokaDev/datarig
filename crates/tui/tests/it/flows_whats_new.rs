@@ -160,7 +160,9 @@ fn turned_off_it_shows_nothing_but_seen_moves_on() {
 #[test]
 fn each_install_shows_its_notes_in_one_window() {
     let all = datarig_tui::app::whats_new::notes();
-    let (older, newer) = (all.sections[2].version, all.sections[1].version);
+    // Up to the running one: the page may have the notes of a release made beside this branch.
+    let mut out = all.sections.iter().map(|x| x.version).filter(|v| *v <= running()).skip(1);
+    let (newer, older) = (out.next().unwrap(), out.next().unwrap());
     let s = State::new("installs");
     let entry = |home: &str, seen: Version| format!("[[installs]]\npath = \"{home}\"\nseen = \"{seen}\"\n\n");
     std::fs::write(s.update(), entry("/brew", older) + &entry("/envs/x", newer)).unwrap();
