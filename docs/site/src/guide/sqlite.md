@@ -179,7 +179,10 @@ exported, has a number for an integer and a float and a string for text, `'5'` t
 infinity, which JSON has no value for, are strings of what the grid shows (`"0xABCD"`, `"Inf"`),
 and a `BOOLEAN` column gives the `1` and `0` it holds. A filter by a value,
 a cloned row and a row pasted from the grid's copy do too, where the column takes the value as
-it is (a blob into a `BLOB` column); elsewhere they refuse it and name its column. Text that is
+it is (a blob into a `BLOB` column); elsewhere they refuse it and name its column.
+CSV, TSV, JSON and the text on the system clipboard hold a blob as the characters `0xABCD`: an import
+or a paste into a column that is not a `BLOB` one stores those characters, not the bytes. Copy as SQL
+and the SQL export keep the bytes. Text that is
 not UTF-8 is always refused: no SQL text holds it. The cell editor starts empty on bytes in a column
 whose edits are text (and on such text in a `BLOB` column): what you type replaces the whole value, and
 with nothing typed it stays. A value changed but not applied is no value

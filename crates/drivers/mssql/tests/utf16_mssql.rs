@@ -17,11 +17,16 @@ use std::io::Write;
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
+/// What stands where a text is not valid UTF-16.
+const BROKEN: char = '\u{FFFD}';
+
 struct Conn {
     session: Session,
     rx: UnboundedReceiver<DbEvent>,
     next: u64,
     tx_open: bool,
+    /// What the server said beside its results (`PRINT`).
+    said: String,
 }
 
 type Answer = (Vec<ColumnMeta>, Vec<Vec<Cell>>);
@@ -46,7 +51,7 @@ impl Conn {
         let (events, rx) = unbounded_channel();
         let opts = ConnectOptions::new(500, SessionRole::Query, "zz-utf16");
         let session = MssqlDriver.connect(&cfg, SessionRole::Query, opts, events);
-        let mut c = Conn { session, rx, next: 0, tx_open: false };
+        let mut c = Conn { session, rx, next: 0, tx_open: false, said: String::new() };
         while !matches!(c.event().await, DbEvent::Connected) {}
         Some(c)
     }
@@ -56,6 +61,7 @@ impl Conn {
             tokio::time::timeout(Duration::from_secs(30), self.rx.recv()).await.expect("in time").expect("an event");
         match &ev {
             DbEvent::TxOpen(open) => self.tx_open = *open,
+            DbEvent::Info { .. } => self.said.push_str(&format!("{ev:?}")),
             DbEvent::Lost { error } => panic!("the session was lost: {error:?}"),
             DbEvent::ConnectFailed { error, .. } => panic!("the session opens: {error:?}"),
             _ => {}
@@ -170,4 +176,29 @@ async fn a_name_or_a_message_with_half_of_a_pair_is_shown_with_a_mark() {
     assert!(c.tx_open);
     assert_eq!(c.run("SELECT @@TRANCOUNT").await.1, [[Some("1".to_string())]]);
     c.run("ROLLBACK").await;
+}
+
+/// The server cuts the text of a long message, inside a pair too: a `PRINT`, a `RAISERROR`, and the
+/// value that a failed conversion names. All of whole text.
+#[tokio::test]
+async fn a_long_message_of_valid_text_never_ends_the_session() {
+    let Some(mut c) = Conn::open("a_long_message_of_valid_text_never_ends_the_session").await else { return };
+    let mut cut = [0; 3];
+    // One more character before the pairs moves the cut from between two to inside one.
+    for pad in ["", "a"] {
+        let long =
+            format!("DECLARE @m nvarchar(max) = N'{pad}' + REPLICATE(CAST(N'\u{1F600}' AS nvarchar(max)), 5000); ");
+        c.said.clear();
+        c.run(&format!("{long}PRINT @m")).await;
+        assert!(c.said.contains('\u{1F600}'), "{}", c.said);
+        cut[0] += c.said.matches(BROKEN).count();
+        for (i, sql) in [(1, "RAISERROR(@m, 16, 1)"), (2, "SELECT CAST(CAST(@m AS nvarchar(4000)) AS int)")] {
+            match c.try_run(&format!("{long}{sql}")).await {
+                Err(DbError::Server(m)) if m.text.contains('\u{1F600}') => cut[i] += m.text.matches(BROKEN).count(),
+                other => panic!("{sql}: {other:?}"),
+            }
+        }
+        assert_eq!(c.run("SELECT 1").await.1, [[Some("1".to_string())]]);
+    }
+    assert!(cut.iter().all(|n| *n > 0), "a cut fell inside a pair of each: {cut:?}");
 }

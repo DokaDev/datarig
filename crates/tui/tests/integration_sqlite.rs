@@ -1039,6 +1039,13 @@ async fn the_editor_never_writes_shown_bytes_as_text() {
         assert!(!open(&app) && !pending(&app), "{row} {col} {with:?}: nothing typed, nothing changed");
     }
     assert_eq!(held(&path, "SELECT t, b FROM s ORDER BY id"), before);
+    // The very text shown for the bytes changes nothing, and that is said.
+    app.tab_mut().grid.anchor = None;
+    (app.tab_mut().grid.row, app.tab_mut().grid.col) = (1, 1);
+    press(&mut app, 'e');
+    "0xC9A1".chars().for_each(|c| press(&mut app, c));
+    key(&mut app, KeyCode::Enter);
+    assert!(!pending(&app) && said(&app).contains("holds another kind of value"), "{}", said(&app));
     // Typed text replaces the bytes.
     app.tab_mut().grid.anchor = None;
     (app.tab_mut().grid.row, app.tab_mut().grid.col) = (1, 1);

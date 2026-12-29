@@ -115,8 +115,8 @@ impl TokenColInfo {
                 }
                 consumed += name_bytes;
 
-                // datarig: a name, never a value: an invalid unit is replaced. Upstream failed
-                // the connection.
+                // datarig: a name, never a value: an invalid unit is replaced. Upstream gave
+                // a protocol error.
                 Some(String::from_utf16_lossy(&units))
             } else {
                 None

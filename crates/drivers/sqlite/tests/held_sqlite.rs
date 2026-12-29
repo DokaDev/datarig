@@ -69,6 +69,14 @@ async fn writing(dir: &Scratch, mode: &str) -> (PathBuf, Session, UnboundedRecei
     (path, session, rx)
 }
 
+/// Ends the session and waits until it let its file go. A round after this one makes a file anew: Linux
+/// gives it the number of the one just deleted, by which a file is told to be open, and the session's
+/// thread lets go a moment after the library closed the file.
+async fn let_go(session: Session, mut rx: UnboundedReceiver<DbEvent>) {
+    session.close();
+    while rx.recv().await.is_some() {}
+}
+
 async fn begin(session: &Session, rx: &mut UnboundedReceiver<DbEvent>, id: u64) {
     execute(session, id, &["BEGIN", "UPDATE t SET a = 2"]);
     until(rx, |ev| matches!(ev, DbEvent::Done { .. })).await;
@@ -84,7 +92,7 @@ async fn what_the_user_names_never_drops_a_sessions_lock() {
         let path = dir.path().join("f.db");
         std::fs::write(&path, "").unwrap();
         let seen = textfile::read(&path, Rules::DISK).unwrap();
-        let (path, _session, _rx) = writing(&dir, mode).await;
+        let (path, session, rx) = writing(&dir, mode).await;
         let shm = beside(&path, "-shm");
         assert_eq!(shm.exists(), mode == "WAL");
         let kept = |what: &str| assert!(!other_writes(&path, WRITE), "{mode}: {what} dropped the lock");
@@ -129,6 +137,8 @@ async fn what_the_user_names_never_drops_a_sessions_lock() {
         kept("a connection test");
         // The question itself: a file no session holds is free.
         assert!(other_writes(&dir.db("other.db", "CREATE TABLE t(a)"), WRITE), "another file is free");
+        let_go(session, rx).await;
+        assert!(!held::is_open(&path));
     }
 }
 
@@ -148,6 +158,7 @@ async fn a_read_that_began_before_the_session_leaves_its_lock() {
         execute(&session, 2, &["COMMIT"]);
         until(&mut rx, |ev| matches!(ev, DbEvent::Done { .. })).await;
         assert!(other_writes(&path, WRITE), "{mode}: free after the commit");
+        let_go(session, rx).await;
     }
 }
 
@@ -180,5 +191,6 @@ async fn a_commit_that_fails_in_the_file_is_not_said_undone() {
         // The session goes on, and is asked again by the next statement.
         execute(&session, 3, &["SELECT 1"]);
         assert!(matches!(answer(&mut rx, 3).await.last(), Some(DbEvent::Page { .. })));
+        let_go(session, rx).await;
     }
 }
