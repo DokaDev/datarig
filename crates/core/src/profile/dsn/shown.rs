@@ -107,7 +107,7 @@ pub fn decode_lossy(text: &str) -> String {
 }
 
 /// Where the value begins that follows the name of a password and an equals sign, whatever is before it.
-fn after_a_password_key(text: &str) -> Option<usize> {
+pub fn after_a_password_key(text: &str) -> Option<usize> {
     let lower = text.to_ascii_lowercase();
     let value = |key: &str| {
         let mut ends = lower.match_indices(key).map(|(i, _)| i + key.len());
@@ -166,18 +166,33 @@ pub fn secret_of_user(text: &str) -> Option<(usize, usize)> {
     from.filter(|i| *i < text.len()).map(|i| (i, text.len()))
 }
 
-/// Whether the server that connection string `text` names is not known for certain: options that were pasted
-/// with it, or a piece of the password, can be in its name. It must not be looked up then, as the name goes to
-/// the name server. What a database is called is no reason: only its own server gets to see that.
-pub fn misread(text: &str) -> bool {
+/// Whether the server that a driver would look up for connection string `text` is none: it is no name, or it
+/// may be a piece of the password, and would go to the name server. This is the only reason not to connect.
+/// Whatever else is odd in the text changes what is shown of it, and not where it leads. `by`: who reads it.
+pub fn misread(text: &str, by: Reader) -> bool {
     match url(text) {
         Some(u) => {
-            // A driver may take the first at sign for the one before the server.
-            let login = u.login.as_ref().map_or("", |l| &text[l.clone()]);
-            !text[u.hosts.clone()].split(',').all(is_server)
-                || lists_options(&text[..u.hosts.end])
-                || login.contains('@')
-                || u.at_sign_later()
+            let start = u.text.find("://").map_or(0, |i| i + 3);
+            let hosts = match text[start..].find('@').filter(|_| by == Reader::Library) {
+                Some(at) => {
+                    let from = start + at + 1;
+                    from..text[from..].find(['/', '?']).map_or(text.len(), |i| from + i)
+                }
+                None => u.hosts.clone(),
+            };
+            let servers = &text[hosts.clone()];
+            // One more at sign may be the one before the server, and options before it may have the server.
+            let options = text[hosts.end..].find('?').map_or(text.len(), |i| hosts.end + i);
+            let later = text[hosts.end..options].contains('@')
+                || u.options.iter().any(|o| {
+                    let first = o.start < hosts.end;
+                    !first && text[o.clone()].contains('@') && (hosts.start == start || u.option(o) != Some(false))
+                });
+            !servers.split(',').all(is_server)
+                || (later
+                    || lists_options(&text[..hosts.start])
+                    || after_a_password_key(&text[..hosts.start]).is_some())
+                    && !servers.split(',').all(is_no_password)
         }
         None => conninfo(text).is_some_and(|all| {
             let named = |p: &&ConninfoPair| matches!(p.key.as_str(), "host" | "hostaddr");
@@ -187,11 +202,26 @@ pub fn misread(text: &str) -> bool {
     }
 }
 
-/// Whether URL `text` can be taken apart into fields: the server is known for certain ([`misread`]), so no
-/// field gets a piece of something else that is looked up. What must not be shown of a user or a database is
-/// hidden there as well ([`secret_of_field`]).
+/// Who reads a URL for its server, which differs where an at sign is not encoded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reader {
+    /// [`parse`]: the last at sign before the path is the one before the server.
+    Own,
+    /// PostgreSQL's library: the first one of all is.
+    Library,
+}
+
+/// `localhost` or an address: that is no piece of a password. A name can be one, `me@mail.example/1`.
+fn is_no_password(server: &str) -> bool {
+    let name = server.rsplit_once(':').map_or(server, |(name, _)| name);
+    server.starts_with('[') || name.eq_ignore_ascii_case("localhost") || name.parse::<std::net::Ipv4Addr>().is_ok()
+}
+
+/// Whether URL `text` can be taken apart into fields: the server is known for certain, and so is each option,
+/// as a file that one names gets a field too. What must not be shown of a user or a database is hidden there
+/// as well ([`secret_of_field`]).
 pub fn splits(text: &str) -> bool {
-    url(text).is_some() && !misread(text)
+    url(text).is_some_and(|u| !misread(text, Reader::Own) && u.options.iter().all(|o| u.is_option(o)))
 }
 
 /// A URL in its parts, with where each is in the text.
@@ -255,14 +285,6 @@ impl Url<'_> {
 
     fn well_written(&self) -> bool {
         let hosts = &self.text[self.hosts.clone()];
-        let option = |o: &Range<usize>| {
-            let o = &self.text[o.clone()];
-            let (key, value) = o.split_once('=').unwrap_or((o, ""));
-            after_a_password_key(value).is_none()
-                && !o.contains(ENDS)
-                && decode(key).is_ok_and(|k| k.is_empty() || is_key(&k))
-                && decode(o).is_ok()
-        };
         // The user's name has no at sign: the form takes a typed password out at the first one, and a
         // second one comes from the password.
         let user = self.login.as_ref().map_or("", |l| &self.text[l.start..self.password_at().unwrap_or(l.end)]);
@@ -271,8 +293,18 @@ impl Url<'_> {
             && hosts.split(',').all(is_server)
             && self.text[self.hosts.end..self.options.first().map_or(self.text.len(), |o| o.start)].find(ENDS).is_none()
             && decode(&self.text[self.database.clone()]).is_ok()
-            && self.options.iter().all(option)
+            && self.options.iter().all(|o| self.is_option(o))
             && self.unclear().next().is_none()
+    }
+
+    /// Option `o` is one, as it has to be written: nothing else can be in it.
+    fn is_option(&self, o: &Range<usize>) -> bool {
+        let o = &self.text[o.clone()];
+        let (key, value) = o.split_once('=').unwrap_or((o, ""));
+        after_a_password_key(value).is_none()
+            && !o.contains(ENDS)
+            && decode(key).is_ok_and(|k| k.is_empty() || is_key(&k))
+            && decode(o).is_ok()
     }
 
     /// The user and the database, as written.
@@ -285,15 +317,6 @@ impl Url<'_> {
     /// written so.
     fn with_options(&self) -> impl Iterator<Item = Range<usize>> {
         self.names().filter(|r| decode(&self.text[r.clone()]).is_ok_and(|t| secret_of_field(&t).is_some()))
-    }
-
-    /// An at sign after the servers that a driver can take for the one before them, or that is that one, with
-    /// a piece of the password before it: what is between would be looked up. In the value of a known option
-    /// after a whole login it is only a character.
-    fn at_sign_later(&self) -> bool {
-        let has = |r: &Range<usize>| self.text[r.clone()].contains('@');
-        has(&self.database)
-            || self.options.iter().any(|o| has(o) && (self.login.is_none() || self.option(o) != Some(false)))
     }
 
     /// The options that are not known and may be the end of a password that is not encoded, their names as
@@ -636,15 +659,24 @@ mod tests {
         }
     }
 
+    fn reader(text: &str) -> Reader {
+        if text.starts_with("postgres") { Reader::Library } else { Reader::Own }
+    }
+
     #[test]
     fn a_server_with_something_else_in_its_name_is_misread() {
         for text in [
             "sqlserver://h;user=sa;password=x",
             "sqlserver://h;password=a@b",
             "postgres://u:a@b@h/d?application_name=x",
+            "postgres://u@corp:p@h/d?application_name=x",
+            "mysql://u:1/b@h/d",
+            "mysql://u:me@mail.example/1@h/d",
+            "postgres://h/d?password=me@mail.example",
+            "sqlserver://h;user=u;password=me@mail.example",
             "host=h;password=x dbname=d",
         ] {
-            assert!(misread(text), "{text}");
+            assert!(misread(text, reader(text)), "{text}");
         }
         for text in [
             "postgres://u:p%40w@a:1,b/d?application_name=x",
@@ -656,6 +688,11 @@ mod tests {
             "host=/run/postgresql user=u@corp password=a;b",
             "host=a,b port=1,2",
             "user=u",
+            "mysql://u:p@10.0.0.7:5/a@b",
+            "mysql://u:p@localhost/a@b",
+            // Only PostgreSQL's library takes the first at sign.
+            "mysql://u:a@b@h/d",
+            "sqlserver://u@corp:p@h/d",
             // Only the database's own server gets to see its name.
             "sqlserver://h:1/d;password=x",
             "sqlserver://sa@h/d%3Bpwd%3Dx",
@@ -665,7 +702,7 @@ mod tests {
             "host=h dbname=a;b",
             "host=h dbname=d;password=x",
         ] {
-            assert!(!misread(text), "{text}");
+            assert!(!misread(text, reader(text)), "{text}");
         }
         assert_eq!(secret_of_user("me:zz"), Some((3, 5)));
         assert_eq!((secret_of_user("me@corp"), secret_of_user("me:")), (None, None));

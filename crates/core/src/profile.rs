@@ -460,11 +460,17 @@ impl ConnectionConfig {
         params
     }
 
-    /// Whether the name of its server has something else in it ([`dsn::misread`]):
-    /// nothing is looked up or opened then.
+    /// Whether the name of its server has something else in it ([`dsn::misread`]): nothing is looked up or
+    /// opened then.
     pub fn misread_address(&self) -> bool {
         match &self.dsn {
-            Some(text) => dsn::misread(text),
+            // What stays a URL is read by PostgreSQL's library. One that could be fields and is none was refused
+            // for what datarig read, and must not lead to another server instead.
+            Some(text) if self.scheme() == dsn::Scheme::Postgres => {
+                let fields = || dsn::parse(text).is_ok_and(|d| self.has_fields_for(&d));
+                dsn::misread(text, dsn::Reader::Library) || fields() && dsn::misread(text, dsn::Reader::Own)
+            }
+            Some(text) => dsn::misread(text, dsn::Reader::Own),
             None => dsn::misread_server(&self.host),
         }
     }
@@ -501,21 +507,7 @@ impl ConnectionConfig {
     pub(crate) fn normalize(&mut self) {
         let Some(text) = &self.dsn else { return };
         let Ok(d) = dsn::parse(text) else { return };
-        if d.scheme != self.scheme() || !dsn::splits(text) {
-            return;
-        }
-        let tls = |k: &str, v: &str| {
-            d.scheme == dsn::Scheme::Postgres
-                && d.params.iter().filter(|(other, _)| other == k).count() == 1
-                && match k {
-                    "sslmode" => SSL_MODES.contains(&v),
-                    "sslrootcert" => self.sslrootcert.is_none(),
-                    "sslcert" => self.sslcert.is_none(),
-                    "sslkey" => self.sslkey.is_none(),
-                    _ => false,
-                }
-        };
-        if d.params.iter().any(|(k, v)| !tls(k, v)) {
+        if !self.has_fields_for(&d) || dsn::misread(text, dsn::Reader::Own) {
             return;
         }
         self.host = if d.host.is_empty() { default_host() } else { d.host.clone() };
@@ -532,6 +524,22 @@ impl ConnectionConfig {
             self.password = p;
         }
         self.dsn = None;
+    }
+
+    /// Whether nothing of URL `d` would be lost in the fields ([`Self::normalize`]).
+    fn has_fields_for(&self, d: &dsn::Dsn) -> bool {
+        let tls = |k: &str, v: &str| {
+            d.scheme == dsn::Scheme::Postgres
+                && d.params.iter().filter(|(other, _)| other == k).count() == 1
+                && match k {
+                    "sslmode" => SSL_MODES.contains(&v),
+                    "sslrootcert" => self.sslrootcert.is_none(),
+                    "sslcert" => self.sslcert.is_none(),
+                    "sslkey" => self.sslkey.is_none(),
+                    _ => false,
+                }
+        };
+        d.scheme == self.scheme() && d.params.iter().all(|(k, v)| tls(k, v))
     }
 
     /// The profile's TLS settings, checked ([`TlsSettings::new`]): from its fields, and for a

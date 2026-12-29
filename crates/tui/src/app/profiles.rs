@@ -793,6 +793,9 @@ pub struct ProfileForm {
     pub press: super::overlay::Press<FormHit>,
     pub focus: Field,
     pub dsn_problem: Option<DsnProblem>,
+    /// The password was taken out of the DSN as it is written: what stands before one more at sign is the
+    /// rest of it.
+    dsn_password_out: bool,
     /// Save was attempted: "required" errors are shown from now on.
     pub attempted: bool,
     /// A tunnel form opened from a profile form's SSH tunnel list: that profile form, as it
@@ -1078,6 +1081,7 @@ impl ProfileForm {
             press: Default::default(),
             focus: Field::Name,
             dsn_problem: None,
+            dsn_password_out: false,
             attempted: false,
             back_to: None,
             parked_test: None,
@@ -1593,6 +1597,7 @@ impl ProfileForm {
         };
         self.dsn.set(&dsn::format(&d));
         self.dsn_problem = None;
+        self.dsn_password_out = false;
     }
 
     /// What was typed of a password so far may have read as a server or a database, and stands in the
@@ -1619,7 +1624,10 @@ impl ProfileForm {
             }
         };
         // One whose server is not known for certain is not taken apart: a piece of the password may be anywhere.
-        if !dsn::splits(self.dsn.text()) {
+        let server = self.dsn.text().split('?').next().unwrap_or_default();
+        let signs = server.matches('@').count();
+        self.dsn_password_out &= signs > 0;
+        if !dsn::splits(self.dsn.text()) || self.dsn_password_out && signs > 1 {
             self.forget_pieces();
             self.dsn_problem = Some(DsnProblem::Unclear);
             return;
@@ -1688,6 +1696,7 @@ impl ProfileForm {
             // Move a pasted password into the password field and out of the DSN text.
             self.password.set(pw);
             self.dsn.set(&dsn::format(&Dsn { password: None, ..d }));
+            self.dsn_password_out = true;
         }
     }
 

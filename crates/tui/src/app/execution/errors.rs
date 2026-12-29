@@ -407,7 +407,10 @@ impl App {
             self.i18n.label(label).to_string()
         };
         // A path that the connection string names.
-        let shown = |path: &str| if self.barrier.holds(path) { HIDDEN_DSN.to_string() } else { path.to_string() };
+        let shown = |path: &str| {
+            let hidden = self.barrier.holds(path) || datarig_core::profile::dsn::secret_of_field(path).is_some();
+            if hidden { HIDDEN_DSN.to_string() } else { path.to_string() }
+        };
         let msg: Msg = match p {
             // Never the word itself: a password may have been written there.
             TlsProblem::UnknownMode(_) => Msg::TlsUnknownMode { mode: UNSHOWN.to_string() },

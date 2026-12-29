@@ -13,9 +13,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// This many characters in a row of something secret are a piece of it.
 const PIECE: usize = 4;
 
-/// What a text of a connection must not have in it: any piece of its password, and of its connection
-/// string all but the server, the port, the user and the database, when they are known for certain. Clones
-/// share what they know. The pieces are kept as numbers, not as text.
+/// What a text of a connection must not have in it: any piece of its password, or of an option that may hold
+/// one, and any piece of a connection string that is not known for certain. Clones share what they know. The
+/// pieces are kept as numbers, not as text.
 ///
 /// A password that is short, or a plain word, counts only where it stands as a word of its own, and not at
 /// all when it is a word that is shown anyway: the name of the user, say, or `database`.
@@ -64,13 +64,27 @@ impl Barrier {
                 }
                 let login = text.split_once("://").and_then(|(_, t)| t.rsplit_once('@')?.0.split_once(':'));
                 secret.extend(login.into_iter().flat_map(|(_, p)| both(p)));
-                // The value of each option, whatever the form is.
+                // The value of each option that may hold a password, whatever the form is.
                 let options = text.split([';', '&', '?', ' ', '\n', '\t']).filter_map(|o| o.split_once('='));
-                let named = |k: &str| ["host", "hostaddr", "port", "user", "dbname"].contains(&k.trim());
-                let values = options.filter(|(k, _)| !named(k));
+                // One that is not understood counts, but not by a short value.
+                let counts = |k: &str, v: &str| match dsn::holds_password(k.trim()) {
+                    Some(is) => is,
+                    None => v.chars().count() >= PIECE,
+                };
+                let values = options.filter(|(k, v)| counts(k, v));
                 secret.extend(values.flat_map(|(_, v)| both(v.trim_matches(['\'', '"', '{', '}']))));
-                let pairs = dsn::conninfo(text).unwrap_or_default().into_iter();
-                secret.extend(pairs.filter(|p| !named(&p.key)).map(|p| p.value));
+                // A URL reads as one pair with all of it as the key.
+                let pairs = dsn::conninfo(text).filter(|_| !text.contains("://")).unwrap_or_default().into_iter();
+                secret.extend(pairs.filter(|p| counts(&p.key, &p.value)).map(|p| p.value));
+                // One that begins with a blank or a quote can have more of them in it.
+                let mut rest = text.as_str();
+                while let Some(at) = dsn::after_a_password_key(rest) {
+                    rest = &rest[at..];
+                    if rest.starts_with(|c: char| c.is_whitespace() || "'\"{".contains(c)) {
+                        let value = rest.split([';', '&', '?', '\n']).next().unwrap_or_default().trim();
+                        secret.extend(both(value.trim_matches(['\'', '"', '{', '}'])));
+                    }
+                }
             }
             None => {
                 let mut name = |text: &str, hidden: bool| match hidden {
@@ -173,6 +187,12 @@ fn public_words() -> Vec<String> {
         "error connecting to server: connection refused (os error ",
         "failed to lookup address information",
         "connection timed out",
+        "fatal: the database system is in recovery mode",
+        "fatal: the database system is not accepting connections",
+        "\" is not currently accepting connections",
+        "permission denied for database",
+        "user does not have connect privilege",
+        "server closed the connection unexpectedly",
         "system admin root client test",
     ];
     schemes.chain(options).chain(SSL_MODES.iter().chain(&answers).map(|w| w.to_string())).collect()
@@ -267,7 +287,7 @@ mod tests {
     #[test]
     fn a_piece_of_a_password_is_held_back() {
         let b = knows("postgres://app:s%40cretWord@db.example:6543/shop?application_name=tool7", "typedOne");
-        for text in ["option `cret`", "S@CR", "s%40c", "the typedOne", "it is ool7"] {
+        for text in ["option `cret`", "S@CR", "s%40c", "the typedOne"] {
             assert!(b.holds(text), "{text}");
         }
         for text in [
@@ -276,6 +296,8 @@ mod tests {
             "not a postgres:// URL",
             "password authentication failed for user \"app\"",
             "error connecting to server: Connection refused (os error 61)",
+            // An option that holds no password.
+            "for tool7",
         ] {
             assert!(!b.holds(text), "{text}");
         }
@@ -306,6 +328,9 @@ mod tests {
             format!("FATAL: role \"{user}\" is not permitted to log in"),
             "FATAL: sorry, too many clients already".into(),
             "FATAL: the database system is starting up".into(),
+            "FATAL: the database system is in recovery mode".into(),
+            "FATAL: database \"shop\" is not currently accepting connections".into(),
+            "FATAL: permission denied for database \"shop\" (User does not have CONNECT privilege.)".into(),
             format!("ERROR 1045 (28000): Access denied for user '{user}'@'10.0.0.5' (using password: YES)"),
             format!("ERROR 1049 (42000): Unknown database '{database}'"),
             "ERROR 1040 (08004): Too many connections".into(),
@@ -349,6 +374,9 @@ mod tests {
             "YES",
             "access",
             "connect",
+            "permission",
+            "recovery",
+            "accepting",
             "development",
             "client",
             "test",
@@ -359,6 +387,20 @@ mod tests {
             "changeme",
         ] {
             assert_eq!(hidden("app", password), Vec::<String>::new(), "{password}");
+        }
+    }
+
+    #[test]
+    fn an_option_that_holds_no_password_hides_nothing() {
+        let b = knows("postgres://app:hunterX9@h/d?connect_timeout=10&application_name=host&nosuch=0", "");
+        assert!(
+            !b.holds("FATAL: no pg_hba.conf entry for host \"10.0.0.5\", user \"app\", database \"d\", no encryption")
+        );
+        assert!(b.holds("it is unterX9"));
+        // A password after a blank or a quote is learnt whole.
+        for text in ["mariadb://h:1/d?pass= '54hunterX9", "host=h password= 'a hunterX9'", "Server=h;Pwd={a hunterX9}"]
+        {
+            assert!(knows(text, "").holds("it is nterX"), "{text}");
         }
     }
 

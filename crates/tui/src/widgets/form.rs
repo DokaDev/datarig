@@ -854,7 +854,10 @@ pub(crate) fn draw_profile_form(app: &mut App, area: Rect, buf: &mut Buffer) -> 
                 let hide = match f {
                     Field::Host | Field::SshHost => dsn::secrets_of_server(inp.text()),
                     Field::User | Field::SshUser => dsn::secret_of_user(inp.text()).into_iter().collect(),
-                    Field::Database => dsn::secret_of_field(inp.text()).into_iter().collect(),
+                    // Each field that an address can fill.
+                    Field::Database | Field::TlsCa | Field::TlsCert | Field::TlsKey => {
+                        dsn::secret_of_field(inp.text()).into_iter().collect()
+                    }
                     _ => Vec::new(),
                 };
                 let at = Rect::new(x, y, input_w, 1);

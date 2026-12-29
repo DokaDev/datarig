@@ -697,6 +697,38 @@ fn an_address_on_the_command_line_is_not_repeated() {
     }
 }
 
+/// An address that 0.67.0 read right is still read so: it becomes fields, with an at sign in the password or
+/// the user as well.
+#[test]
+fn an_address_with_a_raw_at_sign_still_connects() {
+    for i in 0..rounds(3000) {
+        let mut dice = Dice(0xA409_3822_299F_31D0 ^ (i as u64 + 1));
+        let (scheme, engine) = [
+            ("postgres", "postgres"),
+            ("postgresql", "postgres"),
+            ("mysql", "mysql"),
+            ("mariadb", "mysql"),
+            ("sqlserver", "sqlserver"),
+            ("mssql", "sqlserver"),
+        ][dice.below(6)];
+        let user = dice.one(&["app", "app@corp", "me", "a.b", "app%40corp"]);
+        let password: String = (0..1 + dice.below(12))
+            .map(|_| dice.one(&["a", "Z", "7", "@", "!", "$", "*", "_", "%40", "%2F", "-", ":"]))
+            .collect();
+        let server = dice.one(&["srv", "127.0.0.1", "db_1.example", "[::1]"]);
+        let text = format!("{scheme}://{user}:{password}@{server}:1234/shop");
+        let toml = format!("version = 2\n[[connections]]\nname = \"one\"\ndriver = \"{engine}\"\ndsn = \"{text}\"\n");
+        let c = datarig_core::config::parse(&toml).unwrap().connections.remove(0);
+        let host = server.trim_matches(['[', ']']);
+        assert_eq!(
+            (c.dsn.as_deref(), c.host.as_str(), c.port, c.database.as_str()),
+            (None, host, 1234, "shop"),
+            "{text}"
+        );
+        assert!(!c.misread_address(), "{text}");
+    }
+}
+
 /// What a database is called is between the user and the database's own server: such a connection opens, and
 /// is saved from the form as it was. It is only not shown.
 #[test]
