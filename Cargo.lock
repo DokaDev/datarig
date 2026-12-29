@@ -891,6 +891,7 @@ dependencies = [
  "toml_edit",
  "unicode-width",
  "uuid",
+ "winapi-util",
  "windows-native-keyring-store",
  "zbus",
  "zbus-secret-service-keyring-store",

@@ -172,3 +172,36 @@ fn files_left_beside_a_link_are_not_those_of_the_file_it_leads_to() {
     assert_eq!((left_beside(&other).unwrap(), left_beside(&db).unwrap()), (None, None));
     fs::remove_dir_all(&d).unwrap();
 }
+
+/// Windows gives a file the time of the one that had its name just before.
+#[cfg(windows)]
+#[test]
+fn a_file_made_at_once_under_the_name_of_an_old_one_is_another() {
+    let d = dir("at-once");
+    let (db, away) = (d.join("f.db"), d.join("away.db"));
+    for moved in [false, true] {
+        for name in ["f.db", "f.db-wal"] {
+            fs::write(d.join(name), "rows").unwrap();
+        }
+        let hold = Hold::on(&db).unwrap();
+        hold.may_write();
+        drop(hold);
+        assert_eq!(left_beside(&db).unwrap(), None, "its own -wal file is no reason");
+        fs::rename(&db, &away).unwrap();
+        fs::rename(&away, &db).unwrap();
+        assert_eq!(left_beside(&db).unwrap(), None, "nor is it once the file is back");
+        let made = |p: &Path| fs::metadata(p).unwrap().created().unwrap();
+        let before = made(&db);
+        match moved {
+            true => fs::rename(&db, &away).unwrap(),
+            false => fs::remove_file(&db).unwrap(),
+        }
+        fs::write(&db, "another one").unwrap();
+        println!("moved {moved}: the same time {}", made(&db) == before);
+        let a = left_beside(&db).unwrap().map(|a| (a.at, a.beside));
+        assert_eq!(a, Some((At::Another, vec!["f.db-wal".to_string()])), "moved {moved}");
+        fs::remove_file(d.join("f.db-wal")).unwrap();
+        fs::remove_file(&db).unwrap();
+    }
+    fs::remove_dir_all(&d).unwrap();
+}
