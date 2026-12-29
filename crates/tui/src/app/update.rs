@@ -1211,9 +1211,13 @@ impl App {
 
     /// The wheel over the grid (as in a browser): the view scrolls `rows`
     /// rows and `chars` characters within the page; the selected cell stays on its row, also
-    /// off screen, until a key or a click moves it. Nothing is fetched (pages are explicit).
+    /// off screen, until a key or a click moves it. Nothing is fetched (pages are explicit). An error
+    /// in place of the rows scrolls by its lines.
     fn scroll_grid(&mut self, rows: isize, chars: isize) {
         let t = self.tabs.active_mut();
+        if let Results::Error(_) = &t.results {
+            t.exec.error_scroll = t.exec.error_scroll.saturating_add_signed(rows);
+        }
         if let Results::Rows(rs) = &t.results {
             let was = (t.grid.top, t.grid.x_off);
             t.grid.scroll(rows, chars, rs.rows.len());

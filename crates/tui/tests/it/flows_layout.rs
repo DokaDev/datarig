@@ -14,7 +14,7 @@ use datarig_core::secret::{MemoryStore, SecretStore};
 use datarig_i18n::Lang;
 use datarig_tui::app::tabs::PaneLayout;
 use datarig_tui::app::{Focus, Startup};
-use ratatui::crossterm::event::KeyCode;
+use ratatui::crossterm::event::{KeyCode, MouseEventKind};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -905,5 +905,52 @@ fn a_long_error_loses_nothing_where_its_lines_break() {
         let lines = screen.lines().filter_map(|l| l.get(l.find("││")? + 6..));
         let shown: String = lines.map(|l| l.trim_end_matches('│').trim()).collect();
         assert!(shown.contains(&long), "{w}: {screen}");
+    }
+}
+
+/// An error longer than the pane says on its last line that there is more and which keys scroll; they,
+/// and the wheel, bring its end on screen and its start back. A new run begins at the start.
+#[test]
+fn an_error_longer_than_the_pane_scrolls_and_says_so() {
+    for (lang, scroll) in [(Lang::En, "j/k scroll · lines 1–"), (Lang::Ko, "j/k 스크롤 · ")] {
+        let mut h = Harness::connected(lang);
+        let fail = |h: &mut Harness| {
+            h.app.run(vec!["select 1".into()]);
+            let id = h.app.tab().exec.query_id;
+            let long: Vec<String> = (1..=60).map(|n| format!("line {n} of the error")).collect();
+            let error = datarig_core::driver::DbError::Server(long.join("\n").into());
+            h.tab_db(0, DbEvent::Failed { id, error, cancelled: false });
+            h.app.focus = Focus::Results;
+            h.keys("HH"); // Messages has the front: to the result.
+        };
+        fail(&mut h);
+        // In the pane: the status bar has the error's start as well.
+        let shown = |s: &str, n: usize| {
+            let line = format!("line {n} of the error");
+            s.lines().filter_map(|l| l.get(l.find("││")? + 6..)).any(|l| l.contains(&line))
+        };
+        let screen = h.screen(80, 24);
+        assert!(shown(&screen, 1) && !shown(&screen, 60), "{screen}");
+        let edge = screen.lines().find(|l| l.contains(scroll)).unwrap_or_else(|| panic!("{screen}"));
+        assert!(edge.contains("60") && !edge.contains('…'), "{edge}");
+        // The line before the edge and the one after it: none is passed over.
+        let last = (1..=60).filter(|&n| shown(&screen, n)).max().unwrap();
+        h.keys("j");
+        let screen = h.screen(80, 24);
+        assert!(shown(&screen, last + 1) && !shown(&screen, 1) && shown(&screen, 2), "{screen}");
+        h.keys("G");
+        let screen = h.screen(80, 24);
+        assert!(shown(&screen, 60) && screen.contains("60"), "{screen}");
+        h.keys("k");
+        assert!(!shown(&h.screen(80, 24), 60), "one line back at once");
+        h.keys("gg");
+        assert!(shown(&h.screen(80, 24), 1));
+        let r = h.app.layout.results;
+        h.mouse(MouseEventKind::ScrollDown, r.x + 3, r.y + 4);
+        assert!(!shown(&h.screen(80, 24), 1), "the wheel");
+        fail(&mut h);
+        assert!(shown(&h.screen(80, 24), 1), "a new run begins at the start");
+        // One that fits says nothing of the kind.
+        assert!(!h.screen(120, 160).contains(scroll));
     }
 }

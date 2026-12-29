@@ -509,6 +509,8 @@ fn the_pragmas_no_session_may_set_are_told_with_why() {
         ("pragma main.\"COUNT_CHANGES\"(on)", "count_changes", Owner::RowCounts),
         ("PRAGMA hard_heap_limit = 1000", "hard_heap_limit", Owner::WholeProgram),
         ("SELECT 1; EXPLAIN PRAGMA soft_heap_limit(1000)", "soft_heap_limit", Owner::WholeProgram),
+        ("PRAGMA 'count_changes' = 1", "count_changes", Owner::RowCounts),
+        ("PRAGMA main.'hard_heap_limit'(1000)", "hard_heap_limit", Owner::WholeProgram),
     ] {
         assert_eq!(refused_set(sql), Some((name.to_string(), owner)), "{sql}");
     }
@@ -521,4 +523,20 @@ fn the_pragmas_no_session_may_set_are_told_with_why() {
     ] {
         assert_eq!(refused_set(sql), None, "{sql}");
     }
+}
+
+/// A pragma's name in single quotes is the name, as the library reads it: judged as without them. A
+/// blob's literal is none.
+#[test]
+fn a_pragma_named_in_single_quotes_is_judged_as_without_them() {
+    for (quoted, plain) in [
+        ("PRAGMA 'cache_size'", "PRAGMA cache_size"),
+        ("PRAGMA 'main'.'user_version' = 1", "PRAGMA main.user_version = 1"),
+        ("PRAGMA 'Writable_Schema'(1)", "PRAGMA writable_schema(1)"),
+        ("PRAGMA 'table_info'('t')", "PRAGMA table_info('t')"),
+    ] {
+        assert_eq!(classify(quoted), classify(plain), "{quoted}");
+    }
+    assert!(other_file("PRAGMA 'temp_store_directory' = '/tmp'"));
+    assert_eq!(classify("PRAGMA x'01' = 1").danger, Some(Danger::Unrecognized));
 }

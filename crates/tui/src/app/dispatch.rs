@@ -368,10 +368,14 @@ impl App {
     }
 
     pub(super) fn grid_action(&mut self, g: GridAction) {
-        // The Messages of the run: the movement keys scroll the list.
-        if self.tab().exec.view == super::tabs::ResultView::Messages {
-            let t = self.tabs.active_mut();
-            let s = &mut t.exec.messages_scroll;
+        // The Messages of the run, or an error in place of its rows: the movement keys scroll the lines.
+        let t = self.tabs.active_mut();
+        let lines = match (t.exec.view, &t.results) {
+            (super::tabs::ResultView::Messages, _) => Some(&mut t.exec.messages_scroll),
+            (super::tabs::ResultView::Rows, Results::Error(_)) => Some(&mut t.exec.error_scroll),
+            _ => None,
+        };
+        if let Some(s) = lines {
             match g {
                 GridAction::Down => *s += 1,
                 GridAction::Up => *s = s.saturating_sub(1),

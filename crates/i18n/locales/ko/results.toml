@@ -36,6 +36,7 @@
 "query.cancel_unanswered" = "취소 요청에 응답이 없어 연결을 닫았습니다. SQL 문이 멈췄는지는 확인하지 못했습니다(다음 실행 시 다시 연결합니다)"
 "query.cancel_unanswered_tx" = "취소 요청에 응답이 없어 연결을 닫았습니다. SQL 문이 멈췄는지와 열려 있던 트랜잭션이 롤백되었는지는 확인하지 못했습니다(다음 실행 시 다시 연결합니다)"
 "query.error" = "오류: {error}"
+"results.error_lines" = "{keys} 스크롤 · {total}줄 중 {from}–{to}줄"
 "query.needs_no_transaction" = "수동 커밋이나 연결 설정 적용을 위해 앱이 연 트랜잭션 안에서 실행되었는데, 이 SQL 문은 트랜잭션 안에서 실행할 수 없습니다."
 "query.no_statement" = "커서 위치에 실행할 SQL 문이 없습니다"
 "query.no_profiles" = "아직 실행할 연결이 없습니다 · {key} 키로 추가"

@@ -316,7 +316,7 @@ impl App {
                 t.exec.kept_log = Some(before);
             }
             t.exec.replace_pending = true;
-            t.exec.messages_scroll = 0;
+            (t.exec.messages_scroll, t.exec.error_scroll) = (0, 0);
             let lang = t.exec.prepared.language();
             let classifier = t.exec.prepared.fresh();
             // A statement that commits the user's open transaction before it runs (MySQL's

@@ -363,6 +363,8 @@ pub struct TabSession {
     pub replace_pending: bool,
     /// The first line of the Messages list on screen.
     pub messages_scroll: usize,
+    /// The first line on screen of an error that is longer than the pane.
+    pub error_scroll: usize,
     /// The plan a statement of the row results' run returned (`EXPLAIN (FORMAT JSON)`), and
     /// how it is shown. It goes with those row results.
     pub plan: Option<super::plan::PlanTab>,
@@ -578,6 +580,7 @@ impl TabSession {
             kept_log: None,
             replace_pending: false,
             messages_scroll: 0,
+            error_scroll: 0,
             plan: None,
             chart: None,
             origin: None,

@@ -38,6 +38,7 @@
 "query.cancel_unanswered" = "The connection did not answer the cancel, so it was closed. Whether the statement stopped could not be confirmed (the next run reconnects)"
 "query.cancel_unanswered_tx" = "The connection did not answer the cancel, so it was closed. Whether the statement stopped and the open transaction was rolled back could not be confirmed (the next run reconnects)"
 "query.error" = "Error: {error}"
+"results.error_lines" = "{keys} scroll · lines {from}–{to} of {total}"
 "query.needs_no_transaction" = "It ran inside a transaction the app opened for it (for manual commit, or to apply this connection's settings), and it cannot run inside one."
 "query.no_statement" = "No statement under cursor"
 "query.no_profiles" = "No connection to run on yet · {key} adds one"
