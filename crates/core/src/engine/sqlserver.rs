@@ -251,15 +251,16 @@ impl SessionRules for MssqlSession {
         Fact::No(Why::NotOnEngine)
     }
 
-    /// A query or metadata session whose login the server's facts proved can write nothing
+    /// A session whose login the server's facts proved can write nothing
     /// ([`ReadOnlyProof::Confirmed`]); refused with what the facts said otherwise, and when
-    /// nothing was proved. A monitor session is not built.
-    fn read_only_open(&self, role: SessionRole, proof: ReadOnlyProof) -> OpenVerdict {
-        match (role, proof) {
-            (SessionRole::Query | SessionRole::Meta, ReadOnlyProof::Confirmed) => OpenVerdict::Open,
-            (SessionRole::Query | SessionRole::Meta, ReadOnlyProof::Unconfirmed(why)) => OpenVerdict::Refused(why),
-            (SessionRole::Query | SessionRole::Meta, ReadOnlyProof::PerTransaction | ReadOnlyProof::NotAsked)
-            | (SessionRole::Monitor, _) => OpenVerdict::Refused(READ_ONLY_NOT_PROVEN.to_string()),
+    /// nothing was proved. A monitor session needs the proof too, though it only ever reads.
+    fn read_only_open(&self, _: SessionRole, proof: ReadOnlyProof) -> OpenVerdict {
+        match proof {
+            ReadOnlyProof::Confirmed => OpenVerdict::Open,
+            ReadOnlyProof::Unconfirmed(why) => OpenVerdict::Refused(why),
+            ReadOnlyProof::PerTransaction | ReadOnlyProof::NotAsked => {
+                OpenVerdict::Refused(READ_ONLY_NOT_PROVEN.to_string())
+            }
         }
     }
 

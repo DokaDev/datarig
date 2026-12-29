@@ -12,7 +12,9 @@ fn it_serves_sql_server_and_runs_statements_whose_held_results_are_read_to_their
     assert!(caps.introspection && caps.key_metadata && caps.structure && caps.ddl);
     // A session opens in a database of the caller's choice.
     assert!(caps.contexts);
-    assert!(caps.export && !caps.monitor);
+    assert!(caps.export);
+    // Its sessions read, but the app does not offer them yet.
+    assert!(!caps.monitor);
     let edit = Some(datarig_core::driver::EditFormat::Mssql);
     assert_eq!((caps.explain, caps.edit), (Some(datarig_core::driver::ExplainFormat::MssqlShowplanXml), edit));
     // Manual commit is the engine's rule, not the driver's.
@@ -38,16 +40,6 @@ fn profile() -> ConnectionConfig {
 }
 
 #[tokio::test]
-async fn a_monitor_session_is_not_offered() {
-    let dialer = Arc::new(TcpDialer::default());
-    let (events, mut rx) = unbounded_channel();
-    let role = SessionRole::Monitor;
-    let _session = MssqlDriver.connect(&profile(), role, through(&dialer, role, false), events);
-    assert!(matches!(rx.recv().await, Some(DbEvent::ConnectFailed { error: DbError::NotSupported, auth: false })));
-    assert_eq!(dialer.dials.load(Ordering::SeqCst), 0);
-}
-
-#[tokio::test]
 async fn a_url_of_another_engine_fails_before_anything_is_sent() {
     let dialer = Arc::new(TcpDialer::default());
     let (events, mut rx) = unbounded_channel();
@@ -67,12 +59,4 @@ async fn a_url_of_another_engine_fails_before_anything_is_sent() {
 async fn the_test_connection_of_a_server_that_is_not_there_fails() {
     let r = MssqlDriver.ping(&profile(), Duration::from_secs(5), None).await;
     assert!(matches!(r, Err(PingError::Failed(DbError::Connection(_)))), "{r:?}");
-}
-
-#[test]
-fn only_a_monitor_session_is_refused_at_once() {
-    use SessionRole::{Meta, Monitor, Query};
-    for (role, want) in [(Query, None), (Meta, None), (Monitor, Some(DbError::NotSupported))] {
-        assert_eq!(refused_at_once(role), want, "{role:?}");
-    }
 }

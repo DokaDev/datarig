@@ -30,6 +30,7 @@ use tiberius::{ColumnData, Row, ToSql};
 
 mod ddl;
 mod keys;
+pub(crate) mod monitor;
 pub(crate) mod structure;
 
 /// A statement waited for a lock longer than the session's `LOCK_TIMEOUT` (0: not at all).
