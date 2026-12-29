@@ -257,8 +257,12 @@ first_frame_ms_p95_max = 250.0
 # (32.991 -> 33.013 MiB, measured without the 0.47 fixes), within 34 MiB. The relations view
 # (the links every engine reads with its keys, the view's layout and drawing, and its Mermaid and
 # D2 export) brings it to 34.021 MiB there: 35 MiB. At 0.55.0 the binary is 34.92 MiB there,
-# with SQL Server parity still to come (every result set of a batch, and more): 38 MiB.
-binary_mib_max = 38.0
+# with SQL Server parity still to come (every result set of a batch, and more): 38 MiB. 0.67.0
+# is 37.258 MiB there. The first half of the Japanese texts adds about 0.37 MiB, the server
+# monitor on SQL Server 0.17 MiB (37.816 MiB). The look at the config file as a connection
+# opens, and opening it with the settings of the file, add 0.24 MiB more, past 38 MiB: 39 MiB,
+# which also holds the other half of the Japanese texts.
+binary_mib_max = 39.0
 
 [plan]
 # A plan of 666 nodes (40 joins deep with a subplan each, parallel workers, a CTE, an Append
