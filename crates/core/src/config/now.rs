@@ -605,7 +605,7 @@ fn rules(here: &Here, env: &str, rules: &Policy, out: &mut Vec<Fact>) {
             (Holds::Limit(Some(Duration::ZERO)), _) => String::new(),
             (Holds::Limit(d), _) => policy::format_timeout(*d),
             // Nothing is refused, so nothing has to be allowed.
-            (Holds::Allowed(None), _) => "*".to_string(),
+            (Holds::Allowed(None), _) => String::new(),
             (Holds::Allowed(Some(all)), _) => all.join(", "),
             (Holds::Exactly(_), _) => String::new(),
         };

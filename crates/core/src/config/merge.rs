@@ -293,7 +293,7 @@ pub(super) fn plain_table(t: &dyn TableLike) -> toml::Value {
 }
 
 /// What the file says but for the last used profile, which every datarig writes as it connects.
-fn rest(doc: &DocumentMut) -> toml::Value {
+pub(super) fn rest(doc: &DocumentMut) -> toml::Value {
     let mut all = plain_table(doc.as_table());
     if let toml::Value::Table(t) = &mut all {
         t.remove("last_used");

@@ -98,6 +98,18 @@ fn an_environment_is_taken_whole_and_the_others_on_it_are_named() {
     assert_eq!(o.then, now);
 }
 
+/// Nobody wrote anything of functions: that read-only comes says it.
+#[test]
+fn what_read_only_allows_is_said_only_when_something_is() {
+    let of = |rules: &str| {
+        let known = view(&with("read_only = true\n", ""));
+        offer(&known, &view(&with("read_only = true", rules)), &known.here(0)).unwrap().rows
+    };
+    assert_eq!(of("read_only = true"), [row("policy.prod.read_only", "false", "true", false)]);
+    let all = of("read_only = true\nread_only_functions = [\"f\", \"g\"]");
+    assert_eq!(all[1..], [row("policy.prod.read_only_functions", "", "f, g", false)]);
+}
+
 #[test]
 fn another_environment_shows_what_it_allows_more_first() {
     let o = offered(&with("policy = \"prod\"", "policy = \"dev\"").replacen("port = 5432", "port = 1", 1)).unwrap();
@@ -227,6 +239,16 @@ fn a_save_after_it_sees_no_change_here() {
     save(&mut c, "nord");
     let text = std::fs::read_to_string(&path).unwrap();
     assert_eq!(text.replace("theme = \"nord\"\n", ""), now);
+    // All of it taken: nothing is left to be told.
+    std::fs::write(&path, with("port = 5432", "port = 7")).unwrap();
+    let mut c = part::read(FILE)
+        .unwrap()
+        .config
+        .base
+        .taken(&offered(&with("port = 5432", "port = 7")).unwrap())
+        .unwrap()
+        .unwrap();
+    assert!(!save(&mut c, "nord").foreign);
     // It is for the file that was known, and for no other.
     assert!(c.base.taken(&offered(&now).unwrap()).is_none());
     let _ = std::fs::remove_dir_all(&dir);

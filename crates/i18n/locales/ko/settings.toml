@@ -269,7 +269,7 @@
 "config.take.row" = "{key}: {here} → {there}"
 "config.take.row_looser" = "{key}: {here} → {there} (더 많이 허용)"
 "config.take.row_hidden" = "{key}: 달라짐(여기에 표시하지 않음)"
-"config.take.not_set" = "설정 안 함"
+"config.take.not_set" = "(비어 있음)"
 "config.take.others" = "함께 바뀌는 연결: {names}"
 "config.take.keys" = "y 바꿔서 열기 · Enter/Esc 취소"
 "config.take.button" = "바꿔서 열기"

@@ -13,8 +13,8 @@
 //! The user has to see what changes. So there is none either when a value that decides on the server
 //! cannot be shown without a password, or when there is more than fits.
 
-use super::merge::{container, plain};
-use super::now::{Fact, Here, Verdict, View, facts, judge, shown_less};
+use super::merge::{container, plain, rest};
+use super::now::{Fact, Here, Holds, Verdict, View, facts, judge, shown_less};
 use super::{Base, Config, ConfigError, part};
 use crate::fault::ConfigItem;
 use crate::profile::ProfileId;
@@ -52,6 +52,8 @@ pub struct Offer {
     /// The file as this process knew it, and as it knows it then.
     was: String,
     then: String,
+    /// Then the file says nothing that this process does not know.
+    all: bool,
 }
 
 /// The texts can hold passwords.
@@ -118,7 +120,8 @@ pub(super) fn offer(known: &View, now: &View, here: &Here) -> Option<Offer> {
         others.push(known.here(i).connection.id);
     }
     let rows = rows(&facts(here), &facts(&mine), here, &mine)?;
-    (!rows.is_empty() && rows.len() <= MOST).then(|| Offer { rows, others, was: known.text.clone(), then })
+    let all = rest(&doc) == rest(&now.doc);
+    (!rows.is_empty() && rows.len() <= MOST).then(|| Offer { rows, others, was: known.text.clone(), then, all })
 }
 
 /// The item `name` of `kind` as `from` has it, into `doc`.
@@ -151,6 +154,10 @@ fn rows(old: &[Fact], new: &[Fact], here: &Here, then: &Here) -> Option<Vec<Row>
         if direct && n.key().starts_with("ssh.") {
             continue;
         }
+        // What is allowed on read-only comes and goes with that: said only when something is.
+        if matches!(n.holds, Holds::Allowed(_)) && o.shown == n.shown || matches!(n.holds, Holds::Allowed(None)) {
+            continue;
+        }
         let values = match (&o.shown, &n.shown) {
             (Some(a), Some(b)) if a != b => Values::Shown(a.clone(), b.clone()),
             _ if n.decides => return None,
@@ -171,7 +178,10 @@ impl Base {
         }
         Some(part::read(&offer.then).map(|read| {
             let mut config = read.config;
-            config.base.seen_as(self);
+            // What others changed besides is told at the next save.
+            if !offer.all {
+                config.base.seen_as(self);
+            }
             config
         }))
     }

@@ -271,7 +271,7 @@
 "config.take.row" = "{key}: {here} → {there}"
 "config.take.row_looser" = "{key}: {here} → {there} (allows more)"
 "config.take.row_hidden" = "{key}: another one (not shown here)"
-"config.take.not_set" = "not set"
+"config.take.not_set" = "(empty)"
 "config.take.others" = "Changes for these connections too: {names}"
 "config.take.keys" = "y use and open · Enter/Esc cancel"
 "config.take.button" = "Use and open"
