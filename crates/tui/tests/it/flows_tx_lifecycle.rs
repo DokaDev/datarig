@@ -217,13 +217,17 @@ fn quitting_commits_every_open_transaction_one_by_one_then_quits() {
     assert!(screen.contains("y quit anyway (rolls back)"), "{screen}");
     assert!(screen.contains("Tab 1: 1 change (3 rows) uncommitted for 0:00"), "{screen}");
     assert!(screen.contains("Tab 2: 1 change (1 row) uncommitted for 0:00"), "{screen}");
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut q = connected_in(lang, Some(Duration::from_secs(300)));
         write(&mut q, "UPDATE shop.users SET name = 'x' WHERE id < 4", 3);
         q.ctrl('t');
         write(&mut q, "DELETE FROM shop.orders WHERE id = 9", 1);
         q.command("qa");
-        let code = if lang == Lang::En { "en" } else { "ko" };
+        let code = match lang {
+            Lang::En => "en",
+            Lang::Ko => "ko",
+            Lang::Ja => "ja",
+        };
         assert_screen!(format!("tx_quit_choices_{code}_80x24"), lang, q.draw(80, 24));
         assert_screen!(format!("tx_quit_choices_{code}_160x45"), lang, q.draw(160, 45));
     }
@@ -536,8 +540,12 @@ fn the_buttons_take_clicks() {
 
 #[test]
 fn close_question_and_summary_snapshots() {
-    for lang in [Lang::En, Lang::Ko] {
-        let code = if lang == Lang::En { "en" } else { "ko" };
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
+        let code = match lang {
+            Lang::En => "en",
+            Lang::Ko => "ko",
+            Lang::Ja => "ja",
+        };
         let mut h = connected_in(lang, Some(Duration::from_secs(300)));
         h.ctrl('t');
         write(&mut h, "UPDATE shop.users SET name = 'x' WHERE id < 4", 3);
