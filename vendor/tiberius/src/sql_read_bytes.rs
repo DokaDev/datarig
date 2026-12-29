@@ -126,7 +126,7 @@ macro_rules! varchar_reader {
                 // Everything's read, we can return the string.
                 if *me.read == len {
                     // datarig: a name, never a value: an invalid unit is replaced. Upstream
-                    // failed the connection.
+                    // gave a protocol error.
                     let s = String::from_utf16_lossy(buf);
 
                     return Poll::Ready(Ok(s));

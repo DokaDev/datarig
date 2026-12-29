@@ -37,8 +37,8 @@ fn read_utf16(cur: &mut Cursor<&[u8]>, char_count: usize) -> crate::Result<Strin
     for _ in 0..char_count {
         units.push(cur.read_u16::<LittleEndian>()?);
     }
-    // datarig: a message is shown, never written back: an invalid unit is replaced. Upstream failed
-    // the connection.
+    // datarig: a message is shown, never written back: an invalid unit is replaced. Upstream gave
+    // a protocol error.
     Ok(String::from_utf16_lossy(&units))
 }
 

@@ -128,7 +128,7 @@ fn read_b_varchar<R: Read>(buf: &mut R) -> crate::Result<String> {
         *unit = buf.read_u16::<LittleEndian>()?;
     }
 
-    // datarig: a name to show: an invalid unit is replaced. Upstream failed the connection.
+    // datarig: a name to show: an invalid unit is replaced. Upstream gave an error.
     Ok(String::from_utf16_lossy(&units[..]))
 }
 

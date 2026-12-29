@@ -107,8 +107,8 @@ impl TokenTabName {
                     pos += 2;
                 }
 
-                // datarig: a name, never a value: an invalid unit is replaced. Upstream failed
-                // the connection.
+                // datarig: a name, never a value: an invalid unit is replaced. Upstream gave
+                // a protocol error.
                 parts.push(String::from_utf16_lossy(&units));
             }
 
