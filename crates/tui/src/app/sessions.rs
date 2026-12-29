@@ -176,7 +176,7 @@ impl App {
         let sql = |s: &str| super::runlog::excerpt(s, 60);
         let m = match e {
             SessionError::NotFound { preset, by: PickedBy::Profile } => {
-                Msg::SessionNotFoundProfile { name, preset: datarig_core::profile::shown_name(preset) }
+                Msg::SessionNotFoundProfile { name, preset: datarig_core::profile::shown_name(preset).to_string() }
             }
             SessionError::NotFound { preset, by: PickedBy::Environment(env) } => {
                 let dbms = cfg.dbms().map_or_else(String::new, |d| d.display().to_string());
@@ -923,7 +923,7 @@ impl App {
             Some(_) => TestState::Running,
             None => TestState::Failed(
                 self.i18n
-                    .msg(&Msg::ConnUnknownDriver { driver: datarig_core::profile::shown_name(&cfg.driver) })
+                    .msg(&Msg::ConnUnknownDriver { driver: datarig_core::profile::shown_name(&cfg.driver).to_string() })
                     .to_string(),
             ),
         };

@@ -39,12 +39,21 @@ fn a_name_that_is_not_known_is_told_from_other_errors() {
         e => panic!("{text}: {e:?}"),
     };
     let unknown = |name: &str, line| FaultKind::Unknown { name: name.into(), line };
+    let not_one_of = |key: &str, allowed: &str, line| {
+        FaultKind::NotOneOf(Box::new(NotOneOf { key: key.into(), allowed: allowed.into(), line }))
+    };
     assert_eq!(of("version = 2\n\n[holograms]\non = true\n"), unknown("holograms", 3));
     assert_eq!(of("[grid]\ncell_colors = \"on\"\nstripes = \"on\"\n"), unknown("stripes", 3));
     let connection = "[[connections]]\nname = \"a\"\n";
     assert_eq!(of(&format!("{connection}mask = true\n")), unknown("mask", 3));
-    assert_eq!(of(&format!("{connection}password_source = \"vault\"\n")), unknown("password_source = …", 3));
-    assert_eq!(of(&format!("{connection}[connections.ssh]\nauth = \"token\"\n")), unknown("auth = …", 4));
+    assert_eq!(
+        of(&format!("{connection}password_source = \"vault\"\n")),
+        not_one_of("password_source", "keychain, file, command, env, prompt", 3)
+    );
+    assert_eq!(
+        of(&format!("{connection}[connections.ssh]\nauth = \"token\"\n")),
+        not_one_of("auth", "key, password, agent, keyboard-interactive", 4)
+    );
     assert_eq!(of("[policy.prod]\nmask = true\n"), unknown("mask", 2));
     // A name in a file can be anything: cut, on one line, its own quotes kept.
     assert_eq!(of("\"a`b\\nc\" = 1\n"), unknown("a`bc", 1));

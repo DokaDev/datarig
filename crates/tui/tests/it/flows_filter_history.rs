@@ -206,8 +206,12 @@ fn only_a_run_answered_with_rows_is_kept() {
     // The server refuses it: not kept.
     h.command("where nme = 'x'");
     let (id, index) = (h.app.tab().exec.query_id, h.app.tabs.active_index());
-    let error =
-        DbError::Server(ServerMessage { text: "column \"nme\" does not exist".into(), position: None, hint: None });
+    let error = DbError::Server(ServerMessage {
+        text: "column \"nme\" does not exist".into(),
+        position: None,
+        hint: None,
+        ..Default::default()
+    });
     h.tab_db(index, DbEvent::Failed { id, error, cancelled: false });
     // Cancelled before its rows: not kept.
     h.command("where id > 5");

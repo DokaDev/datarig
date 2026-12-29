@@ -513,7 +513,7 @@ impl App {
                         }
                         None => {
                             let label = i18n
-                                .msg(&Msg::FormEnvMissing { name: datarig_core::profile::shown_name(name) })
+                                .msg(&Msg::FormEnvMissing { name: datarig_core::profile::shown_name(name).to_string() })
                                 .to_string();
                             let mut e = entry(c, None, label, i18n.label(Label::FormEnvMissingHint).to_string());
                             e.mark = Some(("✕ ".to_string(), theme::cur().error));

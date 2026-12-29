@@ -152,9 +152,10 @@ fn a_database_file_is_never_exposed_and_its_path_is_its_address() {
 fn a_name_with_something_else_in_it_is_not_repeated() {
     assert_eq!((shown_user("me"), shown_user("me:pw")), ("me".to_string(), "me:…".to_string()));
     for name in ["ssh://me:pw@h", "me:pw@h", "Server=h;Pwd=pw", "host=h password=pw"] {
-        assert_eq!(shown_name(name), HIDDEN_DSN, "{name}");
+        assert_eq!((shown_name(name), shown_typed(name)), (UNSHOWN, UNSHOWN), "{name}");
     }
-    for name in ["bastion", "me@bastion", "a;b", "10:30"] {
-        assert_eq!(shown_name(name), name);
+    for name in ["bastion", "my bastion", "test-2"] {
+        assert_eq!((shown_name(name), shown_typed(name)), (name, name));
     }
+    assert_eq!(shown_typed("work/shop"), "work/shop");
 }

@@ -102,8 +102,7 @@ fn redact_dsn(text: &str) -> String {
 }
 
 /// Why a connection with [`ConnectionConfig::misread_address`] is not opened.
-pub const MISREAD_ADDRESS: &str =
-    "the name of the server or the database has something else in it, such as options after a semicolon";
+pub const MISREAD_ADDRESS: &str = "the name of the server has something else in it, such as options after a semicolon";
 
 /// Server `host` of a field, for the user to see: [`HIDDEN_DSN`] when it has more in it than a name.
 pub fn shown_server(host: &str) -> &str {
@@ -116,14 +115,17 @@ pub fn shown_user(user: &str) -> String {
     dsn::secret_of_user(user).map_or_else(|| user.to_string(), |(from, _)| format!("{}{UNSHOWN}", &user[..from]))
 }
 
-/// Name `name` of something that is not there, for the user to see: [`HIDDEN_DSN`] when an address with a
-/// login, or options with a password, stand in its place.
-pub fn shown_name(name: &str) -> String {
-    let login = name.rsplit_once('@').is_some_and(|(before, _)| before.contains(':'));
-    match name.contains("://") || login || dsn::secret_of_field(name).is_some() {
-        true => HIDDEN_DSN.to_string(),
-        false => name.to_string(),
-    }
+/// Name `name` of something that is not there, for the user to see: only one that can be a name, and not an
+/// address or options ([`UNSHOWN`]).
+pub fn shown_name(name: &str) -> &str {
+    if name.contains([':', '/', '@', '=', ';']) { UNSHOWN } else { name }
+}
+
+/// Word `text` that the user typed as a command, or for one, as an answer repeats it: not an address
+/// ([`UNSHOWN`]).
+pub fn shown_typed(text: &str) -> &str {
+    let address = text.contains("://") || text.contains('@') || dsn::secret_of_field(text).is_some();
+    if address { UNSHOWN } else { text }
 }
 
 /// In place of a value of the config file that is not valid where it stands: it may be a password that was
@@ -458,12 +460,12 @@ impl ConnectionConfig {
         params
     }
 
-    /// Whether the name of its server, or of its database, has something else in it ([`dsn::misread`]):
+    /// Whether the name of its server has something else in it ([`dsn::misread`]):
     /// nothing is looked up or opened then.
     pub fn misread_address(&self) -> bool {
         match &self.dsn {
             Some(text) => dsn::misread(text),
-            None => dsn::misread_server(&self.host) || dsn::misread_database(&self.database),
+            None => dsn::misread_server(&self.host),
         }
     }
 

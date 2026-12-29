@@ -1464,7 +1464,9 @@ impl ProfileForm {
     pub fn set_dsn(&mut self, text: &str, taken: impl Fn(&str) -> bool) {
         self.dsn.set(text.trim());
         self.sync_fields();
-        let base = [self.database.text(), self.host.text()].into_iter().find(|t| !t.trim().is_empty()).unwrap_or("db");
+        // A name is shown everywhere: not one with a password in it.
+        let can_be = |t: &&str| !t.trim().is_empty() && dsn::secret_of_field(t).is_none();
+        let base = [self.database.text(), self.host.text()].into_iter().find(can_be).unwrap_or("db");
         let base = base.trim().to_string();
         let name = if taken(&base) { copy_name(&base, &taken) } else { base };
         self.name.set(&name);
@@ -1616,8 +1618,8 @@ impl ProfileForm {
                 return;
             }
         };
-        // One that is not known for certain is not taken apart: a piece of the password may be anywhere.
-        if !dsn::readable(self.dsn.text()) {
+        // One whose server is not known for certain is not taken apart: a piece of the password may be anywhere.
+        if !dsn::splits(self.dsn.text()) {
             self.forget_pieces();
             self.dsn_problem = Some(DsnProblem::Unclear);
             return;

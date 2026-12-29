@@ -5,7 +5,7 @@
 //! Database server messages are not faults: they are data and are shown as they are.
 
 use crate::profile::UNSHOWN;
-use crate::profile::barrier::Barrier;
+use crate::profile::barrier::{self, Barrier};
 use std::fmt;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -36,14 +36,26 @@ pub enum FaultKind {
     FileBusy,
     /// The config file is empty, and was not.
     ConfigEmptied,
-    /// A TOML file has a key, or a word as a key's value, that this version does not know: a later
-    /// one may have written it. Such a value is not in `name`, only its key.
+    /// A TOML file has a key that this version does not know: a later
+    /// one may have written it.
     Unknown { name: String, line: usize },
+    /// The value of `key` in a TOML file is not one of `allowed`. The value itself is not kept: it can be a
+    /// password that was written into the wrong line.
+    NotOneOf(Box<NotOneOf>),
     /// No new password is stored, as the config file has `name` in `[secrets]`, which this version does
     /// not know ([`crate::secret::Kept`]). The store itself was not asked.
     NotStored { name: String, line: usize },
     /// Anything else; only the detail says what.
     Other,
+}
+
+/// A value in a TOML file that its key does not take.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotOneOf {
+    pub key: String,
+    /// The values that it takes, with commas.
+    pub allowed: String,
+    pub line: usize,
 }
 
 /// What of the config file a conflict is about.
@@ -128,8 +140,9 @@ impl Fault {
     pub fn toml(text: &str, span: Option<std::ops::Range<usize>>, message: &str) -> Self {
         let line = span.clone().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
         let at = span.clone().and_then(|s| text.get(..s.start)).unwrap_or_default();
-        let kind = match (unknown(message, at), line) {
-            (Some(name), Some(line)) => FaultKind::Unknown { name, line },
+        let kind = match (unknown(message), not_one_of(message, at), line) {
+            (Some(name), _, Some(line)) => FaultKind::Unknown { name, line },
+            (_, Some((key, allowed)), Some(line)) => FaultKind::NotOneOf(Box::new(NotOneOf { key, allowed, line })),
             _ => FaultKind::Toml { line },
         };
         Self::new(kind, without_value(message.trim(), span.and_then(|s| text.get(s)).unwrap_or_default()))
@@ -184,24 +197,27 @@ fn without_value(message: &str, value: &str) -> String {
     }
 }
 
-/// What parser message `message` says is not known (serde's words), as it can stand in a line of text: a key,
-/// or for a value its key, which ends the text `at` before it. The value can be a password.
-fn unknown(message: &str, at: &str) -> Option<String> {
-    let message = message.trim();
-    let name: String = if message.starts_with("unknown variant `") {
-        let before = at.trim_end().strip_suffix('=').unwrap_or_default().trim_end();
-        let key = before.rsplit(|c: char| !(c.is_ascii_alphanumeric() || "_-".contains(c))).next().unwrap_or_default();
-        format!("{key} = {UNSHOWN}")
-    } else {
-        let rest = message.strip_prefix("unknown field `")?;
-        // What it knows instead follows; the name may have a quote of its own.
-        let end = rest.find("`, expected").or_else(|| rest.find("`, there are no")).or_else(|| rest.rfind('`'))?;
-        rest[..end].chars().filter(|c| !c.is_control()).collect()
-    };
+/// The key that parser message `message` says is not known (serde's words for it), as it can stand in a line of
+/// text.
+fn unknown(message: &str) -> Option<String> {
+    let rest = message.trim().strip_prefix("unknown field `")?;
+    // What it knows instead follows; the name may have a quote of its own.
+    let end = rest.find("`, expected").or_else(|| rest.find("`, there are no")).or_else(|| rest.rfind('`'))?;
+    let name: String = rest[..end].chars().filter(|c| !c.is_control()).collect();
     Some(match name.char_indices().nth(NAME_MAX) {
         Some((cut, _)) => format!("{}…", &name[..cut]),
         None => name,
     })
+}
+
+/// The key whose value parser message `message` does not take, which ends the text `at` before the value, and
+/// the values that it takes.
+fn not_one_of(message: &str, at: &str) -> Option<(String, String)> {
+    let (_, known) = message.trim().strip_prefix("unknown variant `")?.rsplit_once("`, expected ")?;
+    let known = known.trim_start_matches("one of ").replace('`', "").replace(" or ", ", ");
+    let before = at.trim_end().strip_suffix('=')?.trim_end();
+    let key = before.rsplit(|c: char| !(c.is_ascii_alphanumeric() || "_-".contains(c))).next()?;
+    (!key.is_empty()).then(|| (key.to_string(), known))
 }
 
 /// The most characters of an unknown name that are shown.
@@ -241,9 +257,6 @@ fn only_for_the_user(path: &Path) {
 #[cfg(not(unix))]
 fn only_for_the_user(_: &Path) {}
 
-/// In place of a detail that has a piece of a password or of a connection string in it ([`Barrier`]).
-const LEFT_OUT: &str = "(left out: it has a part of the connection string or its password in it)";
-
 /// `<state>/errors.log`: the raw detail of every failure the UI reported in words, one line
 /// each (`<unix seconds> <context>: <detail>`), so nothing is lost by keeping the status line
 /// short. Appending is best effort; without a state directory nothing is written. On Unix it is for the
@@ -277,7 +290,7 @@ impl ErrorLog {
         };
         let line = match detail.trim() {
             "" => format!("{secs} {context}: {kind} (no detail given)\n"),
-            d if self.barrier.holds(d) => format!("{secs} {context}: {kind}: {LEFT_OUT}\n"),
+            d if self.barrier.holds(d) => format!("{secs} {context}: {kind}: {}\n", barrier::left_out(d)),
             _ => format!("{secs} {context}: {kind}: {detail}\n"),
         };
         if let Some(dir) = path.parent() {

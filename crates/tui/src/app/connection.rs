@@ -33,7 +33,7 @@ impl App {
         c.idle_closed = None;
         if self.driver(&conn.driver).is_none() {
             let m = Notice::new(
-                Msg::ConnUnknownDriver { driver: datarig_core::profile::shown_name(&conn.driver) },
+                Msg::ConnUnknownDriver { driver: datarig_core::profile::shown_name(&conn.driver).to_string() },
                 Level::Error,
             );
             return self.attempt_failed(id, m);
@@ -1095,7 +1095,9 @@ impl App {
             (None, _) => {
                 state = TestState::Failed(
                     self.i18n
-                        .msg(&Msg::ConnUnknownDriver { driver: datarig_core::profile::shown_name(&cfg.driver) })
+                        .msg(&Msg::ConnUnknownDriver {
+                            driver: datarig_core::profile::shown_name(&cfg.driver).to_string(),
+                        })
                         .to_string(),
                 );
                 None

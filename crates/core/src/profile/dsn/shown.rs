@@ -155,10 +155,9 @@ fn lists_options(text: &str) -> bool {
 /// The byte range of a user or a database, as it stands in a field of its own, that must not be shown:
 /// options with a password that were pasted with it. A name can have a semicolon of its own.
 pub fn secret_of_field(text: &str) -> Option<(usize, usize)> {
-    let lower = text.to_ascii_lowercase();
-    let options = text.find(';').filter(|_| lists_options(text)).map(|i| i + 1);
-    let from = ["password=", "pwd="].iter().filter_map(|k| lower.find(k)).chain(options).min();
-    from.map(|i| (i, text.len()))
+    let options = text.find([';', '&']).filter(|_| lists_options(text)).map(|i| i + 1);
+    let from = options.into_iter().chain(after_a_password_key(text)).min();
+    from.filter(|i| *i < text.len()).map(|i| (i, text.len()))
 }
 
 /// The same of a user, who has no colon in the name: what follows one is a password, as in a URL.
@@ -167,50 +166,32 @@ pub fn secret_of_user(text: &str) -> Option<(usize, usize)> {
     from.filter(|i| *i < text.len()).map(|i| (i, text.len()))
 }
 
-/// Whether a database of this name is not asked for: options with a password were pasted with it, and the
-/// server would get to see them. One that is really called so can be written encoded, in a URL.
-pub fn misread_database(text: &str) -> bool {
-    lists_options(text)
-}
-
-/// Whether the server that connection string `text` names has something else in its name, or the database
-/// has: options that were pasted with them, or a piece of the password. It must not be looked up then, as
-/// the name goes to the name server.
+/// Whether the server that connection string `text` names is not known for certain: options that were pasted
+/// with it, or a piece of the password, can be in its name. It must not be looked up then, as the name goes to
+/// the name server. What a database is called is no reason: only its own server gets to see that.
 pub fn misread(text: &str) -> bool {
     match url(text) {
         Some(u) => {
             // A driver may take the first at sign for the one before the server.
             let login = u.login.as_ref().map_or("", |l| &text[l.clone()]);
             !text[u.hosts.clone()].split(',').all(is_server)
-                || lists_options(text)
+                || lists_options(&text[..u.hosts.end])
                 || login.contains('@')
                 || u.at_sign_later()
         }
         None => conninfo(text).is_some_and(|all| {
-            all.iter().any(|p| match p.key.as_str() {
-                "host" | "hostaddr" => secret_of_field(&p.value).is_some() || pairs(&text[p.span.clone()]).is_none(),
-                "dbname" => misread_database(&p.value),
-                _ => false,
-            })
+            let named = |p: &&ConninfoPair| matches!(p.key.as_str(), "host" | "hostaddr");
+            let mut hosts = all.iter().filter(named);
+            hosts.any(|p| secret_of_field(&p.value).is_some() || pairs(&text[p.span.clone()]).is_none())
         }),
     }
 }
 
-/// Whether the parts of URL `text` can stand in fields of their own: no server or database has a piece of
-/// something else in it.
+/// Whether URL `text` can be taken apart into fields: the server is known for certain ([`misread`]), so no
+/// field gets a piece of something else that is looked up. What must not be shown of a user or a database is
+/// hidden there as well ([`secret_of_field`]).
 pub fn splits(text: &str) -> bool {
-    url(text).is_some_and(|u| {
-        text[u.hosts.clone()].split(',').all(is_server)
-            && !text[u.database.clone()].contains(ENDS)
-            && !lists_options(text)
-            && !u.names_with(lists_options)
-    })
-}
-
-/// Whether URL `text` can be taken apart in the form: each part is known ([`certain`]), whatever a user or a
-/// database is called.
-pub fn readable(text: &str) -> bool {
-    url(text).map_or_else(|| certain(text), |u| u.well_written() && !u.names_with(lists_options))
+    url(text).is_some() && !misread(text)
 }
 
 /// A URL in its parts, with where each is in the text.
@@ -298,11 +279,6 @@ impl Url<'_> {
     fn names(&self) -> impl Iterator<Item = Range<usize>> {
         let user = self.login.as_ref().map(|l| l.start..self.password_at().unwrap_or(l.end));
         [Some(self.database.clone()), user].into_iter().flatten()
-    }
-
-    /// `is` of the user's or the database's name, decoded.
-    fn names_with(&self, is: fn(&str) -> bool) -> bool {
-        self.names().any(|r| decode(&self.text[r]).is_ok_and(|t| is(&t)))
     }
 
     /// Those of them that must not be shown as they are: options are encoded in them, as a field was
@@ -644,7 +620,7 @@ mod tests {
         }
         let text = "sqlserver://sa@h:1/d%3BPwd%3DzzMARK";
         assert!(address(text).is_none() && !hidden(text).contains(PW), "{}", hidden(text));
-        assert_eq!(secret_of_field("password=x"), Some((0, 10)));
+        assert_eq!(secret_of_field("password=x"), Some((9, 10)));
         for text in ["ssh://me:zzMARK@h:22", "me:zzMARK@h", "sqlserver://h;password=zzMARK", "h;pwd=zzMARK"] {
             assert!(misread_server(text), "{text}");
             let all = secrets_of_server(text);
@@ -664,11 +640,9 @@ mod tests {
     fn a_server_with_something_else_in_its_name_is_misread() {
         for text in [
             "sqlserver://h;user=sa;password=x",
-            "sqlserver://h:1/d;password=x",
             "sqlserver://h;password=a@b",
             "postgres://u:a@b@h/d?application_name=x",
             "host=h;password=x dbname=d",
-            "host=h dbname=d;password=x",
         ] {
             assert!(misread(text), "{text}");
         }
@@ -682,20 +656,16 @@ mod tests {
             "host=/run/postgresql user=u@corp password=a;b",
             "host=a,b port=1,2",
             "user=u",
-            // Names of their own, however odd: written as they have to be, they are asked for.
+            // Only the database's own server gets to see its name.
+            "sqlserver://h:1/d;password=x",
             "sqlserver://sa@h/d%3Bpwd%3Dx",
             "postgres://a%3Bb:p@h/pwd%3Dx?application_name=x",
             "mysql://u@h/a;b",
             "mysql://u@h/a#b",
             "host=h dbname=a;b",
+            "host=h dbname=d;password=x",
         ] {
             assert!(!misread(text), "{text}");
-        }
-        assert!(misread_database("d;Password = x") && !misread_database("a;b") && !misread_database("pwd=x"));
-        for (text, taken_apart) in
-            [("mysql://u@h/a%3Bb", true), ("mysql://u@h/pwd%3Dx", true), ("mysql://u@h/d%3Bpwd%3Dx", false)]
-        {
-            assert_eq!((splits(text), readable(text)), (taken_apart, taken_apart), "{text}");
         }
         assert_eq!(secret_of_user("me:zz"), Some((3, 5)));
         assert_eq!((secret_of_user("me@corp"), secret_of_user("me:")), (None, None));

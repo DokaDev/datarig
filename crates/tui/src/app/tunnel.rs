@@ -416,8 +416,8 @@ impl App {
     pub(super) fn route_error_notice(&self, name: &str, e: &RouteError) -> Notice {
         let name = name.to_string();
         let msg = match e {
-            RouteError::NotFound(tunnel) => Msg::TunnelNotFound { name, tunnel: shown_name(tunnel) },
-            RouteError::Both { tunnel } => Msg::TunnelBoth { name, tunnel: shown_name(tunnel) },
+            RouteError::NotFound(tunnel) => Msg::TunnelNotFound { name, tunnel: shown_name(tunnel).to_string() },
+            RouteError::Both { tunnel } => Msg::TunnelBoth { name, tunnel: shown_name(tunnel).to_string() },
         };
         Notice::new(msg, Level::Error)
     }
@@ -541,7 +541,7 @@ impl App {
         let abort = match (self.driver(&cfg.driver), self.tunnels.clone(), self.tx.clone()) {
             (None, _, _) => {
                 state = TestState::Failed(
-                    self.i18n.msg(&Msg::ConnUnknownDriver { driver: shown_name(&cfg.driver) }).to_string(),
+                    self.i18n.msg(&Msg::ConnUnknownDriver { driver: shown_name(&cfg.driver).to_string() }).to_string(),
                 );
                 None
             }

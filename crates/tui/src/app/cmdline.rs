@@ -662,7 +662,7 @@ impl App {
                     Err(Notice::new(Msg::CommandsErrorNoArgs { name: word.to_string() }, Level::Error))
                 }
                 Parsed::Text { word } => Err(Notice::new(
-                    Msg::CommandsErrorUnknown { name: datarig_core::profile::shown_name(word) },
+                    Msg::CommandsErrorUnknown { name: datarig_core::profile::shown_typed(word).to_string() },
                     Level::Error,
                 )),
                 Parsed::Command { spec, arg, .. } => self.run_command(spec, arg),
@@ -706,7 +706,7 @@ impl App {
                     (hits.len() == 1).then(|| hits[0])
                 };
                 let Some(i) = exact.or_else(folded) else {
-                    return err(Msg::ProfileUnknown { name: datarig_core::profile::shown_name(arg) });
+                    return err(Msg::ProfileUnknown { name: datarig_core::profile::shown_typed(arg).to_string() });
                 };
                 self.overlays.close(OverlayKind::Commands);
                 let id = self.profiles[i].id;

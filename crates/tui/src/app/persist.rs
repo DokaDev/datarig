@@ -840,6 +840,9 @@ pub fn fault_reason(f: &Fault) -> Msg {
         FaultKind::Toml { line: None } => Label::FaultToml.into(),
         FaultKind::NotStored { name, line } => Msg::SecretErrorNoNew { key: name.clone(), line: line.to_string() },
         FaultKind::Unknown { name, line } => Msg::FaultTomlUnknown { name: name.clone(), line: line.to_string() },
+        FaultKind::NotOneOf(v) => {
+            Msg::FaultTomlNotOneOf { key: v.key.clone(), allowed: v.allowed.clone(), line: v.line.to_string() }
+        }
         FaultKind::Shape { key } => Msg::FaultShape { key: key.clone() },
         FaultKind::Keychain(k) => match k {
             KeychainFault::Locked => Label::FaultKeychainLocked,

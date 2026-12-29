@@ -153,7 +153,7 @@ impl App {
                     self.notices = notices;
                 }
                 None => self.notices.push(Notice::new(
-                    Msg::ProfileUnknown { name: datarig_core::profile::shown_name(&name) },
+                    Msg::ProfileUnknown { name: datarig_core::profile::shown_typed(&name).to_string() },
                     Level::Error,
                 )),
             },

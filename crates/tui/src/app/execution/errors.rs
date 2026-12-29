@@ -4,6 +4,7 @@ use crate::app::persist;
 use crate::app::*;
 use datarig_core::driver::{CancelFailure, DbError};
 use datarig_core::fault::FaultKind;
+use datarig_core::profile::barrier::{Reason, kept};
 use datarig_core::profile::file::Refused;
 use datarig_core::profile::{HIDDEN_DSN, UNSHOWN};
 use datarig_core::tls::{FileProblem, TlsFile, TlsProblem};
@@ -98,7 +99,29 @@ impl App {
             // Any other: all of it, but for a fixed text.
             _ => holds(&text) && !Label::ALL.iter().any(|l| self.i18n.label(*l).to_string() == text),
         };
-        if held { self.i18n.label(Label::DbLeftOut).to_string() } else { text }
+        if !held {
+            return text;
+        }
+        // The server's code and the common reasons are told in words of our own.
+        let (said, code) = match e {
+            DbError::Server(m) => (m.text.as_str(), m.code.as_deref()),
+            DbError::AccessDenied(m) => (m.as_str(), None),
+            _ => ("", None),
+        };
+        let (reason, code) = kept(said, code);
+        let reason = reason.map(|r| match r {
+            Reason::LoginRefused => Label::DbReasonLogin,
+            Reason::NoDatabase => Label::DbReasonNoDatabase,
+            Reason::TooMany => Label::DbReasonTooMany,
+            Reason::NotReady => Label::DbReasonNotReady,
+            Reason::WantsTls => Label::DbTlsRequired,
+        });
+        let what = match (reason.map(|r| self.i18n.label(r).to_string()), code) {
+            (Some(r), Some(c)) => format!("{r} ({c})"),
+            (Some(one), None) | (None, Some(one)) => one,
+            (None, None) => return self.i18n.label(Label::DbLeftOut).to_string(),
+        };
+        self.i18n.msg(&Msg::DbLeftOutBut { what }).to_string()
     }
 
     /// Why a connection did not open or was lost: also a server's message goes through the barrier, as it

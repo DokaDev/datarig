@@ -34,7 +34,8 @@ fn a_server_message_reads_and_prints_as_its_text() {
     let DbError::Server(m) = &plain else { unreachable!() };
     assert!(m.contains("division"));
     assert_eq!(m.to_string(), "ERROR: division by zero");
-    let pointed = ServerMessage { text: "ERROR: x".into(), position: Some(3), hint: Some("h".into()) };
+    let pointed =
+        ServerMessage { text: "ERROR: x".into(), position: Some(3), hint: Some("h".into()), ..Default::default() };
     assert_eq!(DbError::Server(pointed.clone()).raw(), "ERROR: x");
     assert!(format!("{pointed:?}").contains("position: Some(3)"));
 }

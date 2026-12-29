@@ -1031,7 +1031,7 @@ impl App {
                 let p = self.profiles.iter().find(|p| p.name == name);
                 p.map(|p| p.id).ok_or_else(|| {
                     Notice::new(
-                        Msg::MonitorNoSuchProfile { name: datarig_core::profile::shown_name(name) },
+                        Msg::MonitorNoSuchProfile { name: datarig_core::profile::shown_typed(name).to_string() },
                         Level::Error,
                     )
                 })

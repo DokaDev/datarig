@@ -151,7 +151,10 @@ impl App {
     /// What profile `name` says when its environment `environment` is not defined.
     pub(super) fn unknown_environment_notice(&self, name: &str, e: &UnknownEnvironment) -> Notice {
         Notice::new(
-            Msg::EnvironmentNotFound { name: name.to_string(), environment: datarig_core::profile::shown_name(&e.0) },
+            Msg::EnvironmentNotFound {
+                name: name.to_string(),
+                environment: datarig_core::profile::shown_name(&e.0).to_string(),
+            },
             Level::Error,
         )
     }

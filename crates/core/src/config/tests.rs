@@ -482,7 +482,7 @@ fn password_sources_are_read_and_checked() {
         ("[secrets]\ndefault = \"file\"\n", "unknown field"),
         (
             "[[connections]]\nname = \"x\"\npassword_source = \"vault\"\n",
-            "Unknown { name: \"password_source = …\", line: 3 }",
+            "NotOneOf(NotOneOf { key: \"password_source\", allowed: \"keychain, file, command, env, prompt\", line: 3 }",
         ),
         ("[[connections]]\nname = \"x\"\npassword_source = \"command\"\n", "Missing { key: \"password_command\""),
         (

@@ -696,3 +696,65 @@ fn an_address_on_the_command_line_is_not_repeated() {
         }
     }
 }
+
+/// What a database is called is between the user and the database's own server: such a connection opens, and
+/// is saved from the form as it was. It is only not shown.
+#[test]
+fn a_database_with_an_odd_name_still_connects_and_is_saved() {
+    for name in ["a;b", "pwd=zzMARK", "shop;Pwd=zzMARK"] {
+        let mut cfg = config("sqlserver", "");
+        for c in &mut cfg.connections {
+            (c.dsn, c.host, c.user, c.database) = (None, "srv".into(), "sa".into(), name.into());
+        }
+        cfg.path = None;
+        assert!(!cfg.connections[0].misread_address(), "{name}");
+        let mut h = Harness::with_config(&cfg, Lang::En);
+        h.explore("one");
+        h.keys("e");
+        assert!(h.form_open(), "{name}");
+        assert_eq!(h.form().dsn_problem, None, "{name}");
+        h.ctrl('s');
+        assert!(!h.form_open(), "{name}: not saved\n{}", h.screen(120, 40));
+        let saved = h.app.profiles.iter().find(|p| p.name == "one").unwrap();
+        assert_eq!((saved.dsn.as_deref(), saved.host.as_str(), saved.database.as_str()), (None, "srv", name));
+        // Written in a URL as it has to be, it comes to the same.
+        h.explore("one");
+        h.keys("e");
+        let form = h.screen(120, 40);
+        assert!(h.form_open() && !form.contains(MARK), "{form}");
+        let encoded = name.replace(';', "%3B").replace('=', "%3D");
+        let text = format!(
+            "version = 2\n[[connections]]\nname = \"one\"\ndriver = \"sqlserver\"\ndsn = \"sqlserver://sa@srv/{encoded}\"\n"
+        );
+        let c = datarig_core::config::parse(&text).unwrap().connections.remove(0);
+        assert!(!c.misread_address(), "{name}");
+        assert_eq!((c.dsn, c.host.as_str(), c.database.as_str()), (None, "srv", name));
+    }
+}
+
+/// Why a connection failed is told also when the server's words are not: its code, and the common reasons.
+#[test]
+fn a_reason_is_told_without_the_words_that_are_left_out() {
+    let database = |code: Option<&str>, text: &str| {
+        DbError::Server(ServerMessage { text: text.into(), code: code.map(Into::into), ..Default::default() })
+    };
+    for (error, says) in [
+        (database(None, "ERROR 1049 (42000): Unknown database 'hunterX9'"), "no such database (ERROR 1049, 42000)"),
+        (database(Some("3D000"), "FATAL: database \"hunterX9\" does not exist"), "no such database (SQLSTATE 3D000)"),
+        (DbError::AccessDenied("Msg 18456, Level 14, State 1: hunterX9".into()), "refused the login (Msg 18456)"),
+        (database(Some("XX000"), "FATAL: hunterX9"), "SQLSTATE XX000"),
+        (database(None, "hunterX9"), "the reason is left out"),
+        (database(None, "FATAL: nothing of it"), "nothing of it"),
+    ] {
+        let mut cfg = config("postgres", "");
+        for c in &mut cfg.connections {
+            (c.dsn, c.password) = (None, "hunterX9".into());
+        }
+        let mut h = Harness::with_config(&cfg, Lang::En);
+        h.explore("one");
+        h.key(KeyCode::Enter);
+        h.meta_db("one", DbEvent::ConnectFailed { error, auth: false });
+        let said = h.node_error("one").unwrap_or_default();
+        assert!(said.contains(says) && !said.contains("hunterX9"), "{says}: {said}");
+    }
+}

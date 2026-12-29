@@ -673,7 +673,7 @@ pub(crate) fn draw_profile_form(app: &mut App, area: Rect, buf: &mut Buffer) -> 
                     }
                     (EnvChoice::Named(name) | EnvChoice::Preset(name), None) => {
                         let missing = i18n
-                            .msg(&Msg::FormEnvMissing { name: datarig_core::profile::shown_name(name) })
+                            .msg(&Msg::FormEnvMissing { name: datarig_core::profile::shown_name(name).to_string() })
                             .to_string();
                         parts.push((missing, Style::new().fg(th.error)));
                         vec![(i18n.label(Label::FormEnvMissingHint).to_string(), RuleTone::Dim)]

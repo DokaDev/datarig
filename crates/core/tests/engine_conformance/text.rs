@@ -347,7 +347,7 @@ pub struct ErrorAt {
 /// Where engine `e`'s text rules find the error of `m` in its statement: `at` or `at..end`
 /// (bytes), `-` when not found (`TextRules::error_offset`).
 pub fn error_offset(e: Engine, m: &ErrorAt) -> String {
-    let message = ServerMessage { text: m.text.to_string(), position: m.position, hint: None };
+    let message = ServerMessage { text: m.text.to_string(), position: m.position, hint: None, ..Default::default() };
     match e.dialect().engine().spec().text.error_offset(m.sql, &message) {
         Some((at, Some(end))) => format!("{at}..{end}"),
         Some((at, None)) => at.to_string(),

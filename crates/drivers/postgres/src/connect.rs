@@ -769,7 +769,8 @@ pub(crate) fn db_error(e: &tokio_postgres::Error) -> DbError {
         if db.code() == &SqlState::LOCK_NOT_AVAILABLE {
             return DbError::LockBusy(s);
         }
-        return DbError::Server(server_message(s, db.position(), db.hint()));
+        let message = server_message(s, db.position(), db.hint());
+        return DbError::Server(ServerMessage { code: Some(db.code().code().to_string()), ..message });
     }
     if e.is_closed() {
         return DbError::Closed;
@@ -800,7 +801,7 @@ fn server_message(text: String, position: Option<&ErrorPosition>, hint: Option<&
         Some(ErrorPosition::Original(at)) => Some(*at),
         Some(ErrorPosition::Internal { .. }) | None => None,
     };
-    ServerMessage { text, position, hint: hint.map(str::to_owned) }
+    ServerMessage { text, position, hint: hint.map(str::to_owned), ..Default::default() }
 }
 
 /// The TLS problem behind an error: the handshake's (or getting ready for it), a server that

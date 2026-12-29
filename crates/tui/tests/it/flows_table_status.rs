@@ -139,6 +139,7 @@ fn a_run_on_its_way_shows_the_spinner_and_a_refused_one_failed() {
         text: "permission denied for table users".into(),
         position: None,
         hint: None,
+        ..Default::default()
     });
     h.tab_db(index, DbEvent::Failed { id, error, cancelled: false });
     let failed = bar(&mut h, 120, 34);
