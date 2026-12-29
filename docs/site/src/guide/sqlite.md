@@ -177,7 +177,8 @@ writes it as that, whatever its column's type: Copy as SQL and the SQL export wr
 `X'…'`, an infinity as `9e999` or `-9e999`, a number bare and text as text. JSON, copied or
 exported, has a number for an integer and a float and a string for text, `'5'` too; a blob and an
 infinity, which JSON has no value for, are strings of what the grid shows (`"0xABCD"`, `"Inf"`),
-and a `BOOLEAN` column gives the `1` and `0` it holds. A filter by a value,
+and a `BOOLEAN` column gives the `1` and `0` it holds. An Excel export has a number cell for a
+number that Excel holds exactly and a text cell for text, in the same way. A filter by a value,
 a cloned row and a row pasted from the grid's copy do too, where the column takes the value as
 it is (a blob into a `BLOB` column); elsewhere they refuse it and name its column.
 CSV, TSV, JSON and the text on the system clipboard hold a blob as the characters `0xABCD`: an import

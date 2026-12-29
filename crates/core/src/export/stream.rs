@@ -17,6 +17,7 @@ use super::{
     Column, Format, HTML_END, Kind, Row, XML_END, XML_HEAD, comma_list, csv, html_head, html_rows, json_object,
     json_objects, markdown_header, markdown_rows, sql_insert, sql_number, sql_update, tsv, unique_names, xml_rows,
 };
+use crate::driver::StorageClass;
 use std::io::{self, Write};
 
 /// Where rows go, a chunk at a time: [`TextWriter`] for the text formats (and, later, the
@@ -27,6 +28,12 @@ pub trait RowSink {
     fn begin(&mut self) -> io::Result<()>;
     /// Write the next rows.
     fn rows(&mut self, rows: &[Row]) -> io::Result<()>;
+    /// Write the next row, with the storage class of each of its values where the driver said it
+    /// (SQLite, whose columns hold values of any class whatever their type). Only a format whose
+    /// cells have a type of their own (Excel) goes by them.
+    fn row_classed(&mut self, row: &Row, _classes: &[Option<StorageClass>]) -> io::Result<()> {
+        self.rows(std::slice::from_ref(row))
+    }
     /// Write what comes after the rows and flush: the output is complete (also after fewer
     /// rows than there were, for an export that was stopped).
     fn end(&mut self) -> io::Result<()>;

@@ -66,7 +66,8 @@ status.
   rows after that go on in `Sheet2`, `Sheet3`, …, each with the header again.
 - A value of a number column is a number only when Excel holds it exactly: at most 15
   significant digits, within a double's normal range. Anything else (a `bigint` past 15 digits,
-  a `numeric` with more digits, `NaN`, `Infinity`) is text, every digit kept. Booleans are
+  a `numeric` with more digits, `NaN`, `Infinity`) is text, every digit kept. On SQLite this goes
+  for each number, whatever its column's type, and text is text, `'5'` too. Booleans are
   booleans. Everything else, dates and timestamps included, is the text the database wrote.
   NULL is an empty cell, or the `null=` text.
 - A sheet holds 16,384 columns: a wider result is refused before anything is written. A cell

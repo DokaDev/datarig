@@ -20,6 +20,8 @@
 //!   digits (what Excel keeps and shows), within a double's normal range. Any other value (a
 //!   `bigint` past 15 digits, a `numeric` with more digits, `NaN`, `Infinity`) is text, every
 //!   digit kept;
+//! * a value whose storage class is said ([`RowSink::row_classed`], SQLite) goes by that and not by
+//!   its column: an integer or a real is such a number, anything else text, `5` too;
 //! * a boolean is a boolean (`TRUE`/`FALSE`);
 //! * NULL is an empty cell, or the NULL text when one is given (an empty string is an empty cell
 //!   too: the NULL text tells them apart);
@@ -27,6 +29,7 @@
 //!   copy writes them, `\x0102`), and dates, times and timestamps (Excel's dates have no time
 //!   zone and a range of their own, so they stay the text the database wrote).
 
+use datarig_core::driver::StorageClass;
 use datarig_core::export::stream::RowSink;
 use datarig_core::export::{Column, Kind, Row};
 use datarig_core::panics;
@@ -145,7 +148,7 @@ fn broken() -> io::Error {
     io::Error::other("the workbook could not be written (its temporary file failed)")
 }
 
-/// A number column's value as the number Excel holds, when it holds it exactly: plain decimal
+/// A number as the one Excel holds, when it holds it exactly: plain decimal
 /// text (a sign, digits, a point, an exponent) of at most [`EXCEL_DIGITS`] significant digits,
 /// whose double is finite and not below the normal range.
 fn excel_number(v: &str) -> Option<f64> {
@@ -340,39 +343,46 @@ impl<W: Write + Send> RowSink for XlsxWriter<'_, W> {
     }
 
     fn rows(&mut self, rows: &[Row]) -> io::Result<()> {
-        for row in rows {
-            self.check(row, self.rows + 1)?;
-            if self.sheet_row >= self.max_rows || self.sheets == 0 {
-                self.next_sheet()?;
-            }
-            let (r, sheets) = (self.sheet_row, self.sheets);
-            let mut bytes = 0;
-            self.guarded(|w| {
-                let sheet = Self::sheet(&mut w.workbook, sheets)?;
-                for (c, (v, col)) in row.iter().zip(w.columns).enumerate() {
-                    let c = c as u16;
-                    let Some(v) = v else {
-                        if !w.null.is_empty() {
-                            bytes += w.null.len() as u64;
-                            sheet.write_string(r, c, &w.null)?;
-                        }
-                        continue;
-                    };
-                    bytes += v.len() as u64;
-                    let number = if col.kind == Kind::Number { excel_number(v) } else { None };
-                    let boolean = if col.kind == Kind::Bool { excel_bool(v) } else { None };
-                    match (number, boolean) {
-                        (Some(n), _) => sheet.write_number(r, c, n)?,
-                        (_, Some(b)) => sheet.write_boolean(r, c, b)?,
-                        _ => sheet.write_string(r, c, *v)?,
-                    };
-                }
-                Ok(())
-            })?;
-            self.sheet_row += 1;
-            self.rows += 1;
-            self.bytes += bytes;
+        rows.iter().try_for_each(|row| self.row_classed(row, &[]))
+    }
+
+    fn row_classed(&mut self, row: &Row, classes: &[Option<StorageClass>]) -> io::Result<()> {
+        self.check(row, self.rows + 1)?;
+        if self.sheet_row >= self.max_rows || self.sheets == 0 {
+            self.next_sheet()?;
         }
+        let (r, sheets) = (self.sheet_row, self.sheets);
+        let mut bytes = 0;
+        self.guarded(|w| {
+            let sheet = Self::sheet(&mut w.workbook, sheets)?;
+            for (i, (v, col)) in row.iter().zip(w.columns).enumerate() {
+                let c = i as u16;
+                let Some(v) = v else {
+                    if !w.null.is_empty() {
+                        bytes += w.null.len() as u64;
+                        sheet.write_string(r, c, &w.null)?;
+                    }
+                    continue;
+                };
+                bytes += v.len() as u64;
+                let kind = match classes.get(i).copied().flatten() {
+                    Some(StorageClass::Integer | StorageClass::Real) => Kind::Number,
+                    Some(StorageClass::Text | StorageClass::Blob | StorageClass::TextNotUtf8) => Kind::Text,
+                    None => col.kind,
+                };
+                let number = if kind == Kind::Number { excel_number(v) } else { None };
+                let boolean = if kind == Kind::Bool { excel_bool(v) } else { None };
+                match (number, boolean) {
+                    (Some(n), _) => sheet.write_number(r, c, n)?,
+                    (_, Some(b)) => sheet.write_boolean(r, c, b)?,
+                    _ => sheet.write_string(r, c, *v)?,
+                };
+            }
+            Ok(())
+        })?;
+        self.sheet_row += 1;
+        self.rows += 1;
+        self.bytes += bytes;
         Ok(())
     }
 
