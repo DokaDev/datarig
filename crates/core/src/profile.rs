@@ -104,6 +104,11 @@ fn redact_dsn(text: &str) -> String {
 pub const MISREAD_ADDRESS: &str =
     "the name of the server or the database has something else in it, such as options after a semicolon";
 
+/// Server `host` of a field, for the user to see: [`HIDDEN_DSN`] when it has more in it than a name.
+pub fn shown_server(host: &str) -> &str {
+    if dsn::misread_server(host) { HIDDEN_DSN } else { host.trim() }
+}
+
 /// In place of a connection string of which nothing can be shown for certain.
 pub const HIDDEN_DSN: &str = "(DSN)";
 
@@ -437,7 +442,7 @@ impl ConnectionConfig {
     pub fn misread_address(&self) -> bool {
         match &self.dsn {
             Some(text) => dsn::misread(text),
-            None => [&self.host, &self.database].into_iter().any(|s| dsn::secret_of_field(s).is_some()),
+            None => dsn::misread_server(&self.host) || dsn::secret_of_field(&self.database).is_some(),
         }
     }
 
@@ -456,8 +461,11 @@ impl ConnectionConfig {
             // An older version could put the options of a pasted address into these two.
             None => {
                 let hidden = |s: &str| dsn::secret_of_field(s).is_some();
-                let host =
-                    if hidden(&self.host) { HIDDEN_DSN.into() } else { dsn::host_port(&self.host, Some(self.port)) };
+                let host = if dsn::misread_server(&self.host) {
+                    HIDDEN_DSN.into()
+                } else {
+                    dsn::host_port(&self.host, Some(self.port))
+                };
                 let database = if hidden(&self.database) { String::new() } else { self.database.clone() };
                 (host, database, self.sslmode.clone())
             }

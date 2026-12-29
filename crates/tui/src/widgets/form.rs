@@ -848,16 +848,20 @@ pub(crate) fn draw_profile_form(app: &mut App, area: Rect, buf: &mut Buffer) -> 
             _ => {
                 let mask = matches!(f, Field::Password | Field::SshSecret);
                 let inp = form.input_mut(f)?;
-                let named = matches!(f, Field::Host | Field::User | Field::Database);
-                let hide = datarig_core::profile::dsn::secret_of_field(inp.text()).filter(|_| named);
-                let cx = inp.render(
-                    Rect::new(x, y, input_w, 1),
-                    buf,
-                    Style::new().fg(th.fg).patch(field_bg),
-                    focused,
-                    mask,
-                    hide,
-                );
+                use datarig_core::profile::dsn;
+                let hide = match f {
+                    Field::Host | Field::SshHost => dsn::secrets_of_server(inp.text()),
+                    Field::User | Field::SshUser | Field::Database => {
+                        dsn::secret_of_field(inp.text()).into_iter().collect()
+                    }
+                    _ => Vec::new(),
+                };
+                let at = Rect::new(x, y, input_w, 1);
+                let style = Style::new().fg(th.fg).patch(field_bg);
+                let cx = match hide.is_empty() {
+                    true => inp.render(at, buf, style, focused, mask, None),
+                    false => inp.render_hiding(at, buf, style, focused, &hide),
+                };
                 if focused {
                     cursor = Some((cx, y));
                 }

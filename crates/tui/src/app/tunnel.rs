@@ -28,6 +28,7 @@
 use super::password::{EnvLookup, Secret};
 use super::*;
 use datarig_core::fault::ErrorLog;
+use datarig_core::profile::shown_server;
 use datarig_core::profile::ssh::{SshAuth, SshSettings};
 use datarig_core::profile::tunnel::{Route, RouteError, TunnelId, TunnelPreset, route};
 use datarig_core::secret::Lookup;
@@ -520,7 +521,7 @@ impl App {
         self.test_seq += 1;
         let seq = self.test_seq;
         let tunnel = Some(TunnelTest {
-            host: settings.host.trim().to_string(),
+            host: shown_server(&settings.host).to_string(),
             name: cfg.name.clone(),
             settings: settings.clone(),
             stage: None,
@@ -692,7 +693,7 @@ impl App {
                     k.tunnel = Some(stage);
                 }
                 if let Some(p) = self.profile(id) {
-                    let host = p.ssh.as_ref().map(|s| s.host.trim().to_string()).unwrap_or_default();
+                    let host = p.ssh.as_ref().map(|s| shown_server(&s.host).to_string()).unwrap_or_default();
                     let stage = self.i18n.label(stage_label(stage)).to_string();
                     let m = Notice::new(Msg::SshConnecting { name: p.name.clone(), host, stage }, Level::Info);
                     self.show_status(m);
@@ -975,7 +976,7 @@ impl App {
             Owner::Test(_) => (true, ProfileId::new()),
             Owner::Shared(_) => (false, ProfileId::new()),
         };
-        let target = format!("{}@{}", ssh.user.trim(), ssh.host.trim());
+        let target = App::bastion_text(&SshSettings { port: 22, ..ssh.clone() });
         let (title, field, echo, storable) = match &w.ask {
             SecretAsk::Password { .. } => {
                 (Msg::SshPromptPassword { target }, Label::FormFieldPassword.into(), false, true)
@@ -1224,7 +1225,8 @@ impl App {
 
     /// A tunnel failure in words: the hop, and what went wrong at which stage.
     pub(super) fn ssh_error_text(&self, e: &SshError) -> String {
-        let host = format!("{}:{}", e.host, e.port);
+        let server = shown_server(&e.host);
+        let host = format!("{server}:{}", e.port);
         let log = |detail: &str| {
             ErrorLog::new(self.paths.errors_log())
                 .record("ssh.failed", &datarig_core::fault::Fault::other(format!("{host}: {detail}")))
@@ -1232,7 +1234,7 @@ impl App {
         let msg = match &e.kind {
             ErrorKind::HostNotFound(f) => {
                 log(&f.detail);
-                Msg::SshHostNotFound { host: e.host.clone() }
+                Msg::SshHostNotFound { host: server.to_string() }
             }
             ErrorKind::Connect(f) => {
                 log(&f.detail);

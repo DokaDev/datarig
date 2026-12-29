@@ -9,7 +9,9 @@
 
 mod shown;
 
-pub use shown::{Address, address, certain, host_port, misread, secret_of_field, secrets, splits};
+pub use shown::{
+    Address, address, certain, host_port, misread, misread_server, secret_of_field, secrets, secrets_of_server, splits,
+};
 
 use std::fmt;
 

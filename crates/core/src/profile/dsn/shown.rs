@@ -59,6 +59,23 @@ fn holds_password(key: &str) -> Option<bool> {
 /// it.
 const ENDS: [char; 3] = ['@', ';', '#'];
 
+/// The value of a field for a server has more in it than a name: a whole address was pasted there.
+pub fn misread_server(text: &str) -> bool {
+    text.contains("://") || text.rfind('@').is_some_and(|i| i > 0) || secret_of_field(text).is_some()
+}
+
+/// The byte ranges of the value of a field for a server that must not be shown.
+pub fn secrets_of_server(text: &str) -> Vec<(usize, usize)> {
+    match misread_server(text) {
+        true if text.contains("://") => secrets(text),
+        true => {
+            let login = text.rfind('@').filter(|i| *i > 0).map(|at| (0, at));
+            login.into_iter().chain(secret_of_field(text)).collect()
+        }
+        false => Vec::new(),
+    }
+}
+
 /// `text` has a password as an option after a semicolon, as other programs write them.
 fn lists_options(text: &str) -> bool {
     let mut all = text.split(';').skip(1);
@@ -486,6 +503,16 @@ mod tests {
         let text = "sqlserver://sa@h:1/d%3BPwd%3DzzMARK";
         assert!(address(text).is_none() && !hidden(text).contains(PW), "{}", hidden(text));
         assert_eq!(secret_of_field("password=x"), Some((0, 10)));
+        for text in ["ssh://me:zzMARK@h:22", "me:zzMARK@h", "sqlserver://h;password=zzMARK", "h;pwd=zzMARK"] {
+            assert!(misread_server(text), "{text}");
+            let all = secrets_of_server(text);
+            let shown = |i: usize| !all.iter().any(|(from, to)| (*from..*to).contains(&i));
+            let shown: String = text.char_indices().filter(|(i, _)| shown(*i)).map(|(_, c)| c).collect();
+            assert!(!shown.contains(PW), "{text}: {shown}");
+        }
+        for text in ["h", "::1", "fe80::1%en0", "/run/postgresql", "@abstract", "a,b", ""] {
+            assert!(!misread_server(text) && secrets_of_server(text).is_empty(), "{text}");
+        }
         for text in ["h", "me@corp", "pwd"] {
             assert_eq!(secret_of_field(text), None, "{text}");
         }

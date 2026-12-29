@@ -202,6 +202,47 @@ fn a_password_in_a_field_of_its_own_is_on_no_screen() {
     }
 }
 
+/// An address that was pasted into the field for an SSH server, or for the server.
+#[test]
+fn an_address_pasted_into_a_servers_field_is_on_no_screen() {
+    for text in ["ssh://me:zzMARK@bastion", "jdbc:sqlserver://srv;user=sa;password=zzMARK", "Server=srv;Pwd=zzMARK"] {
+        let mut cfg = config("postgres", "");
+        cfg.tunnels[0].settings.host = text.into();
+        for c in &mut cfg.connections {
+            (c.dsn, c.host) = (None, text.into());
+        }
+        cfg.connections[1].ssh =
+            Some(SshSettings { enabled: true, host: text.into(), user: "me".into(), ..SshSettings::default() });
+        let h = Harness::with_config(&cfg, Lang::En);
+        let mut l = Look { h, what: text.to_string() };
+        l.at("the start");
+        select(&mut l.h, |k| matches!(k, RowKind::Tunnel(_)));
+        l.at("the tunnel");
+        l.h.keys("t");
+        l.at("the tunnel's test");
+        l.escape();
+        select(&mut l.h, |k| matches!(k, RowKind::Tunnel(_)));
+        l.h.keys("e");
+        assert!(l.h.form_open(), "{text}");
+        l.at("the tunnel's form");
+        l.escape();
+        for name in ["one", "two", "via"] {
+            l.h.explore(name);
+            l.h.keys("e");
+            assert!(l.h.form_open(), "{text}");
+            for section in ["the form", "its tunnel", "its other settings"] {
+                l.at(section);
+                l.h.ctrl('n');
+            }
+            l.escape();
+            l.h.explore(name);
+            l.h.key(KeyCode::Enter);
+            l.at("connecting");
+            l.escape();
+        }
+    }
+}
+
 fn select(h: &mut Harness, which: impl Fn(&RowKind) -> bool) {
     h.app.focus = datarig_tui::app::Focus::Tree;
     h.app.tunnels_expanded = true;
