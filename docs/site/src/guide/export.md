@@ -64,12 +64,13 @@ status.
 
 - The header row is bold and stays in view. A sheet holds 1,048,575 rows under its header; the
   rows after that go on in `Sheet2`, `Sheet3`, …, each with the header again.
-- A value of a number column is a number only when Excel holds it exactly: at most 15
+- A value of a number column is a number only when Excel shows it exactly: at most 15
   significant digits, within a double's normal range. Anything else (a `bigint` past 15 digits,
   a `numeric` with more digits, `NaN`, `Infinity`) is text, every digit kept. On SQLite this goes
-  for each number, whatever its column's type, and text is text, `'5'` too. Booleans are
-  booleans. Everything else, dates and timestamps included, is the text the database wrote.
-  NULL is an empty cell, or the `null=` text.
+  for each number, whatever its column's type, and text is text, `'5'` too. Excel calculates with
+  about 15 digits as well, so the last digits of a sum of very large numbers may differ.
+- Booleans are booleans. Everything else, dates and timestamps included, is the text the database
+  wrote. NULL is an empty cell, or the `null=` text.
 - A sheet holds 16,384 columns: a wider result is refused before anything is written. A cell
   holds 32,767 characters as Excel counts them (UTF-16 units: an emoji counts two); a longer
   value stops the export there, naming its column and row, and the workbook keeps the rows
