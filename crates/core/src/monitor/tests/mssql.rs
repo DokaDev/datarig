@@ -496,6 +496,12 @@ fn what_follows_an_end_says_a_rollback_and_never_a_guess() {
     assert_eq!(after(rows(&part)), Confirmation::RollingBack(Some(38)));
     assert_eq!(after(rows(&[("open_transactions", "1"), ("mark", "m")])), Confirmation::MayBeRollingBack);
     assert_eq!(after(rows(&[("mark", "m")])), Confirmation::StillThere);
+    // Its connection closes before the session goes: with the same login it is still there.
+    let closing = [("connected", "0"), ("request", "0"), ("request_status", "rollback"), ("mark", "m")];
+    assert_eq!(after(rows(&closing)), Confirmation::RollingBack(None));
+    assert_eq!(after(rows(&[("connected", "0"), ("mark", "m")])), Confirmation::StillThere);
+    let other = [("connected", "0"), ("login", "1799999900000000"), ("mark", "m")];
+    assert_eq!(after(rows(&other)), Confirmation::Gone, "another login on the number");
     // A login that no longer sees other sessions finds none: that is no end.
     assert_eq!(now("0", Vec::new()), Err(DecodeError::NeedsGrant("VIEW SERVER PERFORMANCE STATE")));
     assert!(now("1", rows(&[("id", "71")])).is_err());

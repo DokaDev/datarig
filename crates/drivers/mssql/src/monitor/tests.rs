@@ -186,6 +186,7 @@ fn only_what_proves_that_nothing_was_sent_says_so() {
     assert_eq!(word("sent"), ActionOutcome::Acknowledged { via: Via::Standard });
     assert_eq!((word("gone"), word("replaced")), (stale(Stale::SessionGone), stale(Stale::SessionReplaced)));
     assert_eq!((word("handed on"), word("unseen")), (stale(Stale::HandedOn), needs.clone()));
+    assert_eq!(word("closing"), stale(Stale::CannotTell));
     assert_eq!(word("own"), ActionOutcome::NotSent(NotSent::OwnConnection));
     let refused = ActionOutcome::NotSent(NotSent::Refused(Denied::OnlyGrant(&["ALTER ANY CONNECTION"])));
     assert_eq!((code(Some(6102)), code(Some(300))), (refused, needs));

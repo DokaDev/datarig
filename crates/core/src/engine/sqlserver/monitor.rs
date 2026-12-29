@@ -89,7 +89,7 @@ impl MonitorRules for MssqlMonitorRules {
     }
 
     /// The list is read only by a login that sees every session: the server's own have no
-    /// connection, and a client's without a login is still logging in.
+    /// connection, and a client's without one, or without a login, is logging in or closing.
     fn unidentified(&self, row: &SessionRow) -> Refusal {
         match row.kind {
             SessionKind::Background(_) => Refusal::Background,

@@ -147,7 +147,7 @@ pub(crate) fn tick(want: &Want) -> Vec<String> {
 
 /// Ends session `id` in the batch that checks it is still the one shown: `connected` and `login`
 /// are the marks of its connection and login. One row, one word: what kept it from being sent, or
-/// `sent`. The number alone names nothing, as the server gives it again at once; and a login
+/// `sent`. A client's session without a connection is closing already. The number alone names nothing, as the server gives it again at once; and a login
 /// that does not see other sessions would find none, so that is asked first.
 ///
 /// The check and the `KILL` are two statements of one batch: a session that ends between them,
@@ -155,14 +155,14 @@ pub(crate) fn tick(want: &Want) -> Vec<String> {
 pub(crate) fn end(id: i64, connected: i64, login: u64) -> String {
     let login_mark = "DATEDIFF_BIG(microsecond, '19700101', s.login_time)";
     format!(
-        "SET NOCOUNT ON; DECLARE @there int, @client int, @connection int, @login int; \
+        "SET NOCOUNT ON; DECLARE @there int, @client int, @connected int, @connection int, @login int; \
          IF {SEES} = 0 SELECT N'unseen' ELSE IF {id} = @@SPID SELECT N'own' ELSE BEGIN \
-         SELECT @there = COUNT(*), @client = MAX(CAST(s.is_user_process AS int)), \
+         SELECT @there = COUNT(*), @client = MAX(CAST(s.is_user_process AS int)), @connected = COUNT(c.session_id), \
          @connection = MAX(CASE WHEN {CONNECTED} = {connected} THEN 1 ELSE 0 END), \
          @login = MAX(CASE WHEN {login_mark} = {login} THEN 1 ELSE 0 END) \
          FROM sys.dm_exec_sessions s LEFT JOIN sys.dm_exec_connections c \
          ON c.session_id = s.session_id AND c.parent_connection_id IS NULL WHERE s.session_id = {id}; \
-         IF @there = 0 SELECT N'gone' ELSE IF @client = 0 OR @connection = 0 SELECT N'replaced' \
+         IF @there = 0 SELECT N'gone' ELSE IF @client = 1 AND @connected = 0 SELECT N'closing' ELSE IF @client = 0 OR @connection = 0 SELECT N'replaced' \
          ELSE IF @login = 0 SELECT N'handed on' ELSE BEGIN KILL {id}; SELECT N'sent' END END"
     )
 }

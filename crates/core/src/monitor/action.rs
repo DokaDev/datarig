@@ -188,7 +188,8 @@ pub enum Refusal {
     /// The engine has no command that stops only another session's statement (SQL Server): what
     /// there is ends the session.
     NoCancel,
-    /// SQL Server: the session has not logged in yet, so it cannot be told apart from a later one.
+    /// SQL Server: the session is logging in or closing (it has no login or no connection), so it
+    /// cannot be told apart from a later one.
     LoggingIn,
     /// The session is being rolled back already: ending it would add nothing.
     RollingBack,
@@ -675,6 +676,9 @@ pub fn confirm(kind: ActionKind, target: &ActionTarget, follow: &FollowUp) -> Co
             };
         }
         Some(false) => return Confirmation::Gone,
+        // SQL Server closes a session's connection before the session goes: the same login is the
+        // same session.
+        None if target.thread.is_some() && row.thread == target.thread => {}
         // A hidden start is no proof the session went.
         None => return Confirmation::Unknown,
     }

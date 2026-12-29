@@ -269,6 +269,7 @@ fn outcome(m: &MssqlMonitor, target: &ActionTarget, answer: Result<Vec<Rows>, Fa
                 "own" => ActionOutcome::NotSent(NotSent::OwnConnection),
                 "gone" => stale(Stale::SessionGone),
                 "replaced" => stale(Stale::SessionReplaced),
+                "closing" => stale(Stale::CannotTell),
                 "handed on" => stale(Stale::HandedOn),
                 "unseen" => unseen(),
                 _ => ActionOutcome::OutcomeUnknown,
