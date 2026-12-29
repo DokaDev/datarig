@@ -1277,12 +1277,13 @@ fn screens(lang: Lang) {
                 remember_english(&format!("import_{name}_en_{w}x{h}"), s.h.draw(w, h).backend().buffer());
                 insta::assert_snapshot!(full, s.h.screen(w, h).replace(&home, "~"));
             } else {
-                check_localized(&format!("import_{name}_ko_{w}x{h}"), lang, s.h.draw(w, h).backend().buffer());
+                let code = format!("{lang:?}").to_lowercase();
+                check_localized(&format!("import_{name}_{code}_{w}x{h}"), lang, s.h.draw(w, h).backend().buffer());
             }
         }
     };
-    let tag = if lang == Lang::En { "screens-en" } else { "screens-ko" };
-    let mut s = shop(lang, tag);
+    let tag = format!("screens-{}", format!("{lang:?}").to_lowercase());
+    let mut s = shop(lang, &tag);
     s.file("users.csv", USERS);
     s.open(table());
     s.h.type_text("~/users.csv");
@@ -1337,6 +1338,12 @@ fn the_screens_fit_in_english() {
 #[test]
 fn the_screens_fit_in_korean() {
     screens(Lang::Ko);
+}
+
+#[test]
+fn the_screens_fit_in_japanese() {
+    screens(Lang::En);
+    screens(Lang::Ja);
 }
 
 /// [`table`] with no column but `id` that a row must fill.
@@ -1543,12 +1550,13 @@ fn json_screens(lang: Lang) {
                 remember_english(&format!("import_json_{name}_en_{w}x{h}"), s.h.draw(w, h).backend().buffer());
                 insta::assert_snapshot!(format!("import_json_{name}_{w}x{h}"), s.h.screen(w, h).replace(&home, "~"));
             } else {
-                check_localized(&format!("import_json_{name}_ko_{w}x{h}"), lang, s.h.draw(w, h).backend().buffer());
+                let code = format!("{lang:?}").to_lowercase();
+                check_localized(&format!("import_json_{name}_{code}_{w}x{h}"), lang, s.h.draw(w, h).backend().buffer());
             }
         }
     };
-    let tag = if lang == Lang::En { "json-en" } else { "json-ko" };
-    let mut s = shop(lang, tag);
+    let tag = format!("json-{}", format!("{lang:?}").to_lowercase());
+    let mut s = shop(lang, &tag);
     s.file("users.json", &objects(150, ", \"plan\": \"pro\", \"seats\": 3"));
     s.open(loose());
     s.h.type_text("~/users.json");
@@ -1585,6 +1593,12 @@ fn the_screens_of_a_json_file_fit_in_english() {
 #[test]
 fn the_screens_of_a_json_file_fit_in_korean() {
     json_screens(Lang::Ko);
+}
+
+#[test]
+fn the_screens_of_a_json_file_fit_in_japanese() {
+    json_screens(Lang::En);
+    json_screens(Lang::Ja);
 }
 
 /// Two rows with the same key are found before anything is written, and both are named: of a key of one column and
@@ -2006,12 +2020,13 @@ fn skip_screens(lang: Lang) {
                 remember_english(&format!("import_skip_{name}_en_{w}x{h}"), s.h.draw(w, h).backend().buffer());
                 insta::assert_snapshot!(format!("import_skip_{name}_{w}x{h}"), s.h.screen(w, h).replace(&home, "~"));
             } else {
-                check_localized(&format!("import_skip_{name}_ko_{w}x{h}"), lang, s.h.draw(w, h).backend().buffer());
+                let code = format!("{lang:?}").to_lowercase();
+                check_localized(&format!("import_skip_{name}_{code}_{w}x{h}"), lang, s.h.draw(w, h).backend().buffer());
             }
         }
     };
-    let tag = if lang == Lang::En { "skip-en" } else { "skip-ko" };
-    let mut s = shop(lang, tag);
+    let tag = format!("skip-{}", format!("{lang:?}").to_lowercase());
+    let mut s = shop(lang, &tag);
     on_the_key(&mut s, table());
     s.h.key(KeyCode::Enter);
     s.h.key(KeyCode::Down);
@@ -2020,7 +2035,7 @@ fn skip_screens(lang: Lang) {
     shot(&mut s, "chosen");
     let _ = std::fs::remove_dir_all(&s.home);
 
-    let mut s = shop(lang, tag);
+    let mut s = shop(lang, &tag);
     let mut text = String::from("id,email,name,nickname\n");
     (1..=2_000).for_each(|n| text += &format!("{},e{n}@x,Ann {n},\n", n + 4));
     s.check_beside("users.csv", &text, &|row| row % 13 == 3);
@@ -2033,12 +2048,12 @@ fn skip_screens(lang: Lang) {
     shot(&mut s, "report");
     let _ = std::fs::remove_dir_all(&s.home);
 
-    let mut s = shop(lang, tag);
+    let mut s = shop(lang, &tag);
     s.check_beside("users.csv", USERS, &|_| true);
     shot(&mut s, "all_there");
     let _ = std::fs::remove_dir_all(&s.home);
 
-    let mut s = shop(lang, tag);
+    let mut s = shop(lang, &tag);
     let mut t = users_structure();
     t.triggers[0].enabled = true;
     s.columns(t, "users.csv", USERS);
@@ -2056,6 +2071,12 @@ fn the_screens_of_rows_left_out_fit_in_korean() {
     // What the Korean screens are held to is what the English ones show.
     skip_screens(Lang::En);
     skip_screens(Lang::Ko);
+}
+
+#[test]
+fn the_screens_of_rows_left_out_fit_in_japanese() {
+    skip_screens(Lang::En);
+    skip_screens(Lang::Ja);
 }
 
 /// What became of an import is asked by the first row that was sent, not by one that was there before it; and by none
