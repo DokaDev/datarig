@@ -4,8 +4,7 @@
 
 use datarig_core::driver::{Capabilities, DbError, EditFormat, ExplainFormat};
 use datarig_core::engine::{
-    EngineFacts, EngineId, EngineSpec, Fact, MSSQL_MONITOR, MonitorRules, MssqlFacts, PingIdentity, Provider,
-    ServerFacts, Topology, Version, Why,
+    EngineFacts, EngineId, EngineSpec, Fact, MssqlFacts, PingIdentity, Provider, ServerFacts, Topology, Version, Why,
 };
 use datarig_core::monitor::MonitorFormat;
 use datarig_core::monitor::format::MssqlMonitor;
@@ -51,7 +50,7 @@ pub(crate) fn capabilities() -> Capabilities {
         export: true,
         manual_commit,
         edit: Some(EDIT),
-        monitor: false,
+        monitor: true,
     }
 }
 
@@ -71,16 +70,12 @@ pub(crate) const NAMES_SQL: &str = "SELECT CASE WHEN N'abcdefghijklmnopqrstuvwxy
 /// Which session the connection is: its number, when it logged in, and whether its login may see
 /// the other sessions of the server (without that permission it sees its own only, and one that
 /// is not listed says nothing): `VIEW SERVER STATE` shows them, and so does SQL Server 2022's `VIEW
-/// SERVER PERFORMANCE STATE` alone. Read in one batch with [`NAMES_SQL`].
+/// SERVER PERFORMANCE STATE` alone. Last, the mark of the login as the monitor reads it
+/// (`meta::monitor`). Read in one batch with [`NAMES_SQL`].
 pub(crate) const SESSION_SQL: &str = "SELECT CAST(@@SPID AS int), CONVERT(varchar(23), s.login_time, 126), \
      CASE WHEN HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER STATE') = 1 \
-     OR HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER PERFORMANCE STATE') = 1 THEN 1 ELSE 0 END FROM sys.dm_exec_sessions s WHERE s.session_id = @@SPID";
-
-/// The monitor's rules. The engine's row does not name them while the app does not offer the
-/// monitor.
-pub(crate) fn monitor_rules() -> Result<&'static dyn MonitorRules, Why> {
-    Ok(MSSQL_MONITOR)
-}
+     OR HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER PERFORMANCE STATE') = 1 THEN 1 ELSE 0 END, \
+     DATEDIFF_BIG(microsecond, '19700101', s.login_time) FROM sys.dm_exec_sessions s WHERE s.session_id = @@SPID";
 
 /// What the monitor reads the server with, from what its probe found.
 pub(crate) fn monitor_format(m: MssqlMonitor) -> MonitorFormat {

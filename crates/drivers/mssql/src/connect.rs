@@ -164,10 +164,19 @@ pub(crate) async fn run(conn: &mut Conn, sql: &str) -> Result<(), DbError> {
     stream.into_results().await.map(drop).map_err(|e| db_error(&e))
 }
 
+/// What a connection learnt of its own server session as it opened ([`engine::SESSION_SQL`]).
+#[derive(Default)]
+pub(crate) struct OwnFacts {
+    /// The query that says whether it is still on the server ([`engine::session_there`]).
+    pub(crate) there: Option<String>,
+    /// Its number and the mark of its login.
+    pub(crate) session: Option<(i64, u64)>,
+}
+
 /// What the server is: its version, edition and provider ([`engine::facts_of`]), refused when
-/// it is older than the oldest version the driver works with; its version line; and the query that
-/// says whether this session is still on it ([`engine::session_there`]).
-pub(crate) async fn facts(conn: &mut Conn) -> Result<(ServerFacts, String, Option<String>), DbError> {
+/// it is older than the oldest version the driver works with; its version line; and what this
+/// session is on it.
+pub(crate) async fn facts(conn: &mut Conn) -> Result<(ServerFacts, String, OwnFacts), DbError> {
     let row = conn
         .simple_query(engine::FACTS_SQL)
         .await
@@ -181,27 +190,31 @@ pub(crate) async fn facts(conn: &mut Conn) -> Result<(ServerFacts, String, Optio
     let edition_number = row.try_get::<i32, _>(1).ok().flatten();
     let edition = text(2);
     let line = text(3).unwrap_or_default();
-    let (names, there) = match names_and_session(conn).await {
+    let (names, own) = match names_and_session(conn).await {
         Some(read) => read,
         // The session's own row was refused, which fails nothing.
-        None => (names_ignore_case(conn).await, None),
+        None => (names_ignore_case(conn).await, OwnFacts::default()),
     };
     let facts = engine::facts_of(product.as_deref(), edition_number, edition, names);
     engine::supported(&facts)?;
-    Ok((facts, engine::first_line(&line), there))
+    Ok((facts, engine::first_line(&line), own))
 }
 
 /// The server's answers to [`engine::NAMES_SQL`] and [`engine::SESSION_SQL`], read in one batch;
 /// `None` when it refuses one.
-async fn names_and_session(conn: &mut Conn) -> Option<(Option<bool>, Option<String>)> {
+async fn names_and_session(conn: &mut Conn) -> Option<(Option<bool>, OwnFacts)> {
     let sql = format!("{}; {}", engine::NAMES_SQL, engine::SESSION_SQL);
     let sets = conn.simple_query(sql).await.ok()?.into_results().await.ok()?;
     let names = sets.first()?.first()?.try_get::<i32, _>(0).ok().flatten().map(|same| same == 1);
-    let there = sets.get(1).and_then(|rows| rows.first()).and_then(|r| {
+    let own = sets.get(1).and_then(|rows| rows.first()).map(|r| {
         let number = |i: usize| r.try_get::<i32, _>(i).ok().flatten();
-        engine::session_there(number(0), r.try_get::<&str, _>(1).ok().flatten(), number(2))
+        let login = r.try_get::<i64, _>(3).ok().flatten().and_then(|t| u64::try_from(t).ok());
+        OwnFacts {
+            there: engine::session_there(number(0), r.try_get::<&str, _>(1).ok().flatten(), number(2)),
+            session: number(0).map(i64::from).zip(login),
+        }
     });
-    Some((names, there))
+    Some((names, own.unwrap_or_default()))
 }
 
 /// The server's answer to [`engine::NAMES_SQL`]; `None` when it gives none, which fails nothing:

@@ -12,9 +12,7 @@ fn it_serves_sql_server_and_runs_statements_whose_held_results_are_read_to_their
     assert!(caps.introspection && caps.key_metadata && caps.structure && caps.ddl);
     // A session opens in a database of the caller's choice.
     assert!(caps.contexts);
-    assert!(caps.export);
-    // Its sessions read, but the app does not offer them yet.
-    assert!(!caps.monitor);
+    assert!(caps.export && caps.monitor);
     let edit = Some(datarig_core::driver::EditFormat::Mssql);
     assert_eq!((caps.explain, caps.edit), (Some(datarig_core::driver::ExplainFormat::MssqlShowplanXml), edit));
     // Manual commit is the engine's rule, not the driver's.

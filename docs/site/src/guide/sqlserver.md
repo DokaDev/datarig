@@ -134,7 +134,7 @@ for `g p`. NULL is written as `NULL`, and the CSV and JSON exports write every v
 | Row estimates | Yes | The root's estimate of the plan, never run. |
 | Startup SQL | Partly | Only `SET` of `DEADLOCK_PRIORITY`, `LOCK_TIMEOUT`, `NOCOUNT`, `XACT_ABORT` and `TRANSACTION ISOLATION LEVEL` ([Startup SQL](startup-sql.md)). |
 | Cancel a running statement | Yes | TDS's attention signal on the session's own connection; the tab's connection stays open. |
-| Server monitor | No | Not built for SQL Server yet ([#672](https://github.com/DokaDev/datarig/issues/672)). |
+| Server monitor | Partly | The load, the sessions, who waits for whom, and ending a session. The login needs `VIEW SERVER PERFORMANCE STATE` (`VIEW SERVER STATE` before SQL Server 2022), and `ALTER ANY CONNECTION` to end one. Replication is not read yet, a statement alone cannot be cancelled, and Azure SQL Database is refused ([Server monitor](monitoring.md)). |
 
 ## Plans and `ANALYZE`
 
@@ -265,4 +265,5 @@ rules on SQL Server:
 
 - Signing in other than with a SQL login
   ([#673](https://github.com/DokaDev/datarig/issues/673)).
-- The server monitor ([#672](https://github.com/DokaDev/datarig/issues/672)).
+- In the server monitor: replication ([#1289](https://github.com/DokaDev/datarig/issues/1289)) and
+  Azure SQL Database ([#1290](https://github.com/DokaDev/datarig/issues/1290)).

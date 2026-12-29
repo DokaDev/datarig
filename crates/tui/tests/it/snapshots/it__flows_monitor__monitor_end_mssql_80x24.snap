@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_monitor.rs
+expression: "h.screen(80, 24)"
+---
+╭ Explorer ────────────╮ ⠋ console 1 ×  2 Monitor: local-pg ×  +                
+│  ＋ New connection   │╭ Monitor: local-pg ───────────────────────────────────╮
+│▾ Connections 1       ││ SQL Server 16.0.4325.4 · up 41d3h · max 32767 conne… │
+│  ▾ ●   l╭ End the session? ────────────────────────────────────────╮every 2s │
+│    ▾ dat│                                                          │         │
+│      ▸ a│ Session 4211: datarig on datarig                         │ent      │
+│      ▸ p│ Client: 10.0.0.7                                         │un in y… │
+│      ▸ s│ State: idle in transaction                               │ dbo.or… │
+│         │ Transaction open for 12m01s                              │ FROM d… │
+│         │ Statement: last run in your tab 'console 1': SELECT id   │ … FROM… │
+│         │ AS last_ran FROM orders                                  │         │
+│         │ Its open transaction is rolled back.                     │         │
+│         │ The rollback can take as long as its changes did, and    │         │
+│         │ its locks stay until it is done                          │         │
+│         │ This is your tab 'console 1': ending it closes that      │         │
+│         │ tab's session                                            │         │
+│         │                                                          │         │
+│         │                [ Keep ]     End session                  │         │
+│         ╰─────────────────── y end the session · Enter/n/Esc keep ─╯         │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+╰──────────────────────╯╰──────────────────────────────────────────────────────╯
+ local-pg │                                                                  EN

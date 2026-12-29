@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_monitor.rs
+expression: "h.screen(80, 24)"
+---
+╭ Explorer ────────────╮ ⠋ console 1 ×  2 Monitor: local-pg ×  +                
+│  ＋ New connection   │╭ Monitor: local-pg ───────────────────────────────────╮
+│▾ Connections 1       ││ SQL Server 16.0.4325.4 · up 41d3h · max 32767 conne… │
+│  ▾ ●   local-pg      ││ 1  2  3 Locks (1)  4                        every 2s │
+│    ▾ datarig default ││ 1 waiting for a lock                                 │
+│      ▸ analytics     ││ ▸ 4211 datarig · idle in transaction 12m01s · last … │
+│      ▸ public        ││   └ 4310 web · waits 1m58s for LCK_M_X on KEY dbo.o… │
+│      ▸ shop          ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││──────────────────────────────────────────────────────│
+│                      ││  ▸ 4211 datarig · idle in transaction 12m01s · last  │
+│                      ││  run in your tab 'console 1': SELECT id AS last_ran  │
+│                      ││  FROM orders                                         │
+╰──────────────────────╯╰──────────────────────────────────────────────────────╯
+ local-pg │    │ v view · Enter detail · X end · / filter · a idle · p pause EN

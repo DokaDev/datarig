@@ -47,6 +47,10 @@ impl Cx<'_> {
         let mut out = Lines::new();
         let dim = Style::new().fg(th.fg_dim);
         let head = Style::new().fg(th.fg).add_modifier(Modifier::BOLD);
+        if self.terms.is_some_and(|t| !t.reads_replication) {
+            wrapped(&mut out, "", &self.label(Label::MonitorReplNotRead), w, dim);
+            return out;
+        }
         if let Some(e) = &m.replication_error {
             wrapped(&mut out, "", &self.msg(Msg::MonitorReplFailed { error: e.clone() }), w, Style::new().fg(th.error));
         }

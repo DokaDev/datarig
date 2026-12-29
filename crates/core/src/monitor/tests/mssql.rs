@@ -473,8 +473,8 @@ fn an_end_is_offered_only_for_a_client_told_apart_and_a_cancel_never() {
     assert_eq!(end(&one(&[("login", "-2208988800000000")])), refuse(Refusal::LoggingIn));
     assert_eq!(end(&one(&[("connected", "0")])), refuse(Refusal::LoggingIn));
     assert_eq!(end(&one(&[("request", "0"), ("request_status", "rollback")])), refuse(Refusal::RollingBack));
-    // The row of the registry does not offer it yet; nor do its rules read another engine's.
-    assert_eq!(action::decide(&format, &running, false, ActionKind::Terminate), refuse(Refusal::Engine(Why::NotBuilt)));
+    // The registry's row gives these rules, which read no other engine's format.
+    assert_eq!(action::decide(&format, &running, false, ActionKind::Terminate), end(&running));
     assert_eq!(action::rules_for_with(Ok(MSSQL_MONITOR), &pg(170011).into()).err(), Some(Why::EnginesDisagree));
 }
 
@@ -613,6 +613,25 @@ fn the_whole_text_is_given_only_for_the_statement_the_list_showed() {
 }
 
 #[test]
+fn a_start_worked_out_from_an_age_may_move_and_the_statement_stays_the_same() {
+    let ask = |started: i64, mark: &str| TextAsk {
+        session: SessionKey { id: 70, started: Some(Timestamp(1)) },
+        query_started: Some(Timestamp(started)),
+        start: "UPDATE".into(),
+        seen: Timestamp(NOW),
+        stamp: Some(StatementStamp::Mssql { mark: mark.into() }),
+    };
+    assert!(ask(1_000, "m").same_statement(&ask(2_000, "m"), false));
+    assert!(!ask(1_000, "m").same_statement(&ask(1_000, "n"), false));
+}
+
+#[test]
+fn an_idle_sessions_last_batch_has_an_age_too() {
+    let list = read(&vec![session_row(&[("elapsed_ms", "720000"), ("open_transactions", "1")])], &Vec::new(), IDLE);
+    assert_eq!(list.rows[0].query_started, Some(Timestamp(NOW - 720_000_000)));
+}
+
+#[test]
 fn the_server_line_names_what_it_is() {
     let s = tick(&ALL).server.unwrap();
     assert_eq!(s.version, "SQL Server 16.0.4325.4");
@@ -653,4 +672,24 @@ fn a_session_told_to_wait_alone_twice_is_one_line() {
     let nodes: Vec<Holder> = tree.lines.iter().map(|l| l.node.clone()).collect();
     assert_eq!(nodes, [1, 2, 5, 9].map(Holder::Session));
     assert_eq!((tree.lines[0].alone, tree.lines[1].alone, tree.lines[3].alone, tree.waiting), (true, false, true, 4));
+}
+
+#[test]
+fn the_question_datarig_asks_itself_is_no_statement_of_a_session() {
+    let row = |program: &str, query: &str, more: &[(&str, &str)]| {
+        let cells = [&[("program", program), ("query", query)], more].concat();
+        read(&vec![session_row(&cells)], &Vec::new(), IDLE).rows.remove(0)
+    };
+    let is_check = |r: &SessionRow| r.query.is_none() && extra(r, ExtraKey::OwnCheck) == Some("1");
+    for check in [mssql::OWN_CHECK, mssql::OWN_CHECK_WITH_WAIT] {
+        assert!(is_check(&row("datarig-q-1a2b", check, &[("open_transactions", "1")])));
+        // Another program's, another text, or one that runs now is shown as it is.
+        for shown in [
+            row("app", check, &[]),
+            row("datarig-q-1a2b", &format!("{check} "), &[]),
+            row("datarig-q-1a2b", check, &[("request", "0")]),
+        ] {
+            assert!(!is_check(&shown) && shown.query.is_some());
+        }
+    }
 }

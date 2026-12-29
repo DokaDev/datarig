@@ -2760,7 +2760,7 @@ fn own_tab_running(text: &str) -> (Harness, usize, u64) {
 
 /// [`own_tab_running`] with a monitor of `format` listing `rows()` (session 4211 listing `text`).
 fn own_tab_running_on(text: &str, format: MonitorFormat, rows: fn() -> Vec<SessionRow>) -> (Harness, usize, u64) {
-    own_tab_answered(text, format, rows, OwnSession::Direct { id: 4211 }, None)
+    own_tab_answered(text, format, rows, OwnSession::Direct { id: 4211, login: None }, None)
 }
 
 /// [`own_tab_running_on`], the session answering `own` and showing `shown`.
@@ -3535,4 +3535,300 @@ fn monitor_without_a_profile_says_so() {
     let said = h.app.i18n.label(datarig_i18n::Label::MonitorNoProfile).to_string();
     assert_eq!(error, Some(said), "the command line says why");
     assert_eq!(h.app.tabs.len(), tabs, "no tab opened");
+}
+
+/// A SQL Server whose login may look and end sessions.
+fn mssql_format() -> MonitorFormat {
+    MonitorFormat::SqlServer(datarig_core::monitor::MssqlMonitor {
+        version: 16,
+        may_end: true,
+        flavour: Flavour::Standard,
+    })
+}
+
+/// The login's mark of session `id` in [`mssql_rows`].
+const LOGIN: u64 = 1_794_056_400_000_000;
+
+/// A SQL Server's sessions: a tab of this window idle in a transaction whose last batch is
+/// datarig's own question (4211), who waits for it (4310), and one being rolled back (4320).
+fn mssql_rows() -> Vec<SessionRow> {
+    let mark = |r: &mut SessionRow| {
+        r.thread = Some(LOGIN);
+        r.statement = Some(StatementStamp::Mssql { mark: format!("m{}", r.key.id) });
+        r.client = Some("10.0.0.7".into());
+    };
+    let mut tab = session(4211, "datarig", SessionState::IdleInTx, 720.0, "");
+    tab.query = None;
+    tab.extra =
+        vec![datarig_core::monitor::Extra { key: datarig_core::monitor::ExtraKey::OwnCheck, value: "1".into() }];
+    let mut waiter =
+        session(4310, "web", SessionState::Active, 118.0, "UPDATE dbo.orders SET status = 'paid' WHERE id = 7");
+    waiter.wait = Some(Wait { class: WaitClass::Lock, name: "LCK_M_X".into() });
+    waiter.blocked_by = Some(vec![datarig_core::monitor::Blocker::Session(4211)]);
+    let mut rolling = session(4320, "etl", SessionState::RollingBack(Some(38)), 41.0, "DELETE FROM dbo.log");
+    rolling.wait = Some(Wait { class: WaitClass::Io, name: "IO_COMPLETION".into() });
+    let mut own = session(4400, "datarig", SessionState::Active, 0.0, "SELECT … FROM sys.dm_exec_sessions");
+    own.monitor = true;
+    let mut all = vec![tab, waiter, rolling, own];
+    all.iter_mut().for_each(mark);
+    all
+}
+
+/// [`snapshot`] of SQL Server: its own line, counters and what is known of the server.
+fn mssql_snapshot(secs: f64, n: u64, rows: Vec<SessionRow>) -> Snapshot {
+    use datarig_core::monitor::{Extra, ExtraKey};
+    let mut s = snapshot(secs, n, rows, true);
+    let counters = [
+        (CounterKind::Batches, n),
+        (CounterKind::PageRequests, n * 100),
+        (CounterKind::PageReads, n),
+        (CounterKind::PageWrites, n / 2),
+        (CounterKind::LockWaits, n / 100),
+        (CounterKind::Deadlocks, 0),
+    ];
+    s.sample.counters = counters.map(|(kind, value)| Counter { kind, value }).to_vec();
+    s.gauges.retain(|g| !matches!(g.kind, GaugeKind::Hidden | GaugeKind::StateUnknown));
+    let server = s.server.as_mut().unwrap();
+    server.version = "SQL Server 16.0.4325.4".into();
+    server.max_connections = Some(32_767);
+    server.cache_bytes = None;
+    server.extra = [
+        (ExtraKey::Edition, "Developer Edition (64-bit)"),
+        (ExtraKey::CommittedMemory, "3025160"),
+        (ExtraKey::CpuCount, "8"),
+        (ExtraKey::Hadr, "off"),
+    ]
+    .map(|(key, value)| Extra { key, value: value.into() })
+    .to_vec();
+    s
+}
+
+fn mssql_locks(secs: f64) -> LockList {
+    LockList {
+        time: at(secs),
+        waits: vec![LockWait {
+            waiter: SessionKey { id: 4310, started: Some(at(-3600.0)) },
+            object: LockObject {
+                kind: "KEY".into(),
+                name: Some("dbo.orders".into()),
+                detail: Some("PK_orders".into()),
+                database: Some("shop".into()),
+            },
+            mode: "LCK_M_X".into(),
+            since: Some(at(secs - 118.0)),
+            query_started: None,
+            whole_seconds: false,
+            holders: vec![LockHolder {
+                holder: Holder::Session(4211),
+                modes: Vec::new(),
+                waiting: false,
+                blame: Blame::Proven,
+                explicit: false,
+            }],
+        }],
+        more: 0,
+        blocks: true,
+    }
+}
+
+/// [`own_tab_answered`] on SQL Server, the tab's session having logged in at `login`.
+fn mssql_own_tab(text: &str, login: u64) -> Harness {
+    let own = OwnSession::Direct { id: 4211, login: Some(login) };
+    let (mut h, _, _) = own_tab_answered(text, mssql_format(), mssql_rows, own, None);
+    h.advance(Duration::from_secs(2));
+    let mut rows = mssql_rows();
+    rows[0].application = Some(QUERY_APP.into());
+    rows[0].database = Some("datarig".into());
+    let mut s = mssql_snapshot(4.0, 1824, rows);
+    s.locks = Some(mssql_locks(4.0));
+    answer_read(&mut h, s);
+    select(&mut h, 4211);
+    h.sent();
+    h
+}
+
+#[test]
+fn a_tab_of_this_window_that_holds_others_up_is_named_with_the_last_statement_it_ran() {
+    let text = "SELECT id AS last_ran FROM orders";
+    let mut h = mssql_own_tab(text, LOGIN);
+    let said = "last run in your tab 'console 1': SELECT id AS last_ran";
+    let screen = h.screen(200, 40);
+    assert!(screen.contains(said), "{screen}");
+    h.keys("3");
+    let screen = h.screen(200, 40);
+    assert!(screen.contains("▸ 4211 datarig · idle in transaction") && screen.contains(said), "{screen}");
+    assert!(screen.contains("for LCK_M_X on") && screen.contains("dbo.orders"), "{screen}");
+    h.keys("2X");
+    assert!(h.screen(200, 40).contains(said), "{}", h.screen(200, 40));
+}
+
+#[test]
+fn a_session_that_is_not_the_tabs_is_never_given_the_tabs_statement() {
+    let text = "SELECT id AS last_ran FROM orders";
+    // The number was given again: the row's login is not the tab's.
+    let mut h = mssql_own_tab(text, LOGIN - 10_000);
+    let screen = h.screen(200, 40);
+    assert!(screen.contains("datarig asking about its own transaction"), "{screen}");
+    assert!(!screen.contains("last run in your tab") && !screen.contains("last_ran FROM"), "{screen}");
+    // The tab connected again: what it ran before ran on another session.
+    let mut h = mssql_own_tab(text, LOGIN);
+    h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+    h.advance(Duration::from_millis(10));
+    let screen = h.screen(200, 40);
+    assert!(!screen.contains("last run in your tab") && !screen.contains("last_ran FROM"), "{screen}");
+    assert!(screen.contains("datarig asking about its own transaction"), "{screen}");
+}
+
+#[test]
+fn a_tab_that_connected_again_is_not_given_what_it_ran_before() {
+    let mut h = mssql_own_tab("SELECT id AS last_ran FROM orders", LOGIN);
+    // The new session has the number and the login mark the row shows, and ran nothing yet.
+    let t = h.app.tabs.iter().next().unwrap().id;
+    let tab = h.app.tabs.get_mut(t).unwrap();
+    tab.exec.generation += 1;
+    let screen = h.screen(200, 40);
+    assert!(!screen.contains("last_ran FROM"), "{screen}");
+    assert!(screen.contains("datarig asking about its own transaction"), "{screen}");
+}
+
+#[test]
+fn on_sql_server_c_is_refused_with_why_and_x_says_what_a_rollback_holds_up() {
+    let mut h = sessions_on(Harness::connected(Lang::En), mssql_format(), mssql_rows());
+    select(&mut h, 4310);
+    h.keys("c");
+    assert!(said(&h).contains("no command that cancels only another session's statement"), "{}", said(&h));
+    assert!(actions_sent(&mut h).is_empty());
+    h.keys("X");
+    let screen = h.screen(120, 40);
+    assert!(screen.contains("Its open transaction is rolled back.") && screen.contains("its locks stay"), "{screen}");
+    h.keys("y");
+    let sent = actions_sent(&mut h);
+    assert_eq!((sent.len(), sent[0].1, sent[0].2.thread), (1, ActionKind::Terminate, Some(LOGIN)));
+    h.monitor_db(DbEvent::MonitorActionDone { request: sent[0].0, outcome: ActionOutcome::OutcomeUnknown });
+    assert!(said(&h).contains("its answer was lost"), "{}", said(&h));
+    // One that is being rolled back already.
+    select(&mut h, 4320);
+    h.keys("X");
+    assert!(said(&h).contains("being rolled back already"), "{}", said(&h));
+    assert!(actions_sent(&mut h).is_empty());
+}
+
+#[test]
+fn a_permission_taken_away_clears_what_was_shown_until_r_reads_again() {
+    let mut h = sessions_on(Harness::connected(Lang::En), mssql_format(), mssql_rows());
+    h.advance(Duration::from_secs(2));
+    let t = ticks(&mut h);
+    let needs = || DbError::MonitorNeeds("VIEW SERVER PERFORMANCE STATE");
+    h.monitor_db(DbEvent::MonitorSnapshot { request: t[0].0, result: Err(needs()) });
+    for view in ["1", "2", "3"] {
+        h.keys(view);
+        let screen = h.screen(300, 40);
+        assert!(screen.contains("VIEW SERVER PERFORMANCE STATE"), "{screen}");
+        assert!(!screen.contains("4310") && !screen.contains("No session waits"), "{screen}");
+    }
+    h.advance(Duration::from_secs(60));
+    assert!(ticks(&mut h).is_empty(), "it waits for r");
+    // `r` opens the monitor's connection again; the profile stays connected.
+    let opened = h.roles().len();
+    h.keys("r");
+    assert_eq!((h.roles().len(), h.roles().last()), (opened + 1, Some(&SessionRole::Monitor)));
+    h.monitor_db(DbEvent::Connected);
+    h.monitor_db(DbEvent::Monitor(Err(needs())));
+    assert!(h.screen(300, 40).contains("VIEW SERVER PERFORMANCE STATE"));
+    h.keys("r");
+    h.monitor_db(DbEvent::Connected);
+    h.monitor_db(DbEvent::Monitor(Ok(mssql_format())));
+    let t = ticks(&mut h);
+    h.monitor_db(DbEvent::MonitorSnapshot { request: t[0].0, result: Ok(snapshot(9.0, 1000, mssql_rows(), true)) });
+    h.keys("2");
+    assert!(h.screen(120, 40).contains("4310"));
+}
+
+#[test]
+fn sql_servers_locks_come_with_every_read_and_replication_is_not_asked() {
+    let mut h = sessions_on(Harness::connected(Lang::En), mssql_format(), mssql_rows());
+    h.keys("3");
+    for i in 0..3 {
+        h.advance(Duration::from_secs(2));
+        let asked = lock_asks(&mut h);
+        assert_eq!(asked.iter().map(|a| a.1).collect::<Vec<_>>(), [true], "read {i}");
+        let mut s = snapshot(2.0 * f64::from(i + 1), 1000, mssql_rows(), false);
+        s.locks = Some(mssql_locks(2.0 * f64::from(i + 1)));
+        h.monitor_db(DbEvent::MonitorSnapshot { request: asked[0].0, result: Ok(s) });
+    }
+    h.keys("4");
+    let mut replication = 0;
+    for i in 3..10 {
+        h.advance(Duration::from_secs(2));
+        for c in h.sent() {
+            match c {
+                DbCommand::MonitorReplication { .. } => replication += 1,
+                DbCommand::MonitorTick { request, .. } => {
+                    let s = snapshot(2.0 * f64::from(i + 1), 1000, mssql_rows(), false);
+                    h.monitor_db(DbEvent::MonitorSnapshot { request, result: Ok(s) });
+                }
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(replication, 0);
+    let screen = h.screen(120, 40);
+    assert!(screen.contains("does not read replication on SQL Server yet"), "{screen}");
+    assert!(!screen.contains("not replicating"), "{screen}");
+}
+
+#[test]
+fn a_batch_whose_start_moves_a_little_is_read_whole_once() {
+    let rows = |start: f64| {
+        let mut all = mssql_rows();
+        all[1].query.as_mut().unwrap().shortened = true;
+        all[1].query_started = Some(at(start));
+        all
+    };
+    let mut h = sessions_on(Harness::connected(Lang::En), mssql_format(), rows(-118.0));
+    select(&mut h, 4310);
+    h.key(KeyCode::Enter);
+    let asks = text_asks(&mut h);
+    assert_eq!(asks.len(), 1);
+    h.monitor_db(DbEvent::MonitorQueryText { request: asks[0].0, result: Ok(whole()) });
+    for i in 1..4 {
+        h.advance(Duration::from_secs(2));
+        let sent = h.sent();
+        assert!(!sent.iter().any(|c| matches!(c, DbCommand::MonitorQueryText { .. })), "asked again at read {i}");
+        let request = sent.iter().find_map(|c| match c {
+            DbCommand::MonitorTick { request, .. } => Some(*request),
+            _ => None,
+        });
+        let s = snapshot(2.0 * f64::from(i), 1000, rows(-118.0 - 0.001 * f64::from(i)), false);
+        h.monitor_db(DbEvent::MonitorSnapshot { request: request.unwrap(), result: Ok(s) });
+        assert!(monitor(&h).full_text().is_some(), "kept at read {i}");
+    }
+}
+
+#[test]
+fn sql_server_overview_screens_80x24_and_120x40() {
+    let mut h = Harness::connected(Lang::En);
+    h.driver.monitor.store(true, Ordering::SeqCst);
+    h.command("monitor");
+    h.monitor_db(DbEvent::Connected);
+    h.monitor_db(DbEvent::Monitor(Ok(mssql_format())));
+    for (secs, n) in [(0.0, 1000), (2.0, 1824)] {
+        let t = ticks(&mut h);
+        h.monitor_db(DbEvent::MonitorSnapshot { request: t[0].0, result: Ok(mssql_snapshot(secs, n, mssql_rows())) });
+        h.advance(Duration::from_secs(2));
+    }
+    insta::assert_snapshot!("monitor_overview_mssql_80x24", h.screen(80, 24));
+    insta::assert_snapshot!("monitor_overview_mssql_120x40", h.screen(120, 40));
+}
+
+#[test]
+fn sql_server_screens_80x24_and_120x40() {
+    let text = "SELECT id AS last_ran FROM orders";
+    let mut h = mssql_own_tab(text, LOGIN);
+    for (view, name) in [("2", "sessions"), ("3", "locks"), ("4", "replication"), ("i", "server"), ("i2X", "end")] {
+        h.keys(view);
+        assert!(name == "end" || !h.screen(120, 40).contains("c cancel"));
+        insta::assert_snapshot!(format!("monitor_{name}_mssql_80x24"), h.screen(80, 24));
+        insta::assert_snapshot!(format!("monitor_{name}_mssql_120x40"), h.screen(120, 40));
+    }
 }

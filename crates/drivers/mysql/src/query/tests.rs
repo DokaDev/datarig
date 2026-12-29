@@ -648,8 +648,8 @@ fn a_disagreeing_session_counts_a_mysql8_comment_as_maybe() {
 #[test]
 fn the_shown_id_is_for_display_only() {
     use datarig_core::driver::OwnSession;
-    assert_eq!(own_answer_of(Some(true), true, 7), (OwnSession::Direct { id: 7 }, None));
-    assert_eq!(own_answer_of(Some(true), false, 7), (OwnSession::Direct { id: 7 }, None));
+    assert_eq!(own_answer_of(Some(true), true, 7), (OwnSession::Direct { id: 7, login: None }, None));
+    assert_eq!(own_answer_of(Some(true), false, 7), (OwnSession::Direct { id: 7, login: None }, None));
     assert_eq!(own_answer_of(Some(false), true, 9), (OwnSession::NotDirect, None));
     assert_eq!(own_answer_of(None, true, 7), (OwnSession::NotKnown, Some(7)));
     assert_eq!(own_answer_of(None, false, 7), (OwnSession::NotKnown, None));

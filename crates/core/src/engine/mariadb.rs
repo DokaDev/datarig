@@ -8,8 +8,8 @@ use super::mysql_family::{
     family_keeps_pending, family_read_only_calls, family_read_only_extensions, family_stored_call_hint,
 };
 use super::{
-    ApplierName, ChannelWords, Charts, LagBytes, LastMessage, ReceiverName, ReplicaWho, ReplicationTerms, RoleWords,
-    RoutinesShownTo, SessionIdName, VersionLine, WaitsAsked,
+    AgeOf, ApplierName, ChannelWords, Charts, LagBytes, LastMessage, ReceiverName, ReplicaWho, ReplicationTerms,
+    RoleWords, RoutinesShownTo, SessionIdName, VersionLine, WaitsAsked,
 };
 use super::{
     EditRules, EngineFacts, EngineId, EngineSpec, Fact, FilterCalls, MYSQL_FAMILY, MonitorRules, MonitorTerms,
@@ -171,6 +171,10 @@ const MARIADB_TERMS: MonitorTerms = MonitorTerms {
     waits_asked: WaitsAsked::All,
     charts: Charts::StatementsAndCommands,
     start_in_seconds: true,
+    age_of: AgeOf::Statement,
+    wait_names_alone: false,
+    locks_with_sessions: false,
+    reads_replication: true,
     end_says_rollback: false,
     replication: ReplicationTerms {
         channels: ChannelWords::Named,

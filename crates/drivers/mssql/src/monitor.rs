@@ -12,7 +12,7 @@
 //! the next read shows everything again once the permission is back.
 
 use crate::connect::db_error;
-use crate::engine::{monitor_format, monitor_rules};
+use crate::engine::monitor_format;
 use crate::meta::monitor as sql;
 use crate::session::{Served, ends_session};
 use crate::values;
@@ -278,9 +278,7 @@ fn outcome(m: &MssqlMonitor, target: &ActionTarget, answer: Result<Vec<Rows>, Fa
         },
         Err(Failure::Failed { code: Some(code), .. }) => {
             let error = NativeError::Mssql { number: code };
-            if let Some(why) =
-                action::denied_with(monitor_rules(), &monitor_format(m.clone()), target, Via::Standard, error)
-            {
+            if let Some(why) = action::denied(&monitor_format(m.clone()), target, Via::Standard, error) {
                 return ActionOutcome::NotSent(NotSent::Refused(why));
             }
             match code {

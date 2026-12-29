@@ -3494,3 +3494,53 @@ async fn text_that_is_not_utf16_is_never_written_as_if_it_were_the_value() {
     execute(&session, &mut events, 1, held).await;
     session.close();
 }
+
+/// The Monitor tab on a real server: a tab of this window that holds a transaction open is named
+/// with what it ran last, and a login that sees only itself is told the permission it needs.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_monitor_names_this_windows_own_tab_and_the_permission_a_login_needs() {
+    let Some(url) = url("the_monitor_names_this_windows_own_tab_and_the_permission_a_login_needs") else { return };
+    let admin = std::env::var("DATARIG_TEST_MSSQL_ADMIN_URL").expect("DATARIG_TEST_MSSQL_ADMIN_URL beside the other");
+    let _schema = SCHEMA.read().await;
+    let profile = |dsn: String| ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(dsn),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let monitor = |a: &App| a.monitor_of(a.tab().id).is_some_and(|m| m.snapshot.is_some());
+    let (mut app, mut rx) = app_with(profile(admin));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    app.run(vec!["BEGIN TRAN; SELECT 1 AS zz_last_ran".into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
+    command(&mut app, "monitor");
+    pump(&mut app, &mut rx, 30, monitor).await;
+    key(&mut app, KeyCode::Char('2'));
+    let said = "last run in your tab 'console 1': BEGIN TRAN; SELECT 1 AS zz_last_ran";
+    let start = Instant::now();
+    while !screen(&mut app, 260, 50).contains(said) {
+        assert!(start.elapsed() < Duration::from_secs(20), "{}", screen(&mut app, 200, 50));
+        // The tab's session is asked which one it is once the monitor reads.
+        let _ = tokio::time::timeout(Duration::from_millis(200), rx.recv()).await.map(|ev| {
+            app.on_app_event(ev.expect("an event"));
+        });
+        app.on_tick(Instant::now());
+    }
+    drop(app);
+
+    let (mut app, mut rx) = app_with(profile(url));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    command(&mut app, "monitor");
+    let refused = |a: &App| {
+        use datarig_tui::app::monitor::MonState;
+        a.monitor_of(a.tab().id).is_some_and(|m| matches!(&m.state, MonState::Unavailable(_)))
+    };
+    pump(&mut app, &mut rx, 30, refused).await;
+    let text = screen(&mut app, 300, 40);
+    assert!(text.contains("it needs VIEW SERVER PERFORMANCE STATE"), "{text}");
+}

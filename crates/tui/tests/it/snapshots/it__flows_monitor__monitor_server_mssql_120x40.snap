@@ -1,0 +1,44 @@
+---
+source: crates/tui/tests/it/flows_monitor.rs
+expression: "h.screen(120, 40)"
+---
+╭ Explorer ──────────────────╮ ⠋ console 1 ×  2 Monitor: local-pg ×  +                                                  
+│  ＋ New connection         │╭ Monitor: local-pg ─────────────────────────────────────────────────────────────────────╮
+│▾ Connections 1             ││ SQL Server 16.0.4325.4 · up 41d3h · max 32767 connections                              │
+│  ▾ ●   local-pg            ││ 1 Overview  2 Sessions  3 Locks (1)  4 Replication                            every 2s │
+│    ▾ datarig default       ││┌ Server ──────────────────────────────────────────────────────────────────────────────┐│
+│      ▸ analytics           │││ version        SQL Server 16.0.4325.4                                                ││
+│      ▸ public              │││ provider       none recognised (self-managed, or a provider not listed)              ││
+│      ▸ shop                │││ started        41d3h ago                                                             ││
+│                            │││ connections    41 of 32767                                                           ││
+│                            │││ Edition        Developer Edition (64-bit)                                            ││
+│                            │││ committed_target_kb                                                                  ││
+│                            │││                3025160                                                               ││
+│                            │││ cpu_count      8                                                                     ││
+│                            │││ IsHadrEnabled  off                                                                   ││
+│                            │││                                                                                      ││
+│                            │││ i or Esc closes                                                                      ││
+│                            ││└──────────────────────────────────────────────────────────────────────────────────────┘│
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
+ local-pg │   │ v view · Enter detail · X end · / filter · a idle · p pause · : commands · Space ? help · Space more EN

@@ -184,7 +184,7 @@ fn own_answer(env: &Env<'_>) -> (OwnSession, Option<i64>) {
 /// answer not known.
 pub(crate) fn own_answer_of(own: Option<bool>, shown: bool, id: u64) -> (OwnSession, Option<i64>) {
     match (own, i64::try_from(id)) {
-        (Some(true), Ok(id)) => (OwnSession::Direct { id }, None),
+        (Some(true), Ok(id)) => (OwnSession::Direct { id, login: None }, None),
         (Some(false), _) => (OwnSession::NotDirect, None),
         (Some(true), Err(_)) | (None, Err(_)) => (OwnSession::NotKnown, None),
         (None, Ok(id)) => (OwnSession::NotKnown, shown.then_some(id)),

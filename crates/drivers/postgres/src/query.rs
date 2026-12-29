@@ -439,7 +439,7 @@ impl Own {
 
     fn answer(&self) -> OwnSession {
         match self.direct.get() {
-            Some(true) => OwnSession::Direct { id: i64::from(self.pid) },
+            Some(true) => OwnSession::Direct { id: i64::from(self.pid), login: None },
             Some(false) => OwnSession::NotDirect,
             None => OwnSession::NotKnown,
         }

@@ -47,6 +47,7 @@ use crate::origins;
 use crate::session::{Io, Next, Served, TextSize, Watched};
 use crate::values;
 use datarig_core::driver::{Cell, ColumnMeta, DbCommand, DbError, DbEvent, Outcome, PagingMode, StatementInfo};
+use datarig_core::monitor::decode::mssql::{OWN_CHECK, OWN_CHECK_WITH_WAIT};
 use datarig_core::sql::lexer::{Tok, lex_in};
 use datarig_core::sql::risk::{Class, Classifier};
 use futures::TryStreamExt;
@@ -716,14 +717,14 @@ pub(crate) fn plain_read(sql: &str) -> bool {
 /// number (a session still planning answers with a plan) is no answer: the session's state is
 /// not known.
 pub(crate) async fn trancount(conn: &mut crate::connect::Conn) -> Result<i32, DbError> {
-    let row = numbers(conn, "SELECT @@TRANCOUNT").await?;
+    let row = numbers(conn, OWN_CHECK).await?;
     number(&row, 0)
 }
 
 /// As [`trancount`], and the session's lock wait (`@@LOCK_TIMEOUT` in milliseconds, -1 for
 /// none) in the same round trip.
 pub(crate) async fn trancount_and_wait(conn: &mut crate::connect::Conn) -> Result<(i32, i32), DbError> {
-    let row = numbers(conn, "SELECT @@TRANCOUNT, @@LOCK_TIMEOUT").await?;
+    let row = numbers(conn, OWN_CHECK_WITH_WAIT).await?;
     Ok((number(&row, 0)?, number(&row, 1)?))
 }
 

@@ -8,12 +8,12 @@
 //! run one at a time ([`SERIAL`]).
 
 use datarig_core::driver::{
-    ConnectOptions, DbCommand, DbError, DbEvent, Driver, PagingMode, Session, SessionRole, TxRule,
+    ConnectOptions, DbCommand, DbError, DbEvent, Driver, OwnSession, PagingMode, Session, SessionRole, TxRule,
 };
 use datarig_core::monitor::action::{self, ActionKind, ActionOutcome, ActionTarget, Denied, NotSent, Stale, Via};
 use datarig_core::monitor::locks::{self, Holder, LockObject, Tree};
 use datarig_core::monitor::{
-    Blocker, Confirmation, FollowUp, FullText, GaugeKind, MonitorFormat, SessionKey, SessionList, SessionRow,
+    Blocker, Confirmation, ExtraKey, FollowUp, FullText, GaugeKind, MonitorFormat, SessionKey, SessionList, SessionRow,
     SessionState, SessionsWanted, Snapshot, TextAsk, Timestamp, Tx, Want,
 };
 use datarig_core::profile::ConnectionConfig;
@@ -290,7 +290,7 @@ async fn the_sessions_show_who_waits_for_whom_behind_a_sleeping_head() {
         let writer_row = of(list, "zz-mon-writer").unwrap();
         assert_eq!(head_row.state, SessionState::IdleInTx);
         assert!(matches!(head_row.tx, Tx::Since(_)));
-        assert!(head_row.query.is_some(), "its last batch");
+        assert!(head_row.query_started.is_some(), "when its last batch began");
         assert!(writer_row.query.as_ref().unwrap().text.starts_with("UPDATE"), "{:?}", writer_row.query);
         assert_eq!(writer_row.blocked_by, Some(vec![Blocker::Session(head_row.key.id)]));
         // The reader may wait behind the writer, which is ahead of it in the queue: either way the
@@ -621,6 +621,37 @@ async fn an_end_without_the_permission_or_the_sight_of_others_sends_nothing() {
         let mut looks = Conn::try_open(&login, SessionRole::Monitor, "zz-mon", true).await.expect("a proved login");
         assert_eq!(looks.act(END, &target).await, ActionOutcome::NotSent(NotSent::ReadOnly));
         assert!(m.follow(&target).await.unwrap().row.is_some(), "none of these ended it");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_query_session_names_its_row_and_its_own_question_is_told_apart() {
+    with_database("a_query_session_names_its_row", |url| async move {
+        let mut tab = Conn::open(&url, "zz-mon-tab").await;
+        tab.run(TABLE).await;
+        tab.run("BEGIN TRAN; UPDATE dbo.zz_t SET v = 1 WHERE id = 1").await;
+        let mut m = Conn::monitor(&url).await;
+        for _ in 0..2 {
+            tab.session.send(DbCommand::ServerSession { request: 7 });
+            let own = loop {
+                if let DbEvent::ServerSession { request: 7, own, .. } = tab.event().await {
+                    break own;
+                }
+            };
+            let s = m.when(|l| of(l, "zz-mon-tab").is_some()).await;
+            let r = of(s.sessions.as_ref().unwrap(), "zz-mon-tab").unwrap();
+            assert_eq!(own, OwnSession::Direct { id: r.key.id, login: r.thread });
+            assert!(r.thread.is_some());
+            assert_eq!(r.state, SessionState::IdleInTx);
+            assert!(r.query.is_none() && r.extra.iter().any(|e| e.key == ExtraKey::OwnCheck), "{r:?}");
+        }
+        // A statement alone inside the transaction is the session's last batch itself.
+        tab.run("UPDATE dbo.zz_t SET v = 2 WHERE id = 2").await;
+        let s = m.when(|l| of(l, "zz-mon-tab").is_some_and(|r| r.query.is_some())).await;
+        let r = of(s.sessions.as_ref().unwrap(), "zz-mon-tab").unwrap();
+        assert!(r.query.as_ref().unwrap().text.contains("UPDATE"), "{:?}", r.query);
+        tab.run("ROLLBACK").await;
     })
     .await;
 }

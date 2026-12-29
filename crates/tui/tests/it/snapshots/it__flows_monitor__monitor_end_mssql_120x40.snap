@@ -1,0 +1,44 @@
+---
+source: crates/tui/tests/it/flows_monitor.rs
+expression: "h.screen(120, 40)"
+---
+╭ Explorer ──────────────────╮ ⠋ console 1 ×  2 Monitor: local-pg ×  +                                                  
+│  ＋ New connection         │╭ Monitor: local-pg ─────────────────────────────────────────────────────────────────────╮
+│▾ Connections 1             ││ SQL Server 16.0.4325.4 · up 41d3h · max 32767 connections                              │
+│  ▾ ●   local-pg            ││ 1 Overview  2 Sessions  3 Locks (1)  4 Replication                            every 2s │
+│    ▾ datarig default       ││ 4 of 4 sessions · 37 idle not listed                                                   │
+│      ▸ analytics           ││ id      user       database   state        wait           batch age ▼ statement        │
+│      ▸ public              ││ 4211    datarig    datarig    idle in tra…                12m00s      last run in you… │
+│      ▸ shop                ││ 4310    web        shop       active       LCK_M_X        1m58s       UPDATE dbo.orde… │
+│                            ││ 4320    etl        shop       rolling bac… IO_COMPLETION  41s         DELETE FROM dbo… │
+│                            ││ 4400    datarig    shop       this monitor                0ms         SELECT … FROM s… │
+│                            ││                                                                                        │
+│                            │╭ End the session? ────────────────────────────────────────╮                             │
+│                            ││                                                          │                             │
+│                            ││ Session 4211: datarig on datarig                         │                             │
+│                            ││ Client: 10.0.0.7                                         │                             │
+│                            ││ State: idle in transaction                               │                             │
+│                            ││ Transaction open for 12m01s                              │                             │
+│                            ││ Statement: last run in your tab 'console 1': SELECT id   │                             │
+│                            ││ AS last_ran FROM orders                                  │                             │
+│                            ││ Its open transaction is rolled back.                     │                             │
+│                            ││ The rollback can take as long as its changes did, and    │                             │
+│                            ││ its locks stay until it is done                          │                             │
+│                            ││ This is your tab 'console 1': ending it closes that      │                             │
+│                            ││ tab's session                                            │                             │
+│                            ││                                                          │                             │
+│                            ││                [ Keep ]     End session                  │                             │
+│                            │╰─────────────────── y end the session · Enter/n/Esc keep ─╯                             │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
+ local-pg │                                                                                                          EN

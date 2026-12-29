@@ -15,7 +15,7 @@ use crate::keymap::Ctx;
 use crate::text::{clip, width, wrap, wrap_words};
 use crate::theme;
 use crate::widgets::{panel, put, sparkline};
-use datarig_core::engine::{Charts, MonitorTerms, RoleWords, SessionIdName, VersionLine, WaitsAsked};
+use datarig_core::engine::{AgeOf, Charts, MonitorTerms, RoleWords, SessionIdName, VersionLine, WaitsAsked};
 use datarig_core::monitor::locks::{Blame, Holder, LockObject};
 use datarig_core::monitor::{
     CounterKind, ExtraKey, FullText, GaugeKind, Hidden, MAX_WAITERS, Need, NoSession, Part, SessionKind, SessionRow,
@@ -308,7 +308,8 @@ pub(crate) fn draw_monitor(app: &mut App, area: Rect, buf: &mut Buffer) {
         true => m.actions.iter().rev().take(ACTIONS_SHOWN).map(|e| app.action_line(e, now)).collect(),
         false => Vec::new(),
     };
-    let cx = Cx { i18n: &app.i18n, m, focused, terms, read_key, format_key, own, actions };
+    let own_checks = app.own_checks(id);
+    let cx = Cx { i18n: &app.i18n, m, focused, terms, read_key, format_key, own, own_checks, actions };
     if inner.height == 0 || inner.width < 10 {
         return;
     }
@@ -338,8 +339,10 @@ pub(crate) fn draw_monitor(app: &mut App, area: Rect, buf: &mut Buffer) {
     match cx.waiting() {
         Some(text) => {
             let style = Style::new().fg(th.fg_dim);
-            for (i, l) in
-                wrap(&text, body.width.saturating_sub(2) as usize).iter().take(body.height as usize).enumerate()
+            for (i, l) in crate::text::wrap_words(&text, body.width.saturating_sub(2) as usize)
+                .iter()
+                .take(body.height as usize)
+                .enumerate()
             {
                 put(buf, body.x + 1, body.y + i as u16, l, body.width.saturating_sub(2) as usize, style);
             }
@@ -394,6 +397,9 @@ struct Cx<'a> {
     format_key: String,
     /// The name of the query tab whose own session the selected row is.
     own: Option<String>,
+    /// What is said in place of the statement of a session whose last batch is datarig's own
+    /// question, by session.
+    own_checks: std::collections::HashMap<i64, String>,
     /// The action list's lines, newest first (empty while it is hidden).
     actions: Vec<String>,
 }
@@ -1186,22 +1192,29 @@ impl Cx<'_> {
             0 => self.label(Label::MonitorLocksNone),
             n => self.msg(Msg::MonitorLocksWaiting { n: n.to_string() }),
         };
-        head.push_str(" · ");
-        head.push_str(&match &m.locks {
+        // Read with every list of the sessions: nothing to say of when.
+        let with_sessions = self.terms.is_some_and(|t| t.locks_with_sessions);
+        let read = match &m.locks {
             Some(l) => self.msg(Msg::MonitorLocksReadAgo { time: age(list.time.since(l.time).unwrap_or(0)) }),
             None => {
                 let every = crate::app::monitor::LOCKS_EVERY.max(m.interval.duration());
                 self.msg(Msg::MonitorLocksNotRead { every: format!("{}s", every.as_secs()) })
             }
-        });
+        };
+        if !with_sessions {
+            head.push_str(" · ");
+            head.push_str(&read);
+        }
         put(buf, area.x + 1, y, &head, w, Style::new().fg(th.fg_muted));
         y += 1;
         // What the reads left out, and how far a holder is known to block.
         let mut notes: Vec<(String, Color)> = Vec::new();
         let waiting = m.snapshot.as_ref().and_then(|s| s.gauges.iter().find(|g| g.kind == GaugeKind::WaitingForLock));
+        let longest = self.terms.map_or(WaitsAsked::Longest, |t| t.waits_asked) == WaitsAsked::Longest;
         let asked = list.rows.iter().filter(|r| r.blocked_by.is_some()).count() as u64;
-        if let Some(n) =
-            waiting.map(|g| g.value.saturating_sub(asked)).filter(|n| *n > 0 && asked as usize >= MAX_WAITERS)
+        if let Some(n) = waiting
+            .map(|g| g.value.saturating_sub(asked))
+            .filter(|n| longest && *n > 0 && asked as usize >= MAX_WAITERS)
         {
             let max = MAX_WAITERS.to_string();
             notes.push((self.msg(Msg::MonitorLocksNotAsked { n: n.to_string(), max }), th.warning));
@@ -1318,9 +1331,7 @@ impl Cx<'_> {
                     parts.push(self.label(Label::MonitorLockCycle));
                     color = th.error;
                 }
-                if let Some(q) = r.and_then(|r| r.query.as_ref()) {
-                    parts.push(one_line(&q.text));
-                }
+                parts.extend(r.and_then(|r| self.statement_line(r)));
                 format!("{id} {user}")
             }
             Holder::Prepared(Some(p)) => {
@@ -1450,6 +1461,27 @@ impl Cx<'_> {
         cols
     }
 
+    /// What the age of a session's work is of (no format yet: its statement).
+    fn age_of(&self) -> AgeOf {
+        self.terms.map_or(AgeOf::Statement, |t| t.age_of)
+    }
+
+    /// A wait as the views name it: its kind and name, or its name alone where that says both.
+    fn wait_text(&self, w: &datarig_core::monitor::Wait) -> String {
+        match self.terms.is_some_and(|t| t.wait_names_alone) {
+            true => w.name.clone(),
+            false => format!("{}:{}", wait_class(&w.class), w.name),
+        }
+    }
+
+    /// The statement of session `r` on one line, or what is said in its place.
+    fn statement_line(&self, r: &SessionRow) -> Option<String> {
+        match &r.query {
+            Some(q) => Some(one_line(&q.text)),
+            None => self.own_checks.get(&r.key.id).map(|s| one_line(s)),
+        }
+    }
+
     fn col_label(&self, c: Col) -> String {
         match c {
             // No format yet: `pid`.
@@ -1462,7 +1494,10 @@ impl Cx<'_> {
             Col::State => self.label(Label::MonitorColState),
             Col::Wait => self.label(Label::MonitorColWait),
             Col::TxAge => self.label(Label::MonitorColTxAge),
-            Col::QueryAge => self.label(Label::MonitorColQueryAge),
+            Col::QueryAge => self.label(match self.age_of() {
+                AgeOf::Statement => Label::MonitorColQueryAge,
+                AgeOf::Batch => Label::MonitorColBatchAge,
+            }),
             Col::Query => self.label(Label::MonitorColQuery),
         }
     }
@@ -1534,10 +1569,10 @@ impl Cx<'_> {
                 Some(datarig_core::monitor::ActionKind::Terminate) => self.label(Label::MonitorActStateEndSent),
                 None => self.state(r),
             },
-            Col::Wait => r.wait.as_ref().map(|w| format!("{}:{}", wait_class(&w.class), w.name)).unwrap_or_default(),
+            Col::Wait => r.wait.as_ref().map(|w| self.wait_text(w)).unwrap_or_default(),
             Col::TxAge => tx_age(r, time).map(age).unwrap_or_default(),
             Col::QueryAge => query_age(r, time).map(age).unwrap_or_default(),
-            Col::Query => r.query.as_ref().map(|q| one_line(&q.text)).unwrap_or_default(),
+            Col::Query => self.statement_line(r).unwrap_or_default(),
         }
     }
 
@@ -1583,7 +1618,7 @@ impl Cx<'_> {
         field(Label::MonitorFieldApplication, r.application.clone());
         field(Label::MonitorFieldClient, r.client.clone());
         field(Label::MonitorColState, Some(self.state(r)));
-        field(Label::MonitorColWait, r.wait.as_ref().map(|w| format!("{}:{}", wait_class(&w.class), w.name)));
+        field(Label::MonitorColWait, r.wait.as_ref().map(|w| self.wait_text(w)));
         let blocked = r.blocked_by.as_ref().map(|b| {
             b.iter()
                 .map(|b| match b {
@@ -1602,12 +1637,16 @@ impl Cx<'_> {
             Tx::None => Some(self.label(Label::MonitorTxNone)),
         };
         field(Label::MonitorFieldTx, tx);
-        field(Label::MonitorFieldQueryStarted, query_age(r, time).map(|a| self.msg(Msg::MonitorAgo { time: age(a) })));
+        let started = match self.age_of() {
+            AgeOf::Statement => Label::MonitorFieldQueryStarted,
+            AgeOf::Batch => Label::MonitorFieldBatchStarted,
+        };
+        field(started, query_age(r, time).map(|a| self.msg(Msg::MonitorAgo { time: age(a) })));
         field(
             Label::MonitorFieldStateSince,
             r.state_since.and_then(|t| time.since(t)).map(|a| self.msg(Msg::MonitorFor { time: age(a) })),
         );
-        for e in &r.extra {
+        for e in r.extra.iter().filter(|e| e.key != ExtraKey::OwnCheck) {
             lines.push((e.key.name().to_string(), e.value.clone()));
         }
         let key_w = lines.iter().map(|(k, _)| width(k)).max().unwrap_or(0) + 2;
@@ -1626,6 +1665,10 @@ impl Cx<'_> {
         if r.monitor {
             out.push(Vec::new());
             note(&mut out, &self.label(Label::MonitorOwnSession), Style::new().fg(th.fg_dim));
+        }
+        if let Some(said) = self.own_checks.get(&r.key.id).filter(|_| r.query.is_none()) {
+            out.push(Vec::new());
+            note(&mut out, said, Style::new().fg(th.fg));
         }
         let read = self.m.text_read();
         let whole = match read.and_then(|t| t.answer.as_ref()) {
@@ -1978,6 +2021,7 @@ mod tests {
             read_key: "r".into(),
             format_key: "f".into(),
             own: None,
+            own_checks: Default::default(),
             actions: Vec::new(),
         }
     }

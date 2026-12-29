@@ -132,7 +132,7 @@ async fn run_session(
         let LoggedIn { mut conn, encryption } =
             connect::login(&target, opts.dialer.as_ref(), &opts.application_name).await?;
         let settled = async {
-            let (facts, _, there) = connect::facts(&mut conn).await?;
+            let (facts, _, own) = connect::facts(&mut conn).await?;
             // A read-only profile's session: proved before anything of its own runs.
             if opts.read_only {
                 let proved = crate::read_only::prove(&mut conn, &facts).await;
@@ -149,17 +149,17 @@ async fn run_session(
                 true => Some(connect::context(&mut conn).await?),
                 false => None,
             };
-            Ok::<_, DbError>((facts, context, there))
+            Ok::<_, DbError>((facts, context, own))
         };
         match settled.await {
-            Ok((facts, context, there)) => Ok((conn, encryption, facts, context, there)),
+            Ok((facts, context, own)) => Ok((conn, encryption, facts, context, own)),
             Err(error) => {
                 let _ = conn.close().await;
                 Err((error, false))
             }
         }
     };
-    let (conn, encryption, facts, context, there) = match tokio::time::timeout(CONNECT_GUARD, open).await {
+    let (conn, encryption, facts, context, own) = match tokio::time::timeout(CONNECT_GUARD, open).await {
         Ok(Ok(opened)) => opened,
         Ok(Err((error, auth))) => return failed(error, auth),
         Err(_) => return failed(DbError::NoAnswer(CONNECT_GUARD), false),
@@ -180,10 +180,11 @@ async fn run_session(
     if role == SessionRole::Query {
         // Opened with `SESSION_OPTIONS`, whose `TEXTSIZE` cuts nothing.
         let _ = events.send(DbEvent::ValuesAsOpened(true));
-        let _ = events.send(DbEvent::SessionQuery { request: None, sql: there });
+        let _ = events.send(DbEvent::SessionQuery { request: None, sql: own.there });
     }
     let mut served = Served::new(conn, events, rx, opts.page_size, &canceller, target.database.clone());
     served.read_only = opts.read_only;
+    served.own = own.session;
     drop(canceller);
     match role {
         SessionRole::Monitor => crate::monitor::serve(served).await,

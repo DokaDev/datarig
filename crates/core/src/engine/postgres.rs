@@ -2,8 +2,8 @@
 
 use super::Why;
 use super::{
-    ApplierName, ChannelWords, Charts, LagBytes, LastMessage, ReceiverName, ReplicaWho, ReplicationTerms, RoleWords,
-    RoutinesShownTo, SessionIdName, VersionLine, WaitsAsked,
+    AgeOf, ApplierName, ChannelWords, Charts, LagBytes, LastMessage, ReceiverName, ReplicaWho, ReplicationTerms,
+    RoleWords, RoutinesShownTo, SessionIdName, VersionLine, WaitsAsked,
 };
 use super::{
     CancelRules, CatalogueRules, CountInTx, DdlLock, DdlOfIndex, DdlRules, DdlToConsole, EditRules, EngineId,
@@ -95,6 +95,10 @@ const PG_TERMS: MonitorTerms = MonitorTerms {
     waits_asked: WaitsAsked::Longest,
     charts: Charts::RowsAndStates,
     start_in_seconds: false,
+    age_of: AgeOf::Statement,
+    wait_names_alone: false,
+    locks_with_sessions: false,
+    reads_replication: true,
     end_says_rollback: true,
     replication: ReplicationTerms {
         channels: ChannelWords::Streams,

@@ -474,6 +474,10 @@ impl App {
             if !(spec.when)(self) {
                 return None;
             }
+            // Not where the engine has no such thing (`c` then says why).
+            if id == "monitor.cancel" && self.monitor_of(self.tab().id).is_some_and(|m| !m.cancels()) {
+                return None;
+            }
             let k = self.keymap.hint_keys(spec.action, ctx, self.enhanced_keys)?;
             // What the peek would show is named.
             let label = if id == "relations.peek" { self.peek_hint() } else { None }.unwrap_or(self.i18n.label(label));
