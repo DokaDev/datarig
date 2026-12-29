@@ -1,4 +1,4 @@
-use crate::{tds::codec::FeatureLevel, Error, SqlReadBytes};
+use crate::{tds::codec::FeatureLevel, SqlReadBytes};
 use byteorder::{LittleEndian, ReadBytesExt};
 use futures_util::io::AsyncReadExt;
 use std::fmt;
@@ -37,8 +37,9 @@ fn read_utf16(cur: &mut Cursor<&[u8]>, char_count: usize) -> crate::Result<Strin
     for _ in 0..char_count {
         units.push(cur.read_u16::<LittleEndian>()?);
     }
-    String::from_utf16(&units)
-        .map_err(|_| Error::Protocol("ERROR/INFO token string is not valid UTF-16".into()))
+    // datarig: a message is shown, never written back: an invalid unit is replaced. Upstream failed
+    // the connection.
+    Ok(String::from_utf16_lossy(&units))
 }
 
 fn read_us_varchar(cur: &mut Cursor<&[u8]>) -> crate::Result<String> {

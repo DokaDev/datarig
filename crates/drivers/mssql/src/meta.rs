@@ -26,7 +26,7 @@ use datarig_core::driver::{DbCommand, DbError, DbEvent, Routine, SchemaObjects, 
 use datarig_core::sql::complete::{Catalog, ColumnInfo, Relation};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
-use tiberius::{Row, ToSql};
+use tiberius::{ColumnData, Row, ToSql};
 
 mod ddl;
 mod keys;
@@ -83,9 +83,13 @@ pub(crate) async fn rows(conn: &mut Conn, sql: &str, params: &[&dyn ToSql]) -> R
 }
 
 /// Column `i` of `row` as text; `None` for `NULL` (or a value that is not text: the queries
-/// cast what they read).
+/// cast what they read). A name that is not valid UTF-16 is marked as a value is
+/// ([`crate::values::cell`]): it is there, and no statement finds an object by what is shown.
 pub(crate) fn text(row: &Row, i: usize) -> Option<String> {
-    row.try_get::<&str, _>(i).ok().flatten().map(str::to_string)
+    match row.cells().nth(i)?.1 {
+        v @ (ColumnData::String(_) | ColumnData::InvalidUtf16(_)) => crate::values::cell(v),
+        _ => None,
+    }
 }
 
 /// Column `i` of `row` as text, `NULL` as empty.

@@ -786,6 +786,9 @@ pub enum NotWhole {
     /// A value the driver could not decode as text, shown as its bytes
     /// ([`crate::driver::not_decoded`]).
     NotDecoded,
+    /// A value that is not valid UTF-16, shown with U+FFFD in place of what is not
+    /// ([`crate::driver::not_utf16`]).
+    NotUtf16,
     /// SQL Server's `sql_variant`: a value is shown as the value it holds (an `int` 5 as `5`), and
     /// written as SQL it would be text (`N'5'`), which the column stores as `nvarchar`.
     Variant,
@@ -925,6 +928,15 @@ pub fn sql_cells(
     Ok(cells)
 }
 
+/// Why `v`, of a column that may hold a value the driver could not read as text, is not that
+/// value: it is one ([`crate::driver::undecoded`]).
+fn not_read(v: &str) -> Option<NotWhole> {
+    crate::driver::undecoded(v).map(|u| match u {
+        crate::driver::Undecoded::Bytes(_) => NotWhole::NotDecoded,
+        crate::driver::Undecoded::Utf16(_) => NotWhole::NotUtf16,
+    })
+}
+
 /// Why value `v` of column `name` is not written in any format, its code page alone: the
 /// column may hold a value the driver could not decode ([`SqlColumn::undecodable`]) and `v` is
 /// one ([`NotWhole::NotDecoded`]), or the column's values are read whole only while all ASCII
@@ -933,8 +945,8 @@ pub fn sql_cells(
 /// JSON and the others that write a value as it is shown) refuse a value for: every other value
 /// not shown whole (a MySQL `FLOAT`, say) is written there as shown.
 pub fn code_page_refused(name: &str, ascii_whole_only: bool, undecodable: bool, v: &str) -> Option<Refused> {
-    let why = if (undecodable || ascii_whole_only) && crate::driver::not_decoded_bytes(v).is_some() {
-        NotWhole::NotDecoded
+    let why = if let Some(why) = (undecodable || ascii_whole_only).then(|| not_read(v)).flatten() {
+        why
     } else if ascii_whole_only && !v.is_ascii() {
         NotWhole::NotShownWhole
     } else {
@@ -972,12 +984,11 @@ impl SqlCells {
             }
             Rule::AsTheyCome if sql_number(v) => Err(refused(NotWhole::ShownAlike)),
             Rule::OwnKind | Rule::AsTheyCome => Ok(v.into()),
-            Rule::AsciiOnly | Rule::Decoded if crate::driver::not_decoded_bytes(v).is_some() => {
-                Err(refused(NotWhole::NotDecoded))
-            }
-            Rule::AsciiOnly if v.is_ascii() => Ok(v.into()),
-            Rule::AsciiOnly => Err(refused(NotWhole::NotShownWhole)),
-            Rule::Decoded => Ok(v.into()),
+            Rule::AsciiOnly | Rule::Decoded => match not_read(v) {
+                Some(why) => Err(refused(why)),
+                None if *rule == Rule::AsciiOnly && !v.is_ascii() => Err(refused(NotWhole::NotShownWhole)),
+                None => Ok(v.into()),
+            },
             Rule::IsoDateTime => Ok(iso_date_time(v)),
         }
     }

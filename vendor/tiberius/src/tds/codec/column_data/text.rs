@@ -50,20 +50,12 @@ where
 
             // `byte_len` is guaranteed even (odd lengths are rejected above),
             // so every 2-byte chunk is a complete UTF-16LE code unit.
-            let buf: Vec<u16> = raw
-                .chunks(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                .collect();
-
-            // NTEXT may be decoded losslessly when the connection opted in
-            // (`Config::lossy_utf16_decoding`), replacing invalid surrogates
-            // with U+FFFD so legacy rows holding unchecked UCS-2 stay readable.
-            // The odd-length guard above still fires in both modes; it is a
-            // framing (desync) error, not merely bad Unicode.
-            if src.context().lossy_utf16() {
-                String::from_utf16_lossy(&buf[..])
-            } else {
-                String::from_utf16(&buf[..])?
+            //
+            // datarig: a value that is not valid UTF-16 as its bytes (`ColumnData::InvalidUtf16`);
+            // upstream failed the whole result, or replaced the invalid units without a word.
+            match super::string::utf16(&raw)? {
+                Some(text) => text,
+                None => return Ok(ColumnData::InvalidUtf16(raw.into())),
             }
         }
     };

@@ -52,6 +52,7 @@
 "results.null" = "NULL"
 "results.not_read" = "(not read)"
 "results.not_decoded" = "(not decoded from its code page) {bytes}"
+"results.not_utf16" = "(not valid UTF-16, shown with a mark in each broken place) {text}"
 "results.paging_stopped" = { one = "Showing {count} row · fetching stopped: narrow the query to see more", other = "Showing {count} rows · fetching stopped: narrow the query to see more" }
 "results.spill_capped" = { one = "Stopped at {count} row: the result's temporary file reached its limit of {limit}", other = "Stopped at {count} rows: the result's temporary file reached its limit of {limit}" }
 "results.spill_failed" = "Stopped fetching: the result's temporary file could not be written ({error})"

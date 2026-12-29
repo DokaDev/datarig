@@ -1,6 +1,8 @@
 use std::borrow::Cow;
 
-use crate::{error::Error, sql_read_bytes::SqlReadBytes, tds::Collation, ColumnData, VarLenType};
+#[cfg(test)]
+use crate::VarLenType;
+use crate::{error::Error, sql_read_bytes::SqlReadBytes, tds::Collation, ColumnData};
 
 /// datarig: a `char` or `varchar` value: [`code_page_value`] of its bytes.
 pub(crate) async fn decode_code_page<R>(
@@ -44,6 +46,37 @@ pub(crate) fn code_page_value(collation: &Collation, buf: Vec<u8>) -> ColumnData
     }
 }
 
+/// datarig: the text of `buf`, UTF-16 in little-endian bytes, or `None` when it is not valid.
+/// An odd length is out of step with the stream, which stays an error.
+pub(crate) fn utf16(buf: &[u8]) -> crate::Result<Option<String>> {
+    if !buf.len().is_multiple_of(2) {
+        return Err(Error::Protocol("nvarchar: invalid plp length".into()));
+    }
+    let units = buf.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]]));
+    Ok(char::decode_utf16(units).collect::<Result<String, _>>().ok())
+}
+
+/// datarig: an `nchar`, `nvarchar` or `xml` value: its text, or its bytes when they are not valid
+/// UTF-16 ([`ColumnData::InvalidUtf16`]). Upstream failed the whole result with a protocol error,
+/// though the stream is in step, or with `Config::lossy_utf16_decoding` gave another text than the
+/// value's without a word.
+pub(crate) async fn decode_utf16<R>(
+    src: &mut R,
+    len: usize,
+) -> crate::Result<Result<Option<String>, ColumnData<'static>>>
+where
+    R: SqlReadBytes + Unpin,
+{
+    let Some(buf) = super::plp::decode(src, len).await? else {
+        return Ok(Ok(None));
+    };
+    Ok(match utf16(&buf)? {
+        Some(text) => Ok(Some(text)),
+        None => Err(ColumnData::InvalidUtf16(buf.into())),
+    })
+}
+
+#[cfg(test)]
 pub(crate) async fn decode<R>(
     src: &mut R,
     ty: VarLenType,

@@ -160,6 +160,12 @@ pub enum ColumnData<'a> {
     /// `sql_variant` has no column collation that would say it).
     #[cfg_attr(feature = "serde", serde(skip))]
     VariantText(Collation, Cow<'a, [u8]>),
+    // datarig: text that is not valid UTF-16, handed over undecoded.
+    /// An `nchar`, `nvarchar`, `ntext` or `xml` value (also one held in a `sql_variant`) that is
+    /// not valid UTF-16: its bytes, little-endian, for the caller to mark. The server stores any
+    /// 16-bit units in such a column, half of a surrogate pair among them.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    InvalidUtf16(Cow<'a, [u8]>),
 }
 
 impl<'a> ColumnData<'a> {
@@ -198,6 +204,8 @@ impl<'a> ColumnData<'a> {
             ColumnData::DateTimeOffset(_) => "datetimeoffset".into(),
             // datarig: text held in a `sql_variant`.
             ColumnData::VariantText(..) => "sql_variant".into(),
+            // datarig: text that is not valid UTF-16.
+            ColumnData::InvalidUtf16(_) => "nvarchar".into(),
         }
     }
 
@@ -940,6 +948,12 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
             (v @ ColumnData::VariantText(..), None) => {
                 return Err(crate::Error::Conversion(
                     format!("sql_variant text is not sent without its type: {:?}", v).into(),
+                ));
+            }
+            // datarig: read, never sent.
+            (ColumnData::InvalidUtf16(_), _) => {
+                return Err(crate::Error::Conversion(
+                    "text that is not valid UTF-16 is not sent".into(),
                 ));
             }
             (_, None) => {

@@ -12,7 +12,7 @@
 
 use crate::text::{Align, fit, sanitize_cell, slice_cols, width};
 use crate::theme;
-use datarig_core::driver::{Cell, CellKind, ColumnMeta, KeyMarks};
+use datarig_core::driver::{Cell, CellKind, ColumnMeta, KeyMarks, Undecoded};
 use datarig_core::edit::{DefaultShown, Value};
 use datarig_core::fault::Fault;
 use datarig_core::results::{Row, RowStore};
@@ -33,17 +33,20 @@ pub struct Column {
 }
 
 impl Column {
-    /// The bytes (`0x…`) value `v` of this column shows when it is one the driver could not
-    /// decode ([`ColumnMeta::undecodable`], [`datarig_core::driver::not_decoded`]): not its text.
-    pub fn not_decoded<'v>(&self, v: &'v str) -> Option<&'v str> {
-        self.meta.undecodable.then(|| datarig_core::driver::not_decoded_bytes(v)).flatten()
+    /// What value `v` of this column shows when it is one the driver could not read as text
+    /// ([`ColumnMeta::undecodable`], [`datarig_core::driver::undecoded`]): never the value.
+    pub fn not_decoded<'v>(&self, v: &'v str) -> Option<Undecoded<'v>> {
+        self.meta.undecodable.then(|| datarig_core::driver::undecoded(v)).flatten()
     }
 
     /// Value `v` of this column in words when the driver could not decode it (`(not decoded from
     /// its code page) 0xC9A1`), for where a cell is read in full; `None` for any other value.
     pub fn not_decoded_words(&self, v: &str, i18n: &I18n) -> Option<String> {
-        let bytes = self.not_decoded(v)?;
-        Some(i18n.msg(&Msg::ResultsNotDecoded { bytes: bytes.to_string() }).to_string())
+        let msg = match self.not_decoded(v)? {
+            Undecoded::Bytes(bytes) => Msg::ResultsNotDecoded { bytes: bytes.to_string() },
+            Undecoded::Utf16(text) => Msg::ResultsNotUtf16 { text: text.to_string() },
+        };
+        Some(i18n.msg(&msg).to_string())
     }
 }
 

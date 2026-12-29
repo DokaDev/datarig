@@ -125,9 +125,9 @@ macro_rules! varchar_reader {
 
                 // Everything's read, we can return the string.
                 if *me.read == len {
-                    let s = String::from_utf16(&buf).map_err(|_| {
-                        io::Error::new(io::ErrorKind::InvalidData, "Invalid UTF-16 data.")
-                    })?;
+                    // datarig: a name, never a value: an invalid unit is replaced. Upstream
+                    // failed the connection.
+                    let s = String::from_utf16_lossy(buf);
 
                     return Poll::Ready(Ok(s));
                 }
@@ -147,9 +147,7 @@ macro_rules! varchar_reader {
                 }
 
                 // Everything's read, we can return the string.
-                let s = String::from_utf16(&buf).map_err(|_| {
-                    io::Error::new(io::ErrorKind::InvalidData, "Invalid UTF-16 data.")
-                })?;
+                let s = String::from_utf16_lossy(buf);
 
                 return Poll::Ready(Ok(s));
             }
@@ -507,14 +505,14 @@ mod tests {
         assert!(buf.into_sql_read_bytes().read_b_varchar().await.is_err());
     }
 
-    // A lone UTF-16 surrogate makes `String::from_utf16` fail — exercises the
-    // invalid-UTF-16 error mapping at the end of the varchar reader.
+    // datarig: a lone UTF-16 surrogate in a name is replaced (upstream: an error).
     #[tokio::test]
-    async fn b_varchar_invalid_utf16_error() {
+    async fn b_varchar_invalid_utf16_is_replaced() {
         let mut buf = BytesMut::new();
         buf.put_u8(1);
         buf.put_u16_le(0xD800); // unpaired high surrogate
-        assert!(buf.into_sql_read_bytes().read_b_varchar().await.is_err());
+        let name = buf.into_sql_read_bytes().read_b_varchar().await.unwrap();
+        assert_eq!(name, "\u{FFFD}");
     }
 }
 

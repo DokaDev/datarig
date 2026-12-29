@@ -229,6 +229,20 @@ rules on SQL Server:
   and an edit that must find its row refuse it and say so. A value held in a `sql_variant` that
   its code page does not decode is shown and refused the same way, and the rest of the result
   reads.
+- **Text that is not valid UTF-16.** An `nchar`, `nvarchar` or `ntext` column takes any 16-bit
+  units, so it may hold half of a character that takes two, such as an emoji that `LEFT` or a
+  program cut in the middle. Such a value is shown as the replacement character, `UTF-16:` and
+  its text with the replacement character in each broken place (`�UTF-16:ab�`), in the look of
+  NULL, and the cell viewer and the inspector say that it is not valid UTF-16. The session, its
+  transaction and the rest of the result are not affected. It is never taken for the value: Copy
+  as SQL, the text copies, every export, a filter by its value and an edit that must find its row
+  by it refuse it and say so; a row found by another key is edited as usual. Text that holds the
+  replacement character itself is text as any other. The server also cuts a long `FOR JSON` or
+  `FOR XML` result into rows of about 2,000 characters without regard to such characters, so a
+  row of it may begin or end with half of one though the data is whole; put the result in a
+  variable first and it comes in one piece:
+  `DECLARE @j nvarchar(max) = (SELECT … FOR JSON PATH); SELECT @j`. In the name of an object and
+  in a message of the server each broken place is shown as the replacement character.
 - **`TEXTSIZE`.** Each session starts with no `TEXTSIZE` limit, so `varchar(max)`,
   `nvarchar(max)`, `varbinary(max)`, `text`, `ntext` and `image` values come whole. With
   `SET TEXTSIZE n` run in the tab, the server sends at most `n` bytes of each such value (half

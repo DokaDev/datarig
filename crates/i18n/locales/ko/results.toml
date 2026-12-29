@@ -50,6 +50,7 @@
 "results.null" = "NULL"
 "results.not_read" = "(읽지 않음)"
 "results.not_decoded" = "(코드 페이지로 디코딩하지 못함) {bytes}"
+"results.not_utf16" = "(올바른 UTF-16이 아니어서 깨진 자리마다 표시함) {text}"
 "results.paging_stopped" = "{count}행 표시 · 불러오기 중단: 더 보려면 쿼리 조건을 좁히세요"
 "results.spill_capped" = "{count}행에서 중단했습니다: 결과 임시 파일이 한도({limit})에 도달했습니다"
 "results.spill_failed" = "불러오기를 중단했습니다: 결과 임시 파일에 쓸 수 없습니다 ({error})"

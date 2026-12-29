@@ -16,6 +16,7 @@ use crate::theme;
 use crate::widgets::grid::{GridState, ResultSet, Shown, viewer_text_of};
 use crate::widgets::{panel, put};
 use datarig_core::driver::KeyMarks;
+use datarig_core::driver::Undecoded;
 use datarig_i18n::{I18n, Label, Localized, Msg};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -48,11 +49,16 @@ pub(crate) fn column_marks(app: &App, rs: &ResultSet) -> Vec<KeyMarks> {
 }
 
 /// `text · 12 characters · 14 bytes` (or `text · NULL`; `varchar · 2 bytes` of a value not
-/// decoded, whose bytes `undecoded` shows as `0x…`: it has no characters).
-fn describe(i18n: &I18n, type_name: &str, value: Option<&str>, undecoded: Option<&str>) -> String {
+/// decoded, whose bytes `undecoded` shows as `0x…`: it has no characters; of one that is not valid
+/// UTF-16 the characters shown, its bytes being others).
+fn describe(i18n: &I18n, type_name: &str, value: Option<&str>, undecoded: Option<Undecoded>) -> String {
     match (value, undecoded) {
         (None, _) => format!("{type_name} · {}", i18n.label(Label::ResultsNull)),
-        (Some(_), Some(hex)) => {
+        (Some(_), Some(Undecoded::Utf16(text))) => {
+            let chars = i18n.msg(&Msg::DetailChars { count: text.chars().count() as u64 });
+            format!("{type_name} · {chars}")
+        }
+        (Some(_), Some(Undecoded::Bytes(hex))) => {
             let bytes = i18n.msg(&Msg::DetailBytes { count: (hex.len().saturating_sub(2) / 2) as u64 });
             format!("{type_name} · {bytes}")
         }
