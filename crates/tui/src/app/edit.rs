@@ -625,7 +625,7 @@ fn class_kept(d: Dialect, rs: &ResultSet, row: Option<usize>, col: usize, text: 
 /// where an edit writes text (`0xABCD` as those six characters), or text where it writes bytes.
 fn bytes_or_text(d: Dialect, rs: &ResultSet, (row, col): (usize, usize), v: &str, kind: ValueKind) -> bool {
     use datarig_core::driver::StorageClass as S;
-    let Some(class) = rs.class(row, col, v) else { return false };
+    let Some(class) = rs.class_read(row, col, v) else { return false };
     let written = d.engine().spec().values.literal_class(datarig_core::export::Kind::from(kind), v);
     class == S::TextNotUtf8 || (class == S::Blob) != (written == Some(S::Blob))
 }
@@ -1605,20 +1605,26 @@ impl App {
             return self.say_refused(Msg::EditWhyNotRead { row: (first + 1).to_string() });
         };
         let orig = |r: usize| read.get(r - first).cloned().unwrap_or_default();
-        // A cell that shows the very text typed but holds another kind of value stays as it is.
+        // A value as read that shows as the very text typed but is of another kind stays as it is, and
+        // a change over it that is not applied goes: both are said.
         let stays = match (&v, typed) {
-            (Value::Text(s), Some((d, c))) => cells.iter().any(|&(r, col)| {
-                let shown = read.get(r - first).and_then(|row| row.get(col)).and_then(|v| v.as_deref());
-                shown == Some(s.as_str()) && bytes_or_text(d, rs, (r, col), s, c.kind)
-            }),
-            _ => false,
+            (Value::Text(s), Some((d, c))) => {
+                let stay = cells.iter().filter(|&&(r, col)| {
+                    let shown = read.get(r - first).and_then(|row| row.get(col)).and_then(|v| v.as_deref());
+                    shown == Some(s.as_str()) && bytes_or_text(d, rs, (r, col), s, c.kind)
+                });
+                let changed = |&(r, col): &(usize, usize)| rs.edit.batch.value(r, col).is_some();
+                stay.map(|at| if changed(at) { Label::EditShownBack } else { Label::EditShownStays })
+                    .reduce(|a, b| if a == Label::EditShownBack { a } else { b })
+            }
+            _ => None,
         };
         match typed {
             Some((d, c)) => rs.edit.batch.set_by(&cells, &v, orig, |t, r| edit::same_value(d, c, t, r)),
             None => rs.edit.batch.set(&cells, &v, orig),
         };
-        if stays {
-            self.flash(Notice::new(Label::EditShownStays, Level::Info));
+        if let Some(why) = stays {
+            self.flash(Notice::new(why, Level::Info));
         }
     }
 

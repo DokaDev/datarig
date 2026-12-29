@@ -265,8 +265,13 @@ impl ResultSet {
     /// when the driver did not say its result's classes, or the cell holds a change not applied
     /// (typed, pasted), which is no value read.
     pub fn class(&self, row: usize, col: usize, v: &str) -> Option<datarig_core::driver::StorageClass> {
-        let classes = self.classes.as_ref()?;
-        self.over(row, col).is_none().then(|| classes.of(row, col, v))
+        self.over(row, col).is_none().then(|| self.class_read(row, col, v))?
+    }
+
+    /// The storage class of the value `v` as read at `row` of column `col`, also below a change
+    /// ([`ResultSet::class`]).
+    pub fn class_read(&self, row: usize, col: usize, v: &str) -> Option<datarig_core::driver::StorageClass> {
+        self.classes.as_ref().map(|classes| classes.of(row, col, v))
     }
 
     /// The kind value `v` at `row` of column `col` is shown as ([`ColumnMeta::cell_kind`]): told
