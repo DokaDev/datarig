@@ -1052,6 +1052,15 @@ async fn the_editor_never_writes_shown_bytes_as_text() {
     press(&mut app, 'e');
     press(&mut app, 'n');
     key(&mut app, KeyCode::Enter);
+    // That text over the change not applied: the bytes are back, which is said, and undo has the change.
+    press(&mut app, 'e');
+    assert_eq!(text(&app).as_deref(), Some("n"));
+    key(&mut app, KeyCode::Backspace);
+    "0xC9A1".chars().for_each(|c| press(&mut app, c));
+    key(&mut app, KeyCode::Enter);
+    assert!(!pending(&app) && said(&app).contains("The change is gone"), "{}", said(&app));
+    app.dispatch(Action::Edit(EditAction::Undo));
+    assert!(pending(&app));
     app.dispatch(Action::Edit(EditAction::Apply));
     press(&mut app, 'y');
     pump(&mut app, &mut rx, 10, |a| idle(a) && !pending(a)).await;
