@@ -249,6 +249,7 @@ pub fn sessions(
             _ => None,
         })
         .collect();
+    let waiting: HashMap<SessionKey, &LockWait> = waits.waits.iter().map(|w| (w.waiter, w)).collect();
     let rows = list
         .into_iter()
         .map(|mut read| {
@@ -257,7 +258,7 @@ pub fn sessions(
             }
             // A parallel request shows a wait of its own for its tasks: the lock they wait for is
             // what it waits for.
-            if let Some(w) = waits.waits.iter().find(|w| w.waiter == read.row.key) {
+            if let Some(w) = waiting.get(&read.row.key) {
                 read.row.wait = Some(Wait { class: WaitClass::Lock, name: w.mode.clone() });
                 read.row.blocked_by = Some(w.holders.iter().filter_map(blocker).collect());
             }
@@ -415,8 +416,52 @@ impl Named {
 /// number.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Names {
-    pub objects: HashMap<Named, String>,
+    pub objects: HashMap<Named, Name>,
     pub databases: HashMap<i64, String>,
+}
+
+/// An object by its name (`dbo.orders`), and which of its indexes a heap or index
+/// ([`Named::Hobt`]) is; none for a heap.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Name {
+    pub object: String,
+    pub index: Option<String>,
+}
+
+/// The columns of a database's row: its id, its name, and whether the login may open it (its
+/// objects cannot be named otherwise), in order.
+pub const DATABASES: &[&str] = &["id", "name", "opens"];
+
+/// The columns of an object's row: `kind` `object` or `hobt`, its id, its schema and name, and
+/// for a `hobt` its index's name, in order.
+pub const NAMES: &[&str] = &["kind", "id", "schema", "name", "index"];
+
+/// The databases' rows: each one's name, and those the login may open.
+pub fn databases(rows: &Rows) -> Result<Vec<(i64, String, bool)>, DecodeError> {
+    rows.iter()
+        .map(|cells| {
+            let row = Row::new(cells, "databases", DATABASES)?;
+            let opens = row.bool("opens")?.unwrap_or(false);
+            Ok((row.required_int("id")?, row.required("name")?.to_owned(), opens))
+        })
+        .collect()
+}
+
+/// The rows of the objects of database `database`, by what they name.
+pub fn objects(rows: &Rows, database: i64) -> Result<Vec<(Named, Name)>, DecodeError> {
+    rows.iter()
+        .map(|cells| {
+            let row = Row::new(cells, "names", NAMES)?;
+            let id = row.required_int("id")?;
+            let named = match row.required("kind")? {
+                "object" => Named::Object { database, id },
+                "hobt" => Named::Hobt { database, id },
+                other => return Err(malformed("names", format!("kind {other:?}"))),
+            };
+            let object = format!("{}.{}", row.required("schema")?, row.required("name")?);
+            Ok((named, Name { object, index: row.string("index") }))
+        })
+        .collect()
 }
 
 /// What a waiting task waits for, from its `resource_description`.
@@ -534,19 +579,20 @@ pub fn waits(rows: &Rows, names: &Names, time: Timestamp) -> Result<LockList, De
 
 /// `r` as the views name it: by its name where it was read, else by its number.
 fn named(r: Resource, names: &Names) -> LockObject {
-    let name = r.named.and_then(|n| names.objects.get(&n).cloned());
-    let number = match (r.named, &name) {
+    let name = r.named.and_then(|n| names.objects.get(&n));
+    let part = match (r.named, name) {
+        (_, Some(n)) => n.index.clone(),
         (Some(Named::Object { id, .. }), None) => Some(format!("object_id {id}")),
         (Some(Named::Hobt { id, .. }), None) => Some(format!("hobt_id {id}")),
-        _ => None,
+        (None, None) => None,
     };
-    let detail = match (number, r.detail) {
+    let detail = match (part, r.detail) {
         (Some(n), Some(d)) => Some(format!("{n} {d}")),
         (n, d) => n.or(d),
     };
     let database =
         r.database.map(|id| names.databases.get(&id).cloned().unwrap_or_else(|| format!("database_id {id}")));
-    LockObject { kind: r.kind, name, detail, database }
+    LockObject { kind: r.kind, name: name.map(|n| n.object.clone()), detail, database }
 }
 
 /// The server's row.

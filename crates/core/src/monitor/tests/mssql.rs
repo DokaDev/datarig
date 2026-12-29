@@ -5,7 +5,7 @@
 use super::*;
 use crate::driver::DbError;
 use crate::monitor::action::{self, NotSent, Stale, StatementStamp};
-use crate::monitor::decode::mssql::{self, Named, Names, SESSIONS, WAITS};
+use crate::monitor::decode::mssql::{self, Name, Named, Names, SESSIONS, WAITS};
 use crate::monitor::format::MssqlMonitor;
 use crate::monitor::locks::NoSession;
 
@@ -30,12 +30,16 @@ fn tick(want: &Want) -> Snapshot {
     mssql::tick(&server(), want, &all, &names(), Own { statements: 7, ..Own::default() }).unwrap()
 }
 
+fn named(object: &str, index: Option<&str>) -> Name {
+    Name { object: object.into(), index: index.map(Into::into) }
+}
+
 /// The names of the fixture's objects.
 fn names() -> Names {
     Names {
         objects: [
-            (Named::Hobt { database: 7, id: 72057594045726720 }, "dbo.zz_t".to_owned()),
-            (Named::Object { database: 7, id: 901578250 }, "dbo.zz_t".to_owned()),
+            (Named::Hobt { database: 7, id: 72057594045726720 }, named("dbo.zz_t", Some("PK_zz_t"))),
+            (Named::Object { database: 7, id: 901578250 }, named("dbo.zz_t", None)),
         ]
         .into(),
         databases: [(7, "shop".to_owned())].into(),
@@ -231,7 +235,8 @@ fn the_tree_has_the_sleeping_head_at_its_root() {
     let of = |id| locks.waits_of(id).next().unwrap().clone();
     assert_eq!(of(58).object.name.as_deref(), Some("dbo.zz_t"));
     assert_eq!((of(58).object.kind.as_str(), of(61).object.kind.as_str()), ("KEY", "OBJECT"));
-    assert_eq!(of(60).object.detail.as_deref(), Some("1:344"));
+    assert_eq!(of(60).object.detail.as_deref(), Some("PK_zz_t 1:344"));
+    assert_eq!(of(58).object.detail.as_deref(), Some("PK_zz_t"));
     assert_eq!(of(58).object.database.as_deref(), Some("shop"));
     assert_eq!(locks.waits_of(60).count(), 1, "one wait of a session, whatever its tasks");
     // What a blocker holds is not known: one may only be ahead in the queue.
@@ -252,6 +257,27 @@ fn what_the_waits_are_on_is_named_or_shown_by_its_number() {
     assert_eq!(table.database.as_deref(), Some("database_id 7"));
     let page = &bare.waits_of(60).next().unwrap().object;
     assert_eq!(page.detail.as_deref(), Some("hobt_id 72057594045726720 1:344"));
+}
+
+#[test]
+fn the_names_rows_are_read_by_database() {
+    let cells = |all: &[Option<&str>]| all.iter().map(|c| c.map(str::to_owned)).collect::<Vec<_>>();
+    let databases = vec![
+        cells(&[Some("7"), Some("shop"), Some("1")]),
+        cells(&[Some("8"), Some("hr"), Some("0")]),
+        cells(&[Some("9"), Some("gone"), None]),
+    ];
+    let read = mssql::databases(&databases).unwrap();
+    assert_eq!(read, [(7, "shop".into(), true), (8, "hr".into(), false), (9, "gone".into(), false)]);
+    let rows = vec![
+        cells(&[Some("object"), Some("5"), Some("dbo"), Some("orders"), None]),
+        cells(&[Some("hobt"), Some("5"), Some("dbo"), Some("orders"), Some("PK_orders")]),
+    ];
+    let read = mssql::objects(&rows, 7).unwrap();
+    assert_eq!(read[0], (Named::Object { database: 7, id: 5 }, named("dbo.orders", None)));
+    assert_eq!(read[1], (Named::Hobt { database: 7, id: 5 }, named("dbo.orders", Some("PK_orders"))));
+    let other = vec![cells(&[Some("page"), Some("5"), Some("dbo"), Some("orders"), None])];
+    assert!(mssql::objects(&other, 7).is_err());
 }
 
 #[test]
@@ -542,4 +568,17 @@ fn a_tick_of_another_shape_is_an_error() {
     let counters = Want { sessions: None, locks: false, server: false, ..ALL };
     let s = mssql::tick(&server(), &counters, &all[..1], &names(), Own::default()).unwrap();
     assert!(s.sessions.is_none() && s.locks.is_none() && s.server.is_none());
+}
+
+#[test]
+fn a_session_told_to_wait_alone_twice_is_one_line() {
+    let waits = Waits {
+        edges: vec![lk::Edge { waiter: 2, holder: Holder::Session(1), blame: Blame::Proven }],
+        alone: vec![9, 1, 9, 5],
+        partial: false,
+    };
+    let tree = Tree::build(&waits);
+    let nodes: Vec<Holder> = tree.lines.iter().map(|l| l.node.clone()).collect();
+    assert_eq!(nodes, [1, 2, 5, 9].map(Holder::Session));
+    assert_eq!((tree.lines[0].alone, tree.lines[1].alone, tree.lines[3].alone, tree.waiting), (true, false, true, 4));
 }

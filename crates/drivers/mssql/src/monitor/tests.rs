@@ -162,3 +162,11 @@ async fn half_of_a_pair_in_another_sessions_statement_fails_no_read() {
     assert_eq!(shown(&list, "zz-mon-broken"), Some(("WAITFOR DELAY '00:00:30' --\u{FFFD}z".to_string(), false)));
     runs.iter().for_each(|r| r.abort());
 }
+
+#[test]
+fn only_a_lost_connection_fails_what_an_optional_read_is_for() {
+    let failed = || Failure::Failed { code: Some(1222), error: DbError::Locked };
+    assert!(matches!(optional(Ok(1)), Ok(Some(1))));
+    assert!(matches!(optional::<i32>(Err(failed())), Ok(None)));
+    assert!(matches!(optional::<i32>(Err(Failure::Lost(DbError::Closed))), Err(Failure::Lost(DbError::Closed))));
+}
