@@ -21,7 +21,7 @@
 //! No value leaves this module: a DSN or a command can hold a password. A [`Change`] has the key and
 //! the line.
 
-use super::merge::{Entry, entries, find, parse, place_of};
+use super::merge::{Entry, entries, find, parse, place_of, plain, plain_table};
 use super::part::{Step, Unread, line_of, look, named};
 use super::{Config, ConfigError, ENV_ALIASES, STARTUP_ALIASES};
 use crate::fault::ConfigItem;
@@ -33,7 +33,7 @@ use crate::profile::ssh::SshSettings;
 use crate::profile::tunnel::{self, Route, TunnelPreset};
 use crate::secret::PasswordSource;
 use std::time::Duration;
-use toml_edit::{Document, Item};
+use toml_edit::{Document, DocumentMut, Item};
 
 /// A config file's text, read as far as this version knows it.
 pub struct View {
@@ -43,6 +43,7 @@ pub struct View {
     /// The connections in the file's order, as [`Config::connections`]: with the ids that are written there.
     /// One without gets another id at each reading.
     written: Vec<Entry>,
+    doc: DocumentMut,
 }
 
 /// What a connection opens with in this process.
@@ -83,8 +84,9 @@ pub enum Verdict {
 impl View {
     pub fn of(text: &str) -> Result<Self, ConfigError> {
         let looked = look(text)?;
-        let written = parse(text).map(|doc| entries(&doc, ConfigItem::Connection)).map_err(ConfigError::Syntax)?;
-        Ok(Self { text: text.to_string(), config: looked.config, unread: looked.left.unread, written })
+        let doc = parse(text).map_err(ConfigError::Syntax)?;
+        let written = entries(&doc, ConfigItem::Connection);
+        Ok(Self { text: text.to_string(), config: looked.config, unread: looked.left.unread, written, doc })
     }
 
     /// The connections of that name that have no id in the file.
@@ -109,16 +111,43 @@ impl View {
         self.unread.iter().find(|u| u.closes(&self.config.connections[i], &self.config.policies))
     }
 
-    /// The first of `places` that the file has, for connection `i`; else the first one, without a line.
-    fn change(&self, i: usize, places: &[Place]) -> Change {
-        let spans = Document::parse(self.text.as_str()).ok();
-        let paths: Vec<Vec<Step>> = places.iter().map(|p| p.path(i)).collect();
-        let found = paths.iter().find_map(|p| Some((p, line_of(&self.text, spans.as_ref()?.as_table(), p)?)));
-        match found {
-            Some((p, line)) => Change { key: named(p), line: Some(line) },
-            None => Change { key: paths.first().map(|p| named(p)).unwrap_or_default(), line: None },
+    /// What the file has at `path`.
+    fn at(&self, path: &[Step]) -> Option<toml::Value> {
+        let mut item = self.doc.as_item();
+        let mut inline = None;
+        for (i, step) in path.iter().enumerate() {
+            item = match step {
+                Step::Key(k) => item.get(k.as_str())?,
+                Step::Nth(n) => match item {
+                    Item::ArrayOfTables(a) => {
+                        let mut value = plain_table(a.get(*n)?);
+                        for step in &path[i + 1..] {
+                            let Step::Key(k) = step else { return None };
+                            value = value.get(k)?.clone();
+                        }
+                        inline = Some(value);
+                        break;
+                    }
+                    item => item.get(*n)?,
+                },
+            };
         }
+        inline.or_else(|| Some(plain(item)))
     }
+}
+
+/// Which of `places` made the difference, for the connection that is number `was` in `known` and number
+/// `is` in `now`: the first that is new or another one, else the first that is gone.
+fn change(known: &View, was: Option<usize>, now: &View, is: usize, places: &[Place]) -> Change {
+    let here = |p: &Place| now.at(&p.path(is));
+    let before = |p: &Place| was.and_then(|w| known.at(&p.path(w)));
+    let place = (places.iter().find(|p| here(p).is_some_and(|v| before(p).as_ref() != Some(&v))))
+        .or_else(|| places.iter().find(|p| here(p).is_none() && before(p).is_some()))
+        .or_else(|| places.iter().find(|p| here(p).is_some()))
+        .or(places.first());
+    let path = place.map(|p| p.path(is)).unwrap_or_default();
+    let spans = Document::parse(now.text.as_str()).ok();
+    Change { key: named(&path), line: spans.and_then(|s| line_of(&now.text, s.as_table(), &path)) }
 }
 
 /// Whether the connection that would open as `here` may, with the file as it is `now`. `known`: the file
@@ -178,10 +207,10 @@ fn compare(known: &View, was: Option<usize>, now: &View, is: usize, here: &Here)
         match there.holds.against(&mine.holds) {
             Against::Same => {}
             Against::Looser => looser = looser.or(Some(&there.places)),
-            Against::Stricter => return Verdict::Changed(now.change(is, &there.places)),
+            Against::Stricter => return Verdict::Changed(change(known, was, now, is, &there.places)),
         }
     }
-    looser.map_or(Verdict::Same, |places| Verdict::Looser(now.change(is, places)))
+    looser.map_or(Verdict::Same, |places| Verdict::Looser(change(known, was, now, is, places)))
 }
 
 /// One thing that holds for a connection.
@@ -311,10 +340,10 @@ fn facts(here: &Here) -> Vec<Fact> {
     own("sslrootcert", optional(sslrootcert));
     own("sslcert", optional(sslcert));
     own("sslkey", optional(sslkey));
-    // The mode that counts: one that is written out as the default is no change. After the files, as a CA
-    // file makes another mode of `require`.
-    own("sslmode", vec![here.connection.tls().map_or_else(|_| sslmode.clone(), |t| format!("{:?}", t.mode))]);
     own("server_public_key_file", optional(server_public_key_file));
+    // The mode that counts: one that is written out as the default is no change. After the files, as they
+    // make another mode of it.
+    own("sslmode", vec![here.connection.tls().map_or_else(|_| sslmode.clone(), |t| format!("{:?}", t.mode))]);
     own("allow_public_key_retrieval", vec![allow_public_key_retrieval.to_string()]);
     own("statement_cache", vec![statement_cache.to_string()]);
     let [command, env] = runs(&here.connection.source());

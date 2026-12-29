@@ -168,13 +168,44 @@ fn an_environment_that_leaves_a_rule_out_follows_the_top_and_not_the_default_rul
     assert_eq!(verdict(FILE, &now), Verdict::Same, "built in for `prod`");
 }
 
+/// The key that is gone is named, and not another one that nobody touched.
+#[test]
+fn a_key_that_was_taken_out_is_named() {
+    let gone = |key: &str| Change { key: key.into(), line: None };
+    for (line, key) in [
+        ("paging = \"hold\"", "policy.prod.paging"),
+        ("tx_idle_warning = \"off\"", "policy.prod.tx_idle_warning"),
+        ("tx_idle_rollback = \"off\"", "policy.prod.tx_idle_rollback"),
+        ("read_only = true\nread_only_functions = [\"f\"]", "policy.prod.read_only"),
+    ] {
+        let (with, without) = (ruled("prod", line, ""), ruled("prod", "", ""));
+        match verdict(&with, &without) {
+            Verdict::Changed(c) | Verdict::Looser(c) => assert_eq!(c, gone(key)),
+            v => panic!("{key}: {v:?}"),
+        }
+    }
+    let now = with("startup = { postgres = \"mine\" }\n", "");
+    assert_eq!(verdict(FILE, &now), Verdict::Changed(gone("policy.prod.startup")));
+    assert_eq!(verdict(FILE, &with("port = 5432", "")), Verdict::Same, "its default");
+}
+
+#[test]
+fn a_key_file_is_named_and_not_the_mode_that_follows_from_it() {
+    let of =
+        |rest: &str| format!("version = 2\n[[connections]]\nid = \"{ID}\"\nname = \"x\"\ndriver = \"mysql\"\n{rest}");
+    let (without, with) = (of(""), of("server_public_key_file = \"/k.pem\"\n"));
+    let said = |line| Verdict::Changed(Change { key: "connections.server_public_key_file".into(), line });
+    assert_eq!(verdict(&without, &with), said(Some(6)));
+    assert_eq!(verdict(&with, &without), said(None));
+}
+
 #[test]
 fn another_environment_counts_by_its_rules() {
     let from_dev = with("policy = \"prod\"", "policy = \"dev\"")
         .replace("startup = { postgres = \"mine\" }\n", "")
         .replacen("paging = \"hold\"\n", "", 1);
     let to_prod = from_dev.replacen("policy = \"dev\"", "policy = \"prod\"", 1);
-    assert!(matches!(verdict(&from_dev, &to_prod), Verdict::Changed(c) if c.key == "policy.prod.read_only"));
+    assert!(matches!(verdict(&from_dev, &to_prod), Verdict::Changed(c) if c.key == "connections.policy"));
     assert!(matches!(verdict(&to_prod, &from_dev), Verdict::Looser(_)));
     // Named so in the file, but it is not there.
     let missing = with("policy = \"prod\"", "policy = \"gone\"");

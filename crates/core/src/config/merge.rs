@@ -256,7 +256,7 @@ pub(super) fn parse(text: &str) -> Result<DocumentMut, Fault> {
 }
 
 /// What an item says, without its comments, its order and its form (a table or an inline one).
-fn plain(item: &Item) -> toml::Value {
+pub(super) fn plain(item: &Item) -> toml::Value {
     fn value(v: &Value) -> toml::Value {
         match v {
             Value::String(s) => toml::Value::String(s.value().clone()),
@@ -277,7 +277,7 @@ fn plain(item: &Item) -> toml::Value {
     }
 }
 
-fn plain_table(t: &dyn TableLike) -> toml::Value {
+pub(super) fn plain_table(t: &dyn TableLike) -> toml::Value {
     toml::Value::Table(t.iter().map(|(k, v)| (k.to_string(), plain(v))).collect())
 }
 
