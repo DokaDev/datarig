@@ -572,7 +572,11 @@ fn english_pinned(out: &str) -> String {
 }
 
 fn lang_tag(l: Lang) -> &'static str {
-    if l == Lang::En { "en" } else { "ko" }
+    match l {
+        Lang::En => "en",
+        Lang::Ko => "ko",
+        Lang::Ja => "ja",
+    }
 }
 
 /// Test DB profile plus two more (CJK name, IPv6 host).
@@ -603,7 +607,7 @@ fn with_profiles(lang: Lang) -> Harness {
 
 #[test]
 fn command_line_en_ko_sizes() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for (w, hh) in SIZES {
             // The default: a popup near the top, the input on its first line, the entries below.
             let mut h = Harness::connected(lang);
@@ -742,7 +746,7 @@ fn explorer_folders_states_and_icons() {
 /// Quick connect (`Ctrl+O`): every profile with its state and folder; typing narrows the list.
 #[test]
 fn quick_connect_en_ko() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for (w, hh) in SIZES {
             let mut h = explorer_states(lang, false);
             h.ctrl('o');
@@ -1173,7 +1177,7 @@ fn keychain_move_notice_en_ko() {
 
 #[test]
 fn which_key_en_ko_sizes() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for (w, hh) in SIZES {
             let mut h = Harness::connected(lang);
             h.keys(" ");
@@ -1188,7 +1192,7 @@ fn which_key_en_ko_sizes() {
 
 #[test]
 fn keyboard_help_en_ko_sizes() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for (w, hh) in SIZES {
             let mut h = Harness::connected(lang);
             h.key(KeyCode::BackTab);
@@ -1429,7 +1433,14 @@ fn idle_paging_countdown_and_closed_footer() {
 #[test]
 fn context_menu_en_ko() {
     use ratatui::crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-    for (lang, w, hh) in [(Lang::En, 80, 24), (Lang::Ko, 80, 24), (Lang::En, 160, 45), (Lang::Ko, 160, 45)] {
+    for (lang, w, hh) in [
+        (Lang::En, 80, 24),
+        (Lang::Ko, 80, 24),
+        (Lang::Ja, 80, 24),
+        (Lang::En, 160, 45),
+        (Lang::Ko, 160, 45),
+        (Lang::Ja, 160, 45),
+    ] {
         let mut h = explorer_states(lang, false);
         h.draw(w, hh);
         let area = h.app.explorer.area;

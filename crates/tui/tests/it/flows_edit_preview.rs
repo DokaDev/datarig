@@ -799,7 +799,7 @@ fn a_mysql_new_rows_decimal_is_typed_and_its_not_null_columns_must_be_given() {
 /// The screens of `setup` (built in each language) at 120x40 and 80x24, as `<name>_<lang>_<size>`:
 /// English ones pinned, Korean ones checked to show their catalog's texts.
 fn screens(name: &str, setup: impl Fn(Lang) -> Harness) {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut h = setup(lang);
         let tag = format!("{lang:?}").to_lowercase();
         for (w, hh) in [(120, 40), (80, 24)] {
@@ -1739,7 +1739,7 @@ fn the_applied_badge_wins_over_the_transactions_mark() {
 /// applied, and that tab whether that is committed.
 #[test]
 fn the_applied_badge_fits_a_small_screen() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let (mut h, id, steps) = three_applying(ready(lang));
         h.db(DbEvent::Applied { id, result: Ok(three_done(&steps)) });
         h.app.transient = None;
