@@ -180,7 +180,9 @@ infinity, which JSON has no value for, are strings of what the grid shows (`"0xA
 and a `BOOLEAN` column gives the `1` and `0` it holds. A filter by a value,
 a cloned row and a row pasted from the grid's copy do too, where the column takes the value as
 it is (a blob into a `BLOB` column); elsewhere they refuse it and name its column. Text that is
-not UTF-8 is always refused: no SQL text holds it. A value changed but not applied is no value
+not UTF-8 is always refused: no SQL text holds it. The cell editor starts empty on bytes in a column
+whose edits are text (and on such text in a `BLOB` column): what you type replaces the whole value, and
+with nothing typed it stays. A value changed but not applied is no value
 read, so one that looks like a value of another kind is refused there, and so it is in a count
 of values, an export in chunks by a `BLOB` key and an edit that must find its row.
 
