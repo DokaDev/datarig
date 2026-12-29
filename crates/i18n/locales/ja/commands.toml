@@ -69,7 +69,7 @@
 "set.danger" = "危険な操作です"
 "set.asks" = "手動入力時は実行前に確認を求めますが、起動時 SQL は確認なしで実行されるため含められません"
 "set.reason.interactive" = "{setting} はすでに開いているセッションには効果がありません。wait_timeout (読み取り専用環境以外) または環境の idle_disconnect を設定してください"
-"set.reason.tx_idle_rollback" = "{setting}: datarig はアイドル状態の手動コミットトランザクションを警告したうえで自らロールバックしてセッションを維持します。この値はトランザクションごとに 30 秒遅れで安全策としてのみ設定します。環境の tx_idle_rollback を設定してください"
+"set.reason.tx_idle_rollback" = "{setting}: datarig はアイドル状態の手動コミットトランザクションを警告したうえで自らロールバックしてセッションを維持します。サーバー側の値は、予備の安全策として datarig 自身の期限より 30 秒長くトランザクションごとに設定します。環境の tx_idle_rollback を設定してください"
 "set.reason.read_only" = "{setting}: 読み取り専用は環境が保証します。環境の read_only を設定してください"
 "set.reason.commit" = "{setting}: datarig はこの設定をオンのまま維持し、手動コミットのトランザクションを自ら開始します。環境の commit (manual または auto) を設定してください"
 "set.reason.completion" = "{setting} を設定すると、COMMIT が次のトランザクションを開始したりセッションを終了したりします。環境の commit (manual または auto) を設定してください"

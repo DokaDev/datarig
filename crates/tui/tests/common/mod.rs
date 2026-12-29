@@ -503,11 +503,15 @@ pub fn check_localized(name: &str, lang: Lang, buf: &Buffer) {
     use datarig_i18n::Label;
     let screen = buffer_text(buf);
     let translated = |l: &Label| l.text(Lang::En) != l.text(lang);
-    // While an optional locale is landing area by area, another untranslated file may legitimately
-    // render the same English string a translated file defines (e.g. `dialog.button.open_console`
-    // vs `menu.short.ddl.open_console`).
-    let untranslated_en: std::collections::HashSet<&str> =
-        Label::ALL.iter().filter(|l| !translated(l)).map(|l| l.text(Lang::En)).collect();
+    // While `ja` is landing area by area under `Policy::Optional`, another untranslated file may
+    // legitimately render the same English string a translated file defines (e.g.
+    // `dialog.button.open_console` vs `menu.short.ddl.open_console`). Scoped to `Lang::Ja` only;
+    // remove this exception in the PR that switches `ja` on.
+    let untranslated_en: std::collections::HashSet<&str> = if lang == Lang::Ja {
+        Label::ALL.iter().filter(|l| !translated(l)).map(|l| l.text(Lang::En)).collect()
+    } else {
+        std::collections::HashSet::new()
+    };
     for l in Label::ALL.iter().filter(|l| translated(l)) {
         let en = l.text(Lang::En);
         assert!(
