@@ -107,12 +107,13 @@ What to do:
 4. To use the new file at the path: move `shop.db-wal`, `shop.db-shm` and `shop.db-journal` out of its folder.
    Keep them until you are sure that you have the rows you need.
 
-**Before you move, copy or replace the file yourself**, disconnect the profile and look that no `shop.db-wal`
-with a size above zero is beside it. As the last connection that may write closes, datarig moves the rows
-of that file into the database. It cannot while another program reads or writes there, with a read-only
-profile, when only the explorer was open (rows that another program left there stay then), or when datarig
-itself is killed. It names the file only in the first of these cases. Close the other program, and run this,
-which leaves every row in `shop.db`:
+**Before you move, copy or replace the file yourself**, disconnect the profile, wait until datarig says that
+it is disconnected, and look that no `shop.db-wal` with a size above zero is beside it. datarig says so once
+it has closed the file; when that takes longer than a moment, it says that it is still closing it. As the last
+connection that may write closes, datarig moves the rows of that file into the database. It cannot while
+another program reads or writes there, with a read-only profile, when only the explorer was open (rows that
+another program left there stay then), or when datarig itself is killed. It names the file only in the first
+of these cases. Close the other program, and run this, which leaves every row in `shop.db`:
 
 ```sh
 sqlite3 shop.db "PRAGMA wal_checkpoint(TRUNCATE);"

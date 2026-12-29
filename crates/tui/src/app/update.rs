@@ -255,6 +255,7 @@ impl App {
             AppEvent::InstallsFound(f) => self.installs_found(f),
             AppEvent::FilterHistory(s) => self.on_filter_history_saved(s),
             AppEvent::TableView(s) => self.on_table_view_saved(s),
+            AppEvent::FilesClosed => self.closing_tick(self.now()),
         }
         // What an open quick connect list waits for may have arrived.
         if self.overlays.quick().is_some() {

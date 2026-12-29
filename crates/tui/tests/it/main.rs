@@ -18,6 +18,7 @@ mod flows_chart;
 // Its password command is a shell's.
 #[cfg(unix)]
 mod flows_closed;
+mod flows_closing;
 mod flows_column_order;
 mod flows_column_popup;
 mod flows_config_every;

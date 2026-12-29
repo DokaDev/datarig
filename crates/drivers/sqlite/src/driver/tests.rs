@@ -40,6 +40,18 @@ fn a_profile_without_a_file_fails_before_anything_is_opened() {
     }
 }
 
+/// A connection that ended while a session of it was about to open: the file is not opened.
+#[test]
+fn a_session_of_a_connection_that_ended_opens_nothing() {
+    let files = datarig_core::driver::Files::default();
+    files.end();
+    let (events, mut rx) = unbounded_channel();
+    let opts = ConnectOptions::new(100, SessionRole::Query, "test").files(files);
+    let cfg = ConnectionConfig { path: Some("/no/such/file.db".into()), ..ConnectionConfig::default() };
+    let _session = SqliteDriver.connect(&cfg, SessionRole::Query, opts, events);
+    assert!(matches!(rx.try_recv(), Ok(DbEvent::ConnectFailed { error: DbError::Closed, auth: false })));
+}
+
 #[test]
 fn a_monitor_session_is_not_offered() {
     let (events, mut rx) = unbounded_channel();
