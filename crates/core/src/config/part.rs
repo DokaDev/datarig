@@ -214,7 +214,7 @@ pub(super) struct Left {
 }
 
 pub(super) struct Looked {
-    config: Config,
+    pub config: Config,
     /// The file's text without what is not known (`None`: all of it is).
     kept: Option<String>,
     pub left: Left,
@@ -432,7 +432,7 @@ fn remove(t: &mut dyn TableLike, path: &[Step]) -> bool {
     }
 }
 
-fn line_of(text: &str, t: &dyn TableLike, path: &[Step]) -> Option<usize> {
+pub(super) fn line_of(text: &str, t: &dyn TableLike, path: &[Step]) -> Option<usize> {
     match path {
         [Step::Key(k)] => {
             let (key, item) = t.get_key_value(k)?;
@@ -474,7 +474,7 @@ fn display_value(file: &Table, path: &[Step]) -> Option<String> {
 }
 
 /// A path as it is shown: the number of a connection says nothing, its name is told beside it.
-fn named(path: &[Step]) -> String {
+pub(super) fn named(path: &[Step]) -> String {
     let keys: Vec<&str> =
         path.iter().filter_map(|s| if let Step::Key(k) = s { Some(k.as_str()) } else { None }).collect();
     keys.join(".")

@@ -105,6 +105,11 @@ impl Base {
         &self.left.unread
     }
 
+    /// The file as this process knows it, without what others wrote since (`None`: there was none).
+    pub fn known(&self) -> Option<&str> {
+        self.known.as_deref()
+    }
+
     /// Write what changed here into the file at `path`: see the module's docs. Creates the file and
     /// its directory if needed. A symbolic link (dotfiles) is written through to its target, and the
     /// write is atomic ([`crate::fsutil::atomic_write`]). On an error nothing was written.
