@@ -75,6 +75,8 @@ impl LockWait {
         // MySQL: a row lock wait (`RECORD`) is the session's `row lock`, a metadata lock wait
         // anything else; PostgreSQL: `wait_event` names the lock type.
         let kind = match &r.wait {
+            // SQL Server: both name the wait by its type (`LCK_M_X`).
+            Some(w) if self.mode.starts_with("LCK_M_") => w.name == self.mode,
             Some(w) if self.whole_seconds => (self.object.kind == "RECORD") == (w.name == "row lock"),
             Some(w) => self.query_started.is_none() || w.name == self.object.kind,
             // MySQL without `INNODB_TRX`: a row lock wait does not show in the list, which cannot

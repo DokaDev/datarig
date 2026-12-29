@@ -304,6 +304,26 @@ fn a_wait_whose_blocker_is_not_named_is_waiting_all_the_same() {
 }
 
 #[test]
+fn a_lock_wait_read_earlier_is_over_once_the_session_waits_for_something_else() {
+    let earlier = vec![wait_row(&[("wait_type", "LCK_M_X"), ("blocker", "71")])];
+    let locks = mssql::waits(&earlier, &Names::default(), Timestamp(NOW)).unwrap();
+    let edges = |wait: Option<&str>| {
+        let mut cells = vec![("request", "0")];
+        cells.extend(wait.map(|w| ("wait_type", w)));
+        // The session list is read again, with no waiting task.
+        let list = read(&vec![session_row(&cells)], &Vec::new(), IDLE);
+        lk::edges(Some(&list), Some(&locks), true)
+    };
+    for now in [Some("PAGEIOLATCH_SH"), Some("ASYNC_NETWORK_IO"), Some("LCK_M_S"), None] {
+        let waits = edges(now);
+        assert_eq!(waits.edges, [], "{now:?}");
+        // Another lock is waited for: who holds that one is not known.
+        assert_eq!(waits.alone, if now == Some("LCK_M_S") { vec![70] } else { vec![] }, "{now:?}");
+    }
+    assert_eq!(edges(Some("LCK_M_X")).edges.len(), 1);
+}
+
+#[test]
 fn a_read_of_the_waits_cut_short_leaves_no_root_sure() {
     let one = wait_row(&[("blocker", "71")]);
     let whole = mssql::waits(&vec![one.clone(); mssql::WAIT_ROWS - 1], &Names::default(), Timestamp(NOW)).unwrap();
