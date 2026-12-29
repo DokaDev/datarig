@@ -136,7 +136,7 @@ impl Run {
         assert!(!self.ran(), "{door}: the password command");
         assert_ne!(self.h.overlay_kind(), Some(OverlayKind::Password), "{door}: a prompt");
         let screen = self.h.screen(320, 45);
-        assert!(screen.contains("another program changed “policy.prod.read_only” (line"), "{door}: {screen}");
+        assert!(screen.contains("“policy.prod.read_only” is another one now"), "{door}: {screen}");
     }
 }
 
@@ -289,7 +289,9 @@ async fn it_is_said_what_is_wrong_with_the_file() {
             std::fs::create_dir(p).unwrap();
         }),
         ("not in the config file any more", |p| edit(p, ONE, "44444444-1111-4111-8111-111111111111")),
-        ("another program wrote “policy.prod.mask”", |p| edit(p, "[policy.prod]", "[policy.prod]\nmask = true")),
+        ("“policy.prod.mask” is new, and this datarig does not know it", |p| {
+            edit(p, "[policy.prod]", "[policy.prod]\nmask = true")
+        }),
     ];
     for (i, (says, spoil)) in cases.into_iter().enumerate() {
         let mut r = Run::start(&format!("file{i}")).await;
@@ -301,6 +303,18 @@ async fn it_is_said_what_is_wrong_with_the_file() {
     }
 }
 
+/// The prompt comes after the look, with an event. It is still the user's own: what is typed as soon as
+/// it shows is taken. (Of a dialog that opens by itself the first keys are dropped, and the server would
+/// get a wrong password.)
+#[tokio::test(flavor = "multi_thread")]
+async fn a_password_typed_at_once_is_taken_whole() {
+    let mut r = Run::start("typed").await;
+    r.enter("far").await;
+    assert_eq!(r.h.overlay_kind(), Some(OverlayKind::Password), "{}", r.h.screen(200, 40));
+    r.h.type_text("secret");
+    assert_eq!(r.h.app.overlays.prompt().map(|p| p.input.text().to_string()).as_deref(), Some("secret"));
+}
+
 /// While the user types the password the tunnel's host changes: the old one is not asked.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tunnel_is_looked_at_again_after_the_prompt() {
@@ -308,9 +322,7 @@ async fn a_tunnel_is_looked_at_again_after_the_prompt() {
     r.enter("far").await;
     assert_eq!(r.h.overlay_kind(), Some(OverlayKind::Password), "{}", r.h.screen(200, 40));
     r.edit("host = \"bastion\"", "host = \"elsewhere\"");
-    // At once: nothing of it is lost, though the prompt came with an event.
     r.h.type_text("pw");
-    assert_eq!(r.h.app.overlays.prompt().map(|p| p.input.text().to_string()).as_deref(), Some("pw"));
     r.h.key(KeyCode::Enter);
     r.pump().await;
     assert_eq!(r.tunnels.0.load(Ordering::SeqCst), 0);
