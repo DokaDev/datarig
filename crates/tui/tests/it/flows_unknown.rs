@@ -508,7 +508,7 @@ fn the_list_says_what_is_out_of_view() {
 
 #[test]
 fn screens_of_what_is_not_known() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let tag = |s: &str| format!("{s}_en_80x24");
         let (_dir, mut h) = app_in(&format!("screens-{lang:?}"), &file(), lang);
         h.app.focus = Focus::Tree;

@@ -508,7 +508,7 @@ fn update_names_the_installs_on_the_path() {
         ("unanswered", vec![conda(), script(), tool(), source()], true, true, true),
     ];
     for (tag, others, here, first, newer) in cases {
-        for lang in [Lang::En, Lang::Ko] {
+        for lang in [Lang::En, Lang::Ko, Lang::Ja] {
             let s = State::new("look-installs");
             let mut h = with_notice(&s, "99.0.0");
             assert!(h.app.overlays.update_notice().unwrap().installs.is_none(), "not at the start");
@@ -647,7 +647,7 @@ fn the_notice_of_a_package_fits_the_smallest_screen() {
     let pixi = Install::Conda(CondaTool::PixiGlobal("datarig".into()));
     let tap = Install::Homebrew(Tap::Other("some-one/tools".into()));
     for (install, tag) in [(Install::Conda(CondaTool::Any), "conda"), (pixi, "pixi_global"), (tap, "other_tap")] {
-        for lang in [Lang::En, Lang::Ko] {
+        for lang in [Lang::En, Lang::Ko, Lang::Ja] {
             let s = State::new("look-package");
             let mut h = with_notice(&s, "99.0.0");
             h.app.i18n = datarig_i18n::I18n::new(lang);

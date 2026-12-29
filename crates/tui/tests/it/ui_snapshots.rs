@@ -1064,7 +1064,7 @@ fn explorer_at_launch_en_ko_sizes() {
 
 #[test]
 fn welcome_panel_en_ko() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let cfg = datarig_core::config::Config { connections: Vec::new(), ..Default::default() };
         let mut h = launched(lang, &cfg);
         assert_screen!(format!("welcome_form_{}_80x24", lang_tag(lang)), lang, h.draw(80, 24));
@@ -1141,7 +1141,7 @@ fn password_prompt_en_ko() {
 
 #[test]
 fn quit_confirmation_en_ko() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         // (No running query here: its elapsed time in the status bar would change the snapshot.)
         let mut h = Harness::connected(lang);
         h.db(DbEvent::Block(true));
@@ -1736,7 +1736,7 @@ fn database_failures_in_words_en_ko() {
 /// in a banner on top of its editor, with the key that picks one.
 #[test]
 fn unbound_banner_en_ko_sizes() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for (w, hh) in SIZES {
             let mut h = Harness::with_config(&sample_config(None), lang);
             h.explore("v6");
@@ -2160,7 +2160,7 @@ fn grid_edge_mark_dark_terminal_80x24() {
 /// keychain access what each way costs, and the question before the security tool is used.
 #[test]
 fn settings_screen_en_ko_sizes() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for (w, hh) in SIZES {
             let mut h = Harness::connected(lang);
             h.command("settings");
