@@ -145,6 +145,34 @@ pub(crate) fn tick(want: &Want) -> Vec<String> {
     all
 }
 
+/// Ends session `id` in the batch that checks it is still the one shown: `connected` and `login`
+/// are the marks of its connection and login. One row, one word: what kept it from being sent, or
+/// `sent`. A client's session without a connection is closing already. The number alone names nothing, as the server gives it again at once; and a login
+/// that does not see other sessions would find none, so that is asked first.
+///
+/// The check and the `KILL` are two statements of one batch: a session that ends between them,
+/// and whose number another one gets in that moment, would be ended in its place.
+pub(crate) fn end(id: i64, connected: i64, login: u64) -> String {
+    let login_mark = "DATEDIFF_BIG(microsecond, '19700101', s.login_time)";
+    format!(
+        "SET NOCOUNT ON; DECLARE @there int, @client int, @connected int, @connection int, @login int; \
+         IF {SEES} = 0 SELECT N'unseen' ELSE IF {id} = @@SPID SELECT N'own' ELSE BEGIN \
+         SELECT @there = COUNT(*), @client = MAX(CAST(s.is_user_process AS int)), @connected = COUNT(c.session_id), \
+         @connection = MAX(CASE WHEN {CONNECTED} = {connected} THEN 1 ELSE 0 END), \
+         @login = MAX(CASE WHEN {login_mark} = {login} THEN 1 ELSE 0 END) \
+         FROM sys.dm_exec_sessions s LEFT JOIN sys.dm_exec_connections c \
+         ON c.session_id = s.session_id AND c.parent_connection_id IS NULL WHERE s.session_id = {id}; \
+         IF @there = 0 SELECT N'gone' ELSE IF @client = 1 AND @connected = 0 SELECT N'closing' ELSE IF @client = 0 OR @connection = 0 SELECT N'replaced' \
+         ELSE IF @login = 0 SELECT N'handed on' ELSE BEGIN KILL {id}; SELECT N'sent' END END"
+    )
+}
+
+/// What a read after an action asks (`mssql::session_now`): whether the login sees other
+/// sessions, then session `id` as the list reads it.
+pub(crate) fn session(id: i64) -> Vec<String> {
+    vec![format!("SELECT {SEES}"), sessions_where(&format!("s.session_id = {id}"))]
+}
+
 /// The whole text of the statements session `id` runs, or of its last batch
 /// (`mssql::QUERY_TEXT`).
 pub(crate) fn query_text(id: i64) -> String {

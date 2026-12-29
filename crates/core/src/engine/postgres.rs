@@ -22,7 +22,8 @@ use crate::edit::{BitsForm, BytesForm, CheckedBy, Invalid, Scalar, TableColumn};
 use crate::export::keyset::NotKeyset;
 use crate::export::{self, Kind, Refused, Rule, SqlCells, SqlColumn};
 use crate::monitor::action::{
-    ActionKind, ActionRoute, ActionTarget, Ask, Denied, Guidance, NativeError, PG_INSUFFICIENT_PRIVILEGE, Via, Warning,
+    ActionKind, ActionRoute, ActionTarget, Ask, Denied, Guidance, NativeError, PG_INSUFFICIENT_PRIVILEGE,
+    PG_READ_ALL_STATS, Refusal, Via, Warning,
 };
 use crate::monitor::{MonitorFormat, Route, SessionRow, Visibility};
 use crate::profile::dsn::Scheme;
@@ -191,6 +192,15 @@ impl MonitorRules for PgMonitorRules {
         }
     }
 
+    fn cancels(&self) -> bool {
+        true
+    }
+
+    /// The grant that shows a session's start (only PostgreSQL hides it).
+    fn unidentified(&self, _: &SessionRow) -> Refusal {
+        Refusal::Hidden(PG_READ_ALL_STATS)
+    }
+
     /// Yes: behind a pooler, a session's statement start is what tells its client apart.
     fn end_needs_start(&self) -> bool {
         true
@@ -236,7 +246,7 @@ impl MonitorRules for PgMonitorRules {
         };
         let sqlstate = match e {
             NativeError::Pg { sqlstate } => sqlstate,
-            NativeError::MySql { .. } => return None,
+            NativeError::MySql { .. } | NativeError::Mssql { .. } => return None,
         };
         if sqlstate != PG_INSUFFICIENT_PRIVILEGE {
             return None;

@@ -437,16 +437,88 @@ fn a_connection_a_pool_hands_on_is_still_there_and_never_acted_on() {
         let sent = action::recheck(ActionKind::Terminate, &target, row.as_ref());
         (sent, action::confirm(ActionKind::Terminate, &target, &FollowUp { row, interrupted: None }))
     };
-    let replaced = Some(NotSent::Stale(Stale::SessionReplaced));
+    let stale = |s| Some(NotSent::Stale(s));
     assert_eq!(after(Some(shown.clone())), (None, Confirmation::StillThere));
     // Handed on: not what the row showed, so nothing is sent, but it has not ended.
     let handed_on = one(&[("login", "1799999900000000")]);
     assert_eq!(handed_on.key, shown.key, "the list keeps it selected");
-    assert_eq!(after(Some(handed_on)), (replaced.clone(), Confirmation::StillThere));
+    assert_eq!(after(Some(handed_on)), (stale(Stale::HandedOn), Confirmation::StillThere));
     // Another connection has the number: the one shown has ended.
     let other = one(&[("connected", "1799999900000000"), ("login", "1799999900000000")]);
-    assert_eq!(after(Some(other)), (replaced, Confirmation::Gone));
-    assert_eq!(after(None), (Some(NotSent::Stale(Stale::SessionGone)), Confirmation::Gone));
+    assert_eq!(after(Some(other)), (stale(Stale::SessionReplaced), Confirmation::Gone));
+    assert_eq!(after(None), (stale(Stale::SessionGone), Confirmation::Gone));
+}
+
+/// The answers of an action's rules on hand-written rows.
+#[test]
+fn an_end_is_offered_only_for_a_client_told_apart_and_a_cancel_never() {
+    use crate::engine::{MSSQL_MONITOR, Why};
+    let format = MonitorFormat::SqlServer(server());
+    let one = |cells: &[(&str, &str)]| read(&vec![session_row(cells)], &Vec::new(), IDLE).rows.remove(0);
+    let decide =
+        |r: &SessionRow, read_only, kind| action::decide_with(|_| Ok(MSSQL_MONITOR), &format, r, read_only, kind);
+    let end = |r: &SessionRow| decide(r, false, ActionKind::Terminate);
+    let refuse = Decision::Refuse;
+    let running = one(&[("request", "0"), ("mark", "m")]);
+    assert_eq!(end(&running), Decision::Offer(Ask::Modal { warnings: vec![] }));
+    // An idle session too, and the dialog says what a rollback holds up when there is one.
+    let open = one(&[("open_transactions", "1"), ("tx_ms", "5")]);
+    assert_eq!(end(&open), Decision::Offer(Ask::Modal { warnings: vec![Warning::RollbackTakesLong] }));
+    assert_eq!(decide(&running, false, ActionKind::Cancel), refuse(Refusal::NoCancel));
+    for kind in [ActionKind::Cancel, ActionKind::Terminate] {
+        assert_eq!(decide(&running, true, kind), refuse(Refusal::ReadOnly));
+        assert_eq!(decide(&one(&[("monitor", "1")]), false, kind), refuse(Refusal::MonitorConnection));
+        assert_eq!(decide(&one(&[("is_user", "0")]), false, kind), refuse(Refusal::Background));
+    }
+    assert_eq!(end(&one(&[("login", "-2208988800000000")])), refuse(Refusal::LoggingIn));
+    assert_eq!(end(&one(&[("connected", "0")])), refuse(Refusal::LoggingIn));
+    assert_eq!(end(&one(&[("request", "0"), ("request_status", "rollback")])), refuse(Refusal::RollingBack));
+    // The row of the registry does not offer it yet; nor do its rules read another engine's.
+    assert_eq!(action::decide(&format, &running, false, ActionKind::Terminate), refuse(Refusal::Engine(Why::NotBuilt)));
+    assert_eq!(action::rules_for_with(Ok(MSSQL_MONITOR), &pg(170011).into()).err(), Some(Why::EnginesDisagree));
+}
+
+#[test]
+fn what_follows_an_end_says_a_rollback_and_never_a_guess() {
+    let rows = |cells: &[(&str, &str)]| vec![session_row(cells)];
+    let sees = |s: &str| vec![vec![Some(s.to_owned())]];
+    let now = |s: &str, r: Rows| mssql::session_now(&server(), &[sees(s), r], 70);
+    let shown = now("1", rows(&[("open_transactions", "1"), ("mark", "m")])).unwrap().unwrap();
+    let target = ActionTarget { key: shown.key, user: None, thread: shown.thread, stamp: shown.statement.clone() };
+    let after = |r: Rows| {
+        let row = now("1", r).unwrap();
+        action::confirm(ActionKind::Terminate, &target, &FollowUp { row, interrupted: None })
+    };
+    assert_eq!(after(Vec::new()), Confirmation::Gone);
+    let rolling = [("request", "0"), ("request_status", "rollback"), ("open_transactions", "1"), ("mark", "m")];
+    assert_eq!(after(rows(&rolling)), Confirmation::RollingBack(None));
+    let part = [rolling.as_slice(), &[("percent", "38")]].concat();
+    assert_eq!(after(rows(&part)), Confirmation::RollingBack(Some(38)));
+    assert_eq!(after(rows(&[("open_transactions", "1"), ("mark", "m")])), Confirmation::MayBeRollingBack);
+    assert_eq!(after(rows(&[("mark", "m")])), Confirmation::StillThere);
+    // Its connection closes before the session goes: with the same login it is still there.
+    let closing = [("connected", "0"), ("request", "0"), ("request_status", "rollback"), ("mark", "m")];
+    assert_eq!(after(rows(&closing)), Confirmation::RollingBack(None));
+    assert_eq!(after(rows(&[("connected", "0"), ("mark", "m")])), Confirmation::StillThere);
+    let other = [("connected", "0"), ("login", "1799999900000000"), ("mark", "m")];
+    assert_eq!(after(rows(&other)), Confirmation::Gone, "another login on the number");
+    // A login that no longer sees other sessions finds none: that is no end.
+    assert_eq!(now("0", Vec::new()), Err(DecodeError::NeedsGrant("VIEW SERVER PERFORMANCE STATE")));
+    assert!(now("1", rows(&[("id", "71")])).is_err());
+}
+
+#[test]
+fn a_refused_kill_names_the_one_permission() {
+    use crate::engine::MSSQL_MONITOR;
+    let format = MonitorFormat::SqlServer(server());
+    let shown = read(&vec![session_row(&[])], &Vec::new(), IDLE).rows.remove(0);
+    let target = ActionTarget { key: shown.key, user: None, thread: shown.thread, stamp: None };
+    let said = |number| {
+        let e = action::NativeError::Mssql { number };
+        action::denied_with(Ok(MSSQL_MONITOR), &format, &target, action::Via::Standard, e)
+    };
+    assert_eq!(said(6102), Some(action::Denied::OnlyGrant(&["ALTER ANY CONNECTION"])));
+    assert_eq!((said(6106), said(300)), (None, None));
 }
 
 #[test]

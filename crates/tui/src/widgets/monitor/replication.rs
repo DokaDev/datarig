@@ -433,8 +433,9 @@ impl Cx<'_> {
             None => self.label(Label::MonitorServerNoProvider),
         };
         fields.push((self.label(Label::MonitorServerProvider), provider, text));
-        let role = self.role(s.read_only);
-        fields.push((self.label(Label::MonitorServerRole), role, text));
+        if let Some(role) = self.role(s.read_only) {
+            fields.push((self.label(Label::MonitorServerRole), role, text));
+        }
         let now = self.m.snapshot.as_ref().map_or(s.read_at, |r| r.sample.time);
         if let Some(up) = s.started.and_then(|t| now.since(t)) {
             fields.push((self.label(Label::MonitorServerStarted), self.msg(Msg::MonitorAgo { time: age(up) }), text));

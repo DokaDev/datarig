@@ -4,7 +4,8 @@
 
 use datarig_core::driver::{Capabilities, DbError, EditFormat, ExplainFormat};
 use datarig_core::engine::{
-    EngineFacts, EngineId, EngineSpec, Fact, MssqlFacts, PingIdentity, Provider, ServerFacts, Topology, Version, Why,
+    EngineFacts, EngineId, EngineSpec, Fact, MSSQL_MONITOR, MonitorRules, MssqlFacts, PingIdentity, Provider,
+    ServerFacts, Topology, Version, Why,
 };
 use datarig_core::monitor::MonitorFormat;
 use datarig_core::monitor::format::MssqlMonitor;
@@ -74,6 +75,12 @@ pub(crate) const NAMES_SQL: &str = "SELECT CASE WHEN N'abcdefghijklmnopqrstuvwxy
 pub(crate) const SESSION_SQL: &str = "SELECT CAST(@@SPID AS int), CONVERT(varchar(23), s.login_time, 126), \
      CASE WHEN HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER STATE') = 1 \
      OR HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER PERFORMANCE STATE') = 1 THEN 1 ELSE 0 END FROM sys.dm_exec_sessions s WHERE s.session_id = @@SPID";
+
+/// The monitor's rules. The engine's row does not name them while the app does not offer the
+/// monitor.
+pub(crate) fn monitor_rules() -> Result<&'static dyn MonitorRules, Why> {
+    Ok(MSSQL_MONITOR)
+}
 
 /// What the monitor reads the server with, from what its probe found.
 pub(crate) fn monitor_format(m: MssqlMonitor) -> MonitorFormat {

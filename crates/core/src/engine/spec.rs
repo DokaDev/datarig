@@ -8,7 +8,7 @@ use crate::driver::{
 use crate::edit::{BytesForm, CheckedBy, Invalid, Scalar, TableColumn};
 use crate::export::keyset::NotKeyset;
 use crate::export::{Kind, Refused, SqlCells, SqlColumn};
-use crate::monitor::action::{ActionKind, ActionRoute, ActionTarget, Ask, Denied, NativeError, Via};
+use crate::monitor::action::{ActionKind, ActionRoute, ActionTarget, Ask, Denied, NativeError, Refusal, Via};
 use crate::monitor::{Flavour, MonitorFormat, SessionRow};
 use crate::profile::dsn::Scheme;
 use crate::profile::session::Wait;
@@ -374,8 +374,16 @@ pub trait MonitorRules: Sync {
     /// confirmed.
     fn cancels_by_query(&self, f: &MonitorFormat) -> bool;
 
+    /// Whether the engine can stop another session's statement and leave the session (SQL Server
+    /// cannot).
+    fn cancels(&self) -> bool;
+
     /// Whether the account can tell the session of `row` apart from a later one given its id.
     fn identifies(&self, f: &MonitorFormat, row: &SessionRow) -> bool;
+
+    /// Why nothing is offered for the session of `row`, which [`MonitorRules::identifies`] cannot
+    /// tell apart.
+    fn unidentified(&self, row: &SessionRow) -> Refusal;
 
     /// Whether an end needs the session's statement start, without which a later client of
     /// the same server session could not be told apart from the one the row showed.
@@ -452,6 +460,9 @@ pub enum RoleWords {
     ReadOnlyFlag,
     /// By recovery: a standby, or a primary.
     Recovery,
+    /// Not said: the server has no such setting (SQL Server, whose databases are read-only one by
+    /// one).
+    NotSaid,
 }
 
 /// How the server's version line is shortened ([`MonitorTerms::version_line`]).
@@ -479,6 +490,9 @@ pub enum Charts {
     StatementsAndCommands,
     /// Rows by operation, and the sessions by state.
     RowsAndStates,
+    /// The sessions by state alone: the server counts neither statements by type nor rows (SQL
+    /// Server).
+    States,
 }
 
 /// What the Replication view calls things on an engine's servers ([`MonitorTerms::replication`]).

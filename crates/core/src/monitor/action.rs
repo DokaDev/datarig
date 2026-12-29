@@ -12,7 +12,7 @@
 //! successful only when the server tells it interrupted that very statement.
 
 use super::format::{Flavour, MonitorFormat};
-use super::model::{Need, SessionKey, SessionKind, SessionRow, SessionState, Timestamp, Visibility};
+use super::model::{Need, SessionKey, SessionKind, SessionRow, SessionState, Timestamp, Tx, Visibility};
 use crate::driver::DbError;
 use crate::engine::{MonitorRules, Why};
 
@@ -137,6 +137,12 @@ fn same_session(target: &ActionTarget, row: &SessionRow) -> Option<bool> {
     known.then_some(true)
 }
 
+/// Whether the session of `row` has the connection `target` names, whatever else tells them
+/// apart (SQL Server, whose pools hand a connection on with a new login).
+fn handed_on(target: &ActionTarget, row: &SessionRow) -> bool {
+    row.key == target.key && row.key.started.is_some()
+}
+
 /// What an action command carries: the session (and its statement) as the row the user acted
 /// on showed it. A target read before the monitor reconnected names nothing on the new
 /// connection's server and is dropped.
@@ -179,6 +185,14 @@ pub enum Refusal {
     /// MySQL: the monitor's connection could not be confirmed to reach the server directly
     /// ([`crate::monitor::MySqlMonitor::unconfirmed`]): its actions could reach another session.
     Unconfirmed,
+    /// The engine has no command that stops only another session's statement (SQL Server): what
+    /// there is ends the session.
+    NoCancel,
+    /// SQL Server: the session is logging in or closing (it has no login or no connection), so it
+    /// cannot be told apart from a later one.
+    LoggingIn,
+    /// The session is being rolled back already: ending it would add nothing.
+    RollingBack,
     /// The server's engine has no monitor rules for the format ([`rules_for`]), or they do not
     /// read it.
     Engine(Why),
@@ -202,6 +216,9 @@ pub enum Warning {
     /// The statement is told apart by its text and times only: the same text may be a new run
     /// of it.
     WeakIdentity,
+    /// SQL Server: a transaction is open, or may be. Its rollback can take as long as its changes
+    /// did, and its locks stay until it is done.
+    RollbackTakesLong,
 }
 
 /// How an action is asked.
@@ -221,7 +238,7 @@ pub enum Decision {
 }
 
 /// The grant that shows a PostgreSQL session's start and statement times to an account.
-const PG_READ_ALL_STATS: Need = Need::Grant("pg_read_all_stats");
+pub(crate) const PG_READ_ALL_STATS: Need = Need::Grant("pg_read_all_stats");
 
 /// The monitor rules of the engine whose probe gave `format`, checked to read it and to act on
 /// its server: why there are none ([`Why::EnginesDisagree`] when they do not read it, the
@@ -281,10 +298,16 @@ fn refusal(rules: &dyn MonitorRules, format: &MonitorFormat, row: &SessionRow, k
         return Some(Refusal::Unconfirmed);
     }
     let Some(target) = identified(rules, format, row) else {
-        return Some(Refusal::Hidden(PG_READ_ALL_STATS));
+        return Some(rules.unidentified(row));
     };
     if matches!(row.kind, SessionKind::Background(_) | SessionKind::Replication | SessionKind::ParallelWorker { .. }) {
         return Some(Refusal::Background);
+    }
+    if kind == ActionKind::Cancel && !rules.cancels() {
+        return Some(Refusal::NoCancel);
+    }
+    if matches!(row.state, SessionState::RollingBack(_)) {
+        return Some(Refusal::RollingBack);
     }
     let running = runs_statement(row, target.stamp.as_ref());
     let untracked = matches!(target.stamp, None | Some(StatementStamp::Pg { query_start: None }));
@@ -385,6 +408,9 @@ pub const MYSQL_EXECUTE_DENIED: u16 = 1370;
 /// PostgreSQL's SQLSTATE for a missing privilege (`insufficient_privilege`).
 pub const PG_INSUFFICIENT_PRIVILEGE: &str = "42501";
 
+/// The SQL Server error of a `KILL` without the permission for it.
+pub const MSSQL_KILL_DENIED: u32 = 6102;
+
 /// How actions are sent to the server of `format`: its engine's route for its provider, else the
 /// engine's standard one; why there is none when the engine has no monitor rules that read it.
 pub fn route(format: &MonitorFormat) -> Result<&'static ActionRoute, Why> {
@@ -415,6 +441,9 @@ pub enum Stale {
     SessionGone,
     /// A session of that id that started later (or another thread): not the one acted on.
     SessionReplaced,
+    /// SQL Server: the same connection with a new login. A pool handed it to its next user, so it
+    /// is no longer what the row showed.
+    HandedOn,
     /// The session runs another statement, or none.
     StatementChanged,
     /// What tells the session or its statement apart cannot be compared now (hidden from the
@@ -430,6 +459,9 @@ pub enum Denied {
     /// The account lacks the privilege: one of these grants allows it (on PostgreSQL, being
     /// the target's role or a member of it does too).
     Grant(&'static [&'static str]),
+    /// The account lacks this privilege, which it needs for its own login's sessions too (SQL
+    /// Server).
+    OnlyGrant(&'static [&'static str]),
     /// PostgreSQL: the target is a superuser's session, which only a superuser may signal.
     SuperuserTarget,
     /// MySQL: the target holds `SYSTEM_USER`, which only an account with it may stop.
@@ -452,6 +484,7 @@ pub enum Denied {
 pub enum NativeError<'a> {
     Pg { sqlstate: &'a str },
     MySql { errno: u16 },
+    Mssql { number: u32 },
 }
 
 /// What the server's refusal `error` of an action on `target`, sent `via`, means; `None` when
@@ -541,6 +574,7 @@ fn recheck_row(kind: ActionKind, target: &ActionTarget, now: Option<&SessionRow>
     }
     match same_session(target, row) {
         Some(true) => {}
+        Some(false) if handed_on(target, row) => return Some(NotSent::Stale(Stale::HandedOn)),
         Some(false) => return Some(NotSent::Stale(Stale::SessionReplaced)),
         None => return Some(NotSent::Stale(Stale::CannotTell)),
     }
@@ -614,6 +648,11 @@ pub enum Confirmation {
     StillRunning,
     /// The session is still there.
     StillThere,
+    /// It is being rolled back: how far, by the server's estimate in percent, where it gives one.
+    RollingBack(Option<u8>),
+    /// SQL Server: it is still there with its transaction open. The rollback of a session that ran
+    /// nothing is not shown as one, so it may be going on.
+    MayBeRollingBack,
     /// The read cannot tell.
     Unknown,
 }
@@ -630,18 +669,25 @@ pub fn confirm(kind: ActionKind, target: &ActionTarget, follow: &FollowUp) -> Co
         Some(true) => {}
         // SQL Server: the same connection with a new login. A pool handed it on, and it has not
         // ended.
-        Some(false) if row.key == target.key && row.key.started.is_some() => {
+        Some(false) if handed_on(target, row) => {
             return match kind {
                 ActionKind::Terminate => Confirmation::StillThere,
                 ActionKind::Cancel => Confirmation::Unknown,
             };
         }
         Some(false) => return Confirmation::Gone,
+        // SQL Server closes a session's connection before the session goes: the same login is the
+        // same session.
+        None if target.thread.is_some() && row.thread == target.thread => {}
         // A hidden start is no proof the session went.
         None => return Confirmation::Unknown,
     }
     match kind {
-        ActionKind::Terminate => Confirmation::StillThere,
+        ActionKind::Terminate => match (&row.state, &target.stamp) {
+            (SessionState::RollingBack(percent), _) => Confirmation::RollingBack(*percent),
+            (_, Some(StatementStamp::Mssql { .. })) if row.tx != Tx::None => Confirmation::MayBeRollingBack,
+            _ => Confirmation::StillThere,
+        },
         ActionKind::Cancel => {
             if row.visible == Visibility::Hidden {
                 return Confirmation::Unknown;

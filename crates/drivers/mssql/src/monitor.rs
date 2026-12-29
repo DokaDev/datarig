@@ -12,11 +12,14 @@
 //! the next read shows everything again once the permission is back.
 
 use crate::connect::db_error;
-use crate::engine::monitor_format;
+use crate::engine::{monitor_format, monitor_rules};
 use crate::meta::monitor as sql;
 use crate::session::{Served, ends_session};
 use crate::values;
 use datarig_core::driver::{DbCommand, DbError, DbEvent};
+use datarig_core::monitor::action::{
+    self, ActionKind, ActionOutcome, ActionTarget, FollowUp, NativeError, NotSent, Stale, Via,
+};
 use datarig_core::monitor::decode::mssql::{self as decode, Named, Names};
 use datarig_core::monitor::decode::{DecodeError, Rows};
 use datarig_core::monitor::format::MssqlMonitor;
@@ -33,6 +36,15 @@ const STOP_WAIT: Duration = Duration::from_secs(3);
 
 /// How long the read of a statement's whole text may run.
 const TEXT_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long an action's batch, and a read after one, may run.
+const ACTION_LIMIT: Duration = Duration::from_secs(5);
+
+/// The server's refusals of a `KILL` that ended nothing: its number is not in use, is this
+/// session's own, or is one of the server's own sessions.
+const NOT_ACTIVE: u32 = 6106;
+const OWN_PROCESS: u32 = 6104;
+const NOT_A_CLIENT: u32 = 6107;
 
 /// How long the read of the names of one database's objects may run.
 const NAMES_LIMIT: Duration = Duration::from_secs(1);
@@ -107,7 +119,17 @@ async fn answer_all(s: &mut Served) {
                 s.io.send(DbEvent::MonitorQueryText { request, result });
                 lost
             }
-            // Anything else is another session's work, or not built yet.
+            DbCommand::MonitorAction { request, kind, target } => {
+                let (outcome, lost) = act(s, m, kind, &target, &mut own).await;
+                s.io.send(DbEvent::MonitorActionDone { request, outcome });
+                lost
+            }
+            DbCommand::MonitorFollowUp { request, target } => {
+                let (result, lost) = split(follow_up(s, m, &target, &mut own).await);
+                s.io.send(DbEvent::MonitorFollowUp { request, result });
+                lost
+            }
+            // Anything else is another session's work.
             other => {
                 s.io.send(other.not_supported());
                 None
@@ -187,6 +209,89 @@ async fn query_text(s: &mut Served, ask: &TextAsk, own: &mut Own) -> Result<Full
     match read(s, &[sql::query_text(ask.session.id)], TEXT_LIMIT, own).await {
         Ok(rows) => decode::query_text(ask, &rows[0]).map_err(Failure::decoded),
         Err(refused) => Err(named(s, refused, own).await),
+    }
+}
+
+/// The session `target` names as a read now shows it.
+async fn follow_up(
+    s: &mut Served,
+    m: &MssqlMonitor,
+    target: &ActionTarget,
+    own: &mut Own,
+) -> Result<FollowUp, Failure> {
+    let id = target.key.id;
+    match read(s, &sql::session(id), ACTION_LIMIT, own).await {
+        Ok(rows) => {
+            let row = decode::session_now(m, &rows, id).map_err(Failure::decoded)?;
+            Ok(FollowUp { row, interrupted: None })
+        }
+        Err(refused) => Err(named(s, refused, own).await),
+    }
+}
+
+/// Ends the session `target` names, if it still is the one shown, and why this session ends with
+/// it, when it does. Nothing is sent on a read-only profile, for a session that was not told apart,
+/// or for a cancel, which SQL Server does not have. It is never sent twice: what became of one
+/// whose answer is lost, a later read tells.
+async fn act(
+    s: &mut Served,
+    m: &MssqlMonitor,
+    kind: ActionKind,
+    target: &ActionTarget,
+    own: &mut Own,
+) -> (ActionOutcome, Option<DbError>) {
+    if s.read_only {
+        return (ActionOutcome::NotSent(NotSent::ReadOnly), None);
+    }
+    if kind == ActionKind::Cancel {
+        return (ActionOutcome::Failed(DbError::NotSupported), None);
+    }
+    let (Some(connected), Some(login)) = (target.key.started, target.thread) else {
+        return (ActionOutcome::NotSent(NotSent::Stale(Stale::CannotTell)), None);
+    };
+    let answer = read(s, &[sql::end(target.key.id, connected.0, login)], ACTION_LIMIT, own).await;
+    let lost = match &answer {
+        Err(Failure::Lost(error)) => Some(error.clone()),
+        Ok(_) | Err(Failure::Failed { .. }) => None,
+    };
+    (outcome(m, target, answer), lost)
+}
+
+/// What the answer of the batch that ends `target` ([`sql::end`]) says became of it. Only what
+/// proves that nothing was sent says so: any other failure may have come after the `KILL`.
+fn outcome(m: &MssqlMonitor, target: &ActionTarget, answer: Result<Vec<Rows>, Failure>) -> ActionOutcome {
+    let stale = |s| ActionOutcome::NotSent(NotSent::Stale(s));
+    let unseen = || ActionOutcome::Failed(DbError::MonitorNeeds(decode::needed(m)));
+    match answer {
+        Ok(sets) => match sets.first().and_then(|rows| rows.first()).and_then(|row| row.first()) {
+            Some(Some(word)) => match word.as_str() {
+                "sent" => ActionOutcome::Acknowledged { via: Via::Standard },
+                "own" => ActionOutcome::NotSent(NotSent::OwnConnection),
+                "gone" => stale(Stale::SessionGone),
+                "replaced" => stale(Stale::SessionReplaced),
+                "closing" => stale(Stale::CannotTell),
+                "handed on" => stale(Stale::HandedOn),
+                "unseen" => unseen(),
+                _ => ActionOutcome::OutcomeUnknown,
+            },
+            _ => ActionOutcome::OutcomeUnknown,
+        },
+        Err(Failure::Failed { code: Some(code), .. }) => {
+            let error = NativeError::Mssql { number: code };
+            if let Some(why) =
+                action::denied_with(monitor_rules(), &monitor_format(m.clone()), target, Via::Standard, error)
+            {
+                return ActionOutcome::NotSent(NotSent::Refused(why));
+            }
+            match code {
+                NOT_ACTIVE => stale(Stale::SessionGone),
+                OWN_PROCESS => ActionOutcome::NotSent(NotSent::OwnConnection),
+                NOT_A_CLIENT => stale(Stale::SessionReplaced),
+                _ if DENIED.contains(&code) => unseen(),
+                _ => ActionOutcome::OutcomeUnknown,
+            }
+        }
+        Err(Failure::Failed { code: None, .. } | Failure::Lost(_)) => ActionOutcome::OutcomeUnknown,
     }
 }
 

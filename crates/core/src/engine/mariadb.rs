@@ -18,7 +18,7 @@ use super::{
 use crate::driver::{EditFormat, ExplainFormat, Hierarchy};
 use crate::monitor::action::{
     ActionKind, ActionRoute, ActionTarget, Ask, Denied, Guidance, MYSQL_EXECUTE_DENIED, MYSQL_KILL_DENIED,
-    MYSQL_NEEDS_PRIVILEGE, NativeError, Via, Warning,
+    MYSQL_NEEDS_PRIVILEGE, NativeError, PG_READ_ALL_STATS, Refusal, Via, Warning,
 };
 use crate::monitor::{Flavour, MonitorFormat, SessionRow};
 use crate::profile::dsn::Scheme;
@@ -254,6 +254,15 @@ impl MonitorRules for MariadbMonitorRules {
         }
     }
 
+    fn cancels(&self) -> bool {
+        true
+    }
+
+    /// The grant that shows a session's start (only PostgreSQL hides it).
+    fn unidentified(&self, _: &SessionRow) -> Refusal {
+        Refusal::Hidden(PG_READ_ALL_STATS)
+    }
+
     /// No: an unconfirmed connection sends nothing at all ([`MonitorRules::unconfirmed`]).
     fn end_needs_start(&self) -> bool {
         false
@@ -296,7 +305,7 @@ impl MonitorRules for MariadbMonitorRules {
         };
         let errno = match e {
             NativeError::MySql { errno } => errno,
-            NativeError::Pg { .. } => return None,
+            NativeError::Pg { .. } | NativeError::Mssql { .. } => return None,
         };
         let guidance = self.routes().of(m.flavour).guidance;
         let service = target.user.as_deref().is_some_and(|u| guidance.service_users.contains(&u));
