@@ -5,8 +5,8 @@
 
 use datarig_core::driver::SessionRole;
 use datarig_core::engine::{
-    EngineFacts, EngineId, EngineSpec, Fact, MssqlFacts, OpenVerdict, PlanRules, ReadOnlyProof, ServerFacts, Topology,
-    Why,
+    EngineFacts, EngineId, EngineSpec, Fact, MonitorRules, MssqlFacts, OpenVerdict, PlanRules, ReadOnlyProof,
+    ServerFacts, Topology, Why,
 };
 
 /// The page's text.
@@ -62,6 +62,15 @@ fn estimates(plan: &Fact<&'static dyn PlanRules>) -> &'static str {
     }
 }
 
+/// `Yes` for a monitor that does all the others do, `Partly` where it does not cancel a statement
+/// or read replication.
+fn monitors(monitor: &Fact<&'static dyn MonitorRules>) -> &'static str {
+    match monitor {
+        Fact::Known(r) if !r.cancels() || !r.terms().reads_replication => "Partly",
+        other => says("monitor", other),
+    }
+}
+
 #[test]
 fn the_sqlserver_page_says_what_its_engine_does() {
     // Every field named: a group added to the engine fails to compile here until the page has
@@ -109,7 +118,7 @@ fn the_sqlserver_page_says_what_its_engine_does() {
         // What the engine's plan format says of its estimates.
         ("Row estimates", estimates(plan)),
         ("Cancel a running statement", says("cancel", &cancel.server_cancel(&server()))),
-        ("Server monitor", says("monitor", monitor)),
+        ("Server monitor", monitors(monitor)),
     ];
     let rows = rows();
     for (what, want) in groups {

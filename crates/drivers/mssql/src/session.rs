@@ -42,7 +42,7 @@ use crate::connect::{Conn, db_error, not_waited};
 use crate::engine::capabilities;
 use crate::{apply, import, meta, own, query};
 use datarig_core::driver::{
-    CancelMark, Canceller, DbCommand, DbError, DbEvent, ServerEnd, Session, SessionRole, TxOutcome,
+    CancelMark, Canceller, DbCommand, DbError, DbEvent, OwnSession, ServerEnd, Session, SessionRole, TxOutcome,
 };
 use datarig_core::driver::{TxRule, TxStep};
 use datarig_core::sql::risk::{Class, Classifier};
@@ -99,6 +99,8 @@ pub(crate) struct Served {
     /// A read-only profile's session (its login proved to write nothing): it runs only what the
     /// statement classifier judges a read, and applies no edit.
     pub(crate) read_only: bool,
+    /// Its number on the server and the mark of its login, as it opened.
+    pub(crate) own: Option<(i64, u64)>,
 }
 
 /// A session's events, commands and cancel, and what it last said of the transaction.
@@ -275,7 +277,7 @@ impl Served {
             levels: 0,
             begun_levels: None,
         };
-        Self { conn, io, database, read_only: false }
+        Self { conn, io, database, read_only: false, own: None }
     }
 
     /// Before statement `sql` of the user's is sent: the session's `TEXTSIZE` is not known from
@@ -786,6 +788,12 @@ async fn answer(s: &mut Served, role: SessionRole, home: &str, cmd: DbCommand) -
             s.io.manual = opens.as_ref().map(|_| Manual::default());
             let next = query::execute(s, id, &statements, paging, max_rows, opens.as_deref()).await;
             s.manual_end(id, next).await
+        }
+        // Known since the session opened: asking the server now would be the last thing it ran.
+        (SessionRole::Query, DbCommand::ServerSession { request }) => {
+            let own = s.own.map_or(OwnSession::NotKnown, |(id, login)| OwnSession::Direct { id, login: Some(login) });
+            s.io.send(DbEvent::ServerSession { request, own, shown: None });
+            Next::Wait
         }
         (SessionRole::Query, DbCommand::EndTx { id, commit }) => s.end_tx(id, commit).await,
         (SessionRole::Query, DbCommand::Resume { id, sql, skip, paging, max_rows }) => {

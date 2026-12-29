@@ -1,16 +1,15 @@
 //! What a monitor may do to the other sessions of a SQL Server, and what its views call things.
 
 use crate::engine::{
-    ApplierName, ChannelWords, Charts, LagBytes, LastMessage, MonitorRules, MonitorTerms, ReceiverName, ReplicaWho,
-    ReplicationTerms, RoleWords, Routes, SessionIdName, VersionLine, WaitsAsked, Why,
+    AgeOf, ApplierName, ChannelWords, Charts, LagBytes, LastMessage, MonitorRules, MonitorTerms, ReceiverName,
+    ReplicaWho, ReplicationTerms, RoleWords, Routes, SessionIdName, VersionLine, WaitsAsked, Why,
 };
 use crate::monitor::action::{
     ActionKind, ActionRoute, ActionTarget, Ask, Denied, Guidance, MSSQL_KILL_DENIED, NativeError, Refusal, Via, Warning,
 };
 use crate::monitor::{Flavour, MonitorFormat, SessionKind, SessionRow, Tx};
 
-/// SQL Server's monitor rules. The engine's row still says that the monitor is not built
-/// ([`Why::NotBuilt`]), as the app does not offer it: the driver asks these.
+/// SQL Server's monitor rules (its registry row's).
 pub static MSSQL_MONITOR: &dyn MonitorRules = &MssqlMonitorRules;
 
 struct MssqlMonitorRules;
@@ -32,6 +31,10 @@ const MSSQL_TERMS: MonitorTerms = MonitorTerms {
     waits_asked: WaitsAsked::All,
     charts: Charts::States,
     start_in_seconds: false,
+    age_of: AgeOf::Batch,
+    wait_names_alone: true,
+    locks_with_sessions: true,
+    reads_replication: false,
     end_says_rollback: true,
     // Not read on SQL Server: its view says so, with none of these.
     replication: ReplicationTerms {

@@ -1267,7 +1267,7 @@ async fn a_query_session_names_its_server_session() {
     let mut query = Conn::open(&url, SessionRole::Query, &tag).await;
     let mut admin = side(&admin_url).await;
     let id = id_of(&mut admin, &format!("datarig-q-{tag}")).await;
-    assert_eq!(query.own_session().await, OwnSession::Direct { id });
+    assert_eq!(query.own_session().await, OwnSession::Direct { id, login: None });
 }
 
 /// A statement the server does not stop at a read's limit (MySQL: every one but a `SELECT`, so

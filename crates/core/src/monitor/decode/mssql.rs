@@ -49,7 +49,7 @@ pub const COUNTERS: &[&str] = &[
 ];
 
 /// The columns of a session's row, one for each request it runs (one with NULLs for a session
-/// that runs none): `connected` and `login` marks of when its connection opened and logged in, the ages in milliseconds, `mark` the
+/// that runs none; its `elapsed_ms` is since its last batch arrived): `connected` and `login` marks of when its connection opened and logged in, the ages in milliseconds, `mark` the
 /// text that tells the statement apart, `query` its first `QUERY_CHARS` characters and one more
 /// where there is more, in order.
 pub const SESSIONS: &[&str] = &[
@@ -82,6 +82,17 @@ pub const SESSIONS: &[&str] = &[
 /// The columns of a waiting task's row (the longest first; `blocker` NULL where the server
 /// names none), in order.
 pub const WAITS: &[&str] = &["now", "id", "connected", "wait_type", "wait_ms", "blocker", "resource"];
+
+/// What datarig's own query sessions ask the server after a statement that may have changed how
+/// many levels their transaction has, or that failed: for such a session, idle since, it is the
+/// last batch the server names.
+pub const OWN_CHECK: &str = "SELECT @@TRANCOUNT";
+
+/// As [`OWN_CHECK`], with the session's lock wait.
+pub const OWN_CHECK_WITH_WAIT: &str = "SELECT @@TRANCOUNT, @@LOCK_TIMEOUT";
+
+/// How the program name of datarig's query sessions begins.
+const OWN_PROGRAM: &str = "datarig-q-";
 
 /// The most rows of waiting tasks a read gives: with as many, there may be more.
 pub const WAIT_ROWS: usize = 2000;
@@ -315,12 +326,19 @@ fn session(row: &Row, now: Timestamp) -> Result<Read, DecodeError> {
         (_, Some(w)) if w.class == WaitClass::Lock => 1,
         _ => 0,
     };
+    // A question of datarig's own is no statement of its user's: it is said to be what it is.
+    let own_check = !runs
+        && row.text("program").is_some_and(|p| p.starts_with(OWN_PROGRAM))
+        && row.text("query").is_some_and(|q| q == OWN_CHECK || q == OWN_CHECK_WITH_WAIT);
     let encrypted = row.bool("encrypted")?.unwrap_or(false);
     let mut extra = Vec::new();
     for (key, column) in [(ExtraKey::Command, "command"), (ExtraKey::HostName, "host")] {
         if let Some(value) = row.string(column).filter(|v| !v.is_empty()) {
             extra.push(Extra { key, value });
         }
+    }
+    if own_check {
+        extra.push(Extra { key: ExtraKey::OwnCheck, value: "1".into() });
     }
     if encrypted {
         extra.push(Extra { key: ExtraKey::Encrypted, value: "1".into() });
@@ -337,10 +355,10 @@ fn session(row: &Row, now: Timestamp) -> Result<Read, DecodeError> {
         client: row.string("address"),
         wait,
         tx,
-        query_started: if runs { ago(now, elapsed) } else { None },
+        query_started: ago(now, elapsed),
         state_since: if runs { None } else { ago(now, row.int("idle_ms")?) },
         state,
-        query: row.text("query").filter(|q| !q.is_empty()).map(listed),
+        query: row.text("query").filter(|q| !q.is_empty() && !own_check).map(listed),
         blocked_by: None,
         monitor: row.required_bool("monitor")?,
         visible: Visibility::Full,

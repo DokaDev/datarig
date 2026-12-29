@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_monitor.rs
+expression: "h.screen(80, 24)"
+---
+╭ Explorer ────────────╮ ⠋ console 1 ×  2 Monitor: local-pg ×  +                
+│  ＋ New connection   │╭ Monitor: local-pg ───────────────────────────────────╮
+│▾ Connections 1       ││ SQL Server 16.0.4325.4 · up 41d3h · max 32767 conne… │
+│  ▾ ●   local-pg      ││ 1  2  3  4 Replication                      every 2s │
+│    ▾ datarig default ││ The monitor does not read replication on SQL Server  │
+│      ▸ analytics     ││ yet (availability groups, log shipping,              │
+│      ▸ public        ││ transactional replication): whether this server      │
+│      ▸ shop          ││ replicates is not known                              │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+╰──────────────────────╯╰──────────────────────────────────────────────────────╯
+ local-pg │    │ v view · Enter detail · X end · / filter · a idle · p pause EN

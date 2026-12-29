@@ -847,10 +847,10 @@ async fn a_query_session_names_its_server_session_when_asked() {
     let app = format!("datarig-q-{tag}");
     let (text, started, pid) = last_statement(&mut side, &app).await;
     assert_eq!((text.as_str(), started.as_str()), ("", ""), "nothing sent after the startup");
-    assert_eq!(query.own_session().await, OwnSession::Direct { id: pid.parse().expect("a pid") });
+    assert_eq!(query.own_session().await, OwnSession::Direct { id: pid.parse().expect("a pid"), login: None });
     let (text, started, _) = last_statement(&mut side, &app).await;
     assert!(text.contains("pg_backend_pid()"), "{text}");
-    assert_eq!(query.own_session().await, OwnSession::Direct { id: pid.parse().expect("a pid") });
+    assert_eq!(query.own_session().await, OwnSession::Direct { id: pid.parse().expect("a pid"), login: None });
     assert_eq!(last_statement(&mut side, &app).await.1, started, "asked once");
 
     let mut block = Conn::open(&url, SessionRole::Query, &format!("{tag}b")).await;
@@ -862,7 +862,7 @@ async fn a_query_session_names_its_server_session_when_asked() {
     let opts = ConnectOptions::new(500, SessionRole::Query, &format!("{tag}l")).lock_wait(Some(Duration::from_secs(5)));
     let mut limited = Conn::open_with(&url, SessionRole::Query, opts).await;
     let (_, started, pid) = last_statement(&mut side, &format!("datarig-q-{tag}l")).await;
-    assert_eq!(limited.own_session().await, OwnSession::Direct { id: pid.parse().expect("a pid") });
+    assert_eq!(limited.own_session().await, OwnSession::Direct { id: pid.parse().expect("a pid"), login: None });
     assert_eq!(last_statement(&mut side, &format!("datarig-q-{tag}l")).await.1, started, "known from the connect");
 }
 

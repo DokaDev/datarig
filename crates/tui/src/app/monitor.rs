@@ -185,20 +185,23 @@ pub enum Metric {
 }
 
 /// The metrics in the order the Overview shows them; a format shows those it has.
-pub const METRICS: [Metric; 18] = [
+pub const METRICS: [Metric; 21] = [
     Metric::Rate(CounterKind::Commits),
     Metric::Rate(CounterKind::Statements),
+    Metric::Rate(CounterKind::Batches),
     Metric::Sessions,
     Metric::CacheHit,
     Metric::Rate(CounterKind::RowsRead),
     Metric::Rate(CounterKind::RowsWritten),
     Metric::Rate(CounterKind::PageReads),
+    Metric::Rate(CounterKind::PageWrites),
     Metric::Rate(CounterKind::Rollbacks),
     Metric::Rate(CounterKind::ExplicitCommits),
     Metric::Rate(CounterKind::ExplicitRollbacks),
     Metric::Rate(CounterKind::BytesIn),
     Metric::Rate(CounterKind::BytesOut),
     Metric::Rate(CounterKind::Deadlocks),
+    Metric::Rate(CounterKind::LockWaits),
     Metric::Rate(CounterKind::RowLockWaits),
     Metric::Rate(CounterKind::TempBytes),
     Metric::Rate(CounterKind::TempDiskTables),
@@ -335,6 +338,9 @@ pub struct MonitorTab {
     /// Generation of `session`: events of an older one are dropped.
     pub generation: u64,
     pub state: MonState,
+    /// The format last read with: what is shown stays, in its words, while the connection is lost
+    /// and opens again.
+    last_format: Option<MonitorFormat>,
     /// Its current session opened although the server did not keep it read-only: what the
     /// server reported and answered, for the session view. Cleared when the session ends.
     pub read_only_unconfirmed: Option<String>,
@@ -429,6 +435,7 @@ impl MonitorTab {
             session: None,
             generation: 0,
             state: MonState::Idle,
+            last_format: None,
             read_only_unconfirmed: None,
             view: MonitorView::Overview,
             interval,
@@ -496,6 +503,12 @@ impl MonitorTab {
         }
     }
 
+    /// The format of what is shown: the connection's ([`MonitorTab::format`]), else the one the
+    /// reads on screen came with. For words alone: nothing is read or sent by it.
+    pub fn shown_format(&self) -> Option<&MonitorFormat> {
+        self.format().or(self.last_format.as_ref())
+    }
+
     /// The history of `metric`, if the format has it.
     pub fn history_of(&self, metric: Metric) -> Option<&History> {
         self.history.iter().find(|(m, _)| *m == metric).map(|(_, h)| h)
@@ -526,6 +539,9 @@ impl MonitorTab {
     /// The Locks view is shown: a read asks for the locks once [`LOCKS_EVERY`] (or the interval)
     /// has passed since they were last asked for.
     fn locks_due(&self, now: Instant) -> bool {
+        if self.terms().is_some_and(|t| t.locks_with_sessions) {
+            return self.view == MonitorView::Locks;
+        }
         let every = LOCKS_EVERY.max(self.interval.duration());
         self.view == MonitorView::Locks && self.locks_asked.is_none_or(|t| now >= t + every)
     }
@@ -605,7 +621,13 @@ impl MonitorTab {
     /// What the views call things on the server's engine: its monitor rules' terms (`None`: no
     /// format yet).
     pub fn terms(&self) -> Option<&'static MonitorTerms> {
-        self.format().and_then(|f| f.rules().ok()).map(|r| r.terms())
+        self.shown_format().and_then(|f| f.rules().ok()).map(|r| r.terms())
+    }
+
+    /// The server's engine can stop another session's statement alone. Not known before the first
+    /// probe is answered: not offered.
+    pub(crate) fn cancels(&self) -> bool {
+        self.shown_format().and_then(|f| f.rules().ok()).is_some_and(|r| r.cancels())
     }
 
     /// The server tells a statement's start in whole seconds: starts worked out from it move a
@@ -666,6 +688,19 @@ impl MonitorTab {
         self.replication_request = None;
         self.replication_sent = None;
         self.actions_disconnected();
+    }
+
+    /// Nothing that was read is shown any more: the tab says why it reads nothing.
+    fn forget_reads(&mut self) {
+        self.snapshot = None;
+        self.server = None;
+        self.server_info = None;
+        self.locks = None;
+        self.locks_hidden.clear();
+        self.error = None;
+        self.list.order.clear();
+        self.list.details = false;
+        self.refresh_tree();
     }
 
     /// The charts show a gap before the next point: what came before is not joined to it.
@@ -838,7 +873,7 @@ fn marks(tree: &Tree) -> Vec<String> {
 fn longest(rows: &[SessionRow], time: Timestamp) -> Vec<usize> {
     use datarig_core::monitor::SessionKind;
     let long = |r: &SessionRow| match r.state {
-        SessionState::Active => query_age(r, time),
+        SessionState::Active | SessionState::RollingBack(_) => query_age(r, time),
         _ => tx_age(r, time),
     };
     let mut top: Vec<(Option<i64>, i64, usize)> = rows
@@ -847,7 +882,13 @@ fn longest(rows: &[SessionRow], time: Timestamp) -> Vec<usize> {
         .filter(|(_, r)| {
             !r.monitor
                 && r.kind == SessionKind::Client
-                && matches!(r.state, SessionState::Active | SessionState::IdleInTx | SessionState::IdleInTxAborted)
+                && matches!(
+                    r.state,
+                    SessionState::Active
+                        | SessionState::RollingBack(_)
+                        | SessionState::IdleInTx
+                        | SessionState::IdleInTxAborted
+                )
         })
         .map(|(i, r)| (long(r), r.key.id, i))
         .collect();
@@ -1165,6 +1206,7 @@ impl App {
         // Replication with the read, while its view is shown: at once, then every so often.
         let every = REPLICATION_EVERY.max(m.interval.duration());
         if m.view == MonitorView::Replication
+            && m.terms().is_none_or(|t| t.reads_replication)
             && m.replication_request.is_none()
             && m.replication_sent.is_none_or(|sent| now >= sent + every)
         {
@@ -1236,6 +1278,7 @@ impl App {
         let Some((m, i18n)) = self.monitor_words(id) else { return };
         match ev {
             DbEvent::Monitor(Ok(format)) => {
+                m.last_format = Some(format.clone());
                 m.state = MonState::Ready(format);
                 // Failed reads in a row count on until a read succeeds (a reconnect that
                 // probes well reads no better).
@@ -1254,6 +1297,13 @@ impl App {
                     Ok(snapshot) => {
                         m.failures = 0;
                         m.take(snapshot, i18n);
+                    }
+                    // The login sees only itself now: what was read before would pass for what is.
+                    Err(datarig_core::driver::DbError::MonitorNeeds(_)) => {
+                        m.drop_connection();
+                        m.forget_reads();
+                        m.state = MonState::Unavailable(error_text.unwrap_or_default());
+                        return;
                     }
                     Err(_) => {
                         m.failures += 1;

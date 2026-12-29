@@ -457,6 +457,7 @@ impl App {
         let session = t.exec.generation;
         let Some(rs) = rows_of_mut(t).filter(|rs| rs.id == result) else { return };
         let batch = rs.edit.batch.clone();
+        let changes = (super::ask::edited_table(rs), batch.counts().total() as u64);
         rs.edit.failed = None;
         rs.edit.unanswered = None;
         rs.edit.applying = Some(Box::new(Applying { id, profile, session, batch, steps: steps.clone(), tx: epoch }));
@@ -473,6 +474,9 @@ impl App {
             apply: true,
             peek: false,
         });
+        if t.exec.run.generation == session {
+            t.exec.run.edits = Some(changes);
+        }
         if let Some(p) = self.overlays.edit_preview_mut() {
             p.again = false;
         }

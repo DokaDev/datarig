@@ -87,6 +87,9 @@ pub enum ExtraKey {
     Requests,
     /// SQL Server: the statement is in an encrypted module, so the server does not give its text.
     Encrypted,
+    /// SQL Server: the last batch of an idle session is a question datarig itself asked about its
+    /// transaction, so the row has no statement.
+    OwnCheck,
     /// SQL Server `SERVERPROPERTY('Edition')`.
     Edition,
     /// SQL Server: the memory it holds, in kilobytes (`committed_target_kb`).
@@ -119,6 +122,7 @@ impl ExtraKey {
             ExtraKey::HostName => "host_name",
             ExtraKey::Requests => "requests",
             ExtraKey::Encrypted => "encrypted",
+            ExtraKey::OwnCheck => "own_check",
             ExtraKey::Edition => "Edition",
             ExtraKey::CommittedMemory => "committed_target_kb",
             ExtraKey::CpuCount => "cpu_count",
@@ -449,7 +453,11 @@ impl TextAsk {
     /// seconds, MySQL, within [`TEXT_SAME_START_US`]), and where either names its statement
     /// event (MySQL), the same event.
     pub fn same_statement(&self, later: &TextAsk, whole_seconds: bool) -> bool {
+        // SQL Server's mark tells the statement by itself; its start is worked out from an age, so
+        // it moves a little from one read to the next.
+        let marked = |s: &Option<StatementStamp>| matches!(s, Some(StatementStamp::Mssql { .. }));
         let start = match (self.query_started, later.query_started) {
+            _ if marked(&self.stamp) => self.stamp == later.stamp,
             (Some(a), Some(b)) if whole_seconds => (a.0 - b.0).abs() < TEXT_SAME_START_US,
             (a, b) => a == b,
         };

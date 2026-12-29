@@ -436,11 +436,29 @@ pub struct MonitorTerms {
     /// The server tells a statement's start in whole seconds: starts worked out from it move
     /// a little from one read to the next.
     pub start_in_seconds: bool,
+    /// What the age of a session's work is of.
+    pub age_of: AgeOf,
+    /// A wait is named by its name alone (SQL Server, whose names say their kind).
+    pub wait_names_alone: bool,
+    /// The lock waits come with every read of the sessions, not only every few seconds: reading
+    /// them costs no more on a server that holds many locks (SQL Server).
+    pub locks_with_sessions: bool,
+    /// The monitor reads what the server says of its replication.
+    pub reads_replication: bool,
     /// An end's question says the session's open transaction is rolled back (where the
     /// engine's own warnings do not say what an end keeps).
     pub end_says_rollback: bool,
     /// What the Replication view calls things.
     pub replication: ReplicationTerms,
+}
+
+/// What the age of a session's work is of ([`MonitorTerms::age_of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgeOf {
+    /// The statement it runs.
+    Statement,
+    /// The batch the statement is in: the server tells when that arrived (SQL Server).
+    Batch,
 }
 
 /// What the session list's id column is headed ([`MonitorTerms::session_id`]).

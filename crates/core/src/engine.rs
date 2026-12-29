@@ -36,12 +36,12 @@ pub use postgres::{PG_PLAN, TX_ROLLBACK_ANSWER_WAIT};
 pub use rules::{Rules, UNBOUND_TAB_DIALECT, UNBOUND_TAB_PLAN, sessions_may_differ};
 pub use session::{OpenVerdict, READ_ONLY_NOT_PROVEN, ReadOnlyProof};
 pub use spec::{
-    ApplierName, CancelRules, CatalogueRules, ChannelWords, Charts, DdlOfIndex, DdlRules, DdlToConsole, EditRules,
-    EngineSpec, ExportRules, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts, InputRules,
-    LagBytes, LastMessage, Like, MonitorRules, MonitorTerms, NameMatch, NullSafe, OwnValues, PlanRules, PresetSettings,
-    ReceiverName, ReplicaWho, ReplicationTerms, ResultTables, RiskRules, RoleWords, Routes, RoutinesShownTo,
-    SessionIdName, SessionRules, SortRules, TextRules, Transport, TxRules, TypedName, ValueRules, VersionLine,
-    WaitsAsked,
+    AgeOf, ApplierName, CancelRules, CatalogueRules, ChannelWords, Charts, DdlOfIndex, DdlRules, DdlToConsole,
+    EditRules, EngineSpec, ExportRules, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts,
+    InputRules, LagBytes, LastMessage, Like, MonitorRules, MonitorTerms, NameMatch, NullSafe, OwnValues, PlanRules,
+    PresetSettings, ReceiverName, ReplicaWho, ReplicationTerms, ResultTables, RiskRules, RoleWords, Routes,
+    RoutinesShownTo, SessionIdName, SessionRules, SortRules, TextRules, Transport, TxRules, TypedName, ValueRules,
+    VersionLine, WaitsAsked,
 };
 pub use sqlserver::{MSSQL_MONITOR, mssql_decode, mssql_text_read_whole};
 pub use tx::{CountInTx, DdlLock, TxAsk, TxNote, TxRefusal, TxStatement, TxVerdict};

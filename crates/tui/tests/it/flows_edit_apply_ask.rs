@@ -208,7 +208,13 @@ fn the_apply_is_asked_on_the_status_line_and_y_sends_it() {
         Some("Apply 2 changes to shop.users (1 update · 1 delete)?  y apply · any other key cancels")
     );
     assert!(applies(&mut h).is_none(), "nothing sent before y");
+    assert_eq!(h.app.tab().exec.run.edits, None);
     h.key(KeyCode::Char('y'));
+    assert_eq!(
+        h.app.tab().exec.run.edits,
+        Some(("shop.users".to_string(), 2)),
+        "the last thing the tab did on its session"
+    );
     let (_, steps, tx) = applies(&mut h).expect("y sends the Apply");
     assert_eq!(tx, ApplyTx::Commit);
     assert!(steps.iter().any(|s| s.sql == UPDATE_1) && steps.iter().any(|s| s.sql == CHECK_1));

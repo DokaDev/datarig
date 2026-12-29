@@ -14,6 +14,7 @@
 use super::*;
 use crate::app::edit::AskAction;
 use crate::app::overlay::{Confirm, ConfirmAction};
+use crate::app::runlog::StatementOutcome;
 use crate::app::tabs::{OwnAsk, SessionState as TabState};
 use crate::widgets::monitor::age;
 use datarig_core::driver::{DbError, OwnSession};
@@ -232,9 +233,11 @@ impl App {
         // The answer the session gave, or the id it showed for display only (its server named it
         // by the id it was greeted with, unconfirmed): only for marking the row.
         let ours = |t: &Tab| match t.exec.own {
-            OwnAsk::Known(OwnSession::Direct { id }, _, _) | OwnAsk::Known(OwnSession::NotKnown, Some(id), _) => {
-                id == row.key.id
+            // Where the server gives an id again at once, its login tells too.
+            OwnAsk::Known(OwnSession::Direct { id, login }, _, _) => {
+                id == row.key.id && login.is_none_or(|l| row.thread == Some(l))
             }
+            OwnAsk::Known(OwnSession::NotKnown, Some(id), _) => id == row.key.id,
             _ => false,
         };
         // The database the tab's session works in: as the server said, else as the tab asks.
@@ -247,6 +250,35 @@ impl App {
             t.is_query() && t.profile == Some(profile) && t.exec.session.is_some() && ours(t) && in_database(t)
         })?;
         Some(t.id)
+    }
+
+    /// What Monitor tab `id` says of each session whose last batch is a question datarig itself
+    /// asked, in place of a statement: of a tab of this window, its name and what it did last on that
+    /// very session, a statement it ran or the changes of a result it applied; else, that it is datarig's own question.
+    pub(crate) fn own_checks(&self, id: TabId) -> std::collections::HashMap<i64, String> {
+        let list = self.monitor_of(id).and_then(|m| m.snapshot.as_ref()).and_then(|s| s.sessions.as_ref());
+        let Some((list, profile)) = list.zip(self.tabs.get(id).and_then(|t| t.profile)) else {
+            return Default::default();
+        };
+        let checks = |r: &&SessionRow| r.extra.iter().any(|e| e.key == datarig_core::monitor::ExtraKey::OwnCheck);
+        list.rows.iter().filter(checks).map(|r| (r.key.id, self.own_check_text(profile, r))).collect()
+    }
+
+    fn own_check_text(&self, profile: ProfileId, row: &SessionRow) -> String {
+        let last = self.own_tab(profile, row).and_then(|t| self.tabs.get(t)).and_then(|t| {
+            // A run of an earlier session of the tab's holds nothing on this one.
+            let run = Some(&t.exec.run).filter(|r| r.generation == t.exec.generation)?;
+            let tab = crate::widgets::tabbar::document_name(self, t);
+            if let Some((table, count)) = run.edits.clone() {
+                return Some(Msg::MonitorOwnTabLastEdits { tab, table, count });
+            }
+            let last = run
+                .statements
+                .iter()
+                .rfind(|s| !matches!(s.outcome, StatementOutcome::Waiting | StatementOutcome::NotRun))?;
+            Some(Msg::MonitorOwnTabLastRun { tab, statement: last.sql.trim().to_string() })
+        });
+        self.i18n.msg(&last.unwrap_or_else(|| Label::MonitorOwnCheck.into())).to_string()
     }
 
     /// The visible Monitor tab of profile `profile` is ready: each query tab of the profile
@@ -414,7 +446,13 @@ impl App {
             Decision::Offer(ask) => ask,
         };
         let Some(target) = core_act::target(&format, &row) else { return };
-        let pending = Asked { generation, kind, target, row: RowInfo::of(&row) };
+        let mut info = RowInfo::of(&row);
+        if row.query.is_none()
+            && let Some(said) = self.own_checks(tab).get(&row.key.id)
+        {
+            info.statement = cut(&said.split_whitespace().collect::<Vec<_>>().join(" "), EXCERPT);
+        }
+        let pending = Asked { generation, kind, target, row: info };
         match ask {
             Ask::Line => {
                 let time = self.monitor_of(tab).and_then(|m| m.sessions_time());
@@ -588,6 +626,8 @@ impl App {
             follow: Vec::new(),
             follow_request: None,
         });
+        // What was said before it is over: the status bar says what is waited for.
+        self.transient = None;
     }
 
     /// The answer to action `request` of Monitor tab `tab`: said and kept; an answer that says
@@ -711,6 +751,18 @@ impl App {
         }
     }
 
+    /// The latest action of the shown Monitor tab that the server has not answered yet, and for how
+    /// long: what the user waits for.
+    pub(in crate::app) fn monitor_action_waits(&self) -> Option<Msg> {
+        let shown = (!self.tabs.is_empty()).then(|| self.tab().id)?;
+        let e = self.monitor_of(shown)?.actions.iter().rev().find(|e| e.answer.is_none())?;
+        let (id, elapsed) = (e.row.id.to_string(), self.now().saturating_duration_since(e.at));
+        Some(match e.kind {
+            ActionKind::Cancel => Msg::MonitorActWaitsCancel { id, elapsed },
+            ActionKind::Terminate => Msg::MonitorActWaitsEnd { id, elapsed },
+        })
+    }
+
     /// The soonest read that follows an action up, of any Monitor tab (hidden ones too).
     pub(super) fn monitor_follow_due(&self) -> Option<Instant> {
         self.tabs.iter().filter_map(|t| t.doc.monitor.as_ref()).filter_map(MonitorTab::follow_due).min()
@@ -727,7 +779,7 @@ impl App {
         });
         let answer = match &e.answer {
             Some(n) => self.i18n.msg(&n.msg).to_string(),
-            None => self.i18n.label(Label::MonitorActSending).to_string(),
+            None => self.i18n.label(Label::MonitorActWaiting).to_string(),
         };
         let mut line = format!("{when}  {what} {}  {}@{}", e.row.id, e.row.user, e.row.database);
         // The latest first: what the reads showed, then the answer.

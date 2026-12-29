@@ -157,7 +157,7 @@
 "tls.not_for_server" = "서버 인증서가 서버 용도가 아닙니다(확장 키 용도가 다른 목적을 가리킵니다)"
 "tls.plain_tunnel" = "TLS 없음(SSH 터널이 배스천까지 암호화)"
 "db.version_unsupported" = "{server}: 지원하지 않는 버전입니다. datarig에는 {needed} 이상이 필요합니다"
-"db.monitor_unsupported" = "모니터는 {server} 서버를 읽지 않습니다: MySQL과 PostgreSQL 서버만 읽습니다"
+"db.monitor_unsupported" = "모니터는 {server}을(를) 읽지 않습니다: PostgreSQL, MySQL, MariaDB, SQL Server를 읽습니다"
 "db.monitor_needs" = "이 로그인은 이 서버에서 자기 세션만 볼 수 있어, 모니터가 다른 세션도 누가 누구를 막는지도 보여 줄 수 없습니다: {grant} 권한이 필요합니다"
 "db.auth_unsupported" = "서버가 요청한 “{name}” 인증 방식은 datarig에서 지원하지 않습니다"
 "db.access_denied" = "{message} (사용자나 비밀번호가 틀렸거나 계정이 TLS(REQUIRE SSL)를 요구하는데 암호화되지 않은 연결입니다. 비밀번호를 잘못 입력했다면 다시 연결할 때 다시 묻습니다)"

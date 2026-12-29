@@ -1,0 +1,44 @@
+---
+source: crates/tui/tests/it/flows_monitor.rs
+expression: "h.screen(120, 40)"
+---
+╭ Explorer ──────────────────╮ 1 console 1 ×  2 Monitor: local-pg ×  +                                                  
+│  ＋ New connection         │╭ Monitor: local-pg ─────────────────────────────────────────────────────────────────────╮
+│▾ Connections 1             ││ SQL Server 16.0.4325.4 · up 41d3h · max 32767 connections                              │
+│  ▾ ●   local-pg            ││ 1 Overview  2 Sessions  3 Locks (1)  4 Replication                            every 2s │
+│    ▾ datarig default       ││┌ batches/s ─────────── 412 ┐┌ sessions ─────── 41/32767 ┐┌ cache hit ────────── 99.0% ┐│
+│      ▸ analytics           │││                          █││active 2 · idle in transac…││                           █││
+│      ▸ public              ││└───────────────────────────┘└───────────────────────────┘└────────────────────────────┘│
+│      ▸ shop                ││┌ pages read/s ──────── 412 ┐┌ pages written/s ───── 206 ┐┌ deadlocks/s ────────── 0.0 ┐│
+│                            │││                          █││                          █││                           ▁││
+│                            ││└───────────────────────────┘└───────────────────────────┘└────────────────────────────┘│
+│                            ││┌ lock waits/s ──────── 4.0 ┐                                                           │
+│                            │││                          █│                                                           │
+│                            ││└───────────────────────────┘                                                           │
+│                            ││┌ sessions by state ─────────────────────────────────────────────────────────────── 45 ┐│
+│                            │││37                                                                                   ⠉││
+│                            │││                                                                                      ││
+│                            │││                                                                                      ││
+│                            │││                                                                                      ││
+│                            │││0                                                                                    ⠭││
+│                            │││■ running 1  ■ waiting 1  ■ idle in tx 1  ■ idle 37  ■ background 5                   ││
+│                            ││└──────────────────────────────────────────────────────────────────────────────────────┘│
+│                            ││ Longest running                                                                        │
+│                            ││ id      user       database   state        wait           batch age   statement        │
+│                            ││ 4211    datarig    shop       idle in tra…                12m00s      (datarig asking… │
+│                            ││ 4310    web        shop       active       LCK_M_X        1m58s       UPDATE dbo.orde… │
+│                            ││ 4320    etl        shop       rolling bac… IO_COMPLETION  41s         DELETE FROM dbo… │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
+ local-pg │   │ v view · Enter detail · X end · / filter · a idle · p pause · : commands · Space ? help · Space more EN

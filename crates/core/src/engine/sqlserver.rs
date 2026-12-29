@@ -67,7 +67,7 @@ pub static SPEC: EngineSpec = EngineSpec {
     sort: &MssqlSort,
     filter: Fact::Known(&MssqlFilter),
     plan: Fact::Known(&MssqlPlan),
-    monitor: Fact::No(Why::NotBuilt),
+    monitor: Fact::Known(MSSQL_MONITOR),
 };
 
 /// The engine-only fields of the profile form: none (TDS has no statement cache of the client's

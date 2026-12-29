@@ -99,7 +99,8 @@ fn sessions_where(which: &str) -> String {
          (SELECT MAX(DATEDIFF_BIG(millisecond, a.transaction_begin_time, SYSDATETIME())) FROM sys.dm_tran_session_transactions x \
            JOIN sys.dm_tran_active_transactions a ON a.transaction_id = x.transaction_id WHERE x.session_id = s.session_id), \
          DATEDIFF_BIG(millisecond, s.last_request_end_time, SYSDATETIME()), r.request_id, r.status, r.command, r.wait_type, \
-         r.total_elapsed_time, CAST(r.percent_complete AS int), {MARK}, {query}, CAST(t.encrypted AS int), \
+         CASE WHEN r.session_id IS NULL THEN DATEDIFF_BIG(millisecond, s.last_request_start_time, SYSDATETIME()) \
+         ELSE r.total_elapsed_time END, CAST(r.percent_complete AS int), {MARK}, {query}, CAST(t.encrypted AS int), \
          CASE WHEN s.session_id = @@SPID THEN 1 ELSE 0 END {FROM} WHERE {which}",
         // One character more than the list holds, to tell that there is more.
         query = statement("257"),

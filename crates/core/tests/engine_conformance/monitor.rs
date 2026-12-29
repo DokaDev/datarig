@@ -16,7 +16,7 @@ use datarig_core::monitor::action::{route, rules_for, rules_for_with};
 use datarig_core::monitor::decode::{self, Answer};
 use datarig_core::monitor::format::confirms_server;
 use datarig_core::monitor::{
-    Flavour, MariaDbMonitor, MonitorFormat, MySqlMonitor, Part, PgMonitor, Readable, Route, Timestamp,
+    Flavour, MariaDbMonitor, MonitorFormat, MssqlMonitor, MySqlMonitor, Part, PgMonitor, Readable, Route, Timestamp,
 };
 
 /// A PostgreSQL server of `flavour`, as its probe reads it.
@@ -64,6 +64,11 @@ fn mariadb_format(flavour: Flavour) -> MonitorFormat {
     })
 }
 
+/// A SQL Server of `flavour`, as its probe reads it.
+fn mssql_format(flavour: Flavour) -> MonitorFormat {
+    MonitorFormat::SqlServer(MssqlMonitor { version: 16, may_end: true, flavour })
+}
+
 /// The monitor rules of an engine that has none: why.
 fn none(id: EngineId) -> String {
     match &id.spec().monitor {
@@ -80,7 +85,7 @@ pub fn route_of(e: Engine, flavour: &Flavour) -> String {
         MySql => mysql(*flavour),
         MariaDb => mariadb_format(*flavour),
         Engine::Sqlite => return none(EngineId::Sqlite),
-        Engine::SqlServer => return none(EngineId::SqlServer),
+        Engine::SqlServer => mssql_format(*flavour),
         other => panic!("{other:?} is not a column of the monitor routes table"),
     };
     let r = match route(&format) {
@@ -97,6 +102,9 @@ pub fn route_of(e: Engine, flavour: &Flavour) -> String {
     )
 }
 
+/// SQL Server's one route.
+const MSSQL_ROUTE: &str = "Standard | fallback none | grants [\"ALTER ANY CONNECTION\"] | service []";
+
 /// What an engine without a monitor answers.
 const NO_MONITOR: &str = "No(NotOnEngine)";
 
@@ -110,7 +118,7 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
                 (MySql, "Standard | fallback none | grants [\"CONNECTION_ADMIN\"] | service []"),
                 (MariaDb, "Standard | fallback none | grants [\"CONNECTION ADMIN\"] | service []"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, MSSQL_ROUTE),
             ],
         },
         Case {
@@ -130,7 +138,7 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
                     "AmazonRds | fallback mysql.rds_kill_query / mysql.rds_kill on [1095] | grants [\"CONNECTION ADMIN\"] | service [\"rdsadmin\"]",
                 ),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, MSSQL_ROUTE),
             ],
         },
         Case {
@@ -147,7 +155,7 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
                 ),
                 (MariaDb, "Standard | fallback none | grants [\"CONNECTION ADMIN\"] | service []"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, MSSQL_ROUTE),
             ],
         },
         Case {
@@ -162,7 +170,7 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
                 (MySql, "Standard | fallback none | grants [\"CONNECTION_ADMIN\"] | service []"),
                 (MariaDb, "Standard | fallback none | grants [\"CONNECTION ADMIN\"] | service []"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, MSSQL_ROUTE),
             ],
         },
         Case {
@@ -176,7 +184,7 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
                 (MySql, "Standard | fallback none | grants [\"CONNECTION_ADMIN\"] | service []"),
                 (MariaDb, "Standard | fallback none | grants [\"CONNECTION ADMIN\"] | service []"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, MSSQL_ROUTE),
             ],
         },
         Case {
@@ -193,7 +201,7 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
                 ),
                 (MariaDb, "Standard | fallback none | grants [\"CONNECTION ADMIN\"] | service []"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, MSSQL_ROUTE),
             ],
         },
     ]
@@ -204,9 +212,10 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
 /// registry, then through the engine's own rules (MariaDB's are not in the registry yet).
 pub fn acts_of(e: Engine, flavour: &Flavour) -> String {
     let (format, own) = match e {
-        Pg | MySql => {
+        Pg | MySql | Engine::SqlServer => {
             let format = match e {
                 Pg => pg(*flavour),
+                Engine::SqlServer => mssql_format(*flavour),
                 _ => mysql(*flavour),
             };
             let Ok(own) = format.rules() else { panic!("{e:?} has monitor rules") };
@@ -214,7 +223,6 @@ pub fn acts_of(e: Engine, flavour: &Flavour) -> String {
         }
         MariaDb => (mariadb_format(*flavour), MARIADB_MONITOR),
         Engine::Sqlite => return none(EngineId::Sqlite),
-        Engine::SqlServer => return none(EngineId::SqlServer),
         other => panic!("{other:?} is not a column of the monitor actions table"),
     };
     let answer = |r: Result<_, Why>| match r {
@@ -224,7 +232,7 @@ pub fn acts_of(e: Engine, flavour: &Flavour) -> String {
     format!("registry {} | own rules {}", answer(rules_for(&format)), answer(rules_for_with(Ok(own), &format)))
 }
 
-/// Actions are asked on PostgreSQL, MySQL and MariaDB on every provider.
+/// Actions are asked on every engine with a monitor on every provider.
 pub fn acts_cases() -> Vec<Case<Flavour>> {
     let case = |name, input| Case {
         name,
@@ -234,7 +242,7 @@ pub fn acts_cases() -> Vec<Case<Flavour>> {
             (MySql, "registry Ok | own rules Ok"),
             (MariaDb, "registry Ok | own rules Ok"),
             (Sqlite, NO_MONITOR),
-            (Engine::SqlServer, "No(NotBuilt)"),
+            (Engine::SqlServer, "registry Ok | own rules Ok"),
         ],
     };
     vec![
@@ -256,6 +264,10 @@ pub fn term_fields(t: &MonitorTerms) -> Vec<(&'static str, String)> {
         waits_asked,
         charts,
         start_in_seconds,
+        age_of,
+        wait_names_alone,
+        locks_with_sessions,
+        reads_replication,
         end_says_rollback,
         replication,
     } = *t;
@@ -277,6 +289,10 @@ pub fn term_fields(t: &MonitorTerms) -> Vec<(&'static str, String)> {
         ("waits asked", format!("{waits_asked:?}")),
         ("charts", format!("{charts:?}")),
         ("start in seconds", format!("{start_in_seconds:?}")),
+        ("age of", format!("{age_of:?}")),
+        ("wait names alone", format!("{wait_names_alone:?}")),
+        ("locks with sessions", format!("{locks_with_sessions:?}")),
+        ("reads replication", format!("{reads_replication:?}")),
         ("end says rollback", format!("{end_says_rollback:?}")),
         ("replication channels", format!("{channels:?}")),
         ("replication receiver", format!("{receiver:?}")),
@@ -323,7 +339,7 @@ pub fn term_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Id"),
                 (MariaDb, "Id"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, "Id"),
             ],
         },
         Case {
@@ -334,7 +350,7 @@ pub fn term_cases() -> Vec<Case<&'static str>> {
                 (MySql, "ReadOnlyFlag"),
                 (MariaDb, "ReadOnlyFlag"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, "NotSaid"),
             ],
         },
         Case {
@@ -345,7 +361,7 @@ pub fn term_cases() -> Vec<Case<&'static str>> {
                 (MySql, "NumberThenProduct"),
                 (MariaDb, "NumberThenProduct"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, "UpToBuild"),
             ],
         },
         Case {
@@ -356,7 +372,7 @@ pub fn term_cases() -> Vec<Case<&'static str>> {
                 (MySql, "All"),
                 (MariaDb, "All"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, "All"),
             ],
         },
         Case {
@@ -367,7 +383,7 @@ pub fn term_cases() -> Vec<Case<&'static str>> {
                 (MySql, "StatementsAndCommands"),
                 (MariaDb, "StatementsAndCommands"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, "States"),
             ],
         },
         Case {
@@ -378,7 +394,51 @@ pub fn term_cases() -> Vec<Case<&'static str>> {
                 (MySql, "true"),
                 (MariaDb, "true"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, "false"),
+            ],
+        },
+        Case {
+            name: "age of",
+            input: "age of",
+            expect: &[
+                (Pg, "Statement"),
+                (MySql, "Statement"),
+                (MariaDb, "Statement"),
+                (Sqlite, "No(NotOnEngine)"),
+                (Engine::SqlServer, "Batch"),
+            ],
+        },
+        Case {
+            name: "wait names alone",
+            input: "wait names alone",
+            expect: &[
+                (Pg, "false"),
+                (MySql, "false"),
+                (MariaDb, "false"),
+                (Sqlite, "No(NotOnEngine)"),
+                (Engine::SqlServer, "true"),
+            ],
+        },
+        Case {
+            name: "locks with sessions",
+            input: "locks with sessions",
+            expect: &[
+                (Pg, "false"),
+                (MySql, "false"),
+                (MariaDb, "false"),
+                (Sqlite, "No(NotOnEngine)"),
+                (Engine::SqlServer, "true"),
+            ],
+        },
+        Case {
+            name: "reads replication",
+            input: "reads replication",
+            expect: &[
+                (Pg, "true"),
+                (MySql, "true"),
+                (MariaDb, "true"),
+                (Sqlite, "No(NotOnEngine)"),
+                (Engine::SqlServer, "false"),
             ],
         },
         Case {
@@ -389,7 +449,7 @@ pub fn term_cases() -> Vec<Case<&'static str>> {
                 (MySql, "false"),
                 (MariaDb, "false"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, "true"),
             ],
         },
         Case {
@@ -400,7 +460,7 @@ pub fn term_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Named"),
                 (MariaDb, "Named"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, "Named"),
             ],
         },
         Case {
@@ -411,7 +471,7 @@ pub fn term_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Receiver"),
                 (MariaDb, "Receiver"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, "Receiver"),
             ],
         },
         Case {
@@ -422,7 +482,7 @@ pub fn term_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Heartbeat"),
                 (MariaDb, "Heartbeat"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, "Message"),
             ],
         },
         Case {
@@ -433,7 +493,7 @@ pub fn term_cases() -> Vec<Case<&'static str>> {
                 (MySql, "true"),
                 (MariaDb, "true"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, "false"),
             ],
         },
         Case {
@@ -444,7 +504,7 @@ pub fn term_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Applier"),
                 (MariaDb, "Applier"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, "Applier"),
             ],
         },
         Case {
@@ -455,7 +515,7 @@ pub fn term_cases() -> Vec<Case<&'static str>> {
                 (MySql, "true"),
                 (MariaDb, "true"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, "false"),
             ],
         },
         Case {
@@ -466,7 +526,7 @@ pub fn term_cases() -> Vec<Case<&'static str>> {
                 (MySql, "true"),
                 (MariaDb, "true"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, "false"),
             ],
         },
         Case {
@@ -477,7 +537,7 @@ pub fn term_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Fetched"),
                 (MariaDb, "Fetched"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, "Behind"),
             ],
         },
         Case {
@@ -488,7 +548,7 @@ pub fn term_cases() -> Vec<Case<&'static str>> {
                 (MySql, "ClientUserState"),
                 (MariaDb, "ClientUserState"),
                 (Sqlite, "No(NotOnEngine)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
+                (Engine::SqlServer, "ClientUserState"),
             ],
         },
     ]
@@ -533,7 +593,7 @@ pub fn row_lock_waits(e: Engine, version: &u32) -> String {
             };
         }
         Engine::Sqlite | Engine::SqliteVersionUnknown => return none(EngineId::Sqlite),
-        Engine::SqlServer | Engine::SqlServerVersionUnknown => return none(EngineId::SqlServer),
+        Engine::SqlServer | Engine::SqlServerVersionUnknown => return MSSQL_LOCKS.to_string(),
         _ => {}
     }
     let MonitorFormat::MySql(base) = mysql(Flavour::Standard) else { unreachable!("a MySQL format") };
@@ -552,6 +612,7 @@ pub fn row_lock_waits(e: Engine, version: &u32) -> String {
 const TOO_OLD: &str = "not read: Version(\"MySQL 8.0.38 or later in 8.0, or 8.4 or later\")";
 const UNCONFIRMED: &str = "not read: Unconfirmed";
 const PG_LOCKS: &str = "pg_locks, no gate";
+const MSSQL_LOCKS: &str = "dm_os_waiting_tasks, no gate";
 const MARIADB_LOCKS: &str = "INNODB_LOCK_WAITS, no gate but PROCESS";
 
 /// The probe's version on every session shape: read only where the fix is in and the facts
@@ -573,8 +634,8 @@ pub fn row_lock_wait_cases() -> Vec<Case<u32>> {
             (Engine::MariaDbVersionsDisagree, MARIADB_LOCKS),
             (Engine::Sqlite, NO_MONITOR),
             (Engine::SqliteVersionUnknown, NO_MONITOR),
-            (Engine::SqlServer, "No(NotBuilt)"),
-            (Engine::SqlServerVersionUnknown, "No(NotBuilt)"),
+            (Engine::SqlServer, MSSQL_LOCKS),
+            (Engine::SqlServerVersionUnknown, MSSQL_LOCKS),
         ]),
     };
     vec![

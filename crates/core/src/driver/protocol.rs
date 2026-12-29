@@ -1219,8 +1219,10 @@ pub enum DbCommand {
 pub enum OwnSession {
     /// The connection reaches the server directly (verified, not assumed): `id` (PostgreSQL
     /// backend pid, MySQL connection id) is this connection's session and no other client's.
-    /// It holds for this connection only: a reconnect is a new session.
-    Direct { id: i64 },
+    /// It holds for this connection only: a reconnect is a new session. `login` is a mark of its
+    /// login where the server gives an id again at once (SQL Server, as
+    /// [`crate::monitor::SessionRow::thread`]).
+    Direct { id: i64, login: Option<u64> },
     /// The connection goes through a pooler: the server session it talks to is not its own.
     NotDirect,
     /// Not known now (the check failed, or a transaction block is open); asking again later may

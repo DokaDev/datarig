@@ -83,6 +83,9 @@ pub struct RunLog {
     pub binding: u64,
     /// The generation of the tab's session it ran on.
     pub generation: u64,
+    /// The table whose rows an Apply changed, or tried to, on that session after these statements,
+    /// and how many changes it had (the last Apply's).
+    pub edits: Option<(String, u64)>,
 }
 
 impl RunLog {
@@ -99,7 +102,7 @@ impl RunLog {
                 read: 0,
             })
             .collect();
-        Self { statements, notes: Vec::new(), binding: 0, generation: 0 }
+        Self { statements, notes: Vec::new(), binding: 0, generation: 0, edits: None }
     }
 
     pub fn len(&self) -> usize {
