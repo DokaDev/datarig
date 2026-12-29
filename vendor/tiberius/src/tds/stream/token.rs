@@ -456,6 +456,15 @@ where
         // acknowledgement and column-metadata), so bounding each round-trip once
         // at this choke point covers them all.
         let command_timeout = self.conn.context().command_timeout();
+        self.try_unfold_within(command_timeout)
+    }
+
+    /// datarig: [`Self::try_unfold`] with a limit of its own between two parts of the answer (`None`:
+    /// waited for as long as it takes), whatever the connection's is.
+    pub fn try_unfold_within(
+        self,
+        command_timeout: Option<Duration>,
+    ) -> BoxStream<'a, crate::Result<ReceivedToken>> {
         // Shared handle so the timeout, when it fires, can mark the underlying
         // connection desynced (it is moved into the unfold closure below and is
         // otherwise unreachable from `RoundTripTimeout`).

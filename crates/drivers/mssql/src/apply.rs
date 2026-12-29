@@ -29,7 +29,7 @@
 //! roll all of it back, which no savepoint stops. A change of one of several rows the same in
 //! every column is refused before anything runs ([`DbError::NotSupported`]).
 
-use crate::connect::{Conn, db_error, not_waited};
+use crate::connect::{self, Conn, db_error, not_waited};
 use crate::query::{Item, Read, item};
 use crate::session::{Io, Next, Served, Watched, ends_session};
 use datarig_core::driver::{AppliedStep, ApplyError, ApplyFailure, ApplyTx, DbError, DbEvent};
@@ -100,7 +100,7 @@ async fn before(conn: &mut Conn) -> Result<Before, tiberius::error::Error> {
 /// a read of the table's columns), or the one count the server gave (a write); with the names
 /// of the first result set's columns (none for a write).
 async fn run_step(conn: &mut Conn, io: &Io, step: &Step) -> Result<(u64, Vec<String>), Stop> {
-    let mut stream = match io.watched(conn.simple_query(&step.sql)).await {
+    let mut stream = match io.watched(conn.simple_query_unlimited(&step.sql)).await {
         Watched::Done(Ok(stream)) => stream,
         Watched::Done(Err(e)) => return Err(Stop::Failed(e)),
         Watched::Stopped => return Err(Stop::Cancel),
@@ -214,13 +214,13 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
         // Left open for the user, said open once the session settled (`ManualBegun` first).
         s.io.manual = Some(crate::session::Manual { opening: Some(0), opened: Some(0), ..Default::default() });
     } else if failure.is_none() {
-        match batch(&mut s.conn, "COMMIT TRANSACTION").await {
+        match connect::end(&mut s.conn, "COMMIT TRANSACTION").await {
             Ok(()) => {}
             Err(e) if ends_session(&e) => return lost_or(s, id, fail(None, DbError::CommitUnknown), &e),
             Err(e) => failure = Some(fail(None, db_error(&e))),
         }
     }
-    if failure.is_some() && batch(&mut s.conn, "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION").await.is_err() {
+    if failure.is_some() && connect::end(&mut s.conn, "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION").await.is_err() {
         return lost(s, id, failure, DbError::ApplyNotUndone);
     }
     let restored = batch(&mut s.conn, &before.restore()).await;

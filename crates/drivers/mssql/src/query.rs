@@ -472,7 +472,7 @@ async fn response(
     max_rows: Option<u64>,
     described: Option<&origins::Described>,
 ) -> Response {
-    let mut stream = match io.watched(conn.simple_query(sql)).await {
+    let mut stream = match io.watched(conn.simple_query_unlimited(sql)).await {
         Watched::Done(Ok(stream)) => stream,
         Watched::Done(Err(e)) => return Response::Broke(Read::Failed(e)),
         Watched::Stopped => return Response::Broke(Read::Stopped),
@@ -727,9 +727,11 @@ pub(crate) async fn trancount_and_wait(conn: &mut crate::connect::Conn) -> Resul
     Ok((number(&row, 0)?, number(&row, 1)?))
 }
 
-/// The number `sql` (a batch of the driver's own) answers in its first row.
-pub(crate) async fn one_number(conn: &mut crate::connect::Conn, sql: &str) -> Result<i32, DbError> {
-    let row = numbers(conn, sql).await?;
+/// The number that `sql`, a rollback of the driver's own, answers in its first row. It takes as long as the
+/// server needs to undo the changes.
+pub(crate) async fn rolled_back(conn: &mut crate::connect::Conn, sql: &str) -> Result<i32, DbError> {
+    let row = async { conn.simple_query_unlimited(sql).await?.into_row().await };
+    let row = row.await.map_err(|e| crate::connect::db_error(&e))?.ok_or(DbError::NoResult)?;
     number(&row, 0)
 }
 

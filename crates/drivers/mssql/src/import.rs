@@ -6,7 +6,7 @@
 //! lock, and reads the table, before it asks ([`locked`]). Whatever the end, `IDENTITY_INSERT`
 //! is set off again and the session ends.
 
-use crate::connect::{Conn, db_error};
+use crate::connect::{self, Conn, db_error};
 use crate::engine::{DIALECT, EDIT};
 use crate::meta::structure::structure;
 use crate::query::{Item, Read, item};
@@ -184,7 +184,7 @@ pub(crate) async fn import(s: &mut Served, id: u64, plan: &ImportPlan, rows: &Im
     };
     // A session that cannot be asked ends as its connection closes: the server rolls back.
     let mut asks = !stopped.lost && (!stopped.halt || s.attend().await.is_ok());
-    let undone = asks && batch(&mut s.conn, UNDO).await.is_ok();
+    let undone = asks && connect::end(&mut s.conn, UNDO).await.is_ok();
     // The first statement was refused, and the table is read only after it.
     if undone && count.unread() {
         let table = &plan.target.table;
@@ -207,7 +207,7 @@ pub(crate) async fn import(s: &mut Served, id: u64, plan: &ImportPlan, rows: &Im
         failure.searched(&search);
     }
     if let Some(t) = numbered.filter(|_| asks) {
-        let _ = batch(&mut s.conn, &format!("{UNDO}; SET IDENTITY_INSERT {t} OFF")).await;
+        let _ = connect::end(&mut s.conn, &format!("{UNDO}; SET IDENTITY_INSERT {t} OFF")).await;
     }
     answer(s, Err(failure))
 }
@@ -305,7 +305,7 @@ async fn run(
                 count.end(rows)?;
                 commit()?;
                 s.io.send(DbEvent::ImportCommitting { id, mark: None });
-                return batch(&mut s.conn, "COMMIT TRANSACTION").await.map_err(|e| {
+                return connect::end(&mut s.conn, "COMMIT TRANSACTION").await.map_err(|e| {
                     let unknown = ends_session(&e);
                     let mut stopped = Stopped::from(e);
                     if unknown {
@@ -329,7 +329,7 @@ async fn counts(conn: &mut Conn, io: &Io, sql: &str) -> Result<Vec<u64>, Stopped
 async fn read_all(conn: &mut Conn, io: &Io, sql: &str) -> Result<(Vec<Vec<Option<String>>>, Vec<u64>), Stopped> {
     let mut rows = Vec::new();
     let cancelled = || Stopped { halt: true, ..DbError::Cancelled.into() };
-    let mut stream = match io.watched(conn.simple_query(sql)).await {
+    let mut stream = match io.watched(conn.simple_query_unlimited(sql)).await {
         Watched::Done(stream) => stream?,
         Watched::Stopped => return Err(cancelled()),
     };
