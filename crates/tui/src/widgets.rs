@@ -71,9 +71,10 @@ fn title_style(focused: bool) -> Style {
 }
 
 /// A panel with a status on the right of its top border (the results' paging state): the
-/// status keeps its place and the title is clipped before it (whole graphemes, `…`). `status`
-/// is the texts from the longest to the shortest and their style: the first that leaves the
-/// title enough room is used, and none when none fits.
+/// longest status which allows the full title to be shown is chosen,
+/// if no status does the title is clipped but keeps up to 8 columns.
+/// `status` is the texts from the longest to the shortest and their style:
+/// the first that leaves the title enough room is used, and none when none fits.
 pub(crate) fn panel_with_status(
     title: &Localized,
     status: Option<(&[String], Style)>,
@@ -97,7 +98,7 @@ pub(crate) fn panel_with_status(
 /// The title and the status a top border `width` columns wide shows: between the corners, the
 /// title and the status each with a blank on both sides and at least one border dash between
 /// them. The longest status which allows the full title to be shown is chosen,
-///  if no status does the title is clipped but keeps up to 8 columns.
+/// if no status does the title is clipped, but keeps up to 8 columns.
 pub(crate) fn title_and_status<S: AsRef<str>>(title: &str, texts: &[S], width: u16) -> (String, Option<String>) {
     let room = (width as usize).saturating_sub(2);
 
