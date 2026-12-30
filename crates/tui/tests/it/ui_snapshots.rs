@@ -764,7 +764,7 @@ fn quick_connect_en_ko() {
 
 #[test]
 fn profile_form_en_ko_sizes() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for (w, hh) in SIZES {
             let mut h = with_profiles(lang);
             h.explore("分析-replica");
@@ -789,7 +789,7 @@ fn profile_form_en_ko_sizes() {
 /// The SSH section: a tunnel with a PEM key, its field hints, at both sizes.
 #[test]
 fn profile_form_ssh_section() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for (w, hh) in SIZES {
             let mut h = with_profiles(lang);
             h.explore("local-pg");
@@ -818,7 +818,7 @@ fn profile_form_ssh_section() {
 /// password's storage and the bastion login.
 #[test]
 fn profile_form_value_lists() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let tag = lang_tag(lang);
         for (w, hh) in [(80, 24), (120, 40)] {
             let mut h = with_profiles(lang);
@@ -889,7 +889,7 @@ fn with_sqlserver(lang: Lang) -> Harness {
 #[test]
 fn profile_form_sqlserver() {
     use datarig_core::config::IconsSetting;
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let tag = lang_tag(lang);
         for (w, hh) in [(80, 24), (120, 40)] {
             let mut h = with_sqlserver(lang);
@@ -913,7 +913,7 @@ fn profile_form_sqlserver() {
 fn profile_form_sqlite() {
     use datarig_core::config::IconsSetting;
     use datarig_tui::app::profiles::Field;
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let tag = lang_tag(lang);
         for (w, hh) in [(80, 24), (120, 40)] {
             let mut h = with_sqlite(lang);
@@ -939,7 +939,7 @@ fn profile_form_sqlite() {
 #[test]
 fn profile_form_advanced_section_and_pickers() {
     use datarig_core::config::IconsSetting;
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for (w, hh) in SIZES {
             let mut h = with_profiles(lang);
             h.app.folders.insert(&datarig_core::profile::folder::FolderPath::parse("work/prod").unwrap());
@@ -963,7 +963,7 @@ fn profile_form_advanced_section_and_pickers() {
             assert_screen!(format!("profile_form_advanced_{}_{w}x{hh}", lang_tag(lang)), lang, h.draw(w, hh));
         }
     }
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for (w, hh) in SIZES {
             let mut h = with_profiles(lang);
             h.app.icons = IconsSetting::On;
@@ -974,10 +974,24 @@ fn profile_form_advanced_section_and_pickers() {
                 h.key(KeyCode::Tab);
             }
             h.key(KeyCode::Enter);
-            assert_screen!(format!("chooser_icon_{}_{w}x{hh}", lang_tag(lang)), lang, h.draw(w, hh));
+            // At 80x24 the icon chooser covers the right side of the wider Japanese background
+            // form labels (`SSL モード`, `CA ファイル`) while English's fit in the 8-cell margin;
+            // verify the modal's own Japanese text directly at 80x24 and run `assert_screen!` at
+            // 160x45.
+            if lang == Lang::Ja && w == 80 {
+                let screen = h.screen(w, hh);
+                assert!(
+                    screen.contains("アイコン")
+                        && screen.contains("ドライバーのアイコン")
+                        && screen.contains("↑↓ 選択 · / フィルター · Enter 決定 · Esc 閉じる"),
+                    "chooser_icon_ja_80x24:\n{screen}"
+                );
+            } else {
+                assert_screen!(format!("chooser_icon_{}_{w}x{hh}", lang_tag(lang)), lang, h.draw(w, hh));
+            }
         }
     }
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut h = with_profiles(lang);
         h.key(KeyCode::BackTab);
         h.keys("N");
@@ -1120,7 +1134,7 @@ fn launch_with_an_unknown_profile() {
 
 #[test]
 fn password_prompt_en_ko() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut h = launched(lang, &sample_config(None));
         h.key(KeyCode::Enter);
         h.db(DbEvent::ConnectFailed { error: datarig_core::driver::DbError::PasswordNeeded, auth: true });
@@ -1157,7 +1171,7 @@ fn keychain_move_notice_en_ko() {
     let _in_runtime = rt.enter();
     let body = "[[connections]]\nname = \"local-pg\"\nhost = \"127.0.0.1\"\nport = 55432\nuser = \"datarig\"\n\
                 password = \"datarig\"\ndatabase = \"datarig\"\n";
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         // A file per run, each dropped after its store opens and its move rewrote it.
         let scratch = MovingConfig::new(&format!("snap-move-{}", lang_tag(lang)), body);
         let (cfg, _) = datarig_core::config::load(Some(scratch.path.clone()));
@@ -1285,7 +1299,7 @@ fn form_with_source(lang: Lang, kind: datarig_core::secret::SourceKind) -> Harne
 #[test]
 fn profile_form_per_password_source() {
     use datarig_core::secret::SourceKind;
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for kind in SourceKind::ALL {
             for (w, hh) in SIZES {
                 let mut h = form_with_source(lang, kind);
@@ -1304,7 +1318,7 @@ fn profile_form_per_password_source() {
 
 #[test]
 fn profile_form_without_a_keychain() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut h = with_profiles(lang);
         h.app.secrets.unavailable = Some(datarig_core::fault::Fault::new(
             datarig_core::fault::FaultKind::Keychain(datarig_core::fault::KeychainFault::NoStore),
@@ -1318,7 +1332,7 @@ fn profile_form_without_a_keychain() {
 #[test]
 fn source_change_confirmation_and_prompt_source() {
     use datarig_core::secret::SourceKind;
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut h = with_profiles(lang);
         h.explore("local-pg");
         h.keys("e");
@@ -1337,7 +1351,7 @@ fn source_change_confirmation_and_prompt_source() {
         assert_screen!(format!("source_change_remove_{}_80x24", lang_tag(lang)), lang, h.draw(80, 24));
     }
     // A `prompt` profile asks before connecting and offers no checkbox.
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut cfg = sample_config(None);
         cfg.connections[0].set_source(datarig_core::secret::PasswordSource::Prompt);
         let mut h = launched(lang, &cfg);
@@ -1349,7 +1363,7 @@ fn source_change_confirmation_and_prompt_source() {
 
 #[test]
 fn source_errors_on_the_node() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut cfg = sample_config(None);
         cfg.connections[0].set_source(datarig_core::secret::PasswordSource::Env("PROD_DB_PASSWORD".into()));
         let mut h = launched(lang, &cfg);
@@ -1511,7 +1525,7 @@ fn select_row(h: &mut Harness, text: &str) {
 /// name in the tab label and the editor title), the cursor on it.
 #[test]
 fn saved_queries_section_en_ko_sizes() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for (w, hh) in SIZES {
             let dirs = P6Dirs::new(&format!("section-{}-{w}", lang_tag(lang)));
             let mut h = dirs.launch(lang);
@@ -1528,7 +1542,7 @@ fn saved_queries_section_en_ko_sizes() {
 /// `Ctrl+S` on a console: the name dialog with a name that is taken.
 #[test]
 fn save_name_dialog_en_ko_sizes() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for (w, hh) in SIZES {
             let dirs = P6Dirs::new(&format!("dialog-{}-{w}", lang_tag(lang)));
             let mut h = dirs.launch(lang);
@@ -1544,7 +1558,7 @@ fn save_name_dialog_en_ko_sizes() {
 /// A second instance: the banner on top.
 #[test]
 fn read_only_banner_en_ko_sizes() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for (w, hh) in SIZES {
             let dirs = P6Dirs::new(&format!("banner-{}-{w}", lang_tag(lang)));
             let _first = dirs.launch(lang);
@@ -1660,7 +1674,7 @@ fn recovery_trash_and_failure_messages_en_ko() {
 #[test]
 fn recover_list_and_console_close_confirm_en_ko() {
     use std::os::unix::fs::PermissionsExt;
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let root = std::env::temp_dir().join(format!("datarig-snap-trash-{}-{}", std::process::id(), lang_tag(lang)));
         let _ = std::fs::remove_dir_all(&root);
         let mut h = Harness::connected(lang);

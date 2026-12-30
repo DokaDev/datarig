@@ -150,7 +150,11 @@ fn said(h: &Harness) -> Option<String> {
 }
 
 fn lang_tag(l: Lang) -> &'static str {
-    if l == Lang::En { "en" } else { "ko" }
+    match l {
+        Lang::En => "en",
+        Lang::Ko => "ko",
+        Lang::Ja => "ja",
+    }
 }
 
 /// The foreground colour of the first cell of `name` on screen (followed by a blank, so a name is
@@ -200,15 +204,15 @@ fn hint_of(h: &mut Harness, label: &str, w: u16, hh: u16) -> String {
     after.split('│').next().unwrap_or("").trim().to_string()
 }
 
-/// The form of a profile of `driver` (its TLS fields, when it has them), `field` focused.
-fn engine_form(s: &Scratch, driver: &str, field: Field) -> Harness {
+/// The form of a profile of `driver` (its TLS fields, when it has them), `field` focused, in `lang`.
+fn engine_form_in(s: &Scratch, driver: &str, field: Field, lang: Lang) -> Harness {
     let mut cfg = sample_config(None);
     cfg.connections.push(ConnectionConfig {
         name: "engine".into(),
         driver: driver.into(),
         ..ConnectionConfig::test_db()
     });
-    let mut h = Harness::launched(&cfg, Lang::En, Arc::new(MemoryStore::new()), Startup::Normal).with_fake_driver();
+    let mut h = Harness::launched(&cfg, lang, Arc::new(MemoryStore::new()), Startup::Normal).with_fake_driver();
     set_home(&mut h, &s.home());
     h.explore("engine");
     h.keys("e");
@@ -221,64 +225,93 @@ fn engine_form(s: &Scratch, driver: &str, field: Field) -> Harness {
 /// created), and the key that browses while it has the focus.
 #[test]
 fn every_file_field_hint_is_whole_at_80x24_and_120x40() {
+    use datarig_i18n::{I18n, Label, Msg};
     let s = scratch("hints");
     let whole = |hint: &str, want: &str, at: &str| {
         assert!(!hint.contains('…'), "{at}: cut: {hint:?}");
         assert_eq!(hint, want, "{at}");
     };
-    for (w, hh) in [(80, 24), (120, 40)] {
-        let mut h = sqlite_form(&s, None);
-        h.app.overlays.form_mut().unwrap().focus_field(Field::Name);
-        whole(&hint_of(&mut h, "File", w, hh), "must exist, never created", &format!("SQLite {w}x{hh}"));
-        h.app.overlays.form_mut().unwrap().focus_field(Field::Path);
-        whole(&hint_of(&mut h, "File", w, hh), "Ctrl+O browses", &format!("SQLite, focused, {w}x{hh}"));
-        for driver in ["postgres", "mysql", "mariadb", "sqlserver"] {
-            let files = [
-                ("CA file", Field::TlsCa, "PEM, checks the server"),
-                ("Client cert", Field::TlsCert, "PEM, sent when asked"),
-                ("Client key", Field::TlsKey, "PEM, without a passphrase"),
-            ];
-            let mut h = engine_form(&s, driver, Field::SslMode);
-            let shown: Vec<_> = files.iter().filter(|(_, f, _)| h.form().fields().contains(f)).collect();
-            assert!(!shown.is_empty(), "{driver}: no TLS file field");
-            for (label, field, rule) in shown {
-                h.app.overlays.form_mut().unwrap().focus_field(Field::SslMode);
-                whole(&hint_of(&mut h, label, w, hh), rule, &format!("{driver} {label} {w}x{hh}"));
-                h.app.overlays.form_mut().unwrap().focus_field(*field);
-                whole(
-                    &hint_of(&mut h, label, w, hh),
-                    "Ctrl+O browses",
-                    &format!("{driver} {label}, focused, {w}x{hh}"),
-                );
+    for lang in [Lang::En, Lang::Ja] {
+        let i = I18n::new(lang);
+        let tag = lang_tag(lang);
+        let browse = i.msg(&Msg::FormBrowseHint { key: "Ctrl+O".into() }).to_string();
+        let file_label = i.label(Label::FormFieldPath);
+        let file_rule = i.label(Label::FormPathHint);
+        let ca_label = i.label(Label::FormFieldTlsCa);
+        let ca_rule = i.label(Label::FormTlsCaHint);
+        let cert_label = i.label(Label::FormFieldTlsCert);
+        let cert_rule = i.label(Label::FormTlsCertHint);
+        let key_label = i.label(Label::FormFieldTlsKey);
+        let key_rule = i.label(Label::FormTlsKeyHint);
+        let server_key_label = i.label(Label::FormFieldServerKey);
+        let server_key_rule = i.label(Label::FormServerKeyHint);
+        let ssh_key_label = i.label(Label::FormFieldSshKeyFile);
+        let ssh_key_rule = i.label(Label::FormSshKeyHint);
+        for (w, hh) in [(80, 24), (120, 40)] {
+            let mut cfg = sample_config(None);
+            cfg.connections.push(ConnectionConfig {
+                name: "shop-file".into(),
+                driver: "sqlite".into(),
+                path: None,
+                ..ConnectionConfig::default()
+            });
+            let mut h = Harness::launched(&cfg, lang, Arc::new(MemoryStore::new()), Startup::Normal).with_fake_driver();
+            set_home(&mut h, &s.home());
+            h.explore("shop-file");
+            h.keys("e");
+            h.app.overlays.form_mut().unwrap().focus_field(Field::Name);
+            whole(&hint_of(&mut h, &file_label, w, hh), &file_rule, &format!("SQLite {tag} {w}x{hh}"));
+            h.app.overlays.form_mut().unwrap().focus_field(Field::Path);
+            whole(&hint_of(&mut h, &file_label, w, hh), &browse, &format!("SQLite {tag}, focused, {w}x{hh}"));
+            for driver in ["postgres", "mysql", "mariadb", "sqlserver"] {
+                let files = [
+                    (&*ca_label, Field::TlsCa, &*ca_rule),
+                    (&*cert_label, Field::TlsCert, &*cert_rule),
+                    (&*key_label, Field::TlsKey, &*key_rule),
+                ];
+                let mut h = engine_form_in(&s, driver, Field::SslMode, lang);
+                let shown: Vec<_> = files.iter().filter(|(_, f, _)| h.form().fields().contains(f)).collect();
+                assert!(!shown.is_empty(), "{driver}: no TLS file field");
+                for (label, field, rule) in shown {
+                    h.app.overlays.form_mut().unwrap().focus_field(Field::SslMode);
+                    whole(&hint_of(&mut h, label, w, hh), rule, &format!("{driver} {tag} {label} {w}x{hh}"));
+                    h.app.overlays.form_mut().unwrap().focus_field(*field);
+                    whole(
+                        &hint_of(&mut h, label, w, hh),
+                        &browse,
+                        &format!("{driver} {tag} {label}, focused, {w}x{hh}"),
+                    );
+                }
             }
-        }
-        // MySQL's server key file (no `[…]`: it is not browsed for), where a form has it.
-        for driver in ["mysql", "mariadb"] {
-            let mut h = engine_form(&s, driver, Field::ServerKey);
-            if driver == "mariadb" && !h.form().fields().contains(&Field::ServerKey) {
-                continue;
+            // MySQL's server key file (no `[…]`: it is not browsed for), where a form has it.
+            for driver in ["mysql", "mariadb"] {
+                let mut h = engine_form_in(&s, driver, Field::ServerKey, lang);
+                if driver == "mariadb" && !h.form().fields().contains(&Field::ServerKey) {
+                    continue;
+                }
+                let screen = h.screen(w, hh);
+                let row =
+                    screen.lines().find(|l| l.contains(&format!(" {server_key_label} "))).expect("the server key file");
+                assert!(row.contains(&*server_key_rule) && !row.contains('…'), "{driver} {tag} {w}x{hh}: {row}");
             }
-            let screen = h.screen(w, hh);
-            let row = screen.lines().find(|l| l.contains(" Server key file ")).expect("the server key file");
-            assert!(row.contains("its RSA public key (PEM)") && !row.contains('…'), "{driver} {w}x{hh}: {row}");
+            // The SSH key file.
+            let mut cfg = sample_config(None);
+            cfg.connections[0].ssh = Some(SshSettings {
+                enabled: true,
+                host: "bastion.example.com".into(),
+                user: "ec2-user".into(),
+                auth: SshAuth::Key,
+                ..SshSettings::default()
+            });
+            let mut h = Harness::launched(&cfg, lang, Arc::new(MemoryStore::new()), Startup::Normal).with_fake_driver();
+            set_home(&mut h, &s.home());
+            h.explore("local-pg");
+            h.keys("e");
+            h.app.overlays.form_mut().unwrap().focus_field(Field::SshHost);
+            whole(&hint_of(&mut h, &ssh_key_label, w, hh), &ssh_key_rule, &format!("SSH {tag} {w}x{hh}"));
+            h.app.overlays.form_mut().unwrap().focus_field(Field::SshKeyFile);
+            whole(&hint_of(&mut h, &ssh_key_label, w, hh), &browse, &format!("SSH {tag}, focused, {w}x{hh}"));
         }
-        // The SSH key file.
-        let mut cfg = sample_config(None);
-        cfg.connections[0].ssh = Some(SshSettings {
-            enabled: true,
-            host: "bastion.example.com".into(),
-            user: "ec2-user".into(),
-            auth: SshAuth::Key,
-            ..SshSettings::default()
-        });
-        let mut h = Harness::launched(&cfg, Lang::En, Arc::new(MemoryStore::new()), Startup::Normal).with_fake_driver();
-        set_home(&mut h, &s.home());
-        h.explore("local-pg");
-        h.keys("e");
-        h.app.overlays.form_mut().unwrap().focus_field(Field::SshHost);
-        whole(&hint_of(&mut h, "Key file", w, hh), "~ is your home", &format!("SSH {w}x{hh}"));
-        h.app.overlays.form_mut().unwrap().focus_field(Field::SshKeyFile);
-        whole(&hint_of(&mut h, "Key file", w, hh), "Ctrl+O browses", &format!("SSH, focused, {w}x{hh}"));
     }
 }
 
@@ -709,7 +742,7 @@ fn screens_form_on(lang: Lang) -> (Harness, Arc<FakeFs>) {
 /// a drive.
 #[test]
 fn sqlite_file_browser_screens() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let tag = lang_tag(lang);
         for (w, hh) in [(80, 24), (120, 40)] {
             let mut h = screens_form(lang);
@@ -725,13 +758,13 @@ fn sqlite_file_browser_screens() {
     }
 }
 
-/// The CA file's browser (a TLS file field), in English (pinned) and Korean (checked against
-/// the catalogue). Korean is checked at 80x24, where the browser covers the form's labels in
-/// both languages: at 120x40 it covers part of the wider Korean ones only.
+/// The CA file's browser (a TLS file field), in English (pinned) and Korean / Japanese (checked
+/// against the catalogue). Korean and Japanese are checked at 80x24, where the browser covers the
+/// form's labels in both languages: at 120x40 it covers part of the wider localized ones only.
 #[test]
 fn tls_file_browser_screen() {
     let s = scratch("tls-screen");
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut h = pg_form_in(&s, Field::TlsCa, lang);
         h.app.set_launch_dir(Some(s.home().join("certs")));
         h.ctrl('o');
@@ -889,7 +922,7 @@ fn n_makes_a_file_only_in_the_tree_of_the_database_file() {
 /// English (pinned) and Korean (checked against the catalogue).
 #[test]
 fn new_database_file_screens() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let tag = lang_tag(lang);
         for (w, hh) in [(80, 24), (120, 40)] {
             let (mut h, fs) = screens_form_on(lang);
