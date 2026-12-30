@@ -975,15 +975,19 @@ fn profile_form_advanced_section_and_pickers() {
             }
             h.key(KeyCode::Enter);
             // At 80x24 the icon chooser covers the right side of the wider Japanese background
-            // form labels (`SSL モード`, `CA ファイル`) while English's fit in the 8-cell margin;
-            // verify the modal's own Japanese text directly at 80x24 and run `assert_screen!` at
-            // 160x45.
+            // form labels (`SSL モード` 10 cells, `CA ファイル` 11 cells), whereas English and
+            // Korean fit inside the 8-cell left margin; this is the same modal-occlusion case as
+            // `flows_form_files::tls_file_browser_screen` at 120x40. Because this is a permanent
+            // width difference rather than a missing-file staging issue, verify the modal's own
+            // catalogue labels directly at 80x24 and run `assert_screen!` at 160x45.
             if lang == Lang::Ja && w == 80 {
+                use datarig_i18n::{I18n, Label};
+                let i = I18n::new(lang);
                 let screen = h.screen(w, hh);
                 assert!(
-                    screen.contains("アイコン")
-                        && screen.contains("ドライバーのアイコン")
-                        && screen.contains("↑↓ 選択 · / フィルター · Enter 決定 · Esc 閉じる"),
+                    screen.contains(&*i.label(Label::FormFieldIcon))
+                        && screen.contains(&*i.label(Label::ChooserIconDriver))
+                        && screen.contains(&*i.label(Label::ChooserKeys)),
                     "chooser_icon_ja_80x24:\n{screen}"
                 );
             } else {
