@@ -2,7 +2,6 @@
 //! folder datarig was started from and kept absolute; it is shown with `~` for the home
 //! folder; and a file is told apart by the file itself, not by how its path is spelt.
 
-use std::fs;
 use std::io;
 use std::path::{Component, MAIN_SEPARATOR, Path, PathBuf, is_separator};
 
@@ -135,7 +134,7 @@ impl FileId {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            let m = fs::metadata(path)?;
+            let m = std::fs::metadata(path)?;
             Ok(FileId(Id { dev: m.dev(), ino: m.ino() }))
         }
         #[cfg(not(unix))]
