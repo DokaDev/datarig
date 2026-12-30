@@ -504,12 +504,14 @@ impl App {
         }
         let not_whole = not_whole(self.tab_dialect(t.id), rs, zone);
         let whole = |r: usize, c: usize| !not_whole.contains(&(r, c));
+        let class = |r: usize, c: usize, v: &str| rs.class_read(r, c, v);
         // What was counted for other changes is not theirs.
         let none = Checks::default();
         let checks = if rs.edit.checks.for_revision == batch.revision() { &rs.edit.checks } else { &none };
         // The invalid cells and the revision they were found for, from one snapshot.
         let invalid = self.invalid_cells(t, rs);
         let facts = Facts {
+            class: &class,
             whole: &whole,
             matches: &checks.matches,
             choices: &checks.choices,

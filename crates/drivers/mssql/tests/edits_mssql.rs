@@ -314,8 +314,14 @@ impl Edits {
         }
         let choices: BTreeMap<usize, Choice> = BTreeMap::new();
         let invalid: BTreeSet<(Origin, usize)> = BTreeSet::new();
-        let facts =
-            Facts { whole: &whole, matches: &matches, choices: &choices, invalid: &invalid, invalid_for: b.revision() };
+        let facts = Facts {
+            class: &|_, _, _| None,
+            whole: &whole,
+            matches: &matches,
+            choices: &choices,
+            invalid: &invalid,
+            invalid_for: b.revision(),
+        };
         edit::plan(t, b, &edit::Mssql, &facts).map(|p| p.steps)
     }
 }

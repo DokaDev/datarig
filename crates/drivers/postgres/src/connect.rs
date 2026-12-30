@@ -17,6 +17,7 @@ use datarig_core::driver::{
 use datarig_core::engine::{EngineId, OpenVerdict, ReadOnlyProof};
 use datarig_core::fault::{Fault, FaultKind};
 use datarig_core::profile::ConnectionConfig;
+use datarig_core::profile::dsn::option_name;
 use datarig_core::tls::{TlsProblem, TlsSettings};
 use datarig_core::transport::DialerRef;
 use futures::future::BoxFuture;
@@ -150,9 +151,14 @@ impl Driver for PgDriver {
 /// checked against that address, as the tunnel's route does. `sslnegotiation=direct` (a
 /// handshake without the SSLRequest) is not supported.
 fn pg_config(c: &ConnectionConfig) -> Result<(Config, PgTls), DbError> {
+    if c.misread_address() {
+        return Err(DbError::Settings(datarig_core::profile::misread_fault()));
+    }
     let settings = c.tls();
     let mut cfg = if let Some(dsn) = &c.dsn {
-        Config::from_str(&without_tls_params(dsn)).map_err(|e| DbError::Settings(Fault::other(chain(&e))))?
+        Config::from_str(&without_tls_params(dsn)).map_err(|e| {
+            DbError::Settings(Fault::other(format!("the connection string: {}", unreadable(dsn, &chain(&e)))))
+        })?
     } else {
         let mut cfg = Config::new();
         cfg.host(&c.host).port(c.port).user(&c.user).dbname(&c.database);
@@ -763,7 +769,8 @@ pub(crate) fn db_error(e: &tokio_postgres::Error) -> DbError {
         if db.code() == &SqlState::LOCK_NOT_AVAILABLE {
             return DbError::LockBusy(s);
         }
-        return DbError::Server(server_message(s, db.position(), db.hint()));
+        let message = server_message(s, db.position(), db.hint());
+        return DbError::Server(ServerMessage { code: Some(db.code().code().to_string()), ..message });
     }
     if e.is_closed() {
         return DbError::Closed;
@@ -794,7 +801,7 @@ fn server_message(text: String, position: Option<&ErrorPosition>, hint: Option<&
         Some(ErrorPosition::Original(at)) => Some(*at),
         Some(ErrorPosition::Internal { .. }) | None => None,
     };
-    ServerMessage { text, position, hint: hint.map(str::to_owned) }
+    ServerMessage { text, position, hint: hint.map(str::to_owned), ..Default::default() }
 }
 
 /// The TLS problem behind an error: the handshake's (or getting ready for it), a server that
@@ -831,6 +838,22 @@ fn lookup_failed(io: &std::io::Error) -> bool {
 }
 
 /// An error and its sources, as one line (for the error log).
+/// Why connection string `dsn` cannot be used, from the library's words `raw`. They can quote any part of it,
+/// a password among them, so nothing of them is passed on but which option it is ([`option_name`]).
+fn unreadable(dsn: &str, raw: &str) -> String {
+    let option = |of: &str| {
+        let (_, rest) = raw.split_once(of)?;
+        Some(option_name(dsn, &rest[..rest.rfind('`')?]))
+    };
+    if let Some(o) = option("unknown option `") {
+        format!("option {o} is not supported")
+    } else if let Some(o) = option("invalid value for option `") {
+        format!("option {o} has a value that is not valid")
+    } else {
+        "it cannot be read".to_string()
+    }
+}
+
 fn chain(e: &dyn std::error::Error) -> String {
     let mut s = e.to_string();
     let mut src = e.source();

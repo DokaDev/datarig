@@ -420,8 +420,12 @@ fn the_sort_screens() {
 fn grid_actions_over_a_query_that_did_not_land_are_refused() {
     use datarig_core::driver::{DbError, ServerMessage};
     use datarig_tui::app::overlay::OverlayKind;
-    let server =
-        DbError::Server(ServerMessage { text: "column \"idd\" does not exist".into(), position: None, hint: None });
+    let server = DbError::Server(ServerMessage {
+        text: "column \"idd\" does not exist".into(),
+        position: None,
+        hint: None,
+        ..Default::default()
+    });
     for (case, error, cancelled) in [("failed", server, false), ("cancelled", DbError::Cancelled, true)] {
         let mut h = users(Lang::En);
         h.command("where idd > 1");

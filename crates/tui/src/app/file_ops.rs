@@ -23,7 +23,7 @@ use super::persist::Saved;
 use super::script_tree::{ScriptTree, TreeFocus, TreeMode, TreeRow};
 use super::tabs::FileDoc;
 use super::*;
-use datarig_core::fault::{ErrorLog, Fault};
+use datarig_core::fault::Fault;
 use datarig_core::textfile::path::{self as fpath, FileId, Unexpanded};
 use datarig_core::textfile::{self, Disk, Expect, FileError, Format, Problem, Rules, Seen};
 use datarig_core::workspace::{self, TabState};
@@ -222,7 +222,7 @@ impl App {
             Problem::OpenDatabase => Msg::ScriptsSaveFailed { error: self.held_text(&e.path) },
             p => {
                 let io = std::io::Error::from(p.io_kind());
-                ErrorLog::new(self.paths.errors_log()).record("files.save_failed", &Fault::io_at(&io, &e.path));
+                self.error_log().record("files.save_failed", &Fault::io_at(&io, &e.path));
                 Msg::ScriptsSaveFailed { error: self.reason_text(&io_reason(p.io_kind())) }
             }
         };
@@ -312,8 +312,7 @@ impl App {
         let reason = io_reason(e.kind());
         t.doc.save_error = Some(reason.clone());
         t.doc.save_due = Some(retry);
-        ErrorLog::new(self.paths.errors_log())
-            .record("files.copy_failed", &Fault::io_at(&e, &workspace::unsaved_path(&state, &copy)));
+        self.error_log().record("files.copy_failed", &Fault::io_at(&e, &workspace::unsaved_path(&state, &copy)));
         let error = self.reason_text(&reason);
         if first {
             self.flash(Notice::new(Msg::ScriptsSaveFailed { error: error.clone() }, Level::Error));

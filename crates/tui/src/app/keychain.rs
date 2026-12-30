@@ -22,7 +22,7 @@
 
 use super::password::{Plan, Secret};
 use super::*;
-use datarig_core::fault::{ErrorLog, Fault, FaultKind, KeychainFault};
+use datarig_core::fault::{Fault, FaultKind, KeychainFault};
 use datarig_core::profile::ssh::SshSettings;
 use datarig_core::profile::tunnel::TunnelId;
 use datarig_core::secret::source::{self, Copied, SwitchError, Switched};
@@ -242,7 +242,7 @@ impl App {
     /// The keychain failed (or did not answer): known not to work for now; the reason goes to
     /// the error log.
     pub(super) fn keychain_failed(&mut self, fault: &Fault) {
-        ErrorLog::new(self.paths.errors_log()).record("secret.unavailable", fault);
+        self.error_log().record("secret.unavailable", fault);
         // Refused here, not by the keychain ([`datarig_core::secret::Kept`]): what is in it is read.
         if !matches!(fault.kind, FaultKind::NotStored { .. }) {
             self.secrets.unavailable = Some(fault.clone());

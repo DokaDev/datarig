@@ -122,9 +122,60 @@ fn a_dsns_tls_parameters_are_left_out_of_what_tokio_postgres_reads() {
     }
 }
 
+/// The library names an option that it does not know: that can be the end of a password, or a whole address.
+#[test]
+fn an_error_in_a_connection_string_names_no_piece_of_a_password() {
+    let why = |text: &str| {
+        let c = ConnectionConfig { dsn: Some(text.into()), ..ConnectionConfig::default() };
+        pg_config(&c).map(|_| ()).expect_err(text)
+    };
+    let shown: Vec<_> = [
+        "host=h user=u password=x zzMARK=1",
+        "host=h password=x zzMARK=1 dbname=d",
+        "host=h sslpassword=x zzMARK=1",
+        "host=h password=x zzMARK",
+        "host=h password='x zzMARK",
+        "jdbc:postgresql://u:zzMARK@h/d?x=1",
+        "postgre://u:zzMARK@h/d?application_name=x",
+        " postgres://u:zzMARK@h/d?nosuch=1",
+        "POSTGRES://u:zzMARK@h/d?nosuch=1",
+        "postgres://u@h/d?password=x&zzMARK=1",
+        "Host=h;Username=u;Password=zzMARK;Database=d",
+    ]
+    .into_iter()
+    .map(|text| format!("{:?}", why(text)))
+    .filter(|e| e.contains("zzMARK"))
+    .collect();
+    assert!(shown.is_empty(), "{shown:#?}");
+    // An option is named when it is a known one, else by its number.
+    for (text, says) in [
+        ("host=h nosuch=1 password=x", "option #2 is not supported"),
+        ("postgres://u:p@h/d?application_name=x&nosuch=1", "option #2 is not supported"),
+        ("host=h passfile=/x", "option passfile is not supported"),
+        ("host=h port=x", "option port has a value that is not valid"),
+    ] {
+        assert!(format!("{:?}", why(text)).contains(says), "{text}: {:?}", why(text));
+    }
+}
+
+/// A question mark in a password that is not encoded: the server is certain, so it connects, with the whole password.
+#[test]
+fn a_question_mark_in_a_password_reaches_the_server_after_it() {
+    let c = ConnectionConfig { dsn: Some("postgres://u:x?zzMARK=1@h/d".into()), ..ConnectionConfig::default() };
+    let (cfg, _) = pg_config(&c).expect("the server is certain");
+    assert_eq!(cfg.get_hosts(), [Host::Tcp("h".into())]);
+    assert_eq!(cfg.get_password(), Some("x?zzMARK=1".as_bytes()));
+    assert_eq!(cfg.get_dbname(), Some("d"));
+}
+
 #[test]
 fn the_tls_settings_reach_the_connection_settings() {
     use datarig_core::tls::TlsProblem;
+    // A password in the server's name would go to the name server.
+    for text in ["postgres://u:a@b@h/d?application_name=x", "host=h;password=x dbname=d"] {
+        let c = ConnectionConfig { dsn: Some(text.into()), ..ConnectionConfig::default() };
+        assert!(matches!(pg_config(&c), Err(DbError::Settings(_))), "{text}");
+    }
     let mode = |c: &ConnectionConfig| pg_config(c).map(|(cfg, _)| cfg.get_ssl_mode());
     let base = ConnectionConfig::test_db();
     assert_eq!(mode(&base), Ok(SslMode::Disable));
@@ -167,6 +218,66 @@ fn a_profile_on_unix_sockets_is_never_encrypted() {
     }
     let unknown = ConnectionConfig { host: "/tmp".into(), sslmode: "verify".into(), ..base.clone() };
     assert!(pg_config(&unknown).is_err());
+}
+
+/// No name server is asked for the folder of a socket, so it may have any character. A server beside it is
+/// still a name.
+#[cfg(unix)]
+#[test]
+fn the_folder_of_a_socket_may_have_any_character() {
+    let of = |dsn: &str| pg_config(&ConnectionConfig { dsn: Some(dsn.into()), ..ConnectionConfig::test_db() });
+    for (dsn, folder) in [
+        ("host='/tmp/pg socket' dbname=app", "/tmp/pg socket"),
+        (r"host=/tmp/pg\ socket dbname=app", "/tmp/pg socket"),
+        ("host='/tmp/a (b)+c@d;e&f=g' dbname=app", "/tmp/a (b)+c@d;e&f=g"),
+        ("host='/tmp/!\"#$*<>?[]^`{|}' dbname=app", "/tmp/!\"#$*<>?[]^`{|}"),
+        ("host='/tmp/e\u{301}' dbname=app", "/tmp/e\u{301}"),
+        ("postgres://%2Ftmp%2Fpg%20socket/app", "/tmp/pg socket"),
+        ("postgres://%2Ftmp%2Fpostgresql%4017/app?sslmode=disable", "/tmp/postgresql@17"),
+    ] {
+        let (cfg, _) = of(dsn).unwrap_or_else(|e| panic!("{dsn}: {e:?}"));
+        assert_eq!(cfg.get_hosts(), [Host::Unix(folder.into())], "{dsn}");
+    }
+    for dsn in ["host='pg socket'", "host='/tmp/pg socket,db test'", "host='/tmp/pg;password=x'"] {
+        assert!(matches!(of(dsn), Err(DbError::Settings(_))), "{dsn}");
+    }
+    // The same in the field for the server, which an address with an encoded name is turned into.
+    let field = |host: &str| pg_config(&ConnectionConfig { host: host.into(), ..ConnectionConfig::test_db() });
+    for folder in ["/tmp/pg socket", "/tmp/a@b", "/tmp/a;b", "/tmp/a=b"] {
+        let (cfg, _) = field(folder).unwrap_or_else(|e| panic!("{folder}: {e:?}"));
+        assert_eq!(cfg.get_hosts(), [Host::Unix(folder.into())], "{folder}");
+    }
+    for host in ["a@b", "a;b", "/tmp/pg;password=x"] {
+        assert!(matches!(field(host), Err(DbError::Settings(_))), "{host}");
+    }
+}
+
+/// What cannot take a piece of the password to a name server is no reason to refuse an address.
+#[test]
+fn an_address_that_leads_to_one_server_only_is_not_refused() {
+    let of = |dsn: &str| pg_config(&ConnectionConfig { dsn: Some(dsn.into()), ..ConnectionConfig::test_db() });
+    for dsn in [
+        "postgres://u:pw@127.0.0.1:/db",
+        "postgres://u:pw@db.test:,other.test:/db",
+        "postgres://u:pw@[::1]:/db",
+        "host='127.0.0.1, 127.0.0.2' port=5432",
+        "host='my cluster' hostaddr=127.0.0.1",
+    ] {
+        assert!(of(dsn).is_ok(), "{dsn}");
+    }
+    // The library takes what follows the first at sign for the server, here as well.
+    for dsn in ["postgres://u:/pw@db.test:/db", "postgres://u:?pw@db.test:/db"] {
+        assert_eq!(of(dsn).unwrap().0.get_hosts(), [Host::Tcp("db.test".into())], "{dsn}");
+    }
+    for dsn in [
+        "postgres://u:12/pw@db.test:/db",
+        "postgres://u:pw@db.test::/db",
+        "host='db.test, my cluster'",
+        "host='my cluster'",
+        "host='db;password=x' hostaddr=127.0.0.1",
+    ] {
+        assert!(matches!(of(dsn), Err(DbError::Settings(_))), "{dsn}");
+    }
 }
 
 #[test]

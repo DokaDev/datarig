@@ -185,6 +185,9 @@ directory:
 With `DATARIG_STATE_DIR` set it is `$DATARIG_STATE_DIR/errors.log`, else with `XDG_STATE_HOME`
 set it is `$XDG_STATE_HOME/datarig/errors.log` (on every OS).
 
+On macOS, Linux and other Unix only you can read it.
+A line that would have a part of a password or of a connection string in it says "left out" instead.
+
 Each failure is one line, added at the end (when the state directory cannot be found or the file
 cannot be written, nothing is logged):
 

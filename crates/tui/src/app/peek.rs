@@ -129,6 +129,11 @@ impl Drop for OwnRead {
 }
 
 impl Peek {
+    /// Closes the session of its own: a read on its way there is not answered.
+    pub(super) fn close_own(&mut self) {
+        self.own = None;
+    }
+
     /// The generation of the session of its own its read is on, while it is on its way.
     pub fn own_generation(&self) -> Option<u64> {
         self.own.as_ref().map(|o| o.generation)

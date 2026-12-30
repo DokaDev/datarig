@@ -56,7 +56,7 @@ pub const LOCK_WAIT: Duration = Duration::from_secs(2);
 /// How often [`change`] starts again because the file changed under it.
 const CHANGE_TRIES: usize = 5;
 /// An editor may move the file away before it puts the new one there.
-const GONE_WAIT: Duration = Duration::from_millis(100);
+pub(crate) const GONE_WAIT: Duration = Duration::from_millis(100);
 
 /// How long the tries to read a file that is refused for now, and then those to replace it, wait
 /// together ([`Patience`]). Less than a second for both, as the interface waits meanwhile.
@@ -235,6 +235,17 @@ fn is_left(m: &fs::Metadata, age: Duration) -> bool {
     let mine = true;
     let since = m.modified().ok().and_then(|t| std::time::SystemTime::now().duration_since(t).ok());
     is_plain_file(m) && mine && since.is_some_and(|since| since >= age)
+}
+
+/// The text of the file at `path`, links followed (`None`: there is none). Not of a pipe or a device,
+/// which could keep the reader waiting for good, nor of a folder.
+pub(crate) fn read_plain(path: &Path) -> io::Result<Option<String>> {
+    Patience::new().run(|| match fs::metadata(path) {
+        Ok(m) if !m.is_file() => Err(io::Error::new(io::ErrorKind::InvalidInput, "it is not a file")),
+        Ok(_) => read_if_there(path),
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(None),
+        Err(e) => Err(e),
+    })
 }
 
 /// The text of the file at `path` (`None`: there is none).
@@ -718,6 +729,39 @@ pub(crate) fn write_target(path: &Path) -> io::Result<PathBuf> {
         }
     }
     Err(io::Error::new(io::ErrorKind::InvalidInput, "too many links"))
+}
+
+/// The path of the file that `path` leads to, links followed, as the file system writes it.
+///
+/// Windows opens the file for that. When another program replaces it at that moment, the answer is the
+/// path of the old one: in the folder of deleted files, or under the name it was moved to. So an answer
+/// counts once the next one is the same. A file that is replaced all the time is an error
+/// ([`io::ErrorKind::ResourceBusy`]).
+pub fn real_path(path: &Path) -> io::Result<PathBuf> {
+    match cfg!(windows) {
+        true => settled(|| fs::canonicalize(path), refused_for_now),
+        false => fs::canonicalize(path),
+    }
+}
+
+/// How often [`settled`] asks.
+const LOOKS: usize = 20;
+
+/// What `look` says twice in a row. A failure that is `passing` is looked past.
+fn settled(mut look: impl FnMut() -> io::Result<PathBuf>, passing: impl Fn(&io::Error) -> bool) -> io::Result<PathBuf> {
+    let (mut last, mut failed) = (None, None);
+    for _ in 0..LOOKS {
+        match look() {
+            Ok(now) if last.as_ref() == Some(&now) => return Ok(now),
+            Ok(now) => (last, failed) = (Some(now), None),
+            Err(e) if passing(&e) => {
+                (last, failed) = (None, Some(e));
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(failed.unwrap_or_else(|| io::ErrorKind::ResourceBusy.into()))
 }
 
 /// How many links [`write_target`] follows, as Linux does.

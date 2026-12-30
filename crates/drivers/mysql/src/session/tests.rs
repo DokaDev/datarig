@@ -262,6 +262,7 @@ fn the_target_comes_from_the_fields_or_a_mysql_url() {
     let t = Target::of(&url("mysql://a:secret@h/shop")).unwrap();
     assert_eq!((t.host.as_str(), t.port, t.password.as_str()), ("h", 3306, "secret"));
     assert_eq!(t.database.as_deref(), Some("shop"));
+    assert!(Target::of(&url("mysql://h;user=a;password=x")).is_err_and(|e| e.raw().contains("something else")));
     assert!(matches!(Target::of(&url("postgres://h/db")), Err(DbError::Settings(_))));
     assert!(matches!(Target::of(&url("mysql://h/db?ssl-mode=REQUIRED")), Err(DbError::Settings(_))));
 }

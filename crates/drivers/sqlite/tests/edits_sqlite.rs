@@ -11,13 +11,14 @@ use datarig_core::driver::keys::KeyCatalog;
 use datarig_core::driver::structure::TableStructure;
 use datarig_core::driver::{
     AppliedStep, ApplyError, ApplyFailure, ApplyTx, Cell, ColumnMeta, ConnectOptions, DbCommand, DbError, DbEvent,
-    EditFormat, PagingMode, ReadIn, Session, SessionRole,
+    EditFormat, PagingMode, ReadIn, Session, SessionRole, StorageClass,
 };
 use datarig_core::edit::{
     self, Choice, EditBatch, EditTarget, Expect, Facts, Identity, Origin, ReadOnly, Step, Value, count_statements,
 };
 use datarig_core::engine::{EngineId, Fact};
 use datarig_core::export::{Column, Kind, SqlColumn, Target, sql_cells, sql_insert};
+use datarig_core::results::Classes;
 use datarig_core::sql::dialect::Dialect;
 use std::collections::{BTreeMap, BTreeSet};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -75,12 +76,19 @@ impl Read {
     }
 
     async fn rows(&mut self, sql: &str) -> (Vec<ColumnMeta>, Vec<Vec<Cell>>) {
+        let (columns, rows, _) = self.classed(sql).await;
+        (columns, rows)
+    }
+
+    /// The rows of `sql` and the storage class of each value, as the app keeps them.
+    async fn classed(&mut self, sql: &str) -> (Vec<ColumnMeta>, Vec<Vec<Cell>>, Classes) {
         let id = self.id();
         execute_in(&self.session, id, &[sql], None, PagingMode::Hold);
+        let DbEvent::Classes { classes, .. } = next_any(&mut self.rx).await else { panic!("classes of {sql}") };
         let DbEvent::Page { columns: Some(columns), rows, more: false, .. } = next(&mut self.rx).await else {
             panic!("one page of {sql}")
         };
-        (columns, rows)
+        (columns, rows, Classes::new(&classes))
     }
 
     /// The edit target of the rows `sql` reads of `table`, or why it has none.
@@ -117,6 +125,17 @@ impl Read {
 /// The steps of batch `b` on target `t`, each cell whole as the copy rules of the session's
 /// values say (`export::sql_cells`), `matches` counted for rows found by their values.
 fn steps(t: &EditTarget, b: &EditBatch, columns: &[ColumnMeta], matches: &[(usize, u64)]) -> Vec<Step> {
+    steps_classed(t, b, columns, matches, &|_, _, _| None)
+}
+
+/// [`steps`] with the storage class of each value as read, as the app gives them.
+fn steps_classed(
+    t: &EditTarget,
+    b: &EditBatch,
+    columns: &[ColumnMeta],
+    matches: &[(usize, u64)],
+    class: &dyn Fn(usize, usize, &str) -> Option<StorageClass>,
+) -> Vec<Step> {
     let whole = |r: usize, c: usize| {
         let m = &columns[c];
         let col = [SqlColumn {
@@ -134,8 +153,14 @@ fn steps(t: &EditTarget, b: &EditBatch, columns: &[ColumnMeta], matches: &[(usiz
     let matches: BTreeMap<usize, u64> = matches.iter().copied().collect();
     let choices: BTreeMap<usize, Choice> = matches.keys().map(|r| (*r, Choice::All)).collect();
     let invalid: BTreeSet<(Origin, usize)> = BTreeSet::new();
-    let facts =
-        Facts { whole: &whole, matches: &matches, choices: &choices, invalid: &invalid, invalid_for: b.revision() };
+    let facts = Facts {
+        class,
+        whole: &whole,
+        matches: &matches,
+        choices: &choices,
+        invalid: &invalid,
+        invalid_for: b.revision(),
+    };
     edit::plan(t, b, &edit::Sqlite, &facts).unwrap_or_else(|e| panic!("{e:?}")).steps
 }
 
@@ -194,6 +219,7 @@ async fn a_key_whose_kinds_are_shown_alike_finds_no_row() {
         let whole = |_: usize, _: usize| true;
         let matches = BTreeMap::from([(0, 2)]);
         let facts = Facts {
+            class: &|_, _, _| None,
             whole: &whole,
             matches: &matches,
             choices: &BTreeMap::new(),
@@ -288,6 +314,7 @@ async fn a_value_shown_as_another_kinds_never_finds_a_row() {
     let whole = |_: usize, c: usize| c != 0;
     let none = BTreeMap::new();
     let facts = Facts {
+        class: &|_, _, _| None,
         whole: &whole,
         matches: &none,
         choices: &BTreeMap::new(),
@@ -327,6 +354,386 @@ async fn a_row_changed_since_it_was_read_is_not_overwritten() {
     assert_eq!(failed, ApplyFailure { step: Some(0), why: ApplyError::Count { got: 0 } });
     assert_eq!(bytes(&path), before);
     assert_eq!(one(&path, "SELECT name FROM items WHERE id = 1"), "theirs");
+}
+
+/// Values of every storage class, with those shown alike (`0x41` of a blob, of text and of text that is not
+/// UTF-8, `Inf`, `1`), as SQL.
+const VALUES: [&str; 16] = [
+    "NULL",
+    "1",
+    "'1'",
+    "2",
+    "0.1",
+    "1e300",
+    "9e999",
+    "'Inf'",
+    "X'41FF'",
+    "CAST(X'41FF' AS TEXT)",
+    "'0x41FF'",
+    "X'42'",
+    "'0x42'",
+    "''",
+    "X''",
+    "'a' || char(0)",
+];
+
+/// Whatever kind of value a changed cell held, and in a column of any type: an Apply (an update, a delete)
+/// goes through when nothing changed, and writes nothing when another connection changed the value since it
+/// was read, also to one that is shown the same.
+#[tokio::test]
+async fn no_value_changed_since_it_was_read_is_overwritten_whatever_it_is_shown_as() {
+    for encoding in ["UTF-8", "UTF-16le", "UTF-16be"] {
+        let dir = Scratch::new("edit-classes");
+        let path = dir.db(
+            "f.db",
+            &format!("PRAGMA encoding = '{encoding}'; CREATE TABLE v(id INTEGER PRIMARY KEY, b BLOB, t TEXT, i INTEGER, n NUMERIC, r REAL, x);"),
+        );
+        let file = rusqlite::Connection::open(&path).unwrap();
+        let mut r = Read::open(&profile(&path), false).await;
+        let mut refused = 0;
+        for (c, name) in [(1, "b"), (2, "t"), (3, "i"), (4, "n"), (5, "r"), (6, "x")] {
+            let held = || -> (String, String) {
+                let sql =
+                    format!("SELECT typeof({name}), quote(CAST({name} AS BLOB)) || quote({name}) FROM v WHERE id = 1");
+                file.query_row(&sql, [], |r| {
+                    Ok((r.get(0)?, r.get_ref(1)?.as_bytes().map(|b| format!("{b:?}")).unwrap_or_default()))
+                })
+                .unwrap()
+            };
+            for old in VALUES {
+                for (new, delete) in VALUES.iter().flat_map(|n| [(*n, false), (*n, true)]) {
+                    // Text that is not UTF-8 can be put into a UTF-8 file only.
+                    if encoding != "UTF-8" && (old.contains("CAST") || new.contains("CAST")) {
+                        continue;
+                    }
+                    file.execute_batch(&format!("DELETE FROM v; INSERT INTO v(id, {name}) VALUES (1, {old})")).unwrap();
+                    let was = held();
+                    let sql = "SELECT * FROM v";
+                    let (t, rows) = r.target("v", sql).await.unwrap();
+                    let (columns, _, classes) = r.classed(sql).await;
+                    let mut b = EditBatch::new();
+                    if delete {
+                        b.delete(&[0], |i| rows[i].clone())
+                    } else {
+                        b.set(&[(0, c)], &Value::Null, |i| rows[i].clone())
+                    };
+                    // Setting NULL where NULL is changes nothing.
+                    if !delete && b.is_empty() {
+                        continue;
+                    }
+                    let steps = steps_classed(&t, &b, &columns, &[], &|r, c, v| Some(classes.of(r, c, v)));
+                    file.execute_batch(&format!("UPDATE v SET {name} = {new}")).unwrap();
+                    let now = held();
+                    let got = r.apply(steps).await;
+                    let what = format!("{encoding} {name}: {old} then {new}, delete: {delete}");
+                    if was == now {
+                        assert!(got.is_ok(), "{what}: {got:?}");
+                    } else {
+                        assert_eq!(got.unwrap_err().why, ApplyError::Count { got: 0 }, "{what}");
+                        assert_eq!(held(), now, "{what}");
+                        refused += 1;
+                    }
+                }
+            }
+        }
+        assert!(refused > 1000, "{refused}");
+    }
+}
+
+/// A value too long for one statement is compared in pieces: an edit of it, and a delete of its row, goes
+/// through when nothing changed, and a change of one byte anywhere is seen.
+#[tokio::test]
+async fn a_long_value_changed_since_it_was_read_is_not_overwritten() {
+    for encoding in ["UTF-8", "UTF-16le"] {
+        let dir = Scratch::new("edit-long");
+        let path = dir.db(
+            "f.db",
+            &format!("PRAGMA encoding = '{encoding}'; CREATE TABLE v(id INTEGER PRIMARY KEY, x, t TEXT, y);"),
+        );
+        let file = rusqlite::Connection::open(&path).unwrap();
+        let mut r = Read::open(&profile(&path), false).await;
+        let blob = |change: &str| format!("CAST(replace(hex(zeroblob(200000)), '00', 'ab') AS BLOB){change}");
+        let texts = "replace(hex(zeroblob(150000)), '00', '\u{C0BC}\u{1F600}')";
+        // The value, and the same with one byte changed: at its start, within, at its end.
+        let mut cases = Vec::new();
+        for (value, len) in
+            [(blob(""), 400_000), (texts.to_string(), 300_000), (format!("{texts} || char(0) || 'z'"), 300_000)]
+        {
+            for at in [1, len / 2, len] {
+                let changed = format!("substr({value}, 1, {}) || 'Q' || substr({value}, {})", at - 1, at + 1);
+                let changed = if value.starts_with("CAST") { format!("CAST({changed} AS BLOB)") } else { changed };
+                cases.push((value.clone(), changed));
+            }
+            cases.push((value.clone(), value.clone()));
+        }
+        if encoding == "UTF-8" {
+            let bad = |end: &str| format!("CAST(zeroblob(90000) || X'41FF{end}' AS TEXT)");
+            cases.push((bad("42"), bad("43")));
+            cases.push((bad("42"), bad("42")));
+        }
+        for (case, (value, then)) in cases.iter().enumerate() {
+            for (name, c) in [("x", 1), ("t", 2)] {
+                for delete in [false, true] {
+                    // The other column is long as well.
+                    file.execute_batch(&format!(
+                        "DELETE FROM v; INSERT INTO v(id, {name}, y) VALUES (1, {value}, zeroblob(100000))"
+                    ))
+                    .unwrap();
+                    let (t, rows) = r.target("v", "SELECT * FROM v").await.unwrap();
+                    let (columns, _, classes) = r.classed("SELECT * FROM v").await;
+                    let mut b = EditBatch::new();
+                    if delete {
+                        b.delete(&[0], |i| rows[i].clone())
+                    } else {
+                        b.set(&[(0, c)], &text("mine"), |i| rows[i].clone())
+                    };
+                    let steps = steps_classed(&t, &b, &columns, &[], &|r, c, v| Some(classes.of(r, c, v)));
+                    let most = steps.iter().map(|s| s.sql.len()).max().unwrap();
+                    assert!(most < 256 * 1024, "{most}");
+                    file.execute(&format!("UPDATE v SET {name} = {then}"), []).unwrap();
+                    let same: bool =
+                        file.query_row(&format!("SELECT {name} IS ({value}) FROM v"), [], |r| r.get(0)).unwrap();
+                    assert_eq!(same, value == then);
+                    let got = r.apply(steps).await;
+                    let what = format!("{encoding} {name}, case {case}, delete: {delete}");
+                    match same {
+                        true => assert!(got.is_ok(), "{what}: {got:?}"),
+                        false => assert_eq!(got.unwrap_err().why, ApplyError::Count { got: 0 }, "{what}"),
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A row of a table without a key is found by its values that compare exactly. The others are compared as well.
+#[tokio::test]
+async fn a_row_without_a_key_changed_since_it_was_read_is_not_overwritten() {
+    for unique in ["", "CREATE UNIQUE INDEX u ON v(a);"] {
+        let dir = Scratch::new("edit-keyless");
+        let path = dir.db("f.db", &format!("CREATE TABLE v(a TEXT, n INTEGER, b BLOB, r REAL, x); {unique}"));
+        let file = rusqlite::Connection::open(&path).unwrap();
+        let mut r = Read::open(&profile(&path), false).await;
+        for (c, name) in [(2, "b"), (3, "r"), (4, "x")] {
+            for (old, new) in VALUES.iter().flat_map(|old| VALUES.iter().map(move |new| (*old, *new))) {
+                for delete in [false, true] {
+                    file.execute_batch(&format!("DELETE FROM v; INSERT INTO v(a, n, {name}) VALUES ('p', 1, {old})"))
+                        .unwrap();
+                    let (t, rows) = r.target("v", "SELECT * FROM v").await.unwrap();
+                    assert!(matches!(t.identity, Identity::Values { .. }), "{:?}", t.identity);
+                    let (columns, _, classes) = r.classed("SELECT * FROM v").await;
+                    let mut b = EditBatch::new();
+                    match delete {
+                        true => b.delete(&[0], |i| rows[i].clone()),
+                        false => b.set(&[(0, c)], &text("7"), |i| rows[i].clone()),
+                    };
+                    if b.is_empty() {
+                        continue;
+                    }
+                    let class = |r: usize, c: usize, v: &str| Some(classes.of(r, c, v));
+                    let steps = steps_classed(&t, &b, &columns, &[(0, 1)], &class);
+                    file.execute_batch(&format!(
+                        "CREATE TEMP TABLE was AS SELECT {name} AS w, typeof({name}) AS k FROM v"
+                    ))
+                    .unwrap();
+                    file.execute(&format!("UPDATE v SET {name} = {new}"), []).unwrap();
+                    let kept: bool = file
+                        .query_row(
+                            &format!(
+                                "SELECT typeof({name}) = k AND CAST({name} AS BLOB) IS CAST(w AS BLOB) FROM v, was"
+                            ),
+                            [],
+                            |r| r.get(0),
+                        )
+                        .unwrap();
+                    file.execute_batch("DROP TABLE was").unwrap();
+                    let got = r.apply(steps).await;
+                    let what = format!("{name}: {old} then {new}, delete: {delete}");
+                    match kept {
+                        true => assert!(got.is_ok(), "{what}: {got:?}"),
+                        false => assert_eq!(got.unwrap_err().why, ApplyError::Count { got: 0 }, "{what}"),
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A long text that fits into a statement is compared whole, also after a NUL, and once more as it is written:
+/// a trigger of the Apply's own that changed it meanwhile stops the Apply.
+#[tokio::test]
+async fn a_text_that_fits_into_a_statement_is_compared_whole() {
+    let dir = Scratch::new("edit-whole");
+    let long = "replace(hex(zeroblob(35000)), '0', 'a') || char(0) || 'z'";
+    let path = dir.db("f.db", "CREATE TABLE v(id INTEGER PRIMARY KEY, t TEXT);");
+    let file = rusqlite::Connection::open(&path).unwrap();
+    let mut r = Read::open(&profile(&path), false).await;
+    let trigger = "CREATE TRIGGER t AFTER UPDATE ON v WHEN new.id = 1 BEGIN UPDATE v SET t = 'its' WHERE id = 2; END";
+    for (delete, then, passes) in [
+        (false, "", true),
+        (true, "", true),
+        (false, "UPDATE v SET t = replace(hex(zeroblob(35000)), '0', 'a') || char(0) || 'Q' WHERE id = 2", false),
+        (true, "UPDATE v SET t = replace(hex(zeroblob(35000)), '0', 'a') || char(0) || 'Q' WHERE id = 2", false),
+        (false, trigger, false),
+    ] {
+        file.execute_batch(&format!("DELETE FROM v; INSERT INTO v VALUES (1, 'a'), (2, {long})")).unwrap();
+        let (t, rows) = r.target("v", "SELECT * FROM v").await.unwrap();
+        let (columns, _, classes) = r.classed("SELECT * FROM v").await;
+        let mut b = EditBatch::new();
+        match delete {
+            true => b.delete(&[1], |i| rows[i].clone()),
+            false => b.set(&[(0, 1), (1, 1)], &text("mine"), |i| rows[i].clone()),
+        };
+        let steps = steps_classed(&t, &b, &columns, &[], &|r, c, v| Some(classes.of(r, c, v)));
+        file.execute_batch(then).unwrap();
+        let got = r.apply(steps).await;
+        assert_eq!(got.is_ok(), passes, "{then}, delete: {delete}: {got:?}");
+    }
+}
+
+/// A table of as many columns as the library takes: its rows are changed and deleted, with a key and without
+/// one, and a change of one column is seen.
+#[tokio::test]
+async fn a_row_of_very_many_columns_is_changed_and_deleted() {
+    for (ty, value) in [("", "1"), ("BLOB", "X'01'"), ("REAL", "1.5"), ("TEXT", "'a'"), ("INTEGER", "7")] {
+        for key in ["id INTEGER PRIMARY KEY", "id INTEGER"] {
+            let dir = Scratch::new("edit-wide");
+            let names: Vec<String> = (0..1900).map(|i| format!("c{i}")).collect();
+            let types = names.iter().map(|n| format!("{n} {ty}")).collect::<Vec<_>>().join(", ");
+            let path = dir.db("f.db", &format!("CREATE TABLE v({key}, {types});"));
+            let file = rusqlite::Connection::open(&path).unwrap();
+            let mut r = Read::open(&profile(&path), false).await;
+            for (delete, change) in [(false, false), (false, true), (true, false), (true, true)] {
+                let values = vec![value; names.len()].join(", ");
+                file.execute_batch(&format!("DELETE FROM v; INSERT INTO v VALUES (1, {values})")).unwrap();
+                let (t, rows) = r.target("v", "SELECT * FROM v").await.unwrap();
+                let (meta, _, classes) = r.classed("SELECT * FROM v").await;
+                let mut b = EditBatch::new();
+                let all: Vec<(usize, usize)> = (1..=names.len()).map(|c| (0, c)).collect();
+                match delete {
+                    true => b.delete(&[0], |i| rows[i].clone()),
+                    false => b.set(&all, &Value::Null, |i| rows[i].clone()),
+                };
+                let class = |r: usize, c: usize, v: &str| Some(classes.of(r, c, v));
+                let steps = steps_classed(&t, &b, &meta, &[(0, 1)], &class);
+                if change {
+                    file.execute("UPDATE v SET c1700 = NULL", []).unwrap();
+                }
+                let got = r.apply(steps).await;
+                assert_eq!(got.is_ok(), !change, "{ty} {key}, delete: {delete}: {got:?}");
+            }
+        }
+    }
+}
+
+/// Many texts that are too long together for one statement: the row can be changed and deleted, and a change of
+/// one of them is seen.
+#[tokio::test]
+async fn a_row_of_many_long_texts_is_changed_and_deleted() {
+    for (columns, value) in [
+        (5, "replace(hex(zeroblob(15000)), '0', 'a')"),
+        (4, "replace(hex(zeroblob(16000)), '0', char(39))"),
+        (100, "replace(hex(zeroblob(1500)), '0', 'a')"),
+        (3, "replace(hex(zeroblob(30000)), '0', 'a')"),
+    ] {
+        let dir = Scratch::new("edit-many");
+        let names: Vec<String> = (0..columns).map(|i| format!("c{i}")).collect();
+        let list = names.join(", ");
+        let types = names.iter().map(|n| format!("{n} TEXT")).collect::<Vec<_>>().join(", ");
+        let path = dir.db("f.db", &format!("CREATE TABLE v(id INTEGER PRIMARY KEY, {types});"));
+        let file = rusqlite::Connection::open(&path).unwrap();
+        let mut r = Read::open(&profile(&path), false).await;
+        for (delete, change) in [(false, false), (false, true), (true, false), (true, true)] {
+            let values = vec![value; columns].join(", ");
+            file.execute_batch(&format!("DELETE FROM v; INSERT INTO v(id, {list}) VALUES (1, {values})")).unwrap();
+            let (t, rows) = r.target("v", "SELECT * FROM v").await.unwrap();
+            let (meta, _, classes) = r.classed("SELECT * FROM v").await;
+            let mut b = EditBatch::new();
+            let all: Vec<(usize, usize)> = (1..=columns).map(|c| (0, c)).collect();
+            match delete {
+                true => b.delete(&[0], |i| rows[i].clone()),
+                false => b.set(&all, &text("mine"), |i| rows[i].clone()),
+            };
+            let steps = steps_classed(&t, &b, &meta, &[], &|r, c, v| Some(classes.of(r, c, v)));
+            if change {
+                file.execute(&format!("UPDATE v SET c{} = c0 || 'x'", columns - 1), []).unwrap();
+            }
+            let got = r.apply(steps).await;
+            assert_eq!(got.is_ok(), !change, "{columns} of {value}, delete: {delete}: {got:?}");
+        }
+    }
+}
+
+/// What a trigger of the Apply's own writes changes in another of its rows is no change of others.
+#[tokio::test]
+async fn a_change_by_the_applys_own_trigger_is_none_of_others() {
+    let dir = Scratch::new("edit-trigger");
+    let path = dir.db(
+        "f.db",
+        "CREATE TABLE v(id INTEGER PRIMARY KEY, x BLOB); INSERT INTO v VALUES (1, X'01'), (2, X'02');
+         CREATE TRIGGER t AFTER UPDATE ON v WHEN new.id = 1 BEGIN UPDATE v SET x = X'FF' WHERE id = 2; END;",
+    );
+    let mut r = Read::open(&profile(&path), false).await;
+    let (t, rows) = r.target("v", "SELECT * FROM v").await.unwrap();
+    let (columns, _, classes) = r.classed("SELECT * FROM v").await;
+    let mut b = EditBatch::new();
+    b.set(&[(0, 1), (1, 1)], &text("0x0A"), |i| rows[i].clone());
+    r.apply(steps_classed(&t, &b, &columns, &[], &|r, c, v| Some(classes.of(r, c, v)))).await.unwrap();
+    assert_eq!(one(&path, "SELECT group_concat(hex(x)) FROM v"), "0A,0A");
+}
+
+/// Half a surrogate pair at the end of a text in a UTF-16 file is given as text that is not UTF-8: the row
+/// is found again in either byte order.
+#[tokio::test]
+async fn text_with_half_a_pair_in_a_utf16_file_is_found_again() {
+    for (encoding, bytes) in [("UTF-16le", "X'41003DD8'"), ("UTF-16be", "X'0041D83D'")] {
+        let dir = Scratch::new("edit-half");
+        let path = dir.db(
+            "f.db",
+            &format!(
+                "PRAGMA encoding = '{encoding}'; CREATE TABLE v(id INTEGER PRIMARY KEY, t TEXT);
+                 INSERT INTO v VALUES (1, CAST({bytes} AS TEXT));"
+            ),
+        );
+        let mut r = Read::open(&profile(&path), false).await;
+        let (t, rows) = r.target("v", "SELECT * FROM v").await.unwrap();
+        let (columns, _, classes) = r.classed("SELECT * FROM v").await;
+        assert_eq!(classes.of(0, 1, rows[0][1].as_deref().unwrap()), StorageClass::TextNotUtf8);
+        let mut b = EditBatch::new();
+        b.set(&[(0, 1)], &text("z"), |i| rows[i].clone());
+        let steps = steps_classed(&t, &b, &columns, &[], &|r, c, v| Some(classes.of(r, c, v)));
+        r.apply(steps).await.unwrap();
+        assert_eq!(one(&path, "SELECT t FROM v"), "z");
+    }
+}
+
+/// A real is compared by the shortest text that reads back as it: the library reads every one of them as
+/// the same double, so no row that nobody changed is refused.
+#[test]
+fn the_library_reads_a_reals_shortest_text_as_the_same_double() {
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE r(v REAL)").unwrap();
+    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut wrong = Vec::new();
+    let rounds = std::env::var("DATARIG_REAL_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(20_000);
+    for i in 0..rounds {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let f = match i % 3 {
+            0 => f64::from_bits(seed),
+            1 => (seed % 10_000_000) as f64 / 1000.0,
+            _ => (seed >> 11) as f64 / (1u64 << 53) as f64,
+        };
+        if !f.is_finite() {
+            continue;
+        }
+        let read: f64 = db.query_row(&format!("SELECT {f:?}"), [], |r| r.get(0)).unwrap();
+        if read.to_bits() != f.to_bits() && read != f {
+            wrong.push(format!("{f:?} read as {read:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {rounds}: {:?}", wrong.len(), &wrong[..wrong.len().min(5)]);
 }
 
 /// A file another connection holds for writing: the Apply waits no longer than the session's

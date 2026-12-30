@@ -123,6 +123,7 @@ fn run(f: &MySql, t: &EditTarget, b: &EditBatch, matches: &[(usize, u64)], choic
         b,
         f,
         &Facts {
+            class: &|_, _, _| None,
             whole: &whole,
             matches: &matches,
             choices: &choices,
@@ -247,6 +248,7 @@ fn writer_statements(f: &dyn EditSql) -> String {
         let choices: BTreeMap<usize, Choice> = choices.iter().copied().collect();
         let whole = |_: usize, _: usize| true;
         let facts = Facts {
+            class: &|_, _, _| None,
             whole: &whole,
             matches: &matches,
             choices: &choices,

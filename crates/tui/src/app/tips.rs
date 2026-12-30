@@ -331,8 +331,7 @@ impl App {
             Ok(e) => e,
             Err(e) => {
                 self.tips.unreadable = true;
-                datarig_core::fault::ErrorLog::new(self.paths.errors_log())
-                    .record("usage.unreadable", &datarig_core::fault::Fault::io(&e));
+                self.error_log().record("usage.unreadable", &datarig_core::fault::Fault::io(&e));
                 return;
             }
         };
@@ -342,8 +341,7 @@ impl App {
             Err(usage::Unreadable) => {
                 self.tips.unreadable = true;
                 let e = std::io::Error::new(std::io::ErrorKind::InvalidData, path.display().to_string());
-                datarig_core::fault::ErrorLog::new(self.paths.errors_log())
-                    .record("usage.unreadable", &datarig_core::fault::Fault::io(&e));
+                self.error_log().record("usage.unreadable", &datarig_core::fault::Fault::io(&e));
             }
         }
         if !existed {
@@ -383,8 +381,7 @@ impl App {
             // Damaged since launch: left alone from now on.
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => self.tips.unreadable = true,
             Err(e) => {
-                datarig_core::fault::ErrorLog::new(self.paths.errors_log())
-                    .record("usage.save_failed", &datarig_core::fault::Fault::io_at(&e, &path));
+                self.error_log().record("usage.save_failed", &datarig_core::fault::Fault::io_at(&e, &path));
                 // Not tried again until something new is counted.
                 self.tips.dirty = false;
             }

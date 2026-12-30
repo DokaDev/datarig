@@ -3,6 +3,61 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.67.1 (2026-12-30)
+
+**This version stops datarig from showing passwords of your connection settings and from writing them to its log file.** 0.67.0 did so when the password is written in the connection string (`dsn`) itself in certain ways, or in a place that is not meant for it. The code is there since 0.1.0, so take every version from 0.1.0 to 0.67.0 as affected. Only 0.67.0 was run to see it. A plain address such as `postgres://user:password@host/db`, without special characters in the password, is not affected. Nor is a password in its own field or in the keychain, unless you typed it as a part of an address. The ways of writing are listed under Security, and the details are in the [security advisory](https://github.com/DokaDev/datarig/security/advisories/GHSA-qq3x-g6m4-jfh9). If one of them is yours, please do this:
+
+- **Move the password to the keychain.** Open the connection's form, put the password into its own field, choose the keychain, and take it out of the connection string. See that no `;` with options is left in the host or the database, and no piece of the password in the user.
+- **Look through the log file.** It is `errors.log` in `~/Library/Application Support/datarig/state` on macOS, in `~/.local/state/datarig` on Linux and in `%LOCALAPPDATA%\datarig` on Windows, or where `DATARIG_STATE_DIR` or `XDG_STATE_HOME` say. Search it for your password, and for lines with `unknown option` or `takes no parameters`. Delete those lines, or the whole file: datarig makes a new one. This update does not clean it.
+- **Change the password** in these three cases: you connected with an address that has `;password=` in it, or with another one that Security names for the look-up of a server; your screen, a screenshot or that log was shared with others, for example in a bug report; or others use the same machine: before this version the log was not closed to them. On macOS the folder it is in is, on Linux that depends on your home folder.
+
+**Two kinds of address that worked before are refused now**, as a piece of the password could be taken for the server's name. See Changed for how to write them.
+
+**On SQL Server, a statement may take as long as it needs.** Before, datarig gave the connection up when the server sent nothing for 30 seconds, for example while a statement waited for a lock. The session and its open transaction were lost, and a run of several statements could be left half done. Now datarig waits, and `Ctrl+C` cancels the statement.
+
+### Changed
+
+- datarig does not connect any more when a piece of the password could be taken for the server's name. Two kinds of
+  address that worked before are refused: one with an `@` in its database that is not encoded, such as
+  `mysql://user:password@host/a@b`, and one with `password=`, `passwd=`, `pass=`,
+  `passfile=` or `pwd=` inside its user or password. In the user, the password and the database, write `@` as `%40`,
+  `/` as `%2F`, `?` as `%3F` and `=` as `%3D`. Then it connects. An address whose server is `localhost` or an IP
+  address is not concerned.
+
+### Fixed
+
+- SQL Server: a statement for which the server sends nothing for more than 30 seconds no longer loses the
+  session and its open transaction. It happened while a statement waited for a lock, or worked that long before
+  its first row, also when it saved cell edits. A statement runs for as long as it takes now, and `Ctrl+C`
+  cancels it.
+
+### Security
+
+- **Worth checking.** A password in the connection string (`dsn`) could be shown above the tabs, in the list of
+  connections and in the form, and be written to `errors.log`. This concerns: `host=... password=...`; an address with
+  several hosts; `?password=...` in an address; a `/` or `?` in the password that is not encoded; options after
+  semicolons, as in `sqlserver://host;user=...;password=...`; `Server=...;Password=...`; addresses that begin with
+  `jdbc:`; and a scheme that is mistyped or in capitals, such as `postgre://`. The last two could put the user and the
+  whole password into `errors.log`, and some of the others a piece of the password.
+- **Worth checking.** An address you typed letter by letter in the form, with an `@` in its password that is not
+  encoded, could be taken apart wrongly: a piece of the password was shown and saved as part of the user.
+- **Worth checking.** With `sqlserver://host;user=...;password=...` and no port, datarig asked the system to look up
+  everything after `//` as the server's name, with the password in it. This was seen in a run. Known from the code
+  only: the same could happen with such options in the Host field or in the host of an SSH tunnel, and on PostgreSQL
+  with an `@` in the password that is not encoded, when the address has other parameters. Whether the system passed
+  such a name on to a name server (DNS) was not observed. It is possible.
+- A password written where it does not belong was shown, and in part written to `errors.log`: as the value of
+  `password_source`, `id` or `color`, as `auth` or in the user (`user:password`) of an SSH tunnel, in an address given
+  as a tunnel's name or typed after `:conn` or `:monitor`, and in the program's options `--config` and `--password`.
+- datarig now shows an address only when it is certain which part is which. Otherwise you see `(DSN)`. Messages no
+  longer repeat a part of an address, or a value that does not belong where it is.
+- When a server's or a library's reason has a piece of the password in it, the reason is left out, on the screen when
+  connecting and in `errors.log`. The error's code and the common reasons are still told.
+- On macOS, Linux and other Unix, only you can read `errors.log` from now on. What is in it already stays there.
+- On Linux, datarig uses a newer version of the library that it reaches the keychain with (zbus 6.11.0), with a fix
+  for a published problem: another program that may send it messages over D-Bus could end its connection to the
+  keychain or use up its memory ([RUSTSEC-2026-0740](https://rustsec.org/advisories/RUSTSEC-2026-0740.html)).
+
 ## 0.67.0 (2026-12-29)
 
 **datarig opens a config file that has settings it does not know.** This is for you if you run two versions on one machine, or misspelt a setting. Before, the whole file was refused and no connection showed. Now your connections show, and what is not known stays in the file as it is.

@@ -3,8 +3,11 @@
 //! statements, saving a typed password), disconnecting, deleting profiles and folders, opening
 //! a table in its profile's tab, test connections and the profile form.
 
+use super::closing::{Inside, SayIn};
+use super::config_look::Look;
 use super::*;
 use crate::widgets::tree::Tree;
+use datarig_core::driver::DbError;
 use datarig_core::profile::folder::FolderPath;
 use datarig_core::profile::ssh::SshSettings;
 use datarig_core::tls::Encryption;
@@ -15,6 +18,11 @@ impl App {
     /// or after the prompt (`prompt` source). What waits for the attempt (a console,
     /// statements) stays with it.
     pub(super) fn connect(&mut self, id: ProfileId) {
+        self.connect_or_take(id, None)
+    }
+
+    /// [`App::connect`], with the settings of the config file `take` when it still says them.
+    pub(super) fn connect_or_take(&mut self, id: ProfileId, take: Option<Box<datarig_core::config::take::Offer>>) {
         let Some(conn) = self.profile(id).cloned() else { return };
         // After its sessions closed for being idle: again with the password it connected with
         // where getting it would ask the user (the prompt, the keychain); a command, a variable
@@ -22,6 +30,7 @@ impl App {
         let known = self.conns.get(id).filter(|c| c.idle_closed.is_some()).and_then(|c| c.resolved.as_ref());
         let known = known.map(|r| r.password.clone());
         self.close_profile_sessions(id);
+        self.opened_again(id);
         self.conns.next_generation(id);
         self.notices.clear();
         let c = self.conns.entry(id);
@@ -32,7 +41,10 @@ impl App {
         c.prompted = false;
         c.idle_closed = None;
         if self.driver(&conn.driver).is_none() {
-            let m = Notice::new(Msg::ConnUnknownDriver { driver: conn.driver.clone() }, Level::Error);
+            let m = Notice::new(
+                Msg::ConnUnknownDriver { driver: datarig_core::profile::shown_name(&conn.driver).to_string() },
+                Level::Error,
+            );
             return self.attempt_failed(id, m);
         }
         // Something about it is not known here: nothing is asked, run or sent.
@@ -70,6 +82,18 @@ impl App {
             return;
         }
         self.show_status(Notice::new(Msg::ConnConnecting { name: conn.name.clone() }, Level::Info));
+        // And the same as the config file is now: another program may have changed it.
+        let step = match take {
+            Some(offer) => super::config_look::Step::Take(offer),
+            None => super::config_look::Step::Password(known),
+        };
+        self.look_then(&conn, step);
+    }
+
+    /// The attempt goes on with the password of `conn`'s source, or with `known`, which it had before,
+    /// where the source would ask the user.
+    pub(super) fn connect_with_source(&mut self, conn: ConnectionConfig, known: Option<String>) {
+        let id = conn.id;
         let plan = match (self.plan_password(&conn), known) {
             (password::Plan::Prompt | password::Plan::Keychain { .. }, Some(pw)) => password::Plan::Ready(pw),
             (plan, _) => plan,
@@ -159,7 +183,8 @@ impl App {
                 keychain: false,
                 tunnel: Some(datarig_ssh::tunnel::Stage::Connecting),
             });
-            return self.open_tunnel(&conn, cfg);
+            // The password may have taken the user a while: the file is looked at again.
+            return self.look_then(&conn, super::config_look::Step::Tunnel(Box::new(cfg)));
         }
         let started = self.now();
         let c = self.conns.entry(conn.id);
@@ -351,8 +376,34 @@ impl App {
             .lock_wait(self.lock_wait_of(cfg.id))
             .server_idle(server_idle.map(|d| d + super::idle::SERVER_IDLE_MARGIN))
             .session_sql(session_sql)
-            .kept(self.conns.get(cfg.id).map(|c| c.keep.kept()).unwrap_or_default());
-        Some(driver.connect(cfg, role, opts, etx))
+            .kept(self.conns.get(cfg.id).map(|c| c.keep.kept()).unwrap_or_default())
+            .files(self.conns.get(cfg.id).map(|c| c.files.clone()).unwrap_or_default());
+        self.barrier.learn(cfg);
+        // The config file may have changed since this window read it: only a look at it opens the session.
+        let look = self.look(cfg, false, false);
+        let (caps, failed, cfg) = (driver.capabilities(), etx.clone(), cfg.clone());
+        let profile = cfg.id;
+        let open = move || driver.connect(&cfg, role, opts, etx);
+        let answer = match look {
+            Look::None | Look::Done((Ok(_), _)) => return Some(open()),
+            Look::Done((Err(_), _)) if self.tx.is_none() => return None,
+            Look::Done(answer) => Box::pin(std::future::ready(answer)),
+            Look::Wait(answer) => answer,
+        };
+        let tx = self.tx.clone();
+        let may = async move {
+            match answer.await.0 {
+                Ok(None) => Ok(()),
+                Ok(Some(change)) => {
+                    let _ = tx.map(|tx| tx.send(AppEvent::ConfigLooser { profile, change }));
+                    Ok(())
+                }
+                Err(refused) => Err(DbError::Config(Box::new(refused))),
+            }
+        };
+        let (session, life) = Session::later(caps, role, may, open, failed);
+        tokio::spawn(life);
+        Some(session)
     }
 
     /// Close the query sessions of the tabs `which` selects. The tabs move to a new
@@ -390,6 +441,12 @@ impl App {
     pub(super) fn close_profile_sessions(&mut self, id: ProfileId) {
         self.look_what_stays(id);
         self.close_tab_sessions(|t| t.profile == Some(id));
+        // A peek's own session too, which would keep the file open.
+        for t in self.tabs.iter_mut().filter(|t| t.profile == Some(id)) {
+            if let Some(p) = t.peek.as_deref_mut() {
+                p.close_own();
+            }
+        }
         self.tables_session_closed(id);
         self.import_session_closed(id);
         // A DDL that was asked for is never answered now (one waiting for the connection
@@ -403,6 +460,7 @@ impl App {
             c.facts = None;
         }
         self.conns.close_aux(Some(id));
+        self.files_closing(id);
     }
 
     /// Close every metadata session and every tab's query session.
@@ -643,6 +701,7 @@ impl App {
             return;
         }
         let name = self.profile(id).map(|p| p.name.clone()).unwrap_or_default();
+        let of = name.clone();
         let tabs: Vec<TabId> = self.tabs.iter().filter(|t| t.profile == Some(id)).map(|t| t.id).collect();
         let tx = self.tabs.iter().any(|t| t.profile == Some(id) && t.exec.tx_at_risk());
         let commit = self.leaves_commit(&tabs);
@@ -703,9 +762,19 @@ impl App {
         } else {
             Notice::new(Msg::ConnDisconnected { name }, Level::Info)
         };
-        let m = left.unwrap_or(m);
-        self.show_status(m.clone());
-        self.flash(m);
+        match left {
+            // It does not wait: it says what not to do with the file.
+            Some(left) => {
+                self.show_status(left.clone());
+                self.flash(left);
+            }
+            // The file is opened again right away.
+            None if reconnect => {
+                self.show_status(m.clone());
+                self.flash(m);
+            }
+            None => self.say_closed(id, of, Inside::of(tx, commit), m, SayIn::Both),
+        }
         if reconnect {
             let c = self.conns.entry(id);
             c.expand_on_connect = true;
@@ -849,6 +918,7 @@ impl App {
         }
         let rows = self.explorer_rows();
         self.explorer.select(&rows, at.saturating_sub(1).max(usize::from(rows.len() > 1)));
+        let of = p.name.clone();
         let (name, count) = (p.name, tabs.len() as u64);
         let msg = match (running, tx, !queued.is_empty()) {
             _ if count == 0 => Notice::new(Msg::ProfilesDeleted { name }, Level::Success),
@@ -859,7 +929,7 @@ impl App {
             (false, false, true) => Notice::new(Msg::ProfilesDeletedQueued { name, count }, Level::Warning),
             (false, false, false) => Notice::new(Msg::ProfilesDeletedTabs { name, count }, Level::Success),
         };
-        self.flash(saved.unwrap_or(msg));
+        self.say_closed(id, of, Inside::of(tx, commit), saved.unwrap_or(msg), SayIn::Flash);
         if self.profiles.is_empty() {
             self.focus = Focus::Tree;
         }
@@ -1082,22 +1152,31 @@ impl App {
             Ok(_) => return self.start_tunnel_test(cfg, None),
             Err(e) => return self.route_test_failed(&cfg, &e),
         }
+        let Ok(look) = self.look_before_test(&cfg) else { return };
         self.clear_test();
         self.test_seq += 1;
         let seq = self.test_seq;
         let mut state = TestState::Running;
+        self.barrier.learn(&cfg);
         let abort = match (self.driver(&cfg.driver), self.tx.clone()) {
             (None, _) => {
                 state = TestState::Failed(
-                    self.i18n.msg(&Msg::ConnUnknownDriver { driver: cfg.driver.clone() }).to_string(),
+                    self.i18n
+                        .msg(&Msg::ConnUnknownDriver {
+                            driver: datarig_core::profile::shown_name(&cfg.driver).to_string(),
+                        })
+                        .to_string(),
                 );
                 None
             }
             (Some(d), Some(tx)) => {
-                let fut = d.ping(&cfg, TEST_TIMEOUT, None);
+                let cfg = cfg.clone();
                 Some(
                     tokio::spawn(async move {
-                        let result = fut.await;
+                        if !super::config_look::test_may(look, seq, &cfg.name, &tx).await {
+                            return;
+                        }
+                        let result = d.ping(&cfg, TEST_TIMEOUT, None).await;
                         let _ = tx.send(AppEvent::Ping { seq, result });
                     })
                     .abort_handle(),
@@ -1207,6 +1286,7 @@ impl App {
             Ok(_) => {}
             Err(e) => return self.route_test_failed(&cfg, &e),
         }
+        let Ok(look) = self.look_before_test(&cfg) else { return };
         let Some(tx) = self.tx.clone() else {
             match command::run(&cmd, command::TIMEOUT) {
                 Ok(pw) => self.start_test(ConnectionConfig { password: pw, ..cfg }),
@@ -1225,11 +1305,17 @@ impl App {
         let Some(d) = self.driver(&cfg.driver) else {
             return self.start_test(cfg);
         };
+        let barrier = self.barrier.clone();
         let task = tokio::spawn(async move {
+            if !super::config_look::test_may(look, seq, &cfg.name, &tx).await {
+                return;
+            }
             let r = tokio::task::spawn_blocking(move || command::run(&cmd, command::TIMEOUT)).await;
             match r {
                 Ok(Ok(pw)) => {
-                    let result = d.ping(&ConnectionConfig { password: pw, ..cfg }, TEST_TIMEOUT, None).await;
+                    let cfg = ConnectionConfig { password: pw, ..cfg };
+                    barrier.learn(&cfg);
+                    let result = d.ping(&cfg, TEST_TIMEOUT, None).await;
                     let _ = tx.send(AppEvent::Ping { seq, result });
                 }
                 Ok(Err(e)) => {
@@ -1275,7 +1361,7 @@ impl App {
 
     pub(super) fn on_ping(&mut self, seq: u64, result: Result<PingInfo, PingError>) {
         let failed = match &result {
-            Err(PingError::Failed(e)) => self.db_error_text(e),
+            Err(PingError::Failed(e)) => self.connect_error_text(e),
             _ => String::new(),
         };
         let Some(t) = self.conn_test.as_mut() else { return };

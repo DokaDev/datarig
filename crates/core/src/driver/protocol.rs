@@ -117,6 +117,8 @@ pub struct ServerMessage {
     pub position: Option<u32>,
     /// The server's suggestion of what to do about it.
     pub hint: Option<String>,
+    /// The code of the error, where the text does not have it (PostgreSQL's SQLSTATE).
+    pub code: Option<String>,
 }
 
 impl ServerMessage {
@@ -157,7 +159,7 @@ impl std::fmt::Debug for ServerMessage {
 
 impl From<String> for ServerMessage {
     fn from(text: String) -> Self {
-        Self { text, position: None, hint: None }
+        Self { text, ..Self::default() }
     }
 }
 
@@ -235,6 +237,9 @@ pub enum DbError {
     /// The transport the session reaches the server through (a tunnel) did not give it a
     /// connection.
     Transport(DialError),
+    /// Nothing was opened, as the config file does not say any more what this process goes by, or cannot
+    /// be read ([`crate::config::look`]).
+    Config(Box<crate::config::look::Refused>),
     /// The session does not do this (a statement sent to the metadata session).
     NotSupported,
     /// The driver of the profile's engine does not open connections yet: nothing was opened.
@@ -636,6 +641,7 @@ impl DbError {
             | DbError::IdleSessionTimeout(s) => Cow::Borrowed(s),
             DbError::Settings(f) | DbError::Connection(f) => Cow::Borrowed(&f.detail),
             DbError::Transport(e) => Cow::Borrowed(e.raw()),
+            DbError::Config(r) => Cow::Owned(format!("not opened, by the config file: {r:?}")),
             DbError::CancelNotTaken(CancelFailure::NotSent(why)) => why.raw(),
             DbError::SessionSql { error, .. } | DbError::TxStillOpen(error) => error.raw(),
             DbError::ApplyWarnings(w) => Cow::Owned(w.join("; ")),

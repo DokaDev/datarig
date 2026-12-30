@@ -231,6 +231,12 @@ impl App {
                 self.on_resolved(profile, result)
             }
             AppEvent::Resolved { .. } => {}
+            AppEvent::Looked { profile, generation, reply } if self.conns.is_current(profile, generation) => {
+                self.on_looked(profile, reply)
+            }
+            AppEvent::Looked { .. } => {}
+            AppEvent::ConfigLooser { profile, change } => self.say_looser(profile, &change),
+            AppEvent::TestRefused { seq, name, refused } => self.on_test_refused(seq, name, &refused),
             AppEvent::TestSource { seq, error } => self.on_test_source(seq, error),
             AppEvent::KeychainProbed(r) => self.on_keychain_probed(r),
             AppEvent::Keychain(done) => self.on_keychain_done(done),
@@ -249,6 +255,7 @@ impl App {
             AppEvent::InstallsFound(f) => self.installs_found(f),
             AppEvent::FilterHistory(s) => self.on_filter_history_saved(s),
             AppEvent::TableView(s) => self.on_table_view_saved(s),
+            AppEvent::FilesClosed => self.closing_tick(self.now()),
         }
         // What an open quick connect list waits for may have arrived.
         if self.overlays.quick().is_some() {

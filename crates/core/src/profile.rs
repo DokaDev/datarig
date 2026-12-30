@@ -4,6 +4,7 @@
 //! never live here at rest (see [`crate::secret`]; a profile only says where its password comes
 //! from, [`ConnectionConfig::source`]); `Debug` output is redacted.
 
+pub mod barrier;
 pub mod color;
 pub mod dsn;
 pub mod file;
@@ -14,6 +15,7 @@ pub mod ssh;
 pub mod tunnel;
 
 use crate::engine::{self, Expected};
+use crate::fault::{Fault, FaultKind};
 use crate::secret::{PasswordSource, SourceKind};
 use crate::tls::{TlsFile, TlsMode, TlsProblem, TlsSettings};
 use serde::{Deserialize, Deserializer};
@@ -72,7 +74,7 @@ impl fmt::Debug for ProfileId {
 impl<'de> Deserialize<'de> for ProfileId {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let s = String::deserialize(d)?;
-        ProfileId::parse(&s).ok_or_else(|| serde::de::Error::custom(format!("id = {s:?} is not a UUID")))
+        ProfileId::parse(&s).ok_or_else(|| serde::de::Error::custom("the id is not a UUID"))
     }
 }
 
@@ -86,14 +88,58 @@ fn redact(s: &str) -> &'static str {
 }
 
 /// A raw DSN string may still carry `user:<password>@host` (kept as-is when it has extra
-/// parameters, see [`ConnectionConfig::dsn`]); mask just that span for `Debug`, same as the
-/// form's DSN field does on screen ([`dsn::secret_span`]).
+/// parameters, see [`ConnectionConfig::dsn`]); mask what may be one for `Debug`, same as the
+/// form's DSN field does on screen ([`dsn::secrets`]).
 fn redact_dsn(text: &str) -> String {
-    match dsn::secret_span(text) {
-        Some((start, end)) => format!("{}{}{}", &text[..start], "<redacted>", &text[end..]),
-        None => text.to_string(),
+    let (mut out, mut at) = (String::new(), 0);
+    for (start, end) in dsn::secrets(text) {
+        if start >= at {
+            out.push_str(&text[at..start]);
+            out.push_str("<redacted>");
+        }
+        at = at.max(end);
     }
+    out + &text[at..]
 }
+
+/// Why a connection with [`ConnectionConfig::misread_address`] is not opened.
+pub const MISREAD_ADDRESS: &str = "the name of the server has something else in it, such as options after a semicolon";
+
+/// The fault of a connection with [`ConnectionConfig::misread_address`].
+pub fn misread_fault() -> Fault {
+    Fault::new(FaultKind::ServerUnclear, MISREAD_ADDRESS)
+}
+
+/// Server `host` of a field, for the user to see: [`HIDDEN_DSN`] when it has more in it than a name.
+pub fn shown_server(host: &str) -> &str {
+    if dsn::misread_server(host) { HIDDEN_DSN } else { host.trim() }
+}
+
+/// User `user` of a field, for the user to see: without the password that was written after it.
+pub fn shown_user(user: &str) -> String {
+    let user = user.trim();
+    dsn::secret_of_user(user).map_or_else(|| user.to_string(), |(from, _)| format!("{}{UNSHOWN}", &user[..from]))
+}
+
+/// Name `name` of something that is not there, for the user to see: only one that can be a name, and not an
+/// address or options ([`UNSHOWN`]).
+pub fn shown_name(name: &str) -> &str {
+    if name.contains([':', '/', '@', '=', ';']) { UNSHOWN } else { name }
+}
+
+/// Word `text` that the user typed as a command, or for one, as an answer repeats it: not an address
+/// ([`UNSHOWN`]).
+pub fn shown_typed(text: &str) -> &str {
+    let address = text.contains("://") || text.contains('@') || dsn::secret_of_field(text).is_some();
+    if address { UNSHOWN } else { text }
+}
+
+/// In place of a value of the config file that is not valid where it stands: it may be a password that was
+/// written into the wrong line.
+pub const UNSHOWN: &str = "…";
+
+/// In place of a connection string of which nothing can be shown for certain.
+pub const HIDDEN_DSN: &str = "(DSN)";
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -380,12 +426,10 @@ impl ConnectionConfig {
     /// Password-free DSN of the fields (what the profile list and form show).
     pub fn display_dsn(&self) -> String {
         if let Some(d) = &self.dsn {
-            return match dsn::parse(d) {
-                Ok(mut p) => {
-                    p.password = None;
-                    dsn::format(&p)
-                }
-                Err(_) => d.clone(),
+            return match dsn::address(d) {
+                Some(a) if a.database.is_empty() => a.hosts,
+                Some(a) => format!("{}/{}", a.hosts, a.database),
+                None => HIDDEN_DSN.to_string(),
             };
         }
         let scheme = self.scheme();
@@ -422,22 +466,47 @@ impl ConnectionConfig {
         params
     }
 
-    /// `(host:port, database, sslmode)` for lists of profiles. A DSN that is not a
-    /// URL is shown whole as the address; a database file's path is its address.
+    /// Whether the name of its server has something else in it ([`dsn::misread`]): nothing is looked up or
+    /// opened then.
+    pub fn misread_address(&self) -> bool {
+        match &self.dsn {
+            // What stays a URL is read by PostgreSQL's library. One that could be fields and is none was refused
+            // for what datarig read, and must not lead to another server instead.
+            Some(text) if self.scheme() == dsn::Scheme::Postgres => {
+                let fields = || dsn::parse(text).is_ok_and(|d| self.has_fields_for(&d));
+                dsn::misread(text, dsn::Reader::Library) || fields() && dsn::misread(text, dsn::Reader::Own)
+            }
+            Some(text) => dsn::misread(text, dsn::Reader::Own),
+            None => {
+                let folder = self.scheme() == dsn::Scheme::Postgres && dsn::is_socket_folder(&self.host);
+                !folder && dsn::misread_server(&self.host)
+            }
+        }
+    }
+
+    /// `(host:port, database, sslmode)` for lists of profiles. Of a DSN only what was read for certain
+    /// ([`dsn::address`]), else [`HIDDEN_DSN`]: it can hold a password. A database file's path is its
+    /// address.
     pub fn endpoint(&self) -> (String, String, String) {
         if self.opens_file() {
             return (self.path.clone().unwrap_or_default(), String::new(), String::new());
         }
-        let host_port = |h: &str, p: Option<u16>| {
-            let h = if h.contains(':') { format!("[{h}]") } else { h.to_string() };
-            p.map_or(h.clone(), |p| format!("{h}:{p}"))
-        };
         match &self.dsn {
-            Some(d) => match dsn::parse(d) {
-                Ok(p) => (host_port(&p.host, p.port), p.database.clone(), p.param("sslmode").unwrap_or("").to_string()),
-                Err(_) => (d.clone(), String::new(), String::new()),
+            Some(d) => match dsn::address(d) {
+                Some(a) => (a.hosts, a.database, a.sslmode),
+                None => (HIDDEN_DSN.to_string(), String::new(), String::new()),
             },
-            None => (host_port(&self.host, Some(self.port)), self.database.clone(), self.sslmode.clone()),
+            // An older version could put the options of a pasted address into these two.
+            None => {
+                let hidden = |s: &str| dsn::secret_of_field(s).is_some();
+                let host = if dsn::misread_server(&self.host) {
+                    HIDDEN_DSN.into()
+                } else {
+                    dsn::host_port(&self.host, Some(self.port))
+                };
+                let database = if hidden(&self.database) { String::new() } else { self.database.clone() };
+                (host, database, self.sslmode.clone())
+            }
         }
     }
 
@@ -447,21 +516,7 @@ impl ConnectionConfig {
     pub(crate) fn normalize(&mut self) {
         let Some(text) = &self.dsn else { return };
         let Ok(d) = dsn::parse(text) else { return };
-        if d.scheme != self.scheme() {
-            return;
-        }
-        let tls = |k: &str, v: &str| {
-            d.scheme == dsn::Scheme::Postgres
-                && d.params.iter().filter(|(other, _)| other == k).count() == 1
-                && match k {
-                    "sslmode" => SSL_MODES.contains(&v),
-                    "sslrootcert" => self.sslrootcert.is_none(),
-                    "sslcert" => self.sslcert.is_none(),
-                    "sslkey" => self.sslkey.is_none(),
-                    _ => false,
-                }
-        };
-        if d.params.iter().any(|(k, v)| !tls(k, v)) {
+        if !self.has_fields_for(&d) || dsn::misread(text, dsn::Reader::Own) {
             return;
         }
         self.host = if d.host.is_empty() { default_host() } else { d.host.clone() };
@@ -480,6 +535,22 @@ impl ConnectionConfig {
         self.dsn = None;
     }
 
+    /// Whether nothing of URL `d` would be lost in the fields ([`Self::normalize`]).
+    fn has_fields_for(&self, d: &dsn::Dsn) -> bool {
+        let tls = |k: &str, v: &str| {
+            d.scheme == dsn::Scheme::Postgres
+                && d.params.iter().filter(|(other, _)| other == k).count() == 1
+                && match k {
+                    "sslmode" => SSL_MODES.contains(&v),
+                    "sslrootcert" => self.sslrootcert.is_none(),
+                    "sslcert" => self.sslcert.is_none(),
+                    "sslkey" => self.sslkey.is_none(),
+                    _ => false,
+                }
+        };
+        d.scheme == self.scheme() && d.params.iter().all(|(k, v)| tls(k, v))
+    }
+
     /// The profile's TLS settings, checked ([`TlsSettings::new`]): from its fields, and for a
     /// PostgreSQL profile kept as a DSN, from the DSN's own parameters (`sslmode`,
     /// `sslrootcert`, `sslcert`, `sslkey`, in a URL or in `key=value` form), each over the
@@ -489,6 +560,8 @@ impl ConnectionConfig {
         let pinned = self.server_public_key_file.as_deref().is_some_and(|k| !k.trim().is_empty());
         let mut mode = self.sslmode.clone();
         let mut files = [self.sslrootcert.clone(), self.sslcert.clone(), self.sslkey.clone()];
+        // Which of the mode and the files the connection string names.
+        let (mut mode_in_dsn, mut in_dsn) = (false, [false; 3]);
         if let (dsn::Scheme::Postgres, Some(text)) = (scheme, &self.dsn) {
             // A URL's parameters, also of one with several hosts; a `key=value` string's pairs.
             let params = match dsn::is_url(text) {
@@ -497,17 +570,29 @@ impl ConnectionConfig {
             };
             let params = params.ok_or(TlsProblem::DsnUnreadable)?;
             for (k, v) in params {
-                match k.as_str() {
-                    "sslmode" => mode = v,
-                    "sslrootcert" => files[0] = Some(v),
-                    "sslcert" => files[1] = Some(v),
-                    "sslkey" => files[2] = Some(v),
-                    _ => {}
-                }
+                let i = match k.as_str() {
+                    "sslmode" => {
+                        (mode, mode_in_dsn) = (v, true);
+                        continue;
+                    }
+                    "sslrootcert" => 0,
+                    "sslcert" => 1,
+                    "sslkey" => 2,
+                    _ => continue,
+                };
+                (files[i], in_dsn[i]) = (Some(v), true);
             }
         }
         let [ca, cert, key] = &files;
-        TlsSettings::new(scheme, &mode, [ca.as_deref(), cert.as_deref(), key.as_deref()], pinned)
+        let read = TlsSettings::new(scheme, &mode, [ca.as_deref(), cert.as_deref(), key.as_deref()], pinned);
+        // A problem names what is written, which in a connection string may be a piece of a password.
+        read.map_err(|e| match e {
+            TlsProblem::UnknownMode(_) if mode_in_dsn => TlsProblem::DsnUnreadable,
+            TlsProblem::PathRelative { file, .. } if in_dsn[file as usize] => {
+                TlsProblem::PathRelative { file, path: HIDDEN_DSN.to_string() }
+            }
+            e => e,
+        })
     }
 
     /// Whether the profile's connection goes through the network on its own: directly (no SSH

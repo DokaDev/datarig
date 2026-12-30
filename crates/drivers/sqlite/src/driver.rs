@@ -8,7 +8,7 @@ use crate::errors::{db_error, path_refused};
 use crate::open::{self, Access, DbFile};
 use crate::session::{self, SqliteCanceller};
 use datarig_core::driver::{
-    Capabilities, ConnectOptions, DbError, DbEvent, Driver, PingError, PingInfo, Session, SessionRole,
+    Capabilities, ConnectOptions, DbError, DbEvent, Driver, Files, PingError, PingInfo, Session, SessionRole,
 };
 use datarig_core::engine::EngineId;
 use datarig_core::fault::Fault;
@@ -31,8 +31,10 @@ fn file(cfg: &ConnectionConfig) -> Result<DbFile, DbError> {
     let path = cfg.path.as_deref().unwrap_or("");
     let file = open::file_of(Path::new(path)).map_err(|why| path_refused(path, &why))?;
     match held::left_beside(file.path()) {
-        Some(astray) => Err(DbError::OldFilesBeside(astray)),
-        None => Ok(file),
+        Ok(Some(astray)) => Err(DbError::OldFilesBeside(astray)),
+        Ok(None) => Ok(file),
+        // Whether some are there cannot be told.
+        Err(e) => Err(path_refused(path, &open::lookup_refused(&e))),
     }
 }
 
@@ -56,8 +58,11 @@ impl Driver for SqliteDriver {
     ) -> Session {
         let (tx, rx) = unbounded_channel();
         let canceller = Arc::new(SqliteCanceller::new());
+        // Counted from before the file is looked at. A connection that ended meanwhile opens none.
+        let counted = opts.files.as_ref().map(Files::open);
         let file = match role {
             SessionRole::Monitor => Err(DbError::NotSupported),
+            _ if matches!(counted, Some(None)) => Err(DbError::Closed),
             SessionRole::Query | SessionRole::Meta => file(cfg),
         };
         match file {
@@ -71,7 +76,7 @@ impl Driver for SqliteDriver {
                 let spawned =
                     std::thread::Builder::new().name(format!("datarig-sqlite-{}", role.tag())).spawn(move || {
                         // Until the connection closed, however the session ends.
-                        let _writer = writer;
+                        let (_writer, _counted) = (writer, counted);
                         session::run(file, role, opts, events, rx, weak);
                     });
                 if let Err(e) = spawned {

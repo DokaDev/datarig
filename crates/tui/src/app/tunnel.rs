@@ -27,9 +27,9 @@
 
 use super::password::{EnvLookup, Secret};
 use super::*;
-use datarig_core::fault::ErrorLog;
 use datarig_core::profile::ssh::{SshAuth, SshSettings};
 use datarig_core::profile::tunnel::{Route, RouteError, TunnelId, TunnelPreset, route};
+use datarig_core::profile::{shown_name, shown_server};
 use datarig_core::secret::Lookup;
 use datarig_core::secret::source::{self, SwitchError};
 use datarig_core::transport::{BoxedStream, DialError, Dialer, DialerRef};
@@ -416,8 +416,8 @@ impl App {
     pub(super) fn route_error_notice(&self, name: &str, e: &RouteError) -> Notice {
         let name = name.to_string();
         let msg = match e {
-            RouteError::NotFound(tunnel) => Msg::TunnelNotFound { name, tunnel: tunnel.clone() },
-            RouteError::Both { tunnel } => Msg::TunnelBoth { name, tunnel: tunnel.clone() },
+            RouteError::NotFound(tunnel) => Msg::TunnelNotFound { name, tunnel: shown_name(tunnel).to_string() },
+            RouteError::Both { tunnel } => Msg::TunnelBoth { name, tunnel: shown_name(tunnel).to_string() },
         };
         Notice::new(msg, Level::Error)
     }
@@ -491,8 +491,10 @@ impl App {
         owner: Owner,
         typed: Option<String>,
     ) -> TunnelRequest {
+        let session_secret = typed.or_else(|| self.secrets.session(&account).map(str::to_string));
+        self.barrier.learn_secret(session_secret.as_deref().unwrap_or_default());
         TunnelRequest {
-            session_secret: typed.or_else(|| self.secrets.session(&account).map(str::to_string)),
+            session_secret,
             account,
             settings,
             stores: self.secrets.stores().clone(),
@@ -516,11 +518,12 @@ impl App {
             Ok(Route::Inline(s)) => (s.clone(), SshSettings::account(cfg.id), true),
             _ => return,
         };
+        let Ok(look) = self.look_before_test(&cfg) else { return };
         self.clear_test();
         self.test_seq += 1;
         let seq = self.test_seq;
         let tunnel = Some(TunnelTest {
-            host: settings.host.trim().to_string(),
+            host: shown_server(&settings.host).to_string(),
             name: cfg.name.clone(),
             settings: settings.clone(),
             stage: None,
@@ -539,7 +542,7 @@ impl App {
         let abort = match (self.driver(&cfg.driver), self.tunnels.clone(), self.tx.clone()) {
             (None, _, _) => {
                 state = TestState::Failed(
-                    self.i18n.msg(&Msg::ConnUnknownDriver { driver: cfg.driver.clone() }).to_string(),
+                    self.i18n.msg(&Msg::ConnUnknownDriver { driver: shown_name(&cfg.driver).to_string() }).to_string(),
                 );
                 None
             }
@@ -549,8 +552,12 @@ impl App {
             }
             (Some(d), Some(tunnels), Some(tx)) => {
                 let request = self.tunnel_request(account, settings, tx.clone(), Owner::Test(seq), typed);
-                let open = tunnels.open(request);
+                let barrier = self.barrier.clone();
                 let task = tokio::spawn(async move {
+                    if !super::config_look::test_may(look, seq, &cfg.name, &tx).await {
+                        return;
+                    }
+                    let open = tunnels.open(request);
                     let start = Instant::now();
                     let t = match open.await {
                         Ok(t) => t,
@@ -574,6 +581,7 @@ impl App {
                         }
                     }
                     let dialer = Some(DialerRef(t.clone() as Arc<dyn Dialer>));
+                    barrier.learn(&cfg);
                     let result = d.ping(&cfg, TEST_TIMEOUT, dialer).await;
                     t.close().await;
                     let _ = tx.send(AppEvent::Ping { seq, result });
@@ -692,7 +700,7 @@ impl App {
                     k.tunnel = Some(stage);
                 }
                 if let Some(p) = self.profile(id) {
-                    let host = p.ssh.as_ref().map(|s| s.host.trim().to_string()).unwrap_or_default();
+                    let host = p.ssh.as_ref().map(|s| shown_server(&s.host).to_string()).unwrap_or_default();
                     let stage = self.i18n.label(stage_label(stage)).to_string();
                     let m = Notice::new(Msg::SshConnecting { name: p.name.clone(), host, stage }, Level::Info);
                     self.show_status(m);
@@ -793,8 +801,7 @@ impl App {
             Loss::Failed(_) | Loss::ClosedByApp => Msg::SshLostFailed { host },
         };
         if let Loss::Closed(detail) | Loss::Failed(detail) = loss {
-            ErrorLog::new(self.paths.errors_log())
-                .record("ssh.lost", &datarig_core::fault::Fault::other(detail.clone()));
+            self.error_log().record("ssh.lost", &datarig_core::fault::Fault::other(detail.clone()));
         }
         Notice::new(msg, Level::Error)
     }
@@ -975,7 +982,7 @@ impl App {
             Owner::Test(_) => (true, ProfileId::new()),
             Owner::Shared(_) => (false, ProfileId::new()),
         };
-        let target = format!("{}@{}", ssh.user.trim(), ssh.host.trim());
+        let target = App::bastion_text(&SshSettings { port: 22, ..ssh.clone() });
         let (title, field, echo, storable) = match &w.ask {
             SecretAsk::Password { .. } => {
                 (Msg::SshPromptPassword { target }, Label::FormFieldPassword.into(), false, true)
@@ -1224,15 +1231,15 @@ impl App {
 
     /// A tunnel failure in words: the hop, and what went wrong at which stage.
     pub(super) fn ssh_error_text(&self, e: &SshError) -> String {
-        let host = format!("{}:{}", e.host, e.port);
+        let server = shown_server(&e.host);
+        let host = format!("{server}:{}", e.port);
         let log = |detail: &str| {
-            ErrorLog::new(self.paths.errors_log())
-                .record("ssh.failed", &datarig_core::fault::Fault::other(format!("{host}: {detail}")))
+            self.error_log().record("ssh.failed", &datarig_core::fault::Fault::other(format!("{host}: {detail}")))
         };
         let msg = match &e.kind {
             ErrorKind::HostNotFound(f) => {
                 log(&f.detail);
-                Msg::SshHostNotFound { host: e.host.clone() }
+                Msg::SshHostNotFound { host: server.to_string() }
             }
             ErrorKind::Connect(f) => {
                 log(&f.detail);

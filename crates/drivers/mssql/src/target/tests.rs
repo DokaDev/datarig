@@ -43,11 +43,18 @@ fn a_url_that_is_not_sql_servers_or_has_parameters_is_refused() {
         other => panic!("{dsn}: {other:?}"),
     };
     assert_eq!(refused("postgres://u@db.test/shop"), "not a sqlserver:// URL");
-    assert_eq!(refused("sqlserver://u@db.test:x/shop"), "not a sqlserver:// URL");
-    assert_eq!(
-        refused("sqlserver://u@db.test/shop?encrypt=true"),
-        "a sqlserver:// URL takes no parameters (it has encrypt)"
-    );
+    assert_eq!(refused("sqlserver://u@db.test:x/shop"), datarig_core::profile::MISREAD_ADDRESS);
+    assert_eq!(refused("sqlserver://u@db.test/shop?encrypt=true"), "a sqlserver:// URL takes no parameters");
+}
+
+/// Its name would go to the name server, a password in it as well.
+#[test]
+fn a_server_with_options_in_its_name_is_not_looked_up() {
+    let misread = |c: &ConnectionConfig| matches!(Target::of(c), Err(DbError::Settings(f)) if f.detail == datarig_core::profile::MISREAD_ADDRESS);
+    assert!(misread(&cfg(Some("sqlserver://db.test;user=sa;password=x"))));
+    // What a database is called is for its own server to say.
+    assert!(!misread(&cfg(Some("sqlserver://db.test/shop;password=x"))));
+    assert!(misread(&ConnectionConfig { host: "db.test;password=x".into(), ..cfg(None) }));
 }
 
 #[test]

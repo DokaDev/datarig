@@ -150,7 +150,7 @@ fn row_parts(app: &App, row: &Row) -> Vec<(String, Style)> {
         RowKind::ProfileError(id) => {
             let c = app.conns.get(*id);
             // Closed for being idle (or by the server for that) is no failure.
-            let why = c.and_then(|c| c.error.as_ref().or(c.idle_closed.as_ref()));
+            let why = c.and_then(|c| c.error.as_ref().or(app.still_closing(*id)).or(c.idle_closed.as_ref()));
             let style = match why.map(|n| n.level) {
                 Some(crate::app::Level::Info) => fg(th.fg_dim).add_modifier(Modifier::ITALIC),
                 _ => fg(th.error),

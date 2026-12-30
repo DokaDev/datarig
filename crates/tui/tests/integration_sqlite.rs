@@ -322,7 +322,7 @@ async fn rows_left_in_the_wal_file_are_said() {
             command(&mut app, "disconnect");
         }
         let deadline = Instant::now() + Duration::from_secs(5);
-        while datarig_core::held::is_open(&path) {
+        while datarig_core::held::is_open(&path) || app.files_open(id) {
             assert!(Instant::now() < deadline, "the sessions close");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -339,6 +339,45 @@ async fn rows_left_in_the_wal_file_are_said() {
         }
         let wal = PathBuf::from(format!("{}-wal", path.display()));
         assert_eq!(std::fs::metadata(wal).map_or(0, |m| m.len()) > 0, reads);
+    }
+}
+
+/// A profile is said to be disconnected, closed or deleted once its file is closed, and not before:
+/// another program that reads the file makes a session that wrote wait as it closes. A tab closed
+/// just before counts as well (#1278).
+#[tokio::test]
+async fn a_file_is_said_closed_once_it_is() {
+    for (how, words) in
+        [("disconnect", "Disconnected from it-sqlite"), ("tab", "Disconnected from"), ("delete", "Deleted")]
+    {
+        let dir = Scratch::new("closed");
+        let path = dir.db("PRAGMA journal_mode = WAL; CREATE TABLE t(a);");
+        let (mut app, mut rx) = app_with(profile(&path));
+        let id = first(&app);
+        key(&mut app, KeyCode::Enter);
+        pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+        let other = rusqlite::Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN; SELECT count(*) FROM t;").unwrap();
+        app.run(vec!["INSERT INTO t VALUES (1)".into()]);
+        pump(&mut app, &mut rx, 10, |a| a.tab().exec.session.is_some() && idle(a)).await;
+        match how {
+            "delete" => {
+                app.focus = datarig_tui::app::Focus::Tree;
+                key(&mut app, KeyCode::Char('d'));
+                key(&mut app, KeyCode::Char('y'));
+                assert!(app.profiles.is_empty(), "{}", said(&app));
+            }
+            _ => {
+                if how == "tab" {
+                    command(&mut app, "tabclose");
+                }
+                command(&mut app, "disconnect");
+            }
+        }
+        assert!(datarig_core::held::is_open(&path), "{how}: the session waits for the reader");
+        assert!(!said(&app).contains(words), "{how}: {}", said(&app));
+        pump(&mut app, &mut rx, 10, |a| said(a).contains(words)).await;
+        assert!(!datarig_core::held::is_open(&path), "{how}: said while it is open");
     }
 }
 

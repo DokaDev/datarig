@@ -12,15 +12,18 @@
 mod common;
 
 mod app_flows;
+mod flows_address;
 mod flows_cell_kinds;
 mod flows_chart;
 // Its password command is a shell's.
 #[cfg(unix)]
 mod flows_closed;
+mod flows_closing;
 mod flows_column_order;
 mod flows_column_popup;
 mod flows_config_every;
 mod flows_config_in_part;
+mod flows_config_now;
 mod flows_config_others;
 mod flows_context;
 mod flows_ddl;

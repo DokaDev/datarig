@@ -16,8 +16,8 @@ pub use sqlite::Sqlite;
 
 use super::plan::Where;
 use super::target::{TableColumn, TableRef};
-use crate::driver::ValueKind;
 use crate::driver::structure::{RelationKind, StructureColumn};
+use crate::driver::{StorageClass, ValueKind};
 use crate::sql::dialect::Language;
 
 /// A way of finding a row of a table again ([`EditSql::offers`]).
@@ -134,6 +134,14 @@ pub trait EditSql {
     /// A condition true exactly for the rows whose column `c` holds `v` (`None`: NULL), the
     /// value as the result read it: NULL-safe, and byte for byte for an exact column.
     fn eq_exact(&self, c: &TableColumn, v: Option<&str>) -> String;
+
+    /// Conditions that are all true for the rows whose column `c` holds `v` (`None`: NULL) of storage class
+    /// `class`, for a value [`EditSql::eq_exact`] does not compare: the column's type or the shown text
+    /// does not tell which value it is, or it is long, and each condition has a piece of it. None where the
+    /// format cannot say: the value is not compared.
+    fn eq_class(&self, _c: &TableColumn, _v: Option<&str>, _class: Option<StorageClass>) -> Vec<String> {
+        Vec::new()
+    }
 
     /// How many rows of `t` match `w`: a plain read, which locks no row.
     fn count(&self, t: &TableRef, w: &Where) -> String;

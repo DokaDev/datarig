@@ -25,10 +25,12 @@ pub mod action;
 pub mod animation;
 pub mod chart;
 pub mod chooser;
+mod closing;
 pub mod cmdline;
 mod column_order;
 pub mod column_popup;
 pub mod command;
+mod config_look;
 mod conn;
 mod conn_test;
 mod connection;
@@ -146,6 +148,7 @@ use datarig_core::engine::Rules;
 use datarig_core::migrate::{self, Keychain};
 use datarig_core::paths::Paths;
 use datarig_core::policy::Policies;
+use datarig_core::profile::barrier::Barrier;
 use datarig_core::profile::folder::{FolderPath, Folders};
 use datarig_core::profile::{ConnectionConfig, ProfileId};
 use datarig_core::secret::{DefaultSource, Kept, MemoryStore, SecretStore, Secrets, SourceError, SourceKind, Stores};
@@ -319,6 +322,12 @@ pub enum AppEvent {
     Migrated(migrate::Report),
     /// The password command of connection attempt `generation` of profile `profile` finished.
     Resolved { profile: ProfileId, generation: u64, result: Result<Secret, SourceError> },
+    /// Whether attempt `generation` of profile `profile` may go on, by the config file as it is now.
+    Looked { profile: ProfileId, generation: u64, reply: datarig_core::config::look::Reply },
+    /// The config file allows more for a profile than this window does.
+    ConfigLooser { profile: ProfileId, change: datarig_core::config::now::Change },
+    /// Test `seq` tried nothing: the config file is not as this window read it.
+    TestRefused { seq: u64, name: String, refused: datarig_core::config::look::Refused },
     /// The password source of test connection `seq` failed.
     TestSource { seq: u64, error: SourceError },
     /// The launch-time keychain probe: `Some(reason)` when the keychain does not work.
@@ -355,6 +364,8 @@ pub enum AppEvent {
     FilterHistory(filter_history::Saved),
     /// The hidden columns' writer wrote (or failed to).
     TableView(filter_history::Saved),
+    /// The files of a connection that ended are closed.
+    FilesClosed,
 }
 
 /// Which session a driver event comes from.
@@ -502,6 +513,8 @@ pub struct App {
     /// SQLite files whose sessions were told to close, with their profile and how long to wait for
     /// them ([`App::wal_look_tick`]).
     wal_looks: Vec<(PathBuf, ProfileId, Instant)>,
+    /// Files that closed connections still have open, and what is said once they are closed.
+    closings: closing::Closings,
     pub layout: Layout,
     pub keymap: Keymap,
     /// An unfinished key sequence (`g …`, `Space c …`).
@@ -552,6 +565,16 @@ pub struct App {
     pub default_source: DefaultSource,
     /// The config file as this datarig knows it: a save writes only what changed since.
     config_base: datarig_core::config::Base,
+    /// The file as [`Self::config_base`] knows it, for the looks at it ([`config_look`]).
+    config_known: datarig_core::config::look::Known,
+    /// Looks at the file before something opens (`None`: headless, or there is no file).
+    config_looker: Option<datarig_core::config::look::Looker>,
+    /// The settings of the file that the user is asked about, for which connection, and the console and
+    /// the tree that its attempt was to open.
+    #[allow(clippy::type_complexity)]
+    offered: Vec<(ProfileId, Box<datarig_core::config::take::Offer>, (Option<bool>, bool))>,
+    /// Where the file allows more than this window does, by connection: each is said once.
+    config_looser: std::collections::HashSet<(ProfileId, String)>,
     /// How things were after the last save, to go back to when the next one is refused.
     kept: dispatch::Kept,
     /// Step 2's settings: the command line's position, the result inspector's form, the
@@ -671,6 +694,8 @@ pub struct App {
     migration: Option<migrate::Input>,
     /// Data and state directories (the one-time notices live in the state directory).
     paths: Paths,
+    /// What no text about a connection may have in it, on the screen or in the error log.
+    barrier: Barrier,
     /// The launch-time migration runs in the background; config saves wait for it
     /// (`persist_deferred`).
     migrating: bool,
@@ -873,6 +898,7 @@ impl App {
             quit: false,
             parting: Vec::new(),
             wal_looks: Vec::new(),
+            closings: Default::default(),
             layout: Layout::default(),
             keymap,
             key_state: KeyState::default(),
@@ -897,6 +923,10 @@ impl App {
             lang_setting: LangSetting::parse(&cfg.language),
             default_source: cfg.default_source,
             config_base: cfg.base.clone(),
+            config_known: config_look::known(&cfg.base),
+            config_looker: None,
+            offered: Vec::new(),
+            config_looser: Default::default(),
             kept: dispatch::Kept::default(),
             prefs: cfg.prefs,
             detail: Detail::default(),
@@ -954,6 +984,7 @@ impl App {
             env: password::process_env(),
             migration: (config_error.is_none() && cfg.needs_migration()).then(|| migrate::Input::new(cfg)),
             paths: Paths::default(),
+            barrier: Barrier::default(),
             migrating: false,
             persist_deferred: false,
             deferred_startup: None,
@@ -1046,13 +1077,19 @@ impl App {
         self.secrets = Secrets::with_stores(stores);
     }
 
+    /// The error log: nothing that the barrier holds back gets into it.
+    fn error_log(&self) -> datarig_core::fault::ErrorLog {
+        datarig_core::fault::ErrorLog::new(self.paths.errors_log(), self.barrier.clone())
+    }
+
     /// Where the app keeps its data and state (the binary passes [`Paths::from_env`]; without
     /// this call nothing is written there).
     pub fn set_paths(&mut self, paths: Paths) {
         self.spill = paths.state.as_deref().map(|s| Arc::new(datarig_core::results::spill::SpillDir::new(s)));
         self.paths = paths;
+        self.error_log().restrict();
         if let Some(f) = self.config_fault.take() {
-            datarig_core::fault::ErrorLog::new(self.paths.errors_log()).record("error.config", &f);
+            self.error_log().record("error.config", &f);
         }
     }
 

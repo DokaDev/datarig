@@ -3,12 +3,15 @@
 //! (`datarig-driver-postgres`); the front end maps a profile's `driver` name to one of them.
 
 pub mod ddl;
+mod files;
 mod import;
 pub mod keys;
+mod later;
 mod protocol;
 pub mod structure;
 pub mod text_style;
 
+pub use files::{Files, OpenFile};
 pub use import::{
     AskedRows, Beside, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure, ImportGate,
     ImportPlace, ImportPlan, ImportRows, KeyAsker, KeyBatches, KeyQuestion, KeyQuestions, KeyRow, KeyRows, Left,
@@ -267,6 +270,9 @@ pub struct ConnectOptions {
     /// Whether the session's profile is still there. PostgreSQL: a cancel that is sent again after
     /// the session closed its connection stops once it is not.
     pub kept: Kept,
+    /// Told of the file that the session has open, until it is closed. SQLite; a server closes by
+    /// itself what a session had.
+    pub files: Option<Files>,
 }
 
 /// Held for as long as a profile is there: dropping it tells every [`Kept`] of it.
@@ -343,12 +349,18 @@ impl ConnectOptions {
             server_idle: None,
             session_sql: Vec::new(),
             kept: Kept::default(),
+            files: None,
         }
     }
 
     /// The same options, of a profile that `kept` knows about.
     pub fn kept(self, kept: Kept) -> Self {
         Self { kept, ..self }
+    }
+
+    /// The same options, `files` told of the file that the session opens.
+    pub fn files(self, files: Files) -> Self {
+        Self { files: Some(files), ..self }
     }
 
     /// The same options, with the statements a query session starts with.

@@ -1029,8 +1029,12 @@ impl App {
             "" => self.monitor_profile().ok_or(Notice::new(Label::MonitorNoProfile, Level::Error)),
             name => {
                 let p = self.profiles.iter().find(|p| p.name == name);
-                p.map(|p| p.id)
-                    .ok_or_else(|| Notice::new(Msg::MonitorNoSuchProfile { name: name.into() }, Level::Error))
+                p.map(|p| p.id).ok_or_else(|| {
+                    Notice::new(
+                        Msg::MonitorNoSuchProfile { name: datarig_core::profile::shown_typed(name).to_string() },
+                        Level::Error,
+                    )
+                })
             }
         }
     }
@@ -1334,9 +1338,13 @@ impl App {
                     Err(_) => m.replication_error = error_text,
                 }
             }
-            // A server whose engine could not be confirmed answers no better on a retry: the
-            // monitor says why and waits for the user.
-            DbEvent::ConnectFailed { error: datarig_core::driver::DbError::EngineUnconfirmed { .. }, .. } => {
+            // A server whose engine could not be confirmed answers no better on a retry, nor does a
+            // config file that somebody changed: the monitor says why and waits for the user.
+            DbEvent::ConnectFailed {
+                error:
+                    datarig_core::driver::DbError::EngineUnconfirmed { .. } | datarig_core::driver::DbError::Config(_),
+                ..
+            } => {
                 m.drop_connection();
                 m.state = MonState::Unavailable(text);
             }

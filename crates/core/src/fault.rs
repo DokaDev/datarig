@@ -4,6 +4,8 @@
 //!
 //! Database server messages are not faults: they are data and are shown as they are.
 
+use crate::profile::UNSHOWN;
+use crate::profile::barrier::{self, Barrier};
 use std::fmt;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -16,6 +18,9 @@ pub enum FaultKind {
     Io(io::ErrorKind),
     /// A host name could not be resolved to an address.
     HostNotFound,
+    /// Which part of a connection's address is the server cannot be told for certain
+    /// ([`crate::profile::ConnectionConfig::misread_address`]): nothing was looked up.
+    ServerUnclear,
     /// A TOML file does not parse (or a value has the wrong type); the line (1-based) when
     /// known.
     Toml { line: Option<usize> },
@@ -34,14 +39,26 @@ pub enum FaultKind {
     FileBusy,
     /// The config file is empty, and was not.
     ConfigEmptied,
-    /// A TOML file has a key, or a word as a key's value, that this version does not know: a later
+    /// A TOML file has a key that this version does not know: a later
     /// one may have written it.
     Unknown { name: String, line: usize },
+    /// The value of `key` in a TOML file is not one of `allowed`. The value itself is not kept: it can be a
+    /// password that was written into the wrong line.
+    NotOneOf(Box<NotOneOf>),
     /// No new password is stored, as the config file has `name` in `[secrets]`, which this version does
     /// not know ([`crate::secret::Kept`]). The store itself was not asked.
     NotStored { name: String, line: usize },
     /// Anything else; only the detail says what.
     Other,
+}
+
+/// A value in a TOML file that its key does not take.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotOneOf {
+    pub key: String,
+    /// The values that it takes, with commas.
+    pub allowed: String,
+    pub line: usize,
 }
 
 /// What of the config file a conflict is about.
@@ -124,12 +141,14 @@ impl Fault {
 
     /// `text` does not parse as TOML (or has a value of the wrong type): the line of `span`.
     pub fn toml(text: &str, span: Option<std::ops::Range<usize>>, message: &str) -> Self {
-        let line = span.map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
-        let kind = match (unknown(message), line) {
-            (Some(name), Some(line)) => FaultKind::Unknown { name, line },
+        let line = span.clone().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
+        let at = span.clone().and_then(|s| text.get(..s.start)).unwrap_or_default();
+        let kind = match (unknown(message), not_one_of(message, at), line) {
+            (Some(name), _, Some(line)) => FaultKind::Unknown { name, line },
+            (_, Some((key, allowed)), Some(line)) => FaultKind::NotOneOf(Box::new(NotOneOf { key, allowed, line })),
             _ => FaultKind::Toml { line },
         };
-        Self::new(kind, message.trim().to_string())
+        Self::new(kind, without_value(message.trim(), span.and_then(|s| text.get(s)).unwrap_or_default()))
     }
 
     /// A `toml` (serde) error of `text`.
@@ -160,10 +179,31 @@ impl Fault {
     }
 }
 
-/// The key or the value that parser message `message` says is not known (serde's words for both),
-/// as it can stand in a line of text.
+/// Parser message `message` without the value of the wrong type or the wrong kind that it repeats: it can be
+/// a password, or have one in it.
+fn without_value(message: &str, value: &str) -> String {
+    if let Some((_, known)) = message.strip_prefix("unknown variant `").and_then(|m| m.rsplit_once("`, expected ")) {
+        return format!("unknown variant, expected {known}");
+    }
+    for start in ["invalid type: ", "invalid value: "] {
+        // `string "...", expected ...`: the value can have anything in it, so the last one counts.
+        if let Some((what, expected)) = message.strip_prefix(start).and_then(|m| m.rsplit_once(", expected ")) {
+            let what = what.split([' ', '"', '`']).next().unwrap_or_default();
+            return format!("{start}{what}, expected {expected}");
+        }
+    }
+    // Any other: an unknown key is named by it, a value is not.
+    let value = value.trim().trim_matches(['"', '\'']);
+    match value.len() < 3 || message.starts_with("unknown field `") {
+        true => message.to_string(),
+        false => message.replace(value, UNSHOWN),
+    }
+}
+
+/// The key that parser message `message` says is not known (serde's words for it), as it can stand in a line of
+/// text.
 fn unknown(message: &str) -> Option<String> {
-    let rest = ["unknown field `", "unknown variant `"].iter().find_map(|w| message.trim().strip_prefix(w))?;
+    let rest = message.trim().strip_prefix("unknown field `")?;
     // What it knows instead follows; the name may have a quote of its own.
     let end = rest.find("`, expected").or_else(|| rest.find("`, there are no")).or_else(|| rest.rfind('`'))?;
     let name: String = rest[..end].chars().filter(|c| !c.is_control()).collect();
@@ -171,6 +211,16 @@ fn unknown(message: &str) -> Option<String> {
         Some((cut, _)) => format!("{}…", &name[..cut]),
         None => name,
     })
+}
+
+/// The key whose value parser message `message` does not take, which ends the text `at` before the value, and
+/// the values that it takes.
+fn not_one_of(message: &str, at: &str) -> Option<(String, String)> {
+    let (_, known) = message.trim().strip_prefix("unknown variant `")?.rsplit_once("`, expected ")?;
+    let known = known.trim_start_matches("one of ").replace('`', "").replace(" or ", ", ");
+    let before = at.trim_end().strip_suffix('=')?.trim_end();
+    let key = before.rsplit(|c: char| !(c.is_ascii_alphanumeric() || "_-".contains(c))).next()?;
+    (!key.is_empty()).then(|| (key.to_string(), known))
 }
 
 /// The most characters of an unknown name that are shown.
@@ -196,17 +246,34 @@ impl From<io::Error> for Fault {
     }
 }
 
+/// The plain file at `path` is for the user alone from now on. Best effort: one of somebody else's stays as
+/// it is, and so does what a link leads to. It is not opened: a pipe would wait for a reader.
+#[cfg(unix)]
+fn only_for_the_user(path: &Path) {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let Ok(m) = std::fs::symlink_metadata(path) else { return };
+    if m.is_file() && m.uid() == rustix::process::geteuid().as_raw() && m.mode() & 0o077 != 0 {
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(m.mode() & 0o700));
+    }
+}
+
+#[cfg(not(unix))]
+fn only_for_the_user(_: &Path) {}
+
 /// `<state>/errors.log`: the raw detail of every failure the UI reported in words, one line
 /// each (`<unix seconds> <context>: <detail>`), so nothing is lost by keeping the status line
-/// short. Appending is best effort; without a state directory nothing is written.
+/// short. Appending is best effort; without a state directory nothing is written. On Unix it is for the
+/// user alone: a driver's words can have more in them than others should read.
 #[derive(Clone, Debug, Default)]
 pub struct ErrorLog {
     path: Option<PathBuf>,
+    barrier: Barrier,
 }
 
 impl ErrorLog {
-    pub fn new(path: Option<PathBuf>) -> Self {
-        Self { path }
+    /// `barrier`: what no line may have in it.
+    pub fn new(path: Option<PathBuf>, barrier: Barrier) -> Self {
+        Self { path, barrier }
     }
 
     /// Where it writes.
@@ -220,15 +287,32 @@ impl ErrorLog {
         let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let detail = fault.detail.replace('\n', " | ");
         // A fault without a detail says so instead of ending the line after its kind.
+        let kind = match format!("{:?}", fault.kind) {
+            k if self.barrier.holds(&k) => "Other".to_string(),
+            k => k,
+        };
         let line = match detail.trim() {
-            "" => format!("{secs} {context}: {:?} (no detail given)\n", fault.kind),
-            _ => format!("{secs} {context}: {:?}: {detail}\n", fault.kind),
+            "" => format!("{secs} {context}: {kind} (no detail given)\n"),
+            d if self.barrier.holds(d) => format!("{secs} {context}: {kind}: {}\n", barrier::left_out(d)),
+            _ => format!("{secs} {context}: {kind}: {detail}\n"),
         };
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create(true).append(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        only_for_the_user(path);
+        if let Ok(mut f) = opts.open(path) {
             let _ = f.write_all(line.as_bytes());
+        }
+    }
+
+    /// A log that is there already is for the user alone from now on, as a new one is. What is in it stays.
+    pub fn restrict(&self) {
+        if let Some(path) = &self.path {
+            only_for_the_user(path);
         }
     }
 }

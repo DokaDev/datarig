@@ -30,6 +30,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use std::{fs, io};
 
+use datarig_core::fsutil::real_path;
 use datarig_core::held::{Hold, Watch};
 use datarig_core::profile::file;
 use rusqlite::config::DbConfig;
@@ -75,14 +76,22 @@ pub fn file_of(path: &Path) -> Result<DbFile, PathRefused> {
     match fs::metadata(path) {
         Ok(meta) if meta.is_file() => {}
         Ok(_) => return Err(PathRefused::NotAFile),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(PathRefused::NotFound),
-        Err(e) => return Err(PathRefused::Unreadable(e.kind())),
+        Err(e) => return Err(lookup_refused(&e)),
     }
     // SQLite opens the file by its links resolved: that path's length is the one it takes.
     if cfg!(unix) && fs::canonicalize(path).is_ok_and(|real| file::too_long(real.as_os_str().len())) {
         return Err(PathRefused::TooLong);
     }
     Ok(DbFile { path: path.to_owned() })
+}
+
+/// Why a file that could not be looked up is not opened.
+pub(crate) fn lookup_refused(e: &io::Error) -> PathRefused {
+    match e.kind() {
+        io::ErrorKind::NotFound => PathRefused::NotFound,
+        io::ErrorKind::ResourceBusy => PathRefused::Replaced,
+        kind => PathRefused::Unreadable(kind),
+    }
 }
 
 /// How a file is opened.
@@ -188,7 +197,7 @@ impl Barrier {
 /// file is locked instead, and so it is not taken for one that was left.
 pub(crate) fn holds_unfinished(file: &DbFile) -> bool {
     // The library keeps the journal beside the file the links lead to.
-    let mut journal = fs::canonicalize(file.path()).unwrap_or_else(|_| file.path().to_owned()).into_os_string();
+    let mut journal = real_path(file.path()).unwrap_or_else(|_| file.path().to_owned()).into_os_string();
     journal.push("-journal");
     fs::metadata(&journal).is_ok_and(|m| m.len() > 0)
         && open(file, Access::ReadOnly, Duration::ZERO).is_err_and(|e| crate::errors::unfinished(&e))

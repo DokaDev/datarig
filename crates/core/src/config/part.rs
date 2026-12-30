@@ -364,6 +364,7 @@ fn says(e: &ConfigError, text: &str) -> String {
         _ if is_unknown_key(e) => None,
         FaultKind::Toml { line } => *line,
         FaultKind::Unknown { line, .. } => Some(*line),
+        FaultKind::NotOneOf(v) => Some(v.line),
         _ => None,
     };
     let line = line.and_then(|n| text.lines().nth(n.checked_sub(1)?)).unwrap_or_default();

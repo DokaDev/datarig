@@ -189,6 +189,25 @@ fn a_key_that_was_taken_out_is_named() {
     assert_eq!(verdict(FILE, &with("port = 5432", "")), Verdict::Same, "its default");
 }
 
+/// The line that names another tunnel or environment, and not one of theirs that nobody touched.
+#[test]
+fn another_tunnel_or_environment_is_named_where_it_is_chosen() {
+    let known = format!(
+        "{FILE}[tunnels.other]\nid = \"8f0c6d1e-2b4a-4c1e-9a53-0d1f6a7b2c04\"\nhost = \"o\"\nuser = \"me\"\nauth = \"agent\"\n\
+         [policy.twin]\nread_only = true\nconfirm = \"writes\"\ncommit = \"manual\"\nread_only_functions = [\"app.f\"]\n\
+         read_only_extensions = [\"postgis\"]\npaging = \"hold\"\npaging_idle_timeout = \"30s\"\ntx_idle_rollback = \"10m\"\n\
+         startup = {{ postgres = \"second\" }}\n[startup.second]\ndbms = \"postgres\"\nsql = [\"set x = 1\"]\n"
+    );
+    for (from, to, key) in [
+        ("tunnel = \"hop\"", "tunnel = \"other\"", "connections.tunnel"),
+        ("policy = \"prod\"", "policy = \"twin\"", "connections.policy"),
+    ] {
+        let now = known.replacen(from, to, 1);
+        let place = Change { key: key.into(), line: Some(line(&now, to)) };
+        assert_eq!(verdict(&known, &now), Verdict::Changed(place));
+    }
+}
+
 #[test]
 fn a_key_file_is_named_and_not_the_mode_that_follows_from_it() {
     let of =

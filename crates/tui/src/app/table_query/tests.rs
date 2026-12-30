@@ -97,6 +97,7 @@ fn a_server_error_keeps_what_the_server_said() {
         text: "column \"idd\" does not exist".into(),
         position: None,
         hint: None,
+        ..Default::default()
     };
     tq.run_failed(1, &ServerError::Message(&m), Dialect::Postgres);
     assert_eq!(tq.failure().and_then(|f| f.message.as_deref()), Some("column \"idd\" does not exist"));
@@ -217,7 +218,8 @@ fn a_server_error_marks_the_filter_where_it_points() {
         tq.pending = Some(Statement::of(q, c));
         tq.sent(qid, &[sql]);
     };
-    let pg = |position| ServerMessage { text: "ERROR".into(), position: Some(position), hint: None };
+    let pg =
+        |position| ServerMessage { text: "ERROR".into(), position: Some(position), hint: None, ..Default::default() };
     let mut tq = TableQuery::new(table.clone());
     // `SELECT * FROM "shop"."users" WHERE (` is 36 characters: the filter's first is the 37th.
     sent(&mut tq, Dialect::Postgres, "\u{e9}\u{e9} = 1 OR idd = 2", 1);
@@ -372,7 +374,8 @@ fn error_offsets_answer_as_today() {
         tq.failure().expect("failed").at.clone()
     };
     // `SELECT * FROM "shop"."users" WHERE (` is 36 characters: the filter's first is the 37th.
-    let pg = |position| ServerMessage { text: "ERROR".into(), position: Some(position), hint: None };
+    let pg =
+        |position| ServerMessage { text: "ERROR".into(), position: Some(position), hint: None, ..Default::default() };
     let near =
         |s: &str| ServerMessage { text: format!("ERROR 1064 (42000): x near '{s}' at line 1"), ..Default::default() };
     let wide = "\u{e9} = 1 OR idd = 2";
@@ -427,7 +430,7 @@ fn the_error_mark_never_panics() {
             tq.sent(1, std::slice::from_ref(&sql));
             let before = sql[..span.start].chars().count() as u32;
             for p in before..=before + text.chars().count() as u32 + 2 {
-                let m = ServerMessage { text: "ERROR".into(), position: Some(p), hint: None };
+                let m = ServerMessage { text: "ERROR".into(), position: Some(p), hint: None, ..Default::default() };
                 tq.run_failed(1, &ServerError::Message(&m), d);
             }
             for (at, _) in sql[span.clone()].char_indices() {

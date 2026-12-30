@@ -21,8 +21,9 @@
 //! has it open. The session goes on with the old one, so what it writes is not in the file that its
 //! path leads to: [`Hold::astray`] says so, and the driver asks before and after it writes.
 //!
-//! Looking a file up (`metadata`, `canonicalize`, listing its folder) opens nothing.
+//! Looking a file up (`metadata`, [`real_path`], listing its folder) opens nothing that has locks.
 
+use crate::fsutil::real_path;
 use std::fs::{self, File};
 use std::io;
 use std::ops::Deref;
@@ -55,7 +56,7 @@ impl Id {
 
     #[cfg(not(unix))]
     fn of(path: &Path) -> io::Result<Self> {
-        fs::canonicalize(path).map(Self)
+        real_path(path).map(Self)
     }
 }
 
@@ -97,11 +98,11 @@ struct Held {
     id: Id,
     /// Its path, links resolved: SQLite keeps the `-shm` file beside that one.
     path: PathBuf,
-    born: Option<SystemTime>,
+    born: Option<Born>,
     /// The paths the sessions named it by.
     named: Vec<PathBuf>,
     /// The library's files beside it, as last seen while it was in its place.
-    own: Vec<(&'static str, Id, Option<SystemTime>)>,
+    own: Vec<(&'static str, Id, Option<Born>)>,
     /// Its size and when it was written, as last seen while it was in its place.
     stamp: Option<(u64, SystemTime)>,
     /// The path was seen to lead elsewhere since.
@@ -120,7 +121,7 @@ struct Held {
 /// What a look at a file in its place saw ([`Held::look`]).
 struct Seen {
     stamp: (u64, SystemTime),
-    own: Vec<(&'static str, Id, Option<SystemTime>)>,
+    own: Vec<(&'static str, Id, Option<Born>)>,
 }
 
 impl Held {
@@ -140,14 +141,18 @@ impl Held {
         self.sessions > 0
     }
 
+    /// Whether `id`, which `path` leads to, is the file.
+    fn is_at(&self, path: &Path, id: &Id) -> bool {
+        // Once it is closed, a file made anew may get its number.
+        *id == self.id && (self.live() || born(path) == self.born)
+    }
+
     /// Where `path` leads now: `None` to the file, `Some(true)` to another one, `Some(false)` to
     /// none. A path that cannot be looked at for another reason than that nothing is there says
     /// nothing.
     fn elsewhere(&self, path: &Path) -> Option<bool> {
         match Id::of(path) {
-            // Once it is closed, a file made anew may get its number.
-            Ok(id) if id == self.id && (self.live() || born(path) == self.born) => None,
-            Ok(_) => Some(true),
+            Ok(id) => (!self.is_at(path, &id)).then_some(true),
             Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Some(false),
             Err(_) => None,
         }
@@ -221,7 +226,7 @@ impl Held {
     fn holds(&self, end: &str) -> bool {
         let path = with(&self.path, end);
         // By its number and when it was made: a file made after one was removed may get its number.
-        let is = |id: &Id, made: &Option<SystemTime>| Id::of(&path).is_ok_and(|now| now == *id) && born(&path) == *made;
+        let is = |id: &Id, made: &Option<Born>| Id::of(&path).is_ok_and(|now| now == *id) && born(&path) == *made;
         self.own.iter().any(|(e, id, made)| *e == end && is(id, made))
             && fs::metadata(&path).is_ok_and(|m| m.len() > 0)
             && (end != "-journal" || plays_back(&path))
@@ -264,9 +269,33 @@ fn with(path: &Path, end: &str) -> PathBuf {
     path.into()
 }
 
-/// When the file at `path` was made, where the system tells.
-fn born(path: &Path) -> Option<SystemTime> {
+/// What tells a file from one that was made later under its name.
+///
+/// When it was made.
+#[cfg(not(windows))]
+type Born = SystemTime;
+
+/// When it was made, and its volume and number. A file that is made under the name of one that was just
+/// deleted or moved away gets the time of that one. NTFS and ReFS give each file another number; FAT and
+/// exFAT number the place in the folder, so a file that was moved away and back has another number too.
+#[cfg(windows)]
+type Born = (Option<u64>, Option<(u64, u64)>);
+
+/// [`Born`] of the file at `path`, where the system tells.
+#[cfg(not(windows))]
+fn born(path: &Path) -> Option<Born> {
     fs::metadata(path).ok()?.created().ok()
+}
+
+#[cfg(windows)]
+fn born(path: &Path) -> Option<Born> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Neither to read nor to write: that is granted whatever others have it open for, and hinders none.
+    let file = fs::OpenOptions::new().access_mode(0).open(path).ok()?;
+    let info = winapi_util::file::information(&file).ok()?;
+    // Where a file system has no number to give, only the time counts.
+    let number = Some(info.file_index()).filter(|n| ![0, u64::MAX].contains(n));
+    Some((info.creation_time(), number.map(|n| (info.volume_serial_number(), n))))
 }
 
 static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
@@ -288,7 +317,7 @@ pub struct Hold {
 impl Hold {
     pub fn on(path: &Path) -> io::Result<Self> {
         let named = path.to_path_buf();
-        let path = fs::canonicalize(path)?;
+        let path = real_path(path)?;
         let mut all = held();
         let id = Id::of(&path)?;
         match all.iter_mut().find(|h| h.id == id && h.live()) {
@@ -453,19 +482,29 @@ pub fn astray(path: &Path) -> Option<Astray> {
 /// the old rows over it. Known for as long as the program runs, or until they are gone. Only what a
 /// session here saw counts: files that a program left beside its own database as it was killed are
 /// the library's to repair, and no reason to keep the database shut.
-pub fn left_beside(path: &Path) -> Option<Astray> {
-    let real = fs::canonicalize(path).ok()?;
+///
+/// An error: it cannot be told now, and nothing may be opened there.
+pub fn left_beside(path: &Path) -> io::Result<Option<Astray>> {
+    let real = real_path(path)?;
     let mut all = held();
     all.retain(|h| h.live() || !h.beside(true).is_empty());
-    all.iter().filter(|h| h.path == real).find_map(|h| {
-        let at = match h.elsewhere(&real) {
-            Some(_) => At::Another,
-            None if h.changed() => At::Changed,
-            None => return None,
+    if all.is_empty() {
+        return Ok(None);
+    }
+    let id = Id::of(&real)?;
+    // The library finds them by the name of the database. That may be written in another case than the old
+    // one's, where the file system does not tell them apart.
+    let theirs = |h: &Held, end: &&str| same_file(&with(&h.path, end), &with(&real, end));
+    let there = |h: &&Held| h.path == real || ENDS.iter().any(|end| theirs(h, end));
+    Ok(all.iter().filter(there).find_map(|h| {
+        let at = match h.is_at(&real, &id) {
+            false => At::Another,
+            true if h.changed() => At::Changed,
+            true => return None,
         };
         let beside = h.beside(true);
         (!beside.is_empty()).then(|| Astray { path: path.display().to_string(), at, beside })
-    })
+    }))
 }
 
 /// Whether a session still has the file open that it opened by `path`.
