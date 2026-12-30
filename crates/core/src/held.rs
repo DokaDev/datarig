@@ -98,11 +98,11 @@ struct Held {
     id: Id,
     /// Its path, links resolved: SQLite keeps the `-shm` file beside that one.
     path: PathBuf,
-    born: Option<SystemTime>,
+    born: Option<Born>,
     /// The paths the sessions named it by.
     named: Vec<PathBuf>,
     /// The library's files beside it, as last seen while it was in its place.
-    own: Vec<(&'static str, Id, Option<SystemTime>)>,
+    own: Vec<(&'static str, Id, Option<Born>)>,
     /// Its size and when it was written, as last seen while it was in its place.
     stamp: Option<(u64, SystemTime)>,
     /// The path was seen to lead elsewhere since.
@@ -121,7 +121,7 @@ struct Held {
 /// What a look at a file in its place saw ([`Held::look`]).
 struct Seen {
     stamp: (u64, SystemTime),
-    own: Vec<(&'static str, Id, Option<SystemTime>)>,
+    own: Vec<(&'static str, Id, Option<Born>)>,
 }
 
 impl Held {
@@ -226,7 +226,7 @@ impl Held {
     fn holds(&self, end: &str) -> bool {
         let path = with(&self.path, end);
         // By its number and when it was made: a file made after one was removed may get its number.
-        let is = |id: &Id, made: &Option<SystemTime>| Id::of(&path).is_ok_and(|now| now == *id) && born(&path) == *made;
+        let is = |id: &Id, made: &Option<Born>| Id::of(&path).is_ok_and(|now| now == *id) && born(&path) == *made;
         self.own.iter().any(|(e, id, made)| *e == end && is(id, made))
             && fs::metadata(&path).is_ok_and(|m| m.len() > 0)
             && (end != "-journal" || plays_back(&path))
@@ -269,9 +269,33 @@ fn with(path: &Path, end: &str) -> PathBuf {
     path.into()
 }
 
-/// When the file at `path` was made, where the system tells.
-fn born(path: &Path) -> Option<SystemTime> {
+/// What tells a file from one that was made later under its name.
+///
+/// When it was made.
+#[cfg(not(windows))]
+type Born = SystemTime;
+
+/// When it was made, and its volume and number. A file that is made under the name of one that was just
+/// deleted or moved away gets the time of that one. NTFS and ReFS give each file another number; FAT and
+/// exFAT number the place in the folder, so a file that was moved away and back has another number too.
+#[cfg(windows)]
+type Born = (Option<u64>, Option<(u64, u64)>);
+
+/// [`Born`] of the file at `path`, where the system tells.
+#[cfg(not(windows))]
+fn born(path: &Path) -> Option<Born> {
     fs::metadata(path).ok()?.created().ok()
+}
+
+#[cfg(windows)]
+fn born(path: &Path) -> Option<Born> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Neither to read nor to write: that is granted whatever others have it open for, and hinders none.
+    let file = fs::OpenOptions::new().access_mode(0).open(path).ok()?;
+    let info = winapi_util::file::information(&file).ok()?;
+    // Where a file system has no number to give, only the time counts.
+    let number = Some(info.file_index()).filter(|n| ![0, u64::MAX].contains(n));
+    Some((info.creation_time(), number.map(|n| (info.volume_serial_number(), n))))
 }
 
 static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
