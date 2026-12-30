@@ -145,7 +145,8 @@ class Closing(Case):
 
     def test_a_release_comes_from_a_maintainer(self):
         said = unassigned.NO_ISSUE.format(login="ann")
-        for reason in ("release", "Release", "RELEASE.", "release 0.68.0", "release: 0.68.0", "**release**"):
+        for reason in ("release", "Release", "RELEASE.", "release 0.68.0", "release: 0.68.0", "**release**",
+                       "_release_", "`release v0.68.0-rc.1`", "release \t", "release (0.68.0)!"):
             self.hub = FakeGitHub()
             self.hub.add(1, f"no issue: {reason}")
             self.assertEqual(self.on_pull("opened"), ["label", "closed", said], reason)
@@ -155,7 +156,9 @@ class Closing(Case):
             self.assertEqual(self.on_pull("opened", 2) + self.by_hand(2, force=True), [], reason)
 
     def test_a_reason_about_a_release_is_none_of_a_release(self):
-        for reason in ("typo in the release notes", "release notes typo", "release-note link", "released twice", "release tooling"):
+        for reason in ("typo in the release notes", "release notes typo", "release-note link", "released twice", "release tooling",
+                       "release badge is broken in the README", "release date is wrong", "release.yml comment",
+                       "release CI fix", "release: typo in docs", "release/README typo", "release 0.68.0 link typo"):
             self.hub.add(1, f"no issue: {reason}")
             self.assertEqual(self.on_pull("opened"), [], reason)
 
@@ -405,11 +408,14 @@ class Reading(unittest.TestCase):
         shapes = ["\n", " ", "-", ".", "a", "`", "~", "<!--", "-->", "#", "/", "a/", "-/", "`\n", "```\n",
                   "fix ", "https://github.com/", "no issue:", "no issue: \n", "<!-- -->", "\t\n"]
         bodies = [s * (size // len(s)) for s in shapes]
+        bodies += ["no issue: " + s for s in ("release" + "." * size + "x", "release 1" + "." * size + "x",
+                                              "." * size + "x", "release " + "_" * size)]
         bodies += ["-" * (size // 2) + "/" + "-" * (size // 2), "fix" + " " * size, "```" + "\n<!--" * 13000]
         for body in bodies:
             start = time.monotonic()
             text = pr_text.visible(body)
-            pr_text.names_issue(text), pr_text.says_no_issue(text), pr_text.issues_of(text, "a/b", 10)
+            pr_text.names_issue(text), pr_text.issues_of(text, "a/b", 10)
+            [pr_text.is_release(reason) for reason in pr_text.reasons(text)]
             rule.closing_keywords(text, [])
             self.assertLess(time.monotonic() - start, 1, repr(body[:20]))
 

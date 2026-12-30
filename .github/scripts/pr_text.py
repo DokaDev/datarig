@@ -2,6 +2,7 @@
 for closing pull requests without an assignment (unassigned-pulls.py)."""
 
 import re
+import string
 
 # Anybody can write a description, of up to 65,536 characters: every pattern here takes time in
 # proportion to its length. Hence the longest names that GitHub has (39 and 100 characters).
@@ -48,10 +49,11 @@ def says_no_issue(text):
 
 
 def is_release(reason):
-    """Whether a reason says that this is a release: `release`, `release 0.68.0`, `Release.`, and
-    not that it is about one: `typo in the release notes`, `release notes typo`, `release tooling`."""
-    about = r"notes?|tool(?:s|ing)?|workflows?|scripts?|process|docs?|links?"
-    return re.match(rf"\W*release\b(?![ \t-]*(?:{about})\b)", reason, flags=re.I) is not None
+    """Whether a reason says that this is a release and nothing else: `release`, `Release.`,
+    `release 0.68.0`. With other words it may well be about one (`release badge is broken`), and
+    counts as any reason."""
+    words = reason.strip(string.punctuation + string.whitespace)
+    return re.fullmatch(r"release(?:[\W_]*v?\d[\w.+-]*)?", words, flags=re.I) is not None
 
 
 def issues_of(text, repo, most):
