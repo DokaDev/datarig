@@ -3,6 +3,34 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.67.1 (2026-12-30)
+
+**This version has a security fix for connection settings. Please update.** The details are in the [security advisory](https://github.com/DokaDev/datarig/security/advisories), which is published right after this release.
+
+**On SQL Server, a statement may take as long as it needs.** Before, datarig gave the connection up when the server sent nothing for 30 seconds, for example while a statement waited for a lock. The session and its open transaction were lost, and a run of several statements could be left half done. Now datarig waits, and `Ctrl+C` cancels the statement.
+
+### Changed
+
+- Two kinds of address in a connection string are refused now: one with an `@` in its database that is not encoded,
+  such as `mysql://me@host/a@b`, and one with `password=` or `pwd=` inside its user or password. In the user, the
+  password and the database, write `@` as `%40`, `/` as `%2F`, `?` as `%3F` and `=` as `%3D`. Then it connects. An
+  address whose server is `localhost` or an IP address is not concerned.
+
+### Fixed
+
+- SQL Server: a statement for which the server sends nothing for more than 30 seconds no longer loses the
+  session and its open transaction. It happened while a statement waited for a lock, or worked that long before
+  its first row, also when it saved cell edits. A statement runs for as long as it takes now, and `Ctrl+C`
+  cancels it.
+
+### Security
+
+- A fix for connection settings. The details are in the
+  [security advisory](https://github.com/DokaDev/datarig/security/advisories).
+- On Linux, datarig uses a newer version of the library that it reaches the keychain with (zbus 6.11.0), with a fix
+  for a published problem: another program that may send it messages over D-Bus could end its connection to the
+  keychain or use up its memory ([RUSTSEC-2026-0740](https://rustsec.org/advisories/RUSTSEC-2026-0740.html)).
+
 ## 0.67.0 (2026-12-29)
 
 **datarig opens a config file that has settings it does not know.** This is for you if you run two versions on one machine, or misspelt a setting. Before, the whole file was refused and no connection showed. Now your connections show, and what is not known stays in the file as it is.
