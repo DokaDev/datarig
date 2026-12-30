@@ -230,13 +230,14 @@ class Rule:
         self.judge_closed(number)
 
     def put_back(self, number):
-        """Closing failed half way: open and without the label, each if it can be."""
+        """Closing failed half way: open and without the label. One that cannot be opened keeps the
+        label, so that it can open later."""
         self.say(f"#{number} could not be closed as it should: put back")
-        for undo in (lambda: self.github.set_state(number, "open"), lambda: self.github.remove_label(number)):
-            try:
-                undo()
-            except Exception:
-                self.say(traceback.format_exc())
+        try:
+            self.github.set_state(number, "open")
+            self.github.remove_label(number)
+        except Exception:
+            self.say(traceback.format_exc())
 
     def judge_closed(self, number):
         """A closed pull request with the label: opened again if it lacks nothing any more."""

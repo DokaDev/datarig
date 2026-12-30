@@ -203,6 +203,24 @@ class Closing(Case):
                 self.on_pull("opened")
             self.assertEqual(self.hub.pull(1), before, step)
 
+    def test_what_cannot_be_put_back_can_still_open_later(self):
+        self.hub.add(1, "")
+        real = self.hub.set_state
+
+        def set_state(number, state):
+            if state == "open":
+                raise RuntimeError("500")
+            real(number, state)
+
+        def comment(number, text):
+            raise RuntimeError("403")
+
+        self.hub.set_state, self.hub.comment = set_state, comment
+        with self.assertRaises(RuntimeError):
+            self.on_pull("opened")
+        pull = self.hub.pull(1)
+        self.assertEqual((pull["state"], bool(pull["labels"])), ("closed", True))
+
     def test_odd_descriptions_are_judged_or_left(self):
         odd = [None, "\0", "\ud800 #5", "#", "#0", "#00005", "#" + "9" * 65535, "#\u0665", "Part of #5\u202e",
                "{login} {0} %s", "<!--" * 16384, "```" * 21845, "@everyone ::error::x", "\r" * 65536,
