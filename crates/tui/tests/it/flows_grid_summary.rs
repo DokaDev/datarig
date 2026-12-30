@@ -135,6 +135,10 @@ fn whole_columns_say_when_the_server_has_more_and_korean_reads_from_the_catalog(
     let line = summary(&mut h);
     let want = "2\u{D589} \u{D7} 1\u{C5F4} \u{B7} \u{D569}\u{ACC4} 12.75 \u{B7} \u{D3C9}\u{ADE0} 6.375";
     assert!(line.contains(want), "{line}");
+    let mut h = amounts(Lang::Ja, false);
+    h.keys("lvj");
+    let line = summary(&mut h);
+    assert!(line.contains("2 行 × 1 列 · 合計 12.75 · 平均 6.375"), "{line}");
 }
 
 /// A key straight to the app: the answers of the jobs it starts stay out until pumped.

@@ -149,13 +149,16 @@ fn the_chart_screens_in_korean() {
     h.app.focus = Focus::Results;
     h.keys("c");
     remember_english("chart_line_en_120x34", h.draw(120, 34).backend().buffer());
-    let mut k = Harness::connected(Lang::Ko);
-    per_day(&mut k);
-    k.app.focus = Focus::Results;
-    k.keys("c");
-    check_localized("chart_line_ko_120x34", Lang::Ko, k.draw(120, 34).backend().buffer());
-    let screen = k.screen(120, 34);
-    assert!(screen.contains(&ko_msg(&Msg::ChartRowsMore { count: 30 })), "{screen}");
+    for (lang, tag) in [(Lang::Ko, "ko"), (Lang::Ja, "ja")] {
+        let mut k = Harness::connected(lang);
+        per_day(&mut k);
+        k.app.focus = Focus::Results;
+        k.keys("c");
+        check_localized(&format!("chart_line_{tag}_120x34"), lang, k.draw(120, 34).backend().buffer());
+        let screen = k.screen(120, 34);
+        let want = datarig_i18n::I18n::new(lang).msg(&Msg::ChartRowsMore { count: 30 }).to_string();
+        assert!(screen.contains(&want), "{screen}");
+    }
 }
 
 #[test]
