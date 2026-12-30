@@ -317,13 +317,55 @@ fn a_short_policy_timeout_and_korean_title() {
 /// stays whole (no wide character is split).
 #[test]
 fn a_narrow_title_keeps_the_paging_state() {
-    for (lang, state) in [(Lang::En, "‹ (1/? · 30s) › ╮"), (Lang::Ko, "‹ (1/? · 30s) › ╮")] {
+    for (lang, state) in [(Lang::En, "rows 1–500 ─ (30s) ╮"), (Lang::Ko, "1–500행 ─ (1/? · 30s) ╮")] {
         let mut h = Harness::connected(lang);
         first_page(&mut h, 500, true);
         let title = results_title(&mut h, 80, 24);
         assert!(title.contains(state), "{title}");
         assert_eq!(datarig_tui::text::width(&title), 80, "{title}");
     }
+}
+
+/// At 80 columns the title shows the full row range
+#[test]
+fn a_narrow_title_shows_its_full_row_range() {
+    for (lang, state) in [(Lang::En, "rows 1–500"), (Lang::Ko, "1–500행")] {
+        let mut h = Harness::connected(lang);
+        h.app.detail.visible = false;
+
+        let id = first_page_released(&mut h, 500);
+
+        h.key(KeyCode::Tab);
+        h.keys("#");
+        h.tab_db(0, DbEvent::Counted { id, result: Ok(1_000_000), snapshot: false });
+
+        let title = results_title(&mut h, 80, 24);
+
+        assert!(title.contains(state), "{title}");
+        assert_eq!(datarig_tui::text::width(&title), 80, "{title}");
+    }
+}
+
+/// The title is clipped when the full row range cannot fit
+/// beside even the shortest status
+#[test]
+fn title_is_clipped_when_full_row_range_cannot_fit() {
+    let mut h = Harness::connected(Lang::En);
+
+    let id = first_page(&mut h, 500, true);
+
+    h.key(KeyCode::Tab);
+    h.keys("n");
+
+    h.tab_db(0, DbEvent::Page { id, columns: None, rows: page(500, 500), more: true, elapsed: SEC / 100 });
+
+    assert_eq!(first_shown(&h).as_deref(), Some("500"));
+
+    let title = results_title(&mut h, 80, 24);
+
+    assert!(!title.contains("501–1,000"), "{title}");
+    assert!(title.contains("30s"), "{title}");
+    assert_eq!(datarig_tui::text::width(&title), 80, "{title}");
 }
 
 /// The title's `‹` and `›` are the previous and next page for the mouse.

@@ -1,6 +1,5 @@
 ---
 source: crates/tui/tests/it/ui_snapshots.rs
-assertion_line: 1424
 expression: backend
 ---
 "╭ Explorer ────────────╮ 1 console 1 ×  +                                       "
@@ -13,7 +12,7 @@ expression: backend
 "│      ▸ shop          ││  5 FROM shop.orders o                                │"
 "│                      ││  6 JOIN shop.users u ON u.id = o.user_id             │"
 "│                      │╰──────────────────────────────────────────────────────╯"
-"│                      │╭ Results · rows … ─ ‹ (1/?) › ╮╭ Cell [Row] · I ──────╮"
+"│                      │╭ Results · rows 1–500 ─ (1/?) ╮╭ Cell [Row] · I ──────╮"
 "│                      ││ [Result 1]  Chart  Messages  ││ id: 0                │"
 "│                      ││    │ id                      ││                      │"
 "│                      ││    │ int8                    ││                      │"

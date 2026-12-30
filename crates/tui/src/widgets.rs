@@ -96,13 +96,22 @@ pub(crate) fn panel_with_status(
 
 /// The title and the status a top border `width` columns wide shows: between the corners, the
 /// title and the status each with a blank on both sides and at least one border dash between
-/// them. The status keeps its place; the title is clipped (whole graphemes, `…`) but keeps up
-/// to 8 columns, else the next shorter status is tried, else none.
+/// them. The longest status which allows the full title to be shown is chosen,
+///  if no status does the title is clipped but keeps up to 8 columns.
 pub(crate) fn title_and_status<S: AsRef<str>>(title: &str, texts: &[S], width: u16) -> (String, Option<String>) {
     let room = (width as usize).saturating_sub(2);
-    let min_title = crate::text::width(title).min(8);
-    let fits = |s: &str| (min_title + 2) + 1 + (crate::text::width(s) + 2) <= room;
-    let status = texts.iter().map(AsRef::as_ref).find(|s| fits(s)).map(str::to_string);
+
+    let full_title = crate::text::width(title);
+
+    let fits = |s: &str, min_title: usize| (min_title + 2) + 1 + (crate::text::width(s) + 2) <= room;
+
+    let mut status = texts.iter().map(AsRef::as_ref).find(|s| fits(s, full_title)).map(str::to_string);
+
+    // If full title leaves no room for any status, clip the title
+    if status.is_none() {
+        status = texts.iter().map(AsRef::as_ref).find(|s| fits(s, full_title.min(8))).map(str::to_string);
+    }
+
     let taken = status.as_ref().map_or(0, |s| crate::text::width(s) + 3);
     (clip(title, room.saturating_sub(taken + 2)), status)
 }
