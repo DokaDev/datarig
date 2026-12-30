@@ -55,7 +55,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      issues: write
+      issues: read
       pull-requests: write
     steps:
       - uses: actions/checkout@v7

@@ -159,8 +159,9 @@ budget again; counts, memory and the binary size fail at once (docs/perf.md, "Bu
   such as `Fixes #123`. This applies to everyone, maintainers included.
 - `.github/workflows/unassigned-pulls.yml` closes and opens pull requests by the assignment (see
   "Before you open a pull request"). It leaves alone those of maintainers and bots, and one that
-  a maintainer opened again. It opens only what it closed itself, which it marks with a label: a
-  maintainer who wants such a pull request to stay closed takes the label off.
+  a maintainer opened again. It looks at the first ten issues that a description names. It opens
+  only what it closed itself, which it marks with a label: a maintainer who wants such a pull
+  request to stay closed takes the label off.
 - Keep a pull request to one change, with tests for what it fixes or adds.
 - The code, comments and documentation are in English.
 

@@ -4,6 +4,7 @@ python3 .github/scripts/tests/unassigned-pulls-test.py"""
 
 import importlib.util
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -17,6 +18,10 @@ spec = importlib.util.spec_from_file_location("unassigned", SCRIPTS / "unassigne
 unassigned = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(unassigned)
 
+spec = importlib.util.spec_from_file_location("pr_rule", SCRIPTS / "pr-rule.py")
+rule = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rule)
+
 SINCE = unassigned.at("2027-01-01T00:00:00Z")
 
 
@@ -28,6 +33,7 @@ class FakeGitHub:
     def __init__(self):
         self.pulls, self.issues, self.writers = {}, {5: [], 6: []}, {"owner"}
         self.changes, self.reopened, self.refuses, self.on_close = [], {}, False, None
+        self.people_closed, self.looked_up, self.locked = set(), 0, False
 
     def add(self, number, body, author="ann", **more):
         self.pulls[number] = {
@@ -38,7 +44,11 @@ class FakeGitHub:
     def pull(self, number):
         return dict(self.pulls[number], labels=list(self.pulls[number]["labels"]))
 
+    def closed_by_bot(self, number):
+        return number not in self.people_closed
+
     def assignees(self, number):
+        self.looked_up += 1
         return self.issues.get(number)
 
     def may_write(self, login):
@@ -68,6 +78,8 @@ class FakeGitHub:
         self.pulls[number]["labels"] = []
 
     def comment(self, number, text):
+        if self.locked:
+            raise RuntimeError("403")
         self.changes.append(text)
 
 
@@ -99,7 +111,7 @@ class Closing(Case):
     def test_not_assigned_is_labelled_told_and_closed_once(self):
         self.hub.add(1, "Part of #5")
         said = unassigned.NOT_ASSIGNED.format(login="ann")
-        self.assertEqual(self.on_pull("opened"), ["label", said, "closed"])
+        self.assertEqual(self.on_pull("opened"), ["label", "closed", said])
         self.assertTrue(said.startswith("@ann Thank you for the pull request. I close"))
         self.assertEqual(self.on_pull("edited"), [], "an edit that changes nothing says nothing")
 
@@ -107,7 +119,7 @@ class Closing(Case):
         for body in (None, "", "Adds a thing", "<!-- Part of #5 -->", "```\nPart of #5\n```"):
             self.hub.add(1, body)
             said = unassigned.NO_ISSUE.format(login="ann")
-            self.assertEqual(self.on_pull("opened"), ["label", said, "closed"], body)
+            self.assertEqual(self.on_pull("opened"), ["label", "closed", said], body)
 
     def test_what_passes_stays_open(self):
         self.hub.issues[6] = ["Bob", "Ann"]
@@ -150,7 +162,28 @@ class Closing(Case):
     def test_assigned_while_it_was_being_closed(self):
         self.hub.add(1, "Part of #5")
         self.hub.on_close = lambda: self.hub.issues[5].append("ann")
-        self.assertEqual(self.on_pull("opened")[-3:], ["closed", "open", "no label"])
+        said = unassigned.NOT_ASSIGNED.format(login="ann")
+        self.assertEqual(self.on_pull("opened"), ["label", "closed", said, "open", "no label"])
+
+    def test_only_the_first_issues_are_looked_up(self):
+        self.hub.add(1, " ".join(f"#{n}" for n in range(100, 11000)))
+        self.assertIn("closed", self.on_pull("opened"))
+        self.assertEqual(self.hub.looked_up, 2 * unassigned.ISSUES, "before closing and after")
+        # The same one many times counts once.
+        self.hub.issues[6] = ["ann"]
+        self.hub.add(1, "#5 " * 500 + "#6")
+        self.assertEqual(self.on_pull("opened"), [])
+
+    def test_a_number_that_none_has(self):
+        self.hub.add(1, "Part of #" + "1" * 5000)
+        self.assertIn("closed", self.on_pull("opened"))
+
+    def test_a_comment_that_fails_leaves_it_closed_with_the_label(self):
+        self.hub.add(1, "")
+        self.hub.locked = True
+        with self.assertRaises(RuntimeError):
+            self.on_pull("opened")
+        self.assertEqual(self.hub.changes, ["label", "closed"])
 
 
 class Opening(Case):
@@ -175,6 +208,11 @@ class Opening(Case):
             self.closed()
             self.hub.pulls[1] |= more
             self.assertEqual(self.on_pull("edited") + self.assign("ann") + self.by_hand(), [], more)
+
+    def test_what_a_person_closed_stays_closed(self):
+        self.closed("no issue: typo")
+        self.hub.people_closed = {1}
+        self.assertEqual(self.on_pull("edited") + self.assign("ann") + self.by_hand(), [])
 
     def test_a_refusal_is_told_once(self):
         self.closed()
@@ -212,7 +250,7 @@ class Switch(Case):
     def test_force_is_for_our_own_only(self):
         self.hub.add(1, "", "owner", created_at="2026-01-01T00:00:00Z")
         self.assertEqual(self.by_hand(since=None), [])
-        self.assertEqual(self.by_hand(force=True, since=None)[-1], "closed")
+        self.assertIn("closed", self.by_hand(force=True, since=None))
         self.hub.pulls[1]["body"] = "no issue: trial"
         self.assertEqual(self.by_hand(force=True, since=None), ["open", "no label"])
         self.hub.add(2, "")
@@ -224,7 +262,26 @@ class Switch(Case):
 class Reading(unittest.TestCase):
     def test_issues_of(self):
         text = "#1, a/b#2, DokaDev/datarig#3, https://github.com/DokaDev/datarig/issues/4, &#5; x#6 #1"
-        self.assertEqual(pr_text.issues_of(text, "DokaDev/datarig"), [1, 3, 4])
+        self.assertEqual(pr_text.issues_of(text, "DokaDev/datarig", 10), [1, 3, 4])
+        self.assertEqual(pr_text.issues_of(text, "DokaDev/datarig", 2), [1, 3])
+
+    def test_a_comment_that_never_ends_hides_nothing(self):
+        for body in ("<!-- a #1", "<!-- x --> <!-- a #1", "<!-->#1"):
+            self.assertIn("#1", pr_text.visible(body))
+        self.assertEqual(pr_text.visible("a<!-- <!-- #1 -->b"), "ab")
+
+    def test_no_description_takes_long(self):
+        size = 65536
+        shapes = ["\n", " ", "-", ".", "a", "`", "~", "<!--", "-->", "#", "/", "a/", "-/", "`\n", "```\n",
+                  "fix ", "https://github.com/", "no issue:", "no issue: \n", "<!-- -->", "\t\n"]
+        bodies = [s * (size // len(s)) for s in shapes]
+        bodies += ["-" * (size // 2) + "/" + "-" * (size // 2), "fix" + " " * size, "```" + "\n<!--" * 13000]
+        for body in bodies:
+            start = time.monotonic()
+            text = pr_text.visible(body)
+            pr_text.names_issue(text), pr_text.says_no_issue(text), pr_text.issues_of(text, "a/b", 10)
+            rule.closing_keywords(text, [])
+            self.assertLess(time.monotonic() - start, 1, repr(body[:20]))
 
     def test_a_hidden_line_is_no_reason(self):
         for body in ("<!--\nno issue: x\n-->", "~~~\r\nno issue: x\r\n~~~", "no issue:", "has no issue: x"):

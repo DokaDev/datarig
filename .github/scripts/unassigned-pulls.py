@@ -10,8 +10,8 @@ matter. The event only says where to look:
   issues assigned                        the same for the closed ones of the person assigned
   workflow_dispatch                      judge one pull request by hand, either way
 
-LABEL marks what this script closed: only with it does a pull request open again. A pull
-request that a maintainer closed has none. To keep one closed for good, take the label off.
+LABEL marks what this script closed. Only a pull request with it that a bot closed last opens
+again, never one that a person closed. To keep one closed for good, take the label off.
 
 Not closed: those of people with write access and of bots, those made before the switch, and
 one that somebody with write access opened again.
@@ -32,6 +32,10 @@ from datetime import datetime, timezone
 import pr_text
 
 LABEL = "waiting for assignment"
+
+# How many of the issues that a description names are looked up. Anybody can name thousands, and
+# the token has 1,000 calls an hour for all workflows of the repository.
+ISSUES = 10
 
 NO_ISSUE = """@{login} Thank you for the pull request. I close pull requests automatically when they name no issue, so that a change is planned before somebody puts work into it. This is not a judgement of your change. Please open an issue, or comment on one that exists, and say that you would like to take it. If I assign it to you and you name it in the description here (`Part of #123`), this pull request opens again by itself.
 
@@ -105,6 +109,10 @@ class GitHub:
                 return False
             raise
 
+    def closed_by_bot(self, number):
+        by = self.call("GET", f"/issues/{number}")["closed_by"]
+        return by is not None and by["type"] == "Bot"
+
     def reopened_by(self, number):
         """Who opened the pull request again, so far."""
         events = self.every(f"/issues/{number}/events")
@@ -159,7 +167,7 @@ class Rule:
         if not pr_text.names_issue(text):
             return NO_ISSUE
         author = pull["user"]["login"].lower()
-        for number in pr_text.issues_of(text, self.github.repo):
+        for number in pr_text.issues_of(text, self.github.repo, ISSUES):
             if author in [a.lower() for a in self.github.assignees(number) or []]:
                 return None
         return NOT_ASSIGNED
@@ -195,10 +203,11 @@ class Rule:
         self.say(f"#{number} {'is closed' if self.acts else 'would be closed'}: {name}")
         if not self.acts:
             return
-        # The label first: closed without it, nothing would open the pull request again.
+        # The label first: closed without it, nothing would open the pull request again. The
+        # comment last: it says that the pull request is closed.
         self.github.add_label(number)
-        self.github.comment(number, missing.format(login=pull["user"]["login"]))
         self.github.set_state(number, "closed")
+        self.github.comment(number, missing.format(login=pull["user"]["login"]))
         # Assigned or edited meanwhile: that event found the pull request still open.
         self.wait()
         self.judge_closed(number)
@@ -208,6 +217,8 @@ class Rule:
         pull = self.github.pull(number)
         if pull["state"] == "open" or pull["merged"] or not has_label(pull):
             return self.say(f"#{number} is left alone: open, merged or without the label")
+        if not self.github.closed_by_bot(number):
+            return self.say(f"#{number} is left alone: a person closed it")
         if self.missing(pull) is not None:
             return self.say(f"#{number} stays closed")
         self.say(f"#{number} {'opens' if self.acts else 'would open'} again")
