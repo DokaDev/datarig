@@ -12,7 +12,7 @@ expression: backend
 "│      ▸ shop          ││  5 FROM shop.orders o                                │"
 "│                      ││  6 JOIN shop.users u ON u.id = o.user_id             │"
 "│                      │╰──────────────────────────────────────────────────────╯"
-"│                      │╭ Results ·… ─ ‹ (1/? · 23s) › ╮╭ Cell [Row] · I ──────╮"
+"│                      │╭ Results · rows 1–500 ─ (23s) ╮╭ Cell [Row] · I ──────╮"
 "│                      ││ [Result 1]  Chart  Messages  ││ id: 0                │"
 "│                      ││    │ id                      ││                      │"
 "│                      ││    │ int8                    ││                      │"
