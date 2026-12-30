@@ -21,10 +21,17 @@ fn cli_arguments() {
     assert!(parse(&["--nope"]).unwrap_err().starts_with("unknown option --nope"));
     assert!(parse(&["a", "b"]).is_err());
     // What may be a password is not repeated.
-    for args in [&["--password=hunter2"][..], &["-phunter2"], &["--config", "postgres://u:hunter2@h/d"]] {
+    for args in [
+        &["--password=hunter2"][..],
+        &["--passwordhunter2"],
+        &["--PWDhunter2"],
+        &["-phunter2"],
+        &["--config", "postgres://u:hunter2@h/d"],
+    ] {
         let said = parse(args).unwrap_err();
         assert!(!said.contains("hunter2"), "{said}");
     }
+    assert!(parse(&["--passwordhunter2"]).unwrap_err().starts_with("unknown option --password\n"));
     assert!(parse(&["--config"]).is_err());
 }
 

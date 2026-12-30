@@ -45,7 +45,7 @@ pub(crate) fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Cli, 
                 let long = a.starts_with("--");
                 let name =
                     if long { a.split('=').next().unwrap_or(&a).into() } else { a.chars().take(2).collect::<String>() };
-                return Err(format!("unknown option {name}\n{USAGE}"));
+                return Err(format!("unknown option {}\n{USAGE}", without_password(&name)));
             }
             _ if profile.is_none() => profile = Some(a),
             _ => return Err(format!("only one profile name is allowed\n{USAGE}")),
@@ -55,6 +55,14 @@ pub(crate) fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Cli, 
         return Err(format!("--config takes the path of a file, not an address\n{USAGE}"));
     }
     Ok(Cli::Run { config, profile })
+}
+
+/// Option `name` as far as it names a password: what is written right after that can be one.
+fn without_password(name: &str) -> &str {
+    let lower = name.to_ascii_lowercase();
+    let end = |word: &str| lower.find(word).map(|i| i + word.len());
+    let end = ["password", "passwd", "pass", "pwd"].into_iter().find_map(end);
+    end.and_then(|end| name.get(..end)).unwrap_or(name)
 }
 
 #[cfg(test)]
