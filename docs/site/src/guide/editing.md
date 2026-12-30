@@ -793,7 +793,11 @@ text under a binary collation and by its length: `=` alone ignores trailing spac
 `_UTF8` collation's, without its characters outside code page 1252 turning to `?`). An update
 also checks that each changed column that compares exactly still holds the value read, and a
 delete every column that compares exactly: a row changed elsewhere in those columns since is
-not overwritten.
+not overwritten. On SQLite this check covers every column, whatever its type, and tells apart
+values that are shown alike, such as bytes and the text `0xC9A1`. Of bytes over 1 MiB, and of a text
+over 524,288 characters, it compares the length and 64 pieces spread over the value: a change between
+them that keeps the length is not noticed. Of a text over 32 KiB with a NUL character in it, it may
+compare only what is before the first one.
 
 ### While it runs
 

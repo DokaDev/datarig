@@ -18,6 +18,7 @@
 use super::batch::{Counts, Draft, EditBatch, RowEdit};
 use super::sql::{EditSql, Exactness, Scope, Value};
 use super::target::{ColumnReason, Duplicates, EditTarget, Identity, TableColumn, TableRef, Write};
+use crate::driver::StorageClass;
 use crate::driver::structure::TriggerEvent;
 use crate::engine::Why;
 use crate::sql::dialect::Language;
@@ -31,8 +32,14 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Where(String);
 
 impl Where {
-    /// Every one of `parts`; `None` for none.
+    /// Every one of `parts`; `None` for none. Many are joined in groups: each `AND` in a row is one level
+    /// deeper to the server, and SQLite reads no more than 1,000 levels.
     fn all(parts: Vec<String>) -> Option<Self> {
+        const GROUP: usize = 50;
+        if parts.len() > 2 * GROUP {
+            let groups = parts.chunks(GROUP).map(|g| format!("({})", g.join(" AND ")));
+            return Some(Self(groups.collect::<Vec<_>>().join(" AND ")));
+        }
         (!parts.is_empty()).then(|| Self(parts.join(" AND ")))
     }
 
@@ -126,6 +133,9 @@ pub struct Facts<'a> {
     /// `TIMESTAMP` shown in a zone with daylight saving is two instants in the hour the clock goes
     /// back), as the copy as SQL refuses them (`export::NotWhole`).
     pub whole: &'a dyn Fn(usize, usize) -> bool,
+    /// The storage class of the value as read of cell (row, column), shown as given, where the driver says it
+    /// (SQLite): with it a value is compared that its text alone does not tell.
+    pub class: &'a dyn Fn(usize, usize, &str) -> Option<StorageClass>,
     /// For rows found by their values: how many rows of the table matched, as counted
     /// ([`count_statements`]).
     pub matches: &'a BTreeMap<usize, u64>,
@@ -176,52 +186,90 @@ pub enum PlanError {
     Internal(String),
 }
 
+/// The storage class of a value as read, as [`Facts::class`] says it.
+type ClassOf<'a> = &'a dyn Fn(usize, usize, &str) -> Option<StorageClass>;
+
+/// A row as the statements find it.
+struct Located {
+    /// The condition of its write: the row's identity, and the values compared exactly.
+    find: Where,
+    /// The conditions of its checks, all of which have to hold: the write's with what is compared by its class
+    /// ([`EditSql::eq_class`]), and further ones for what does not fit into one statement. The write goes
+    /// without these: the Apply holds what it checked, and a change that a trigger of its own made to the row
+    /// meanwhile is none of others.
+    checks: Vec<Where>,
+}
+
+/// The most bytes of conditions that a check takes more of.
+const CHECK: usize = 64 * 1024;
+
+/// The most bytes of a check's condition: the classifier reads no longer statement, and the names of the table
+/// go with it.
+const MOST: usize = crate::sql::risk::MAX_BYTES - 4 * 1024;
+
 /// The condition that finds row `row` (`e` its changes): the values of its identity as read,
 /// and, so that a change made elsewhere since is not overwritten, each changed column's (an
-/// update's) or every column's (a delete's) that compares exactly and was read whole.
+/// update's) or every column's (a delete's) that compares exactly and was read whole, or that
+/// the format compares by its storage class ([`EditSql::eq_class`]).
 fn locate(
     t: &EditTarget,
     row: usize,
     e: &RowEdit,
     f: &dyn EditSql,
     whole: &dyn Fn(usize, usize) -> bool,
-) -> Result<Where, PlanError> {
-    let (identity, extra): (&[usize], Vec<usize>) = match &t.identity {
-        Identity::Key { columns, .. } => {
-            let checked: Vec<usize> = if e.delete { t.exact_columns() } else { e.set.keys().copied().collect() };
-            (columns, checked.into_iter().filter(|c| !columns.contains(c)).collect())
-        }
-        Identity::Values { columns, .. } => (columns, Vec::new()),
+    class: ClassOf,
+) -> Result<Located, PlanError> {
+    let identity: &[usize] = match &t.identity {
+        Identity::Key { columns, .. } | Identity::Values { columns, .. } => columns,
     };
+    let checked: Vec<usize> = if e.delete { t.table_columns() } else { e.set.keys().copied().collect() };
     // Every value as read is known: a missing one is not NULL.
     if e.orig.len() != t.columns.len() {
         return Err(internal("a row without its values as read"));
     }
-    let mut parts = Vec::new();
+    let mut key = Vec::new();
     for &c in identity {
         if !whole(row, c) {
             return Err(PlanError::NotWhole { row, column: c });
         }
-        parts.push((c, e.orig.get(c).cloned().flatten()));
+        let column = t.columns.get(c).and_then(Option::as_ref);
+        let column = column.ok_or_else(|| internal("a condition on a computed column"))?;
+        key.push(f.eq_exact(column, e.orig[c].as_deref()));
     }
-    for c in extra {
-        let exact = t.columns.get(c).and_then(Option::as_ref).is_some_and(|x| x.exact == Exactness::Exact);
-        if exact && whole(row, c) {
-            parts.push((c, e.orig.get(c).cloned().flatten()));
+    let (mut exact, mut same) = (Vec::new(), Vec::new());
+    for c in checked.into_iter().filter(|c| !identity.contains(c)) {
+        let Some(col) = t.columns.get(c).and_then(Option::as_ref) else { continue };
+        let v = e.orig[c].as_deref();
+        let by_class = || f.eq_class(col, v, v.and_then(|v| class(row, c, v)));
+        match col.exact == Exactness::Exact && whole(row, c) {
+            // One that finds the row by its values has them all already.
+            true if matches!(t.identity, Identity::Values { .. }) => {}
+            true => exact.push((f.eq_exact(col, v), by_class())),
+            // None: not compared, so it can be changed elsewhere unseen. The guide says which are.
+            false => same.extend(by_class()),
         }
     }
-    let parts = parts
-        .into_iter()
-        .map(|(c, v)| {
-            let col = t
-                .columns
-                .get(c)
-                .and_then(Option::as_ref)
-                .ok_or_else(|| internal("a condition on a computed column"))?;
-            Ok(f.eq_exact(col, v.as_deref()))
-        })
-        .collect::<Result<Vec<String>, PlanError>>()?;
-    Where::all(parts).ok_or_else(|| internal("an empty condition"))
+    let size = |of: &[String]| of.iter().map(|c| c.len() + " AND ".len()).sum::<usize>();
+    let mut find = key.clone();
+    let set = |(c, v): (&usize, &Value)| t.columns.get(*c).and_then(Option::as_ref).map_or(0, |c| f.value(c, v).len());
+    let set = e.set.iter().map(set).sum::<usize>();
+    // They stay in the write as long as that is no longer than what can be sent: whole, whatever is in them.
+    let fits = exact.iter().map(|(one, _)| one.len()).sum::<usize>() + size(&key) + set <= MOST;
+    for (one, by_class) in exact {
+        // Too long for one statement: each in pieces, where the format has them.
+        if fits || by_class.is_empty() { find.push(one) } else { same.extend(by_class) }
+    }
+    let (mut checks, mut now) = (Vec::new(), find.clone());
+    // One that does not even fit beside the key is left out: the key is that long.
+    for one in same.into_iter().filter(|one| size(&key) + one.len() <= MOST) {
+        if size(&now) + one.len() > CHECK {
+            checks.push(std::mem::replace(&mut now, key.clone()));
+        }
+        now.push(one);
+    }
+    checks.push(now);
+    let all = |parts| Where::all(parts).ok_or_else(|| internal("an empty condition"));
+    Ok(Located { find: all(find)?, checks: checks.into_iter().map(all).collect::<Result<_, _>>()? })
 }
 
 fn internal(what: &str) -> PlanError {
@@ -241,7 +289,7 @@ pub fn count_statements(
     }
     let mut out = Vec::new();
     for (row, e) in b.rows() {
-        let w = locate(t, row, e, f, whole)?;
+        let w = locate(t, row, e, f, whole, &|_, _, _| None)?.find;
         let sql = f.count(&t.table, &w);
         verify(f, &t.table, &sql, Kind::Count(&w))?;
         out.push((row, sql));
@@ -320,10 +368,12 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
     let mut columns = None;
     for (row, e) in b.rows() {
         let origin = Origin::Row(row);
-        let (w, n, scope) = row_checks(t, row, e, f, facts)?;
-        let check = f.check(&t.table, &w);
-        verify(f, &t.table, &check, Kind::Check(&w))?;
-        checks.push(Step { sql: check, expect: Expect::Rows(n), origin, one: false });
+        let (Located { find: w, checks: all }, n, scope) = row_checks(t, row, e, f, facts)?;
+        for w in &all {
+            let check = f.check(&t.table, w);
+            verify(f, &t.table, &check, Kind::Check(w))?;
+            checks.push(Step { sql: check, expect: Expect::Rows(n), origin, one: false });
+        }
         // Several rows matched: the user chose one or all of rows the same in every column
         // ([`row_checks`]). Once for the Apply, after the checks (whose locks keep the table as
         // it is until the end) and before any write.
@@ -404,7 +454,7 @@ pub fn plan_problems(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Fac
     for (row, e) in b.rows() {
         // The write is made only to learn whether the format can change one of several rows.
         let checked = row_checks(t, row, e, f, facts).and_then(|(w, _, scope)| {
-            if scope == Scope::One { write_sql(t, row, e, f, &w, scope).map(drop) } else { Ok(()) }
+            if scope == Scope::One { write_sql(t, row, e, f, &w.find, scope).map(drop) } else { Ok(()) }
         });
         out.extend(checked.err());
     }
@@ -421,12 +471,12 @@ fn row_checks(
     e: &RowEdit,
     f: &dyn EditSql,
     facts: &Facts,
-) -> Result<(Where, u64, Scope), PlanError> {
+) -> Result<(Located, u64, Scope), PlanError> {
     let origin = Origin::Row(row);
     for &c in e.set.keys() {
         t.allows(c, Write::Update).map_err(|why| PlanError::Column { origin, column: c, why })?;
     }
-    let w = locate(t, row, e, f, facts.whole)?;
+    let w = locate(t, row, e, f, facts.whole, facts.class)?;
     let (n, scope) = match &t.identity {
         Identity::Key { .. } => (1, Scope::All),
         Identity::Values { duplicates, .. } => match facts.matches.get(&row).copied() {

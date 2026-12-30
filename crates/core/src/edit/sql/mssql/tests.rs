@@ -112,7 +112,7 @@ fn facts<'a>(
     choices: &'a BTreeMap<usize, crate::edit::Choice>,
     invalid: &'a BTreeSet<(crate::edit::Origin, usize)>,
 ) -> Facts<'a> {
-    Facts { whole, matches, choices, invalid, invalid_for: b.revision() }
+    Facts { class: &|_, _, _| None, whole, matches, choices, invalid, invalid_for: b.revision() }
 }
 
 fn run(t: &EditTarget, b: &EditBatch, matches: &[(usize, u64)]) -> Result<Vec<String>, PlanError> {
