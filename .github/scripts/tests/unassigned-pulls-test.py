@@ -25,6 +25,15 @@ spec.loader.exec_module(rule)
 SINCE = unassigned.at("2027-01-01T00:00:00Z")
 
 
+ASSIGNED = (
+    "@ann You are assigned to the issue now, so this pull request is open again. The checks start once I "
+    "approve them, and then I review it. There is nothing more you need to do for now."
+)
+SMALL_FIX = ASSIGNED.replace(
+    "You are assigned to the issue now", "The description now says why this small fix needs no issue"
+)
+
+
 class FakeGitHub:
     """Keeps one state, writes down every change, and answers as the API does."""
 
@@ -74,8 +83,10 @@ class FakeGitHub:
         self.pulls[number]["labels"] = [{"name": unassigned.LABEL}]
 
     def remove_label(self, number):
-        self.changes.append("no label")
-        self.pulls[number]["labels"] = []
+        there, self.pulls[number]["labels"] = bool(self.pulls[number]["labels"]), []
+        if there:
+            self.changes.append("no label")
+        return there
 
     def comment(self, number, text):
         self.changes.append(text)
@@ -161,7 +172,7 @@ class Closing(Case):
         self.hub.add(1, "Part of #5")
         self.hub.on_close = lambda: self.hub.issues[5].append("ann")
         said = unassigned.NOT_ASSIGNED.format(login="ann")
-        self.assertEqual(self.on_pull("opened"), ["label", "closed", said, "open", "no label"])
+        self.assertEqual(self.on_pull("opened"), ["label", "closed", said, "open", "no label", ASSIGNED])
 
     def test_only_the_first_issues_are_looked_up(self):
         self.hub.add(1, " ".join(f"#{n}" for n in range(100, 11000)))
@@ -221,7 +232,7 @@ class Opening(Case):
         self.closed()
         self.hub.add(2, "Part of #5", "bob", state="closed", labels=[{"name": unassigned.LABEL}])
         self.hub.add(3, "Part of #6", state="closed", labels=[{"name": unassigned.LABEL}])
-        self.assertEqual(self.assign("ann"), ["open", "no label"])
+        self.assertEqual(self.assign("ann"), ["open", "no label", ASSIGNED])
         self.assertEqual([p["state"] for p in self.hub.pulls.values()], ["open", "closed", "closed"])
 
     def test_one_that_fails_does_not_hold_up_the_others(self):
@@ -237,9 +248,33 @@ class Opening(Case):
         self.closed("Adds a thing")
         self.hub.issues[5] = ["ann"]
         self.hub.pulls[1]["body"] = "Part of #5"
-        self.assertEqual(self.on_pull("edited"), ["open", "no label"])
+        self.assertEqual(self.on_pull("edited"), ["open", "no label", ASSIGNED])
         self.closed("no issue: typo")
-        self.assertEqual(self.on_pull("edited"), ["open", "no label"])
+        self.assertEqual(self.on_pull("edited"), ["open", "no label", SMALL_FIX])
+        self.assertEqual(self.on_pull("edited"), [], "said once")
+
+    def test_it_stays_open_when_the_comment_fails(self):
+        self.closed("no issue: typo")
+
+        def comment(number, text):
+            raise RuntimeError("403")
+
+        self.hub.comment = comment
+        with self.assertRaises(RuntimeError):
+            self.on_pull("edited")
+        self.assertEqual((self.hub.pulls[1]["state"], self.hub.pulls[1]["labels"]), ("open", []))
+
+    def test_of_two_runs_that_open_it_one_says_so(self):
+        self.closed("no issue: typo")
+        real = self.hub.set_state
+
+        def set_state(number, state):
+            real(number, state)
+            # The other run was quicker with the label.
+            self.hub.pulls[number]["labels"] = []
+
+        self.hub.set_state = set_state
+        self.assertEqual(self.on_pull("edited"), ["open"])
 
     def test_without_the_label_or_merged_it_never_opens(self):
         self.hub.issues[5] = ["ann"]
@@ -268,7 +303,7 @@ class Opening(Case):
             raise unassigned.Refused("it is open")
 
         self.hub.set_state = set_state
-        self.assertEqual(self.on_pull("edited"), ["no label"])
+        self.assertEqual(self.on_pull("edited"), ["no label", SMALL_FIX])
 
 
 class Switch(Case):
@@ -306,7 +341,7 @@ class Switch(Case):
         self.assertEqual(self.by_hand(since=None), [])
         self.assertIn("closed", self.by_hand(force=True, since=None))
         self.hub.pulls[1]["body"] = "no issue: trial"
-        self.assertEqual(self.by_hand(force=True, since=None), ["open", "no label"])
+        self.assertEqual(self.by_hand(force=True, since=None), ["open", "no label", SMALL_FIX.replace("ann", "owner")])
         self.hub.add(2, "")
         with self.assertRaises(SystemExit):
             self.by_hand(2, force=True)

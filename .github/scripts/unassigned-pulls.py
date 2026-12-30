@@ -49,6 +49,12 @@ NOT_ASSIGNED = """@{login} Thank you for the pull request. I close pull requests
 
 CANNOT_REOPEN = """@{login} Nothing is missing any more, but GitHub does not let me open this pull request again. That happens when its branch was deleted or force-pushed after it was closed. Please open a new pull request with the same description. I am sorry for the extra step."""
 
+OPEN_AGAIN = """@{login} {why}, so this pull request is open again. The checks start once I approve them, and then I review it. There is nothing more you need to do for now."""
+
+WHY_ASSIGNED = "You are assigned to the issue now"
+
+WHY_NO_ISSUE = "The description now says why this small fix needs no issue"
+
 
 class Refused(Exception):
     """GitHub answered 422: it does not do that."""
@@ -134,11 +140,14 @@ class GitHub:
         self.call("POST", f"/issues/{number}/labels", {"labels": [LABEL]})
 
     def remove_label(self, number):
+        """Whether it was there."""
         try:
             self.call("DELETE", f"/issues/{number}/labels/{urllib.parse.quote(LABEL)}")
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 raise
+            return False
+        return True
 
     def comment(self, number, text):
         self.call("POST", f"/issues/{number}/comments", {"body": text})
@@ -251,7 +260,12 @@ class Rule:
                 self.github.remove_label(number)
                 self.github.comment(number, CANNOT_REOPEN.format(login=pull["user"]["login"]))
                 return
-        self.github.remove_label(number)
+        # Two runs can come here at once (assigned and edited): the one that takes the label off
+        # says it. The pull request is open by now, and stays so if the comment fails.
+        if self.github.remove_label(number):
+            fix = pr_text.says_no_issue(pr_text.visible(pull["body"]))
+            why = WHY_NO_ISSUE if fix else WHY_ASSIGNED
+            self.github.comment(number, OPEN_AGAIN.format(login=pull["user"]["login"], why=why))
 
     def assigned(self, login):
         failed = []
