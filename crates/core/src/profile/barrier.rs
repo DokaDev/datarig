@@ -91,7 +91,7 @@ impl Barrier {
                     true => unclear.push(text.to_string()),
                     false => allowed.push(text.to_string()),
                 };
-                name(&c.host, dsn::misread_server(&c.host));
+                name(&c.host, !dsn::shows_server(&c.host));
                 name(&c.user, dsn::secret_of_user(&c.user).is_some());
                 name(&c.database, dsn::secret_of_field(&c.database).is_some());
             }

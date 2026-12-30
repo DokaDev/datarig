@@ -371,6 +371,7 @@ impl App {
                 match f.kind {
                     // What to do about it: such a connection may have worked in an earlier version.
                     FaultKind::ServerUnclear => Label::DbServerUnclear,
+                    FaultKind::HostUnclear => Label::DbHostUnclear,
                     _ => Label::DbSettings,
                 }
             }

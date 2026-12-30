@@ -91,11 +91,24 @@ impl Run {
         run
     }
 
-    /// Until nothing has come for a while.
+    /// Until nothing has come for a while. A connect that waits for the look at the file is waited for
+    /// longer: on a slow machine the answer takes its time.
     async fn pump(&mut self) {
-        while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(250), self.rx.recv()).await {
-            self.h.app.on_app_event(ev);
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(250), self.rx.recv()).await {
+                self.h.app.on_app_event(ev);
+            }
+            if !self.looks() || std::time::Instant::now() > end {
+                return;
+            }
         }
+    }
+
+    /// A connect has begun, and neither a session nor a tunnel nor a question came of it yet.
+    fn looks(&mut self) -> bool {
+        let went = self.sessions() > 0 || self.tunnels.0.load(Ordering::SeqCst) > 0;
+        !went && self.h.overlay_kind().is_none() && self.h.screen(200, 40).contains("Connecting to ")
     }
 
     fn edit(&self, from: &str, to: &str) {

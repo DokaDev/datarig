@@ -21,6 +21,8 @@ pub enum FaultKind {
     /// Which part of a connection's address is the server cannot be told for certain
     /// ([`crate::profile::ConnectionConfig::misread_address`]): nothing was looked up.
     ServerUnclear,
+    /// The field for the server has more in it than a server's name, such as a port: nothing was looked up.
+    HostUnclear,
     /// A TOML file does not parse (or a value has the wrong type); the line (1-based) when
     /// known.
     Toml { line: Option<usize> },

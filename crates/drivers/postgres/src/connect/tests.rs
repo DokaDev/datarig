@@ -252,6 +252,26 @@ fn the_folder_of_a_socket_may_have_any_character() {
     }
 }
 
+/// Each server is looked up by its name, without the blanks around it.
+#[cfg(unix)]
+#[test]
+fn a_blank_beside_a_server_is_not_in_its_name() {
+    let of = |dsn: &str| pg_config(&ConnectionConfig { dsn: Some(dsn.into()), ..ConnectionConfig::test_db() });
+    let tcp = |h: &str| Host::Tcp(h.into());
+    let folder = |h: &str| Host::Unix(h.into());
+    for (dsn, hosts) in [
+        ("host='a, b' port=1,2 user=me", vec![tcp("a"), tcp("b")]),
+        ("user=me host=' a ,b ' sslmode=disable dbname='x, y'", vec![tcp("a"), tcp("b")]),
+        ("host='a, /tmp/pg socket ' dbname=d", vec![tcp("a"), folder("/tmp/pg socket ")]),
+        (r"host='a, /tmp/o\'b\\c'", vec![tcp("a"), folder(r"/tmp/o'b\c")]),
+        ("host=a,b", vec![tcp("a"), tcp("b")]),
+    ] {
+        let (cfg, _) = of(dsn).unwrap_or_else(|e| panic!("{dsn}: {e:?}"));
+        assert_eq!(cfg.get_hosts(), hosts, "{dsn}");
+        assert!(!dsn.contains("dbname='x, y'") || cfg.get_dbname() == Some("x, y"));
+    }
+}
+
 /// What cannot take a piece of the password to a name server is no reason to refuse an address.
 #[test]
 fn an_address_that_leads_to_one_server_only_is_not_refused() {

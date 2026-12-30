@@ -791,6 +791,28 @@ fn a_reason_is_told_without_the_words_that_are_left_out() {
     }
 }
 
+/// A port that was pasted with the server: it is said where it belongs, on a small screen as well.
+#[tokio::test]
+async fn a_port_in_the_host_field_is_told_its_own_field() {
+    for (name, host) in
+        [("sqlserver", "srv,1433"), ("sqlserver", "srv:1433"), ("postgres", "srv:5432"), ("mysql", "srv:3306")]
+    {
+        for (lang, says) in [(Lang::En, "The port goes into the Port field"), (Lang::Ko, "포트는 포트 칸에 쓰세요")]
+        {
+            let mut cfg = config(name, "");
+            (cfg.connections[0].dsn, cfg.connections[0].host) = (None, host.into());
+            let (error, asked) = said(&cfg.connections[0], name).await;
+            assert!(asked.is_empty(), "{host} looks up {asked:?}");
+            let mut h = Harness::with_config(&cfg, lang);
+            h.explore("one");
+            h.key(KeyCode::Enter);
+            h.meta_db("one", DbEvent::ConnectFailed { error, auth: false });
+            let screen = h.screen(140, 40);
+            assert!(screen.contains(says), "{host}:\n{screen}");
+        }
+    }
+}
+
 /// Who is not let in has a connection that may have worked before: it is said how to write the address, as it
 /// opens and in the form, and nothing of the address.
 #[tokio::test]

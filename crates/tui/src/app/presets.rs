@@ -488,8 +488,11 @@ impl App {
         let reached = probes
             .iter()
             .map(|p| {
-                let host = if p.host.contains(':') { format!("[{}]", p.host) } else { p.host.clone() };
-                (format!("{host}:{}", p.port), p.result.clone().map_err(|e| self.dial_error_text(&e)))
+                let host = shown_server(&p.host);
+                (
+                    datarig_core::profile::dsn::host_port(host, Some(p.port)),
+                    p.result.clone().map_err(|e| self.dial_error_text(&e)),
+                )
             })
             .collect();
         if let Some(t) = self.conn_test.as_mut() {
@@ -516,7 +519,7 @@ impl App {
         }
         f.attempted = was;
         // Not the name of a preset when it is no name.
-        let host = Some(f.ssh_host.text().trim()).filter(|h| !datarig_core::profile::dsn::misread_server(h));
+        let host = Some(f.ssh_host.text().trim()).filter(|h| datarig_core::profile::dsn::shows_server(h));
         let host = host.unwrap_or_default().to_string();
         let taken = |n: &str| self.presets.iter().any(|p| preset::same_name(&p.name, n));
         // The bastion's first name (`bastion` of `bastion.example.com`); an address names nothing.

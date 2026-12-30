@@ -470,7 +470,7 @@ impl Tunnel {
         let deadline = Deadline::new();
         let limit = options.timeout;
         // Its name would go to the name server, with all that was pasted there.
-        if datarig_core::profile::dsn::misread_server(&hop.host) {
+        if !datarig_core::profile::dsn::is_server_name(&hop.host) {
             let why = "the name of the SSH server has something else in it";
             return Err(fail(ErrorKind::HostNotFound(Fault::new(FaultKind::HostNotFound, why))));
         }
