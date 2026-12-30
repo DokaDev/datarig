@@ -630,15 +630,19 @@ fn save_as_tunnel_preset_keeps_a_secret_it_could_not_read() {
 }
 
 fn lang_tag(l: Lang) -> &'static str {
-    if l == Lang::En { "en" } else { "ko" }
+    match l {
+        Lang::En => "en",
+        Lang::Ko => "ko",
+        Lang::Ja => "ja",
+    }
 }
 
 /// The "Tunnels" section (an open preset with its profiles under it, one lost), the tunnel form,
-/// the delete question and a profile form that picked a preset, in English (pinned) and Korean
-/// (checked against the catalog).
+/// the delete question and a profile form that picked a preset, in English (pinned) and Korean /
+/// Japanese (checked against the catalog).
 #[test]
 fn tunnel_preset_screens() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let tag = lang_tag(lang);
         let mut cfg = config(None);
         let lab = SshSettings { host: "lab-bastion.internal".into(), port: 2222, auth: SshAuth::Agent, ..bastion() };

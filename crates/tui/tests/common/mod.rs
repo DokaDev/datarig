@@ -504,18 +504,20 @@ pub fn check_localized(name: &str, lang: Lang, buf: &Buffer) {
     let screen = buffer_text(buf);
     let translated = |l: &Label| l.text(Lang::En) != l.text(lang);
     // While `ja` is landing area by area under `Policy::Optional`, another untranslated file may
-    // legitimately render the same English string a translated file defines (e.g.
-    // `dialog.button.open_console` vs `menu.short.ddl.open_console`). Scoped to `Lang::Ja` only;
+    // legitimately render an English string a translated file defines (exact match, e.g.
+    // `dialog.button.open_console` vs `menu.short.ddl.open_console`, or phrase containment, e.g.
+    // `explorer.default_rules` containing `env_form.title_default`). Scoped to `Lang::Ja` only;
     // remove this exception in the PR that switches `ja` on.
-    let untranslated_en: std::collections::HashSet<&str> = if lang == Lang::Ja {
+    let untranslated_en: Vec<&str> = if lang == Lang::Ja {
         Label::ALL.iter().filter(|l| !translated(l)).map(|l| l.text(Lang::En)).collect()
     } else {
-        std::collections::HashSet::new()
+        Vec::new()
     };
+    let in_untranslated = |en: &str| untranslated_en.iter().any(|u| has_words(u, en));
     for l in Label::ALL.iter().filter(|l| translated(l)) {
         let en = l.text(Lang::En);
         assert!(
-            en.split_whitespace().count() < 2 || untranslated_en.contains(en) || !has_words(&screen, en),
+            en.split_whitespace().count() < 2 || in_untranslated(en) || !has_words(&screen, en),
             "{name}: “{en}” ({}) is in English on a {lang:?} screen:\n{screen}",
             l.key()
         );
@@ -529,7 +531,7 @@ pub fn check_localized(name: &str, lang: Lang, buf: &Buffer) {
     if let Some(en_screen) = ENGLISH_SCREENS.with(|m| m.borrow().get(&english).cloned()) {
         for l in Label::ALL.iter().filter(|l| translated(l)) {
             let (en, text) = (l.text(Lang::En), l.text(lang));
-            if en.split_whitespace().count() < 2 || untranslated_en.contains(en) || !has_words(&en_screen, en) {
+            if en.split_whitespace().count() < 2 || in_untranslated(en) || !has_words(&en_screen, en) {
                 continue;
             }
             expected += 1;

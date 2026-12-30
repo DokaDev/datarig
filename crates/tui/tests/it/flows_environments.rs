@@ -118,7 +118,11 @@ fn env_field(h: &mut Harness, name: &str) {
 }
 
 fn lang_tag(l: Lang) -> &'static str {
-    if l == Lang::En { "en" } else { "ko" }
+    match l {
+        Lang::En => "en",
+        Lang::Ko => "ko",
+        Lang::Ja => "ja",
+    }
 }
 
 /// A profile naming an environment that is not defined does not connect: nothing is asked or
@@ -644,7 +648,7 @@ fn the_badge_on_the_tab_and_in_the_status_bar() {
 /// badge, in English (pinned) and Korean (checked against the catalog), at 80x24 and 120x40.
 #[test]
 fn environment_screens() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let tag = lang_tag(lang);
         for (w, ht) in [(80, 24), (120, 40)] {
             let dir = scratch(&format!("screens-{tag}-{w}"));
