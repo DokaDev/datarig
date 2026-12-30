@@ -833,12 +833,11 @@ mod tests {
         }
         for text in [
             "postgres://u:p%40w@a:1,b/d?application_name=x",
-            "postgres://%2Frun%2Fpostgresql/d",
             "postgres:///d",
             "sqlserver://u:p;w@h/d",
             "mysql://u:p#w@[::1]:5/d",
             "postgres://db_1.example-x/d",
-            "host=/run/postgresql user=u@corp password=a;b",
+            "host=srv user=u@corp password=a;b",
             "host=a,b port=1,2",
             "user=u",
             "mysql://u:p@10.0.0.7:5/a@b",
@@ -856,6 +855,10 @@ mod tests {
             "host=h dbname=d;password=x",
         ] {
             assert!(!misread(text, reader(text)), "{text}");
+        }
+        // The library has no sockets on Windows. It would look the folder up as a name.
+        for text in ["postgres://%2Frun%2Fpostgresql/d", "host=/run/postgresql user=u@corp password=a;b"] {
+            assert_eq!(misread(text, reader(text)), cfg!(windows), "{text}");
         }
         assert_eq!(secret_of_user("me:zz"), Some((3, 5)));
         assert_eq!((secret_of_user("me@corp"), secret_of_user("me:")), (None, None));
