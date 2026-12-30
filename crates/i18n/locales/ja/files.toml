@@ -106,6 +106,7 @@
 "io.other" = "予期しないファイルシステムエラー (詳細は errors.log を参照)"
 "fault.toml" = "TOML エラー"
 "fault.toml_line" = "{line} 行目に TOML エラー"
+"fault.toml_not_one_of" = "{line} 行目の {key} に指定できない値です。指定できる値: {allowed}"
 "fault.toml_unknown" = "{line} 行目の “{name}” をこの datarig が認識できません。より新しい datarig が書き込んだか、綴り間違いの可能性があります"
 "fault.shape" = "“{key}” の形式が想定と異なります"
 "fault.keychain.locked" = "キーチェーンがロックされているかアクセスが拒否されました"
