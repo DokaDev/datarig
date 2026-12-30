@@ -220,6 +220,66 @@ fn a_profile_on_unix_sockets_is_never_encrypted() {
     assert!(pg_config(&unknown).is_err());
 }
 
+/// No name server is asked for the folder of a socket, so it may have any character. A server beside it is
+/// still a name.
+#[cfg(unix)]
+#[test]
+fn the_folder_of_a_socket_may_have_any_character() {
+    let of = |dsn: &str| pg_config(&ConnectionConfig { dsn: Some(dsn.into()), ..ConnectionConfig::test_db() });
+    for (dsn, folder) in [
+        ("host='/tmp/pg socket' dbname=app", "/tmp/pg socket"),
+        (r"host=/tmp/pg\ socket dbname=app", "/tmp/pg socket"),
+        ("host='/tmp/a (b)+c@d;e&f=g' dbname=app", "/tmp/a (b)+c@d;e&f=g"),
+        ("host='/tmp/!\"#$*<>?[]^`{|}' dbname=app", "/tmp/!\"#$*<>?[]^`{|}"),
+        ("host='/tmp/e\u{301}' dbname=app", "/tmp/e\u{301}"),
+        ("postgres://%2Ftmp%2Fpg%20socket/app", "/tmp/pg socket"),
+        ("postgres://%2Ftmp%2Fpostgresql%4017/app?sslmode=disable", "/tmp/postgresql@17"),
+    ] {
+        let (cfg, _) = of(dsn).unwrap_or_else(|e| panic!("{dsn}: {e:?}"));
+        assert_eq!(cfg.get_hosts(), [Host::Unix(folder.into())], "{dsn}");
+    }
+    for dsn in ["host='pg socket'", "host='/tmp/pg socket,db test'", "host='/tmp/pg;password=x'"] {
+        assert!(matches!(of(dsn), Err(DbError::Settings(_))), "{dsn}");
+    }
+    // The same in the field for the server, which an address with an encoded name is turned into.
+    let field = |host: &str| pg_config(&ConnectionConfig { host: host.into(), ..ConnectionConfig::test_db() });
+    for folder in ["/tmp/pg socket", "/tmp/a@b", "/tmp/a;b", "/tmp/a=b"] {
+        let (cfg, _) = field(folder).unwrap_or_else(|e| panic!("{folder}: {e:?}"));
+        assert_eq!(cfg.get_hosts(), [Host::Unix(folder.into())], "{folder}");
+    }
+    for host in ["a@b", "a;b", "/tmp/pg;password=x"] {
+        assert!(matches!(field(host), Err(DbError::Settings(_))), "{host}");
+    }
+}
+
+/// What cannot take a piece of the password to a name server is no reason to refuse an address.
+#[test]
+fn an_address_that_leads_to_one_server_only_is_not_refused() {
+    let of = |dsn: &str| pg_config(&ConnectionConfig { dsn: Some(dsn.into()), ..ConnectionConfig::test_db() });
+    for dsn in [
+        "postgres://u:pw@127.0.0.1:/db",
+        "postgres://u:pw@db.test:,other.test:/db",
+        "postgres://u:pw@[::1]:/db",
+        "host='127.0.0.1, 127.0.0.2' port=5432",
+        "host='my cluster' hostaddr=127.0.0.1",
+    ] {
+        assert!(of(dsn).is_ok(), "{dsn}");
+    }
+    // The library takes what follows the first at sign for the server, here as well.
+    for dsn in ["postgres://u:/pw@db.test:/db", "postgres://u:?pw@db.test:/db"] {
+        assert_eq!(of(dsn).unwrap().0.get_hosts(), [Host::Tcp("db.test".into())], "{dsn}");
+    }
+    for dsn in [
+        "postgres://u:12/pw@db.test:/db",
+        "postgres://u:pw@db.test::/db",
+        "host='db.test, my cluster'",
+        "host='my cluster'",
+        "host='db;password=x' hostaddr=127.0.0.1",
+    ] {
+        assert!(matches!(of(dsn), Err(DbError::Settings(_))), "{dsn}");
+    }
+}
+
 #[test]
 fn a_server_message_keeps_a_position_in_the_statement_sent_and_the_hint() {
     let text = || "ERROR: syntax error at end of input".to_owned();

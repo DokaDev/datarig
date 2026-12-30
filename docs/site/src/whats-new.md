@@ -19,9 +19,10 @@ What changed in each release, newest first. For 0.36.0 and earlier, see the rele
 
 - datarig does not connect any more when a piece of the password could be taken for the server's name. Two kinds of
   address that worked before are refused: one with an `@` in its database that is not encoded, such as
-  `mysql://user:password@host/a@b`, and one with `password=` or `pwd=` inside its user or password. In the user, the
-  password and the database, write `@` as `%40`, `/` as `%2F`, `?` as `%3F` and `=` as `%3D`. Then it connects. An
-  address whose server is `localhost` or an IP address is not concerned.
+  `mysql://user:password@host/a@b`, and one with `password=`, `passwd=`, `pass=`,
+  `passfile=` or `pwd=` inside its user or password. In the user, the password and the database, write `@` as `%40`,
+  `/` as `%2F`, `?` as `%3F` and `=` as `%3D`. Then it connects. An address whose server is `localhost` or an IP
+  address is not concerned.
 
 ### Fixed
 
