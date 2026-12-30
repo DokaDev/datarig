@@ -658,8 +658,12 @@ fn the_terminal_theme_says_failed_expr_and_refused_in_its_colours() {
     let sql = &sent[0].0;
     let position = sql[..sql.find("10").unwrap()].chars().count() as u32 + 1;
     let (id, index) = (h.app.tab().exec.query_id, h.app.tabs.active_index());
-    let error =
-        DbError::Server(ServerMessage { text: "ERROR: out of range".into(), position: Some(position), hint: None });
+    let error = DbError::Server(ServerMessage {
+        text: "ERROR: out of range".into(),
+        position: Some(position),
+        hint: None,
+        ..Default::default()
+    });
     h.tab_db(index, DbEvent::Failed { id, error, cancelled: false });
     open_chip(&mut h, 1);
     let (x, y) = find(&mut h, "\u{25be}    10").expect("the value field");

@@ -28,12 +28,13 @@
 "validate.name_taken" = "name already used"
 
 "dsn.err.scheme" = "must start with postgres://, postgresql://, mysql:// or mariadb://"
-"dsn.err.port" = "invalid port “{value}”"
+"dsn.err.port" = "invalid port"
 "dsn.err.encoding" = "invalid %-escape"
-"dsn.err.host" = "invalid host “{value}”"
+"dsn.err.host" = "invalid host"
+"dsn.err.unclear" = "unclear; write @ as %40, / as %2F, ? as %3F, = as %3D"
 "dsn.err.param" = "unsupported parameter “{name}” (only sslmode, sslrootcert, sslcert, sslkey)"
 "dsn.err.param_mysql" = "unsupported parameter “{name}” (a mysql:// URL takes none)"
-"dsn.err.sslmode" = "unknown sslmode “{value}”"
+"dsn.err.sslmode" = "unknown sslmode"
 
 # Password sources: the profile form's storage selector, the errors of each
 # source, the source-change confirmation and the `secrets.default_source` setting.

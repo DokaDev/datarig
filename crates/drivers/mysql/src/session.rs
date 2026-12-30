@@ -56,6 +56,9 @@ impl Target {
     /// The target of `cfg`, with its server public key file read.
     pub(crate) fn of(cfg: &ConnectionConfig) -> Result<Self, DbError> {
         let settings = |why: String| DbError::Settings(Fault::other(why));
+        if cfg.misread_address() {
+            return Err(DbError::Settings(datarig_core::profile::misread_fault()));
+        }
         let some = |s: &str| (!s.is_empty()).then(|| s.to_string());
         let server_key = cfg.server_public_key_file.as_deref().map(crate::server_key::read).transpose()?;
         let tls = cfg.tls().map_err(DbError::Tls)?;
@@ -66,8 +69,8 @@ impl Target {
                 if d.scheme != Scheme::MySql {
                     return Err(settings("not a mysql:// URL".to_string()));
                 }
-                if let Some((k, _)) = d.params.first() {
-                    return Err(settings(format!("a mysql:// URL takes no parameters (it has {k})")));
+                if !d.params.is_empty() {
+                    return Err(settings("a mysql:// URL takes no parameters".to_string()));
                 }
                 // The password the app resolved for the profile, else the URL's own.
                 let password =

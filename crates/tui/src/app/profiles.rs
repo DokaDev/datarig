@@ -564,10 +564,13 @@ impl FieldError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DsnProblem {
     Parse(DsnError),
+    /// It has a part that may be a piece of the password ([`dsn::certain`]).
+    Unclear,
+    /// What a parameter is called is [`dsn::option_name`]'s to say.
     Param(String),
     /// A parameter in a `mysql://` URL, which takes none.
     MySqlParam(String),
-    SslMode(String),
+    SslMode,
 }
 
 impl DsnProblem {
@@ -575,13 +578,15 @@ impl DsnProblem {
         match self {
             DsnProblem::Parse(e) => match e {
                 DsnError::Scheme => Label::DsnErrScheme.into(),
-                DsnError::Port(p) => Msg::DsnErrPort { value: p.clone() },
+                // Never what is written there: it may be a piece of the password.
+                DsnError::Port => Label::DsnErrPort.into(),
                 DsnError::Encoding => Label::DsnErrEncoding.into(),
-                DsnError::Host(h) => Msg::DsnErrHost { value: h.clone() },
+                DsnError::Host => Label::DsnErrHost.into(),
             },
+            DsnProblem::Unclear => Label::DsnErrUnclear.into(),
             DsnProblem::Param(p) => Msg::DsnErrParam { name: p.clone() },
             DsnProblem::MySqlParam(p) => Msg::DsnErrParamMysql { name: p.clone() },
-            DsnProblem::SslMode(v) => Msg::DsnErrSslmode { value: v.clone() },
+            DsnProblem::SslMode => Label::DsnErrSslmode.into(),
         }
     }
 }
@@ -788,6 +793,9 @@ pub struct ProfileForm {
     pub press: super::overlay::Press<FormHit>,
     pub focus: Field,
     pub dsn_problem: Option<DsnProblem>,
+    /// The password was taken out of the DSN as it is written: what stands before one more at sign is the
+    /// rest of it.
+    dsn_password_out: bool,
     /// Save was attempted: "required" errors are shown from now on.
     pub attempted: bool,
     /// A tunnel form opened from a profile form's SSH tunnel list: that profile form, as it
@@ -1073,6 +1081,7 @@ impl ProfileForm {
             press: Default::default(),
             focus: Field::Name,
             dsn_problem: None,
+            dsn_password_out: false,
             attempted: false,
             back_to: None,
             parked_test: None,
@@ -1459,7 +1468,9 @@ impl ProfileForm {
     pub fn set_dsn(&mut self, text: &str, taken: impl Fn(&str) -> bool) {
         self.dsn.set(text.trim());
         self.sync_fields();
-        let base = [self.database.text(), self.host.text()].into_iter().find(|t| !t.trim().is_empty()).unwrap_or("db");
+        // A name is shown everywhere: not one with a password in it.
+        let can_be = |t: &&str| !t.trim().is_empty() && dsn::secret_of_field(t).is_none();
+        let base = [self.database.text(), self.host.text()].into_iter().find(can_be).unwrap_or("db");
         let base = base.trim().to_string();
         let name = if taken(&base) { copy_name(&base, &taken) } else { base };
         self.name.set(&name);
@@ -1586,6 +1597,20 @@ impl ProfileForm {
         };
         self.dsn.set(&dsn::format(&d));
         self.dsn_problem = None;
+        self.dsn_password_out = false;
+    }
+
+    /// What was typed of a password so far may have read as a server or a database, and stands in the
+    /// fields then.
+    fn forget_pieces(&mut self) {
+        let text = self.dsn.text().to_string();
+        let hidden: Vec<&str> = dsn::secrets(&text).into_iter().map(|(from, to)| &text[from..to]).collect();
+        for input in [&mut self.host, &mut self.port, &mut self.user, &mut self.database] {
+            let field = input.text();
+            if !field.is_empty() && hidden.iter().any(|h| h.contains(field)) {
+                input.set("");
+            }
+        }
     }
 
     /// DSN -> fields. On error the fields are left untouched and the problem is shown.
@@ -1593,16 +1618,26 @@ impl ProfileForm {
         let d = match dsn::parse(self.dsn.text()) {
             Ok(d) => d,
             Err(e) => {
+                self.forget_pieces();
                 self.dsn_problem = Some(DsnProblem::Parse(e));
                 return;
             }
         };
+        // One whose server is not known for certain is not taken apart: a piece of the password may be anywhere.
+        let server = self.dsn.text().split('?').next().unwrap_or_default();
+        let signs = server.matches('@').count();
+        self.dsn_password_out &= signs > 0;
+        if !dsn::splits(self.dsn.text()) || self.dsn_password_out && signs > 1 {
+            self.forget_pieces();
+            self.dsn_problem = Some(DsnProblem::Unclear);
+            return;
+        }
         // The URL's parameters first: one the fields cannot hold leaves everything as it is
         // (the driver too).
         if d.scheme == Scheme::MySql
             && let Some((k, _)) = d.params.first()
         {
-            self.dsn_problem = Some(DsnProblem::MySqlParam(k.clone()));
+            self.dsn_problem = Some(DsnProblem::MySqlParam(dsn::option_name(self.dsn.text(), k)));
             return;
         }
         let mut sslmode = None;
@@ -1612,7 +1647,7 @@ impl ProfileForm {
                 "sslmode" => match SSL_MODES.iter().position(|m| m == v) {
                     Some(i) => sslmode = Some(i),
                     None => {
-                        self.dsn_problem = Some(DsnProblem::SslMode(v.clone()));
+                        self.dsn_problem = Some(DsnProblem::SslMode);
                         return;
                     }
                 },
@@ -1620,7 +1655,7 @@ impl ProfileForm {
                 "sslcert" => files[1] = Some(v),
                 "sslkey" => files[2] = Some(v),
                 _ => {
-                    self.dsn_problem = Some(DsnProblem::Param(k.clone()));
+                    self.dsn_problem = Some(DsnProblem::Param(dsn::option_name(self.dsn.text(), k)));
                     return;
                 }
             }
@@ -1661,6 +1696,7 @@ impl ProfileForm {
             // Move a pasted password into the password field and out of the DSN text.
             self.password.set(pw);
             self.dsn.set(&dsn::format(&Dsn { password: None, ..d }));
+            self.dsn_password_out = true;
         }
     }
 

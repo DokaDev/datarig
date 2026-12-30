@@ -3,8 +3,10 @@
 use crate::app::persist;
 use crate::app::*;
 use datarig_core::driver::{CancelFailure, DbError};
-use datarig_core::fault::{ErrorLog, FaultKind};
+use datarig_core::fault::FaultKind;
+use datarig_core::profile::barrier::{Reason, kept};
 use datarig_core::profile::file::Refused;
+use datarig_core::profile::{HIDDEN_DSN, UNSHOWN};
 use datarig_core::tls::{FileProblem, TlsFile, TlsProblem};
 use datarig_core::transport::{DialError, Refusal};
 
@@ -13,9 +15,8 @@ impl App {
     /// [`App::db_error_text`].
     pub(in crate::app) fn event_error_text(&self, ev: &DbEvent) -> String {
         match ev {
-            DbEvent::ConnectFailed { error, .. } | DbEvent::Failed { error, .. } | DbEvent::Lost { error } => {
-                self.db_error_text(error)
-            }
+            DbEvent::ConnectFailed { error, .. } | DbEvent::Lost { error } => self.connect_error_text(error),
+            DbEvent::Failed { error, .. } => self.db_error_text(error),
             // The version the key metadata needs is the structure's too, in its own words.
             DbEvent::Structure { result: Err(DbError::ServerTooOld), .. } => {
                 self.i18n.label(Label::TreeStructureTooOld).to_string()
@@ -80,9 +81,78 @@ impl App {
         self.i18n.msg(&Msg::DbPlanRefusedNotUndone { objects: named.join(", ") }).to_string()
     }
 
+    /// Text `text` of failure `e` of a connection, or that its reason is left out when it has a piece of
+    /// the connection string or its password in it ([`Barrier`]). The app's own words around what a server
+    /// or a library said do not count: a password can be one of them.
+    fn held_back(&self, e: &DbError, text: String) -> String {
+        let holds = |t: &String| self.barrier.holds(t);
+        let held = match e {
+            DbError::AccessDenied(t)
+            | DbError::AuthUnsupported(t)
+            | DbError::MonitorUnsupported(t)
+            | DbError::ReadOnlyUnchecked(t)
+            | DbError::EngineUnconfirmed { greeting: t }
+            | DbError::ServerKeyFile { path: t, .. }
+            | DbError::Tls(TlsProblem::NameMismatch { host: t } | TlsProblem::HostNotCheckable { host: t })
+            | DbError::Transport(DialError::Refused { host: t, .. }) => holds(t),
+            DbError::VersionUnsupported { server, needed } => holds(server) || holds(needed),
+            // Any other: all of it, but for a fixed text.
+            _ => holds(&text) && !Label::ALL.iter().any(|l| self.i18n.label(*l).to_string() == text),
+        };
+        if !held {
+            return text;
+        }
+        // The server's code and the common reasons are told in words of our own.
+        let (said, code) = match e {
+            DbError::Server(m) => (m.text.as_str(), m.code.as_deref()),
+            DbError::AccessDenied(m) => (m.as_str(), None),
+            _ => ("", None),
+        };
+        let (reason, code) = kept(said, code);
+        let reason = reason.map(|r| match r {
+            Reason::LoginRefused => Label::DbReasonLogin,
+            Reason::NoDatabase => Label::DbReasonNoDatabase,
+            Reason::TooMany => Label::DbReasonTooMany,
+            Reason::NotReady => Label::DbReasonNotReady,
+            Reason::WantsTls => Label::DbTlsRequired,
+        });
+        let what = match (reason.map(|r| self.i18n.label(r).to_string()), code) {
+            (Some(r), Some(c)) => format!("{r} ({c})"),
+            (Some(one), None) | (None, Some(one)) => one,
+            (None, None) => return self.i18n.label(Label::DbLeftOut).to_string(),
+        };
+        self.i18n.msg(&Msg::DbLeftOutBut { what }).to_string()
+    }
+
+    /// Why a connection did not open or was lost: also a server's message goes through the barrier, as it
+    /// can repeat what it was sent.
+    pub(in crate::app) fn connect_error_text(&self, e: &DbError) -> String {
+        self.held_back(e, self.db_error_text(e))
+    }
+
     /// A database failure as the UI says it: the server's own message as it is (it is data),
-    /// anything else in words, with its raw detail in the error log.
+    /// anything else in words, with its raw detail in the error log. What is about the connection goes
+    /// through the barrier; an answer to a statement does not, as it has the statement's words in it.
     pub(in crate::app) fn db_error_text(&self, e: &DbError) -> String {
+        let text = self.db_error_words(e);
+        match e {
+            DbError::Settings(_)
+            | DbError::Connection(_)
+            | DbError::Transport(_)
+            | DbError::Tls(_)
+            | DbError::AccessDenied(_)
+            | DbError::AuthUnsupported(_)
+            | DbError::VersionUnsupported { .. }
+            | DbError::EngineUnconfirmed { .. }
+            | DbError::MonitorUnsupported(_)
+            | DbError::ReadOnlyUnchecked(_)
+            | DbError::ServerKeyFile { .. }
+            | DbError::CancelNotTaken(_) => self.held_back(e, text),
+            _ => text,
+        }
+    }
+
+    fn db_error_words(&self, e: &DbError) -> String {
         let label = match e {
             DbError::Server(m) => return m.text.clone(),
             DbError::NeedsNoTransaction(s)
@@ -290,18 +360,22 @@ impl App {
                 return self.i18n.msg(&Msg::DbPasswordTooLong { max: max.to_string() }).to_string();
             }
             DbError::ServerKeyFile { path, fault: Some(f) } => {
-                ErrorLog::new(self.paths.errors_log()).record("db.server_key", f);
+                self.error_log().record("db.server_key", f);
                 let error = self.i18n.msg(&persist::fault_reason(f)).to_string();
                 return self.i18n.msg(&Msg::DbServerKeyUnreadable { path: path.clone(), error }).to_string();
             }
             DbError::NotRepeatable(r) => return self.i18n.msg(&crate::app::pages::why(r)).to_string(),
             DbError::Settings(f) => {
-                ErrorLog::new(self.paths.errors_log()).record("db.settings", f);
-                Label::DbSettings
+                self.error_log().record("db.settings", f);
+                match f.kind {
+                    // What to do about it: such a connection may have worked in an earlier version.
+                    FaultKind::ServerUnclear => Label::DbServerUnclear,
+                    _ => Label::DbSettings,
+                }
             }
             DbError::Transport(e) => return self.dial_error_text(e),
             DbError::Connection(f) => {
-                ErrorLog::new(self.paths.errors_log()).record("db.connection", f);
+                self.error_log().record("db.connection", f);
                 network_reason(&f.kind)
             }
         };
@@ -327,7 +401,7 @@ impl App {
 
     /// Why a TLS connection was not made, in words; a fault's detail goes to the error log.
     pub(in crate::app) fn tls_problem_text(&self, p: &TlsProblem) -> String {
-        let log = |f: &datarig_core::fault::Fault| ErrorLog::new(self.paths.errors_log()).record("db.tls", f);
+        let log = |f: &datarig_core::fault::Fault| self.error_log().record("db.tls", f);
         let file_name = |f: TlsFile| {
             let label = match f {
                 TlsFile::Ca => Label::TlsFileCa,
@@ -336,17 +410,23 @@ impl App {
             };
             self.i18n.label(label).to_string()
         };
+        // A path that the connection string names.
+        let shown = |path: &str| {
+            let hidden = self.barrier.holds(path) || datarig_core::profile::dsn::secret_of_field(path).is_some();
+            if hidden { HIDDEN_DSN.to_string() } else { path.to_string() }
+        };
         let msg: Msg = match p {
-            TlsProblem::UnknownMode(mode) => Msg::TlsUnknownMode { mode: mode.clone() },
+            // Never the word itself: a password may have been written there.
+            TlsProblem::UnknownMode(_) => Msg::TlsUnknownMode { mode: UNSHOWN.to_string() },
             TlsProblem::DsnUnreadable => Label::TlsDsnUnreadable.into(),
             TlsProblem::NeedsCaFile => Label::TlsNeedsCa.into(),
             TlsProblem::CertWithoutKey => Label::TlsCertWithoutKey.into(),
             TlsProblem::KeyWithoutCert => Label::TlsKeyWithoutCert.into(),
             TlsProblem::PathRelative { file, path } => {
-                Msg::TlsPathRelative { file: file_name(*file), path: path.clone() }
+                Msg::TlsPathRelative { file: file_name(*file), path: shown(path) }
             }
             TlsProblem::File { file, path, problem } => {
-                let (file, path) = (file_name(*file), path.clone());
+                let (file, path) = (file_name(*file), shown(path));
                 match problem {
                     FileProblem::Unreadable(f) => {
                         log(f);
@@ -387,7 +467,7 @@ impl App {
     /// A failure of the transport a session reaches its server through (a tunnel),
     /// in words; the far end's message or the fault's detail goes to the error log.
     pub(in crate::app) fn dial_error_text(&self, e: &DialError) -> String {
-        let log = |f: &datarig_core::fault::Fault| ErrorLog::new(self.paths.errors_log()).record("db.transport", f);
+        let log = |f: &datarig_core::fault::Fault| self.error_log().record("db.transport", f);
         let msg = match e {
             DialError::NotOpen => return self.i18n.label(Label::DialNotOpen).to_string(),
             DialError::Timeout(d) => Msg::DialTimeout { elapsed: *d },

@@ -69,7 +69,7 @@ fn fail(h: &mut Harness, error: DbError) {
 
 /// A server message at 1-based character `position` of the statement.
 fn at(text: &str, position: Option<u32>) -> DbError {
-    DbError::Server(ServerMessage { text: text.into(), position, hint: None })
+    DbError::Server(ServerMessage { text: text.into(), position, hint: None, ..Default::default() })
 }
 
 /// `shop.users` open and answered, the grid focused, nothing sent since.

@@ -79,7 +79,11 @@ fn tls_settings_come_from_the_fields_or_a_postgres_dsn() {
     let t = kv.tls().unwrap();
     assert_eq!((t.mode, t.ca_file), (TlsMode::Prefer, None));
     let bad = ConnectionConfig { dsn: Some("host=h sslmode=verify".into()), ..pg.clone() };
+    assert_eq!(bad.tls(), Err(TlsProblem::DsnUnreadable));
+    let bad = ConnectionConfig { sslmode: "verify".into(), ..pg.clone() };
     assert_eq!(bad.tls(), Err(TlsProblem::UnknownMode("verify".into())));
+    let bad = ConnectionConfig { dsn: Some("host=h sslrootcert=ca.pem".into()), ..pg.clone() };
+    assert!(matches!(bad.tls(), Err(TlsProblem::PathRelative { path, .. }) if path == HIDDEN_DSN));
     // A URL the profile keeps as written (several hosts): its parameters still count.
     let hosts = ConnectionConfig { dsn: Some("postgres://u@h1,h2/db?sslmode=require".into()), ..pg.clone() };
     assert_eq!(hosts.tls().map(|t| t.mode), Ok(TlsMode::VerifyCa), "require, and the field's CA file");
@@ -142,4 +146,16 @@ fn a_database_file_is_never_exposed_and_its_path_is_its_address() {
     let pg = ConnectionConfig { driver: "postgres".into(), ..c };
     assert!(!pg.opens_file() && pg.exposed());
     assert_eq!(pg.endpoint().0, "db.example:5432");
+}
+
+#[test]
+fn a_name_with_something_else_in_it_is_not_repeated() {
+    assert_eq!((shown_user("me"), shown_user("me:pw")), ("me".to_string(), "me:…".to_string()));
+    for name in ["ssh://me:pw@h", "me:pw@h", "Server=h;Pwd=pw", "host=h password=pw"] {
+        assert_eq!((shown_name(name), shown_typed(name)), (UNSHOWN, UNSHOWN), "{name}");
+    }
+    for name in ["bastion", "my bastion", "test-2"] {
+        assert_eq!((shown_name(name), shown_typed(name)), (name, name));
+    }
+    assert_eq!(shown_typed("work/shop"), "work/shop");
 }

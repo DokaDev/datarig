@@ -43,9 +43,9 @@ fn ipv6_hosts() {
     let d = parse("postgres://[2001:db8::7]/db").unwrap();
     assert_eq!((d.host.as_str(), d.port), ("2001:db8::7", None));
     assert_eq!(format(&d), "postgres://[2001:db8::7]/db");
-    assert!(matches!(parse("postgres://[::1/db"), Err(DsnError::Host(_))));
-    assert!(matches!(parse("postgres://::1/db"), Err(DsnError::Host(_))));
-    assert!(matches!(parse("postgres://[::1]x/db"), Err(DsnError::Host(_))));
+    assert!(matches!(parse("postgres://[::1/db"), Err(DsnError::Host)));
+    assert!(matches!(parse("postgres://::1/db"), Err(DsnError::Host)));
+    assert!(matches!(parse("postgres://[::1]x/db"), Err(DsnError::Host)));
 }
 
 #[test]
@@ -66,12 +66,12 @@ fn percent_encoding() {
 fn errors() {
     assert_eq!(parse("redis://h/db"), Err(DsnError::Scheme));
     assert_eq!(parse("host=localhost port=5432"), Err(DsnError::Scheme));
-    assert_eq!(parse("postgres://h:abc/db"), Err(DsnError::Port("abc".into())));
-    assert_eq!(parse("postgres://h:0/db"), Err(DsnError::Port("0".into())));
-    assert_eq!(parse("postgres://h:70000/db"), Err(DsnError::Port("70000".into())));
-    assert_eq!(parse("postgres://h:/db"), Err(DsnError::Port(String::new())));
-    assert!(matches!(parse("postgres://h1,h2/db"), Err(DsnError::Host(_))));
-    assert!(matches!(parse("postgres://h1:1:2/db"), Err(DsnError::Host(_))));
+    assert_eq!(parse("postgres://h:abc/db"), Err(DsnError::Port));
+    assert_eq!(parse("postgres://h:0/db"), Err(DsnError::Port));
+    assert_eq!(parse("postgres://h:70000/db"), Err(DsnError::Port));
+    assert_eq!(parse("postgres://h:/db"), Err(DsnError::Port));
+    assert!(matches!(parse("postgres://h1,h2/db"), Err(DsnError::Host)));
+    assert!(matches!(parse("postgres://h1:1:2/db"), Err(DsnError::Host)));
 }
 
 #[test]

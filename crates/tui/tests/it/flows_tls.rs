@@ -141,7 +141,8 @@ fn tls_failures_read_as_what_went_wrong() {
         (TlsProblem::ClientCertRejected, "refused the client certificate"),
         (TlsProblem::NeedsCaFile, "against a CA file, and the profile names none"),
         (TlsProblem::CertWithoutKey, "needs its key file"),
-        (TlsProblem::UnknownMode("verify".into()), "“verify” is not one this driver knows"),
+        // The word is not repeated: it may be a password in the wrong line.
+        (TlsProblem::UnknownMode("verify".into()), "the SSL mode “…” is not one this driver knows"),
         (
             TlsProblem::File { file: TlsFile::Key, path: "/k.pem".into(), problem: FileProblem::Encrypted },
             "/k.pem is protected by a passphrase",

@@ -176,7 +176,7 @@ impl App {
         let sql = |s: &str| super::runlog::excerpt(s, 60);
         let m = match e {
             SessionError::NotFound { preset, by: PickedBy::Profile } => {
-                Msg::SessionNotFoundProfile { name, preset: preset.clone() }
+                Msg::SessionNotFoundProfile { name, preset: datarig_core::profile::shown_name(preset).to_string() }
             }
             SessionError::NotFound { preset, by: PickedBy::Environment(env) } => {
                 let dbms = cfg.dbms().map_or_else(String::new, |d| d.display().to_string());
@@ -921,9 +921,11 @@ impl App {
         let session = self.open_session_as(&cfg, SessionRole::Query, target, seq, Default::default(), statements);
         let state = match session {
             Some(_) => TestState::Running,
-            None => {
-                TestState::Failed(self.i18n.msg(&Msg::ConnUnknownDriver { driver: cfg.driver.clone() }).to_string())
-            }
+            None => TestState::Failed(
+                self.i18n
+                    .msg(&Msg::ConnUnknownDriver { driver: datarig_core::profile::shown_name(&cfg.driver).to_string() })
+                    .to_string(),
+            ),
         };
         if let Some(session) = session {
             self.session_test = Some(SessionTest {
@@ -980,7 +982,7 @@ impl App {
                 }
             }
             DbEvent::ConnectFailed { error, .. } => {
-                (Msg::TestSessionFailed { error: self.db_error_text(&error) }, Level::Error)
+                (Msg::TestSessionFailed { error: self.connect_error_text(&error) }, Level::Error)
             }
             _ => return,
         };

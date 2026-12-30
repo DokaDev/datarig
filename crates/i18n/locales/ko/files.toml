@@ -106,6 +106,7 @@
 "io.other" = "예상하지 못한 파일 시스템 오류(자세한 내용은 errors.log 확인)"
 "fault.toml" = "TOML 오류"
 "fault.toml_line" = "{line}번째 줄 TOML 오류"
+"fault.toml_not_one_of" = "{line}번째 줄의 {key}에 쓸 수 없는 값입니다. 쓸 수 있는 값: {allowed}"
 "fault.toml_unknown" = "{line}번째 줄의 “{name}”은(는) 이 datarig가 모르는 이름입니다. 더 새로운 datarig가 썼거나 철자가 틀렸을 수 있습니다"
 "fault.shape" = "“{key}” 형식이 올바르지 않음"
 "fault.keychain.locked" = "키체인이 잠겨 있거나 접근이 거부됨"

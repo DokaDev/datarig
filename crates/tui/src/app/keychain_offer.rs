@@ -13,7 +13,7 @@
 
 use super::overlay::{Confirm, ConfirmAction, Overlay};
 use super::*;
-use datarig_core::fault::{ErrorLog, Fault};
+use datarig_core::fault::Fault;
 use datarig_core::secret::Guarded;
 use datarig_core::secret::offer::{self, Answer, Facts, Host, OfferState, Timed};
 
@@ -86,7 +86,7 @@ impl App {
             && let Err(e) = offer::save(&file, &state)
         {
             self.keychain_state_unwritable = true;
-            ErrorLog::new(self.paths.errors_log()).record("keychain.offer", &Fault::io_at(&e, &file));
+            self.error_log().record("keychain.offer", &Fault::io_at(&e, &file));
         }
     }
 
@@ -143,7 +143,7 @@ impl App {
         let Ok(state) = offer::load(&file) else { return };
         let state = OfferState { answer: Some(answer), ..state };
         if let Err(e) = offer::save(&file, &state) {
-            ErrorLog::new(self.paths.errors_log()).record("keychain.offer", &Fault::io_at(&e, &file));
+            self.error_log().record("keychain.offer", &Fault::io_at(&e, &file));
         }
     }
 }

@@ -316,6 +316,9 @@ async fn connecting_fails_by_stage() {
     let at = |host: &str, port| datarig_ssh::Hop { host: host.into(), port, user: USER.into(), auth: auth() };
     let e = Tunnel::open(at("datarig-no-such-host.invalid", 22), options(), env(&d), trusting()).await.err().unwrap();
     assert!(matches!(e.kind, ErrorKind::HostNotFound(_)), "{e:?}");
+    // A whole address in the place of the name is not looked up.
+    let e = Tunnel::open(at("h;password=x", 22), options(), env(&d), trusting()).await.err().unwrap();
+    assert!(matches!(&e.kind, ErrorKind::HostNotFound(f) if f.detail.contains("something else")), "{e:?}");
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let e = Tunnel::open(at("127.0.0.1", closed), options(), env(&d), trusting()).await.err().unwrap();
     assert!(matches!(e.kind, ErrorKind::Connect(_)), "{e:?}");

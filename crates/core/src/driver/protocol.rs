@@ -117,6 +117,8 @@ pub struct ServerMessage {
     pub position: Option<u32>,
     /// The server's suggestion of what to do about it.
     pub hint: Option<String>,
+    /// The code of the error, where the text does not have it (PostgreSQL's SQLSTATE).
+    pub code: Option<String>,
 }
 
 impl ServerMessage {
@@ -157,7 +159,7 @@ impl std::fmt::Debug for ServerMessage {
 
 impl From<String> for ServerMessage {
     fn from(text: String) -> Self {
-        Self { text, position: None, hint: None }
+        Self { text, ..Self::default() }
     }
 }
 

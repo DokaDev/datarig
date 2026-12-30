@@ -146,6 +146,7 @@ use datarig_core::engine::Rules;
 use datarig_core::migrate::{self, Keychain};
 use datarig_core::paths::Paths;
 use datarig_core::policy::Policies;
+use datarig_core::profile::barrier::Barrier;
 use datarig_core::profile::folder::{FolderPath, Folders};
 use datarig_core::profile::{ConnectionConfig, ProfileId};
 use datarig_core::secret::{DefaultSource, Kept, MemoryStore, SecretStore, Secrets, SourceError, SourceKind, Stores};
@@ -671,6 +672,8 @@ pub struct App {
     migration: Option<migrate::Input>,
     /// Data and state directories (the one-time notices live in the state directory).
     paths: Paths,
+    /// What no text about a connection may have in it, on the screen or in the error log.
+    barrier: Barrier,
     /// The launch-time migration runs in the background; config saves wait for it
     /// (`persist_deferred`).
     migrating: bool,
@@ -954,6 +957,7 @@ impl App {
             env: password::process_env(),
             migration: (config_error.is_none() && cfg.needs_migration()).then(|| migrate::Input::new(cfg)),
             paths: Paths::default(),
+            barrier: Barrier::default(),
             migrating: false,
             persist_deferred: false,
             deferred_startup: None,
@@ -1046,13 +1050,19 @@ impl App {
         self.secrets = Secrets::with_stores(stores);
     }
 
+    /// The error log: nothing that the barrier holds back gets into it.
+    fn error_log(&self) -> datarig_core::fault::ErrorLog {
+        datarig_core::fault::ErrorLog::new(self.paths.errors_log(), self.barrier.clone())
+    }
+
     /// Where the app keeps its data and state (the binary passes [`Paths::from_env`]; without
     /// this call nothing is written there).
     pub fn set_paths(&mut self, paths: Paths) {
         self.spill = paths.state.as_deref().map(|s| Arc::new(datarig_core::results::spill::SpillDir::new(s)));
         self.paths = paths;
+        self.error_log().restrict();
         if let Some(f) = self.config_fault.take() {
-            datarig_core::fault::ErrorLog::new(self.paths.errors_log()).record("error.config", &f);
+            self.error_log().record("error.config", &f);
         }
     }
 

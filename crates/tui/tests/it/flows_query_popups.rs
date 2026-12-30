@@ -352,8 +352,12 @@ fn a_server_error_is_said_when_the_popup_opens_again() {
     let position = sql[..sql.find("10").unwrap()].chars().count() as u32 + 1;
     let id = h.app.tab().exec.query_id;
     let index = h.app.tabs.active_index();
-    let error =
-        DbError::Server(ServerMessage { text: "ERROR: out of range".into(), position: Some(position), hint: None });
+    let error = DbError::Server(ServerMessage {
+        text: "ERROR: out of range".into(),
+        position: Some(position),
+        hint: None,
+        ..Default::default()
+    });
     h.tab_db(index, DbEvent::Failed { id, error, cancelled: false });
     let bar = row_text(h.draw(120, 34).backend().buffer(), h.app.layout.results.y + 1);
     assert!(bar.contains("failed"), "{bar}");

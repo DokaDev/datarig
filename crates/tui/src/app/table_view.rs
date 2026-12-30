@@ -119,9 +119,8 @@ impl App {
             Unreadable::NotAFile => Fault::other(format!("{at}: not a plain file")),
         };
         let why = fault_reason(&fault);
-        if let Some(log) = self.paths.errors_log()
-            && let Some(w) = self.table_view_writer()
-        {
+        let log = self.error_log();
+        if let Some(w) = self.table_view_writer() {
             w.log(LogLine { log, context: "table_view.unreadable", fault });
         }
         match u {
@@ -522,7 +521,7 @@ impl App {
         };
         self.table_view.seq += 1;
         let seq = self.table_view.seq;
-        let log = self.paths.errors_log();
+        let log = self.error_log();
         let Some(writer) = self.table_view_writer() else {
             let error = std::io::Error::other("the writer thread cannot start");
             return out.send(AppEvent::TableView(Saved { seq, path, result: Err(error) }));
