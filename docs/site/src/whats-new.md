@@ -3,9 +3,9 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
-## 0.67.1 (2026-12-29)
+## 0.67.1 (2026-12-30)
 
-**This version stops datarig from showing passwords of your connection settings and from writing them to its log file.** 0.67.0 did so when the password is written in the connection string (`dsn`) itself in certain ways, or in a place that is not meant for it. The code is there since 0.1.0, so take every version from 0.1.0 to 0.67.0 as affected. Only 0.67.0 was run to see it. A plain address such as `postgres://user:password@host/db`, without special characters in the password, is not affected. Nor is a password in its own field or in the keychain, unless you typed it as a part of an address. The ways of writing are listed under Security. If one of them is yours, please do this:
+**This version stops datarig from showing passwords of your connection settings and from writing them to its log file.** 0.67.0 did so when the password is written in the connection string (`dsn`) itself in certain ways, or in a place that is not meant for it. The code is there since 0.1.0, so take every version from 0.1.0 to 0.67.0 as affected. Only 0.67.0 was run to see it. A plain address such as `postgres://user:password@host/db`, without special characters in the password, is not affected. Nor is a password in its own field or in the keychain, unless you typed it as a part of an address. The ways of writing are listed under Security, and the details are in the [security advisory](https://github.com/DokaDev/datarig/security/advisories/GHSA-qq3x-g6m4-jfh9). If one of them is yours, please do this:
 
 - **Move the password to the keychain.** Open the connection's form, put the password into its own field, choose the keychain, and take it out of the connection string. See that no `;` with options is left in the host or the database, and no piece of the password in the user.
 - **Look through the log file.** It is `errors.log` in `~/Library/Application Support/datarig/state` on macOS, in `~/.local/state/datarig` on Linux and in `%LOCALAPPDATA%\datarig` on Windows, or where `DATARIG_STATE_DIR` or `XDG_STATE_HOME` say. Search it for your password, and for lines with `unknown option` or `takes no parameters`. Delete those lines, or the whole file: datarig makes a new one. This update does not clean it.
@@ -53,6 +53,9 @@ What changed in each release, newest first. For 0.36.0 and earlier, see the rele
 - When a server's or a library's reason has a piece of the password in it, the reason is left out, on the screen when
   connecting and in `errors.log`. The error's code and the common reasons are still told.
 - On macOS, Linux and other Unix, only you can read `errors.log` from now on. What is in it already stays there.
+- On Linux, datarig uses a newer version of the library that it reaches the keychain with (zbus 6.11.0), with a fix
+  for a published problem: another program that may send it messages over D-Bus could end its connection to the
+  keychain or use up its memory ([RUSTSEC-2026-0740](https://rustsec.org/advisories/RUSTSEC-2026-0740.html)).
 
 ## 0.67.0 (2026-12-29)
 
