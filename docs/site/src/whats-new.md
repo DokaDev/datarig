@@ -94,14 +94,20 @@ What changed in each release, newest first. For 0.36.0 and earlier, see the rele
 
 ### Security
 
+- **Worth checking.** 0.67.1 did not close every way in which a password in the connection settings was shown, looked up
+  as a part of a server's name or written to `errors.log`. This version closes the rest that a program can know. The
+  [security advisory](https://github.com/DokaDev/datarig/security/advisories/GHSA-qq3x-g6m4-jfh9) says which addresses
+  it concerns and what to do.
 - The form hides more of an address that datarig cannot read for certain.
 
 ## 0.67.1 (2026-12-30)
 
-**This version stops datarig from showing passwords of your connection settings and from writing them to its log file.** 0.67.0 did so when the password is written in the connection string (`dsn`) itself in certain ways, or in a place that is not meant for it. The code is there since 0.1.0, so take every version from 0.1.0 to 0.67.0 as affected. Only 0.67.0 was run to see it. A plain address such as `postgres://user:password@host/db`, without special characters in the password, is not affected. Nor is a password in its own field or in the keychain, unless you typed it as a part of an address. The ways of writing are listed under Security, and the details are in the [security advisory](https://github.com/DokaDev/datarig/security/advisories/GHSA-qq3x-g6m4-jfh9). If one of them is yours, please do this:
+**0.67.1 did not fix all of it: please update to 0.68.0.** A login (`user:password@server`), or options with a password, written with percent signs in the place of the server's name was still shown and looked up with the password in it. That holds for the Host field on every server engine, for connection strings and for the host of an SSH tunnel, whose password is in `errors.log` as well. "What was left in 0.67.1" in the [security advisory](https://github.com/DokaDev/datarig/security/advisories/GHSA-qq3x-g6m4-jfh9) lists the ways of writing that were found, and what to do.
+
+**This version stops datarig from showing passwords of your connection settings and from writing them to its log file, but for the case above.** 0.67.0 did so when the password is written in the connection string (`dsn`) itself in certain ways, or in a place that is not meant for it. The code is there since 0.1.0, so take every version from 0.1.0 to 0.67.0 as affected, and 0.67.1 by the case above. Only 0.67.0 was run to see it. A plain address such as `postgres://user:password@host/db`, without special characters in the password, is not affected. Nor is a password in its own field or in the keychain, unless you typed it as a part of an address. The ways of writing are listed under Security, and the details are in the [security advisory](https://github.com/DokaDev/datarig/security/advisories/GHSA-qq3x-g6m4-jfh9). If one of them is yours, please do this:
 
 - **Move the password to the keychain.** Open the connection's form, put the password into its own field, choose the keychain, and take it out of the connection string. See that no `;` with options is left in the host or the database, and no piece of the password in the user.
-- **Look through the log file.** It is `errors.log` in `~/Library/Application Support/datarig/state` on macOS, in `~/.local/state/datarig` on Linux and in `%LOCALAPPDATA%\datarig` on Windows, or where `DATARIG_STATE_DIR` or `XDG_STATE_HOME` say. Search it for your password, and for lines with `unknown option` or `takes no parameters`. Delete those lines, or the whole file: datarig makes a new one. This update does not clean it.
+- **Look through the log file.** It is `errors.log` in `~/Library/Application Support/datarig/state` on macOS, in `~/.local/state/datarig` on Linux and in `%LOCALAPPDATA%\datarig` on Windows, or where `DATARIG_STATE_DIR` or `XDG_STATE_HOME` say. Search it for your password, and for lines with `unknown option`, `takes no parameters` or `ssh.failed`. Delete those lines, or the whole file: datarig makes a new one. This update does not clean it.
 - **Change the password** in these three cases: you connected with an address that has `;password=` in it, or with another one that Security names for the look-up of a server; your screen, a screenshot or that log was shared with others, for example in a bug report; or others use the same machine: before this version the log was not closed to them. On macOS the folder it is in is, on Linux that depends on your home folder.
 
 **Two kinds of address that worked before are refused now**, as a piece of the password could be taken for the server's name. See Changed for how to write them.
@@ -135,15 +141,18 @@ What changed in each release, newest first. For 0.36.0 and earlier, see the rele
 - **Worth checking.** An address you typed letter by letter in the form, with an `@` in its password that is not
   encoded, could be taken apart wrongly: a piece of the password was shown and saved as part of the user.
 - **Worth checking.** With `sqlserver://host;user=...;password=...` and no port, datarig asked the system to look up
-  everything after `//` as the server's name, with the password in it. This was seen in a run. Known from the code
-  only: the same could happen with such options in the Host field or in the host of an SSH tunnel, and on PostgreSQL
-  with an `@` in the password that is not encoded, when the address has other parameters. Whether the system passed
+  everything after `//` as the server's name, with the password in it. The same happened with a login or such options
+  in the Host field or in the host of an SSH tunnel, and on PostgreSQL with an `@` in the password that is not encoded,
+  when the address has other parameters. All of this was seen in runs of 0.67.0. Whether the system passed
   such a name on to a name server (DNS) was not observed. It is possible.
 - A password written where it does not belong was shown, and in part written to `errors.log`: as the value of
-  `password_source`, `id` or `color`, as `auth` or in the user (`user:password`) of an SSH tunnel, in an address given
+  `password_source`, `id` or `color`, as `auth` or in the user (`user:password`) of an SSH tunnel, in the
+  host of an SSH tunnel (`user:password@server`, `server;password=...`: all of it is in `errors.log`), in an address given
   as a tunnel's name or typed after `:conn` or `:monitor`, and in the program's options `--config` and `--password`.
-- datarig now shows an address only when it is certain which part is which. Otherwise you see `(DSN)`. Messages no
-  longer repeat a part of an address, or a value that does not belong where it is.
+- datarig now shows an address only when it is certain which part is which. Otherwise you see `(DSN)`. A server's name
+  with percent signs is an exception in this version, fixed in 0.68.0. Messages no longer repeat a part of an address,
+  or a value that does not belong where it is. An unknown program option is repeated without what follows its `=`. A
+  password written right after a long option (`--passwordPW`) is still repeated, on the terminal only.
 - When a server's or a library's reason has a piece of the password in it, the reason is left out, on the screen when
   connecting and in `errors.log`. The error's code and the common reasons are still told.
 - On macOS, Linux and other Unix, only you can read `errors.log` from now on. What is in it already stays there.
