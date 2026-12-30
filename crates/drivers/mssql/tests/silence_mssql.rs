@@ -142,7 +142,7 @@ async fn a_statement_may_take_longer_than_the_librarys_limit() {
         c.run("CREATE TABLE #zz_own (v int); INSERT #zz_own VALUES (0)").await;
         // It never waits for a lock; a change may still take long (a trigger, an index).
         let step = Step {
-            sql: format!("WAITFOR DELAY '00:00:{}'; UPDATE #zz_own SET v = 5", LONG.as_secs()),
+            sql: format!("WAITFOR DELAY '00:00:{}'; UPDATE #zz_own SET v = 5", LONG.as_secs()).into(),
             expect: Expect::Affected(1),
             origin: Origin::Row(0),
             one: false,

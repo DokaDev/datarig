@@ -592,11 +592,11 @@ fn an_apply_in_flight_is_reported_whatever_the_sessions_say_meanwhile() {
     let shown: Vec<&str> = lines
         .iter()
         .filter_map(|l| match l {
-            PreviewLine::Step { sql, .. } => Some(sql.as_str()),
+            PreviewLine::Step { sql, .. } => Some(&**sql),
             _ => None,
         })
         .collect();
-    assert_eq!(shown, steps.iter().map(|s| s.sql.as_str()).collect::<Vec<_>>(), "{lines:?}");
+    assert_eq!(shown, steps.iter().map(|s| &*s.sql).collect::<Vec<_>>(), "{lines:?}");
     h.key(KeyCode::Char('c'));
     let copied: String = steps.iter().map(|s| format!("{};\n", s.sql)).collect();
     assert_eq!(clipboard.last(), Some(copied), "what was sent is copied");
@@ -704,9 +704,9 @@ fn what_was_sent_is_shown_after_its_session_is_gone() {
         let shown: Vec<&str> = v
             .lines
             .iter()
-            .filter_map(|l| if let PreviewLine::Step { sql, .. } = l { Some(sql.as_str()) } else { None })
+            .filter_map(|l| if let PreviewLine::Step { sql, .. } = l { Some(&**sql) } else { None })
             .collect();
-        let sent: Vec<&str> = steps.iter().map(|s| s.sql.as_str()).collect();
+        let sent: Vec<&str> = steps.iter().map(|s| &*s.sql).collect();
         assert_eq!(shown, sent, "{how}");
     }
 }

@@ -217,7 +217,7 @@ fn the_apply_is_asked_on_the_status_line_and_y_sends_it() {
     );
     let (_, steps, tx) = applies(&mut h).expect("y sends the Apply");
     assert_eq!(tx, ApplyTx::Commit);
-    assert!(steps.iter().any(|s| s.sql == UPDATE_1) && steps.iter().any(|s| s.sql == CHECK_1));
+    assert!(steps.iter().any(|s| *s.sql == *UPDATE_1) && steps.iter().any(|s| *s.sql == *CHECK_1));
     assert!(asked(&h).is_none());
     assert!(edits(&h).applying.is_some());
     // `:apply` asks the same.
@@ -628,7 +628,7 @@ fn the_dialog_opens_for_an_environment_that_confirms_writes_in_the_sql_view() {
     assert!(asked(&h).is_none());
     assert_eq!(h.overlay_kind(), Some(OverlayKind::EditPreview));
     let v = h.app.edit_preview_view().expect("open");
-    assert!(v.lines.iter().any(|l| matches!(l, PreviewLine::Step { sql, .. } if sql == UPDATE_1)), "{:?}", v.lines);
+    assert!(v.lines.iter().any(|l| matches!(l, PreviewLine::Step { sql, .. } if **sql == *UPDATE_1)), "{:?}", v.lines);
     h.key(KeyCode::Char('y'));
     assert!(applies(&mut h).is_some(), "y in the dialog applies");
 }

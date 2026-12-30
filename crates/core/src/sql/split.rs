@@ -90,6 +90,11 @@ fn unsplit(src: &str, d: Dialect, state: LexState) -> Vec<Statement> {
 /// …; END`, after `EXPLAIN [QUERY PLAN]` too), which ends at the `END` that follows a `;`
 /// there. A `/*! … */` comment is a comment in SQLite ([`split_in`] of [`Dialect::Sqlite`]).
 pub fn split_sqlite(src: &str) -> Vec<Statement> {
+    split_sqlite_tokens(src, &super::lexer::sqlite::lex(src))
+}
+
+/// [`split_sqlite`] of a text whose tokens are read already.
+pub fn split_sqlite_tokens(src: &str, tokens: &[super::lexer::Token]) -> Vec<Statement> {
     /// Where a statement is, as far as a trigger's body goes.
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum At {
@@ -113,7 +118,7 @@ pub fn split_sqlite(src: &str) -> Vec<Statement> {
     let mut body_end = 0;
     let mut at = At::Start;
     let mut explain_words = 0;
-    for t in super::lexer::sqlite::lex(src) {
+    for t in tokens {
         if t.is_trivia() {
             continue;
         }

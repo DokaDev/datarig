@@ -474,7 +474,7 @@ async fn one_or_all_reads_the_columns_of_the_table_its_schema_names() {
     b.set(&[(0, 1)], &text("all"), e.orig());
     let plan = e.plan(&mut c, &b, &[(0, Choice::All)]).await;
     let read = &plan.steps[1];
-    assert_eq!(read.sql, format!(r#"SELECT * FROM "public"."{name}" WHERE false"#));
+    assert_eq!(*read.sql, *format!(r#"SELECT * FROM "public"."{name}" WHERE false"#));
     assert_eq!(read.expect, Expect::Columns(vec!["k".into(), "v".into()]));
     let temporary = format!("SELECT k, v, w FROM pg_temp.{name} ORDER BY w");
     let text_rows = |rows: &[&[Option<&str>]]| -> Vec<Vec<Cell>> {

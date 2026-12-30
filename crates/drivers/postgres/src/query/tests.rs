@@ -1504,7 +1504,7 @@ mod terminal {
         use datarig_core::edit::{Expect, Origin, Step};
 
         fn steps(table: &str) -> Vec<Step> {
-            let step = |sql: String, expect| Step { sql, expect, origin: Origin::Row(0), one: false };
+            let step = |sql: String, expect| Step { sql: sql.into(), expect, origin: Origin::Row(0), one: false };
             vec![
                 step(format!("SELECT 1 FROM {table} WHERE id = 1 FOR UPDATE NOWAIT"), Expect::Rows(1)),
                 step(format!("UPDATE {table} SET v = 'applied' WHERE id = 1 AND v = 'a'"), Expect::Affected(1)),
@@ -1610,7 +1610,7 @@ mod terminal {
             let mut s = Session::open(&url).await;
             s.run_all(&["SET DateStyle = 'SQL, DMY'"], None).await;
             let sql = format!("UPDATE {table} SET v = 'b' WHERE id = 1 RETURNING id, d");
-            let step = Step { sql, expect: Expect::Affected(1), origin: Origin::Row(0), one: false };
+            let step = Step { sql: sql.into(), expect: Expect::Affected(1), origin: Origin::Row(0), one: false };
             let events = s.apply(&[step], ApplyTx::Commit, &Hooks::default()).await;
             let returned = events.iter().find_map(|e| match e {
                 DbEvent::Applied { result: Ok(steps), .. } => steps.first().and_then(|s| s.returned.clone()),

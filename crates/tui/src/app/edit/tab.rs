@@ -222,7 +222,7 @@ impl App {
                     text: text.clone(),
                     keys: self.i18n.label(Label::ChangesChooseOnApply).to_string(),
                 },
-                PreviewLine::Step { sql, expect, .. } if !marked && failed.as_deref() == Some(sql.as_str()) => {
+                PreviewLine::Step { sql, expect, .. } if !marked && failed.as_ref() == Some(sql) => {
                     marked = true;
                     PreviewLine::Failed { sql: sql.clone(), expect: expect.clone() }
                 }

@@ -984,7 +984,7 @@ fn y_sends_the_apply_on_the_tabs_session_and_edits_wait_for_its_answer() {
     h.command("apply");
     h.key(KeyCode::Char('y'));
     let (_, steps, tx) = applies(&mut h);
-    assert_eq!(steps.iter().map(|s| s.sql.as_str()).collect::<Vec<_>>(), [CHECK_1, UPDATE_1]);
+    assert_eq!(steps.iter().map(|s| &*s.sql).collect::<Vec<_>>(), [CHECK_1, UPDATE_1]);
     assert_eq!(tx, ApplyTx::Commit);
     assert_eq!(h.app.key_context(), Ctx::EditPreview, "the dialog stays");
     let v = h.app.edit_preview_view().unwrap();
@@ -2459,9 +2459,9 @@ fn copy_sql_copies_what_is_sent_and_not_the_values_read_back() {
     let shown: Vec<&str> = v
         .lines
         .iter()
-        .filter_map(|l| if let PreviewLine::Step { sql, .. } = l { Some(sql.as_str()) } else { None })
+        .filter_map(|l| if let PreviewLine::Step { sql, .. } = l { Some(&**sql) } else { None })
         .collect();
-    assert_eq!(shown, steps.iter().map(|s| s.sql.as_str()).collect::<Vec<_>>(), "shown whole, as sent");
+    assert_eq!(shown, steps.iter().map(|s| &*s.sql).collect::<Vec<_>>(), "shown whole, as sent");
 }
 
 /// The text of row `y` of `buf` from column `from` to `to` (both included).
@@ -2505,7 +2505,7 @@ fn a_long_statement_wraps_whole_with_its_count_on_its_first_row() {
         }
         assert!(y > first + 1, "wrapped at {w}x{hh}");
         let PreviewLine::Step { sql, .. } = &v.lines[1] else { panic!() };
-        assert_eq!(&joined, sql, "whole at {w}x{hh}");
+        assert_eq!(joined, **sql, "whole at {w}x{hh}");
         assert!(!rows[first..y].iter().any(|r| r.contains('\u{2026}')), "nothing cut at {w}x{hh}");
     }
 }

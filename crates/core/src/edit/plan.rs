@@ -26,6 +26,7 @@ use crate::sql::lexer::{Tok, Token, lex_in};
 use crate::sql::risk::{Class, Classifier};
 use crate::sql::split::split_in;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// The condition that finds a row: never empty, and made only here.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,7 +103,9 @@ pub enum Origin {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
-    pub sql: String,
+    /// Shared: the preview, the question and the Apply hold the same statements, which may be hundreds of
+    /// megabytes together.
+    pub sql: Arc<str>,
     pub expect: Expect,
     pub origin: Origin,
     /// A write of one of several rows the same in every column ("just one"): which of them it
@@ -236,6 +239,9 @@ fn locate(
         let column = column.ok_or_else(|| internal("a condition on a computed column"))?;
         key.push(f.eq_exact(column, e.orig[c].as_deref()));
     }
+    // What does not fit is not written out: a long value would be, for nothing.
+    let too_long = |v: Option<&str>| v.is_some_and(|v| v.len() > MOST);
+    let mut long = false;
     let (mut exact, mut same) = (Vec::new(), Vec::new());
     for c in checked.into_iter().filter(|c| !identity.contains(c)) {
         let Some(col) = t.columns.get(c).and_then(Option::as_ref) else { continue };
@@ -244,7 +250,12 @@ fn locate(
         match col.exact == Exactness::Exact && whole(row, c) {
             // One that finds the row by its values has them all already.
             true if matches!(t.identity, Identity::Values { .. }) => {}
-            true => exact.push((f.eq_exact(col, v), by_class())),
+            true => {
+                let by_class = by_class();
+                let left = too_long(v) && !by_class.is_empty();
+                long |= left;
+                exact.push((if left { String::new() } else { f.eq_exact(col, v) }, by_class));
+            }
             // None: not compared, so it can be changed elsewhere unseen. The guide says which are.
             false => same.extend(by_class()),
         }
@@ -254,7 +265,7 @@ fn locate(
     let set = |(c, v): (&usize, &Value)| t.columns.get(*c).and_then(Option::as_ref).map_or(0, |c| f.value(c, v).len());
     let set = e.set.iter().map(set).sum::<usize>();
     // They stay in the write as long as that is no longer than what can be sent: whole, whatever is in them.
-    let fits = exact.iter().map(|(one, _)| one.len()).sum::<usize>() + size(&key) + set <= MOST;
+    let fits = !long && exact.iter().map(|(one, _)| one.len()).sum::<usize>() + size(&key) + set <= MOST;
     for (one, by_class) in exact {
         // Too long for one statement: each in pieces, where the format has them.
         if fits || by_class.is_empty() { find.push(one) } else { same.extend(by_class) }
@@ -372,7 +383,7 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
         for w in &all {
             let check = f.check(&t.table, w);
             verify(f, &t.table, &check, Kind::Check(w))?;
-            checks.push(Step { sql: check, expect: Expect::Rows(n), origin, one: false });
+            checks.push(Step { sql: check.into(), expect: Expect::Rows(n), origin, one: false });
         }
         // Several rows matched: the user chose one or all of rows the same in every column
         // ([`row_checks`]). Once for the Apply, after the checks (whose locks keep the table as
@@ -380,25 +391,25 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
         if n > 1 && columns.is_none() {
             let sql = f.columns(&t.table);
             verify(f, &t.table, &sql, Kind::Columns)?;
-            columns = Some(Step { sql, expect: Expect::Columns(listed(t)), origin, one: false });
+            columns = Some(Step { sql: sql.into(), expect: Expect::Columns(listed(t)), origin, one: false });
         }
         let affected = Expect::Affected(if scope == Scope::One { 1 } else { n });
         let sql = write_sql(t, row, e, f, &w, scope)?;
         let kind = if e.delete { Kind::Delete(&w, scope) } else { Kind::Update(&w, scope) };
         verify(f, &t.table, &sql, kind)?;
-        let step = Step { sql, expect: affected, origin, one: scope == Scope::One };
+        let step = Step { sql: sql.into(), expect: affected, origin, one: scope == Scope::One };
         if e.delete { deletes.push(step) } else { updates.push(step) }
     }
     for d in b.drafts() {
         let cells = insert_cells(t, d)?.into_iter().map(|(col, v)| (col, f.value(col, v))).collect::<Vec<_>>();
         let sql = f.insert(&t.table, &cells);
         verify(f, &t.table, &sql, Kind::Insert)?;
-        inserts.push(Step { sql, expect: Expect::Affected(1), origin: Origin::New(d.id), one: false });
+        inserts.push(Step { sql: sql.into(), expect: Expect::Affected(1), origin: Origin::New(d.id), one: false });
     }
     let triggers = match f.triggers(&t.table) {
         Some(sql) => {
             verify(f, &t.table, &sql, Kind::Triggers)?;
-            Some(sql)
+            Some(Arc::<str>::from(sql))
         }
         None => None,
     };
@@ -579,7 +590,7 @@ fn verify(f: &dyn EditSql, t: &TableRef, sql: &str, kind: Kind) -> Result<(), Pl
     let first = toks.first().filter(|t| t.is_word()).map(|t| t.text(sql).to_ascii_uppercase()).unwrap_or_default();
     let r = Classifier::classify_once(lang, sql);
     // A read of the table's rows that `w` matches, the table named with `hint` after it.
-    let reads = |w: &Where, hint: &str| sql.contains(&format!(" FROM {}{hint} WHERE {}", f.table(t), w.as_str()));
+    let reads = |w: &Where, hint: &str| follows(sql, &format!(" FROM {}{hint} WHERE ", f.table(t)), w.as_str());
     let ok = match kind {
         Kind::Count(w) => first == "SELECT" && r.class == Class::Read && !r.writes && reads(w, ""),
         Kind::Check(w) => {
@@ -635,6 +646,20 @@ fn has_word(text: &str, d: crate::sql::dialect::Dialect, words: &[&str]) -> bool
     lex_in(text, d).iter().any(|t| t.is_word() && words.iter().any(|w| t.text(text).eq_ignore_ascii_case(w)))
 }
 
+/// `sql` has `rest` right after `head` somewhere. As `sql.contains(head + rest)`, without a search for
+/// `rest`, which may be as long as a statement can be: of thousands of those it took most of the time.
+fn follows(sql: &str, head: &str, rest: &str) -> bool {
+    let mut from = 0;
+    while let Some(at) = sql[from..].find(head) {
+        let start = from + at;
+        if sql[start + head.len()..].starts_with(rest) {
+            return true;
+        }
+        from = start + 1;
+    }
+    false
+}
+
 /// A write with a condition the classifier finds reads a column.
 fn write(r: &crate::sql::risk::Risk) -> bool {
     r.class == Class::Write && r.writes && r.no_where.is_none()
@@ -647,12 +672,12 @@ fn write(r: &crate::sql::risk::Risk) -> bool {
 fn shaped(f: &dyn EditSql, sql: &str, w: &Where, scope: Scope) -> bool {
     let Language::Sql(d) = f.language();
     let w = w.as_str();
-    // The last: a value set may hold the condition's text in a literal.
-    let Some(at) = sql.rfind(w) else { return false };
-    let (before, after) = (&sql[..at], &sql[at + w.len()..]);
-    if !before.ends_with(" WHERE ") || !f.tails().contains(&after) {
+    // At the end: a value set may hold the condition's text in a literal. Not searched for ([`follows`]).
+    let split = |tail: &&'static str| Some((sql.strip_suffix(*tail)?.strip_suffix(w)?, *tail));
+    let Some((before, after)) = f.tails().iter().filter_map(split).find(|(before, _)| before.ends_with(" WHERE "))
+    else {
         return false;
-    }
+    };
     let words = |part: &str| -> Vec<String> {
         lex_in(part, d).into_iter().filter(|t| t.is_word()).map(|t| t.text(part).to_ascii_uppercase()).collect()
     };

@@ -1,5 +1,5 @@
 //! What a SQLite statement may do, read from its tokens as the library reads them
-//! ([`crate::sql::lexer::sqlite`], [`split_sqlite`]), for text in
+//! ([`crate::sql::lexer::sqlite`], [`crate::sql::split::split_sqlite`]), for text in
 //! [`Dialect::Sqlite`](crate::sql::dialect::Dialect::Sqlite).
 //!
 //! **Allowlist.** A statement is a read only when it is a query (`SELECT`, `VALUES`, a `WITH`
@@ -9,7 +9,7 @@
 //! [`Risk::unchecked_call`] a read-only policy refuses; `load_extension` reads a file of code
 //! and is [`Danger::FileAccess`] wherever it is called. A statement of a form the classifier
 //! does not know, and an empty text, are [`Danger::Unrecognized`]; a text the library cannot
-//! read ([`unreadable`]) is [`Danger::Unparsed`]: both ask, and a read-only policy refuses
+//! read ([`crate::sql::lexer::sqlite::unreadable`]) is [`Danger::Unparsed`]: both ask, and a read-only policy refuses
 //! them.
 //!
 //! **Pragmas.** `PRAGMA [schema.]name`, `PRAGMA name = value` and `PRAGMA name(value)` (the two
@@ -39,9 +39,9 @@
 use super::repeat::NotRepeatable;
 use super::session_set::{Owner, SessionSet, SetProblem, judge};
 use super::{Class, Danger, Explain, Form, MAX_BYTES, NoWhere, Risk, TxStep};
-use crate::sql::lexer::sqlite::{lex, unreadable};
+use crate::sql::lexer::sqlite::{lex, lex_readable};
 use crate::sql::lexer::{Tok, Token};
-use crate::sql::split::split_sqlite;
+use crate::sql::split::split_sqlite_tokens;
 
 /// The library's built-in scalar, aggregate, window, date, math and JSON functions (and the
 /// FTS5 auxiliary functions), lower case, one per line in byte order. None of them writes;
@@ -193,11 +193,11 @@ fn statements(sql: &str) -> Result<Vec<Vec<W<'_>>>, Unread> {
     if sql.len() > MAX_BYTES {
         return Err(Unread::TooLong);
     }
-    if unreadable(sql).is_some() {
+    let (toks, stop) = lex_readable(sql);
+    if stop.is_some() {
         return Err(Unread::Unreadable);
     }
-    let toks = lex(sql);
-    Ok(split_sqlite(sql)
+    Ok(split_sqlite_tokens(sql, &toks)
         .iter()
         .map(|s| {
             let inside: Vec<Token> = toks.iter().copied().filter(|t| t.start >= s.start && t.end <= s.end).collect();

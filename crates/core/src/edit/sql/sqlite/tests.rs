@@ -103,7 +103,7 @@ fn run(
     let whole = |_: usize, _: usize| true;
     let invalid = BTreeSet::new();
     let f = facts(b, &whole, &matches, &choices, &invalid);
-    plan(t, b, &Sqlite, &f).map(|p| p.steps.into_iter().map(|s| s.sql).collect())
+    plan(t, b, &Sqlite, &f).map(|p| p.steps.into_iter().map(|s| s.sql.to_string()).collect())
 }
 
 /// Every statement the writer gives for a change of each kind on `main.items`, one per line,

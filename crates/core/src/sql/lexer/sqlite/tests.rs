@@ -303,3 +303,42 @@ fn a_nul_anywhere_is_unreadable() {
         assert_eq!(unreadable(src), Some(at), "{src:?}");
     }
 }
+
+/// Quoted runs and blobs are searched for their ends; a walk over every byte says the same.
+#[test]
+fn a_quoted_run_ends_where_a_walk_ends_it() {
+    fn walk(bytes: &[u8], open: usize, q: u8) -> (usize, bool) {
+        let mut i = open + 1;
+        while i < bytes.len() {
+            if bytes[i] == q {
+                if bytes.get(i + 1) == Some(&q) {
+                    i += 2;
+                    continue;
+                }
+                return (i + 1, true);
+            }
+            i += 1;
+        }
+        (bytes.len(), false)
+    }
+    let parts = ["'", "''", "A0", "f", "x", "X'", "\"", "`", "é", " ", "\0", "9999999999999999999999999999999999"];
+    let mut n = 11usize;
+    let mut pick = || {
+        n = n.wrapping_mul(1103515245).wrapping_add(12345) & 0x7fff_ffff;
+        parts[(n >> 8) % parts.len()]
+    };
+    for _ in 0..50_000 {
+        let text: String = (0..7).map(|_| pick()).collect();
+        for q in ['\'', '"', '`'] {
+            let src = format!("{q}{text}");
+            assert_eq!(quoted(&src, 0, q), walk(src.as_bytes(), 0, q as u8), "{src:?}");
+        }
+        let src = format!("X'{text}");
+        let (end, closed) = walk(src.as_bytes(), 1, b'\'');
+        let digits = src[2..].bytes().take_while(u8::is_ascii_hexdigit).count();
+        let whole = closed && src.as_bytes().get(2 + digits) == Some(&b'\'') && digits % 2 == 0;
+        let want = (Tok::Str, if whole { 3 + digits } else { end }, whole);
+        assert_eq!(token(&src, src.as_bytes(), 0), want, "{src:?}");
+        assert_eq!(lex_readable(&src), (lex(&src), unreadable(&src)));
+    }
+}

@@ -207,11 +207,18 @@ pub fn lex(src: &str) -> Vec<Token> {
 /// string, a name or a comment too: the library stops reading at it). `None` when it reads
 /// every token (a comment that is not closed is read: it runs to the end).
 pub fn unreadable(src: &str) -> Option<usize> {
-    let token = read(src).into_iter().find(|(_, legal)| !legal).map(|(t, _)| t.start);
-    match (token, src.find('\0')) {
+    lex_readable(src).1
+}
+
+/// The tokens of `src` ([`lex`]) and where the library stops reading it ([`unreadable`]), read once.
+pub fn lex_readable(src: &str) -> (Vec<Token>, Option<usize>) {
+    let read = read(src);
+    let token = read.iter().find(|(_, legal)| !legal).map(|(t, _)| t.start);
+    let stop = match (token, src.find('\0')) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
-    }
+    };
+    (read.into_iter().map(|(t, _)| t).collect(), stop)
 }
 
 /// Each token of `src`, and whether the library reads it.
@@ -241,19 +248,23 @@ fn eat(src: &str, at: usize, f: impl Fn(char) -> bool) -> usize {
 
 /// The end of a quoted run opened by the quote at `open` (`q` doubled inside is the quote
 /// itself), and whether it is closed.
-fn quoted(bytes: &[u8], open: usize, q: u8) -> (usize, bool) {
+fn quoted(src: &str, open: usize, q: char) -> (usize, bool) {
     let mut i = open + 1;
-    while i < bytes.len() {
-        if bytes[i] == q {
-            if bytes.get(i + 1) == Some(&q) {
-                i += 2;
-                continue;
-            }
-            return (i + 1, true);
+    // Searched, not walked: a value may have a million characters.
+    while let Some(at) = src[i..].find(q) {
+        i += at + 1;
+        if !src[i..].starts_with(q) {
+            return (i, true);
         }
         i += 1;
     }
-    (bytes.len(), false)
+    (src.len(), false)
+}
+
+/// Whether every byte is a hex digit.
+fn all_hex(bytes: &[u8]) -> bool {
+    // A block at a time, each without a way out, which the compiler makes fast.
+    bytes.chunks(64).all(|c| c.iter().fold(true, |all, b| all & b.is_ascii_hexdigit()))
 }
 
 /// The token of `src` at `pos`: its kind, its end and whether the library reads it.
@@ -270,11 +281,11 @@ fn token(src: &str, bytes: &[u8], pos: usize) -> (Tok, usize, bool) {
             (Tok::BlockComment, end, true)
         }
         '\'' => {
-            let (end, closed) = quoted(bytes, pos, b'\'');
+            let (end, closed) = quoted(src, pos, '\'');
             (Tok::Str, end, closed)
         }
         '"' | '`' => {
-            let (end, closed) = quoted(bytes, pos, c as u8);
+            let (end, closed) = quoted(src, pos, c);
             (Tok::QuotedIdent, end, closed)
         }
         '[' => match src[pos..].find(']') {
@@ -282,12 +293,13 @@ fn token(src: &str, bytes: &[u8], pos: usize) -> (Tok, usize, bool) {
             None => (Tok::QuotedIdent, src.len(), false),
         },
         'x' | 'X' if next == Some(b'\'') => {
-            let (end, closed) = quoted(bytes, pos + 1, b'\'');
+            let (end, closed) = quoted(src, pos + 1, '\'');
             // The library reads a blob up to its first quote: hex digits, an even number.
-            let digits = bytes[pos + 2..].iter().take_while(|b| b.is_ascii_hexdigit()).count();
-            let whole = closed && bytes.get(pos + 2 + digits) == Some(&b'\'') && digits % 2 == 0;
-            let end = if whole { pos + 3 + digits } else { end };
-            (Tok::Str, end, whole)
+            let first = src[pos + 2..].find('\'').filter(|n| n % 2 == 0 && all_hex(&bytes[pos + 2..pos + 2 + n]));
+            match first.filter(|_| closed) {
+                Some(digits) => (Tok::Str, pos + 3 + digits, true),
+                None => (Tok::Str, end, false),
+            }
         }
         '?' => (Tok::Param, eat(src, pos + 1, |c| c.is_ascii_digit()), true),
         ':' | '@' | '$' | '#' => parameter(src, bytes, pos),
