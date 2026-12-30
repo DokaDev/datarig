@@ -1125,7 +1125,11 @@ impl App {
     /// shows its view.
     pub fn tables_status_shown(&self) -> bool {
         let Some(j) = self.tables_export() else { return false };
-        j.ended.is_none() || self.status.as_ref().is_some_and(|s| matches!(s.msg, Msg::ExportTablesEnded { .. }))
+        j.ended.is_none()
+            || self
+                .status
+                .as_ref()
+                .is_some_and(|s| matches!(s.msg, Msg::ExportTablesEnded { .. } | Msg::ExportTablesStopped { .. }))
     }
 
     /// The status bar's line while the explorer's export runs, and its shorter form.

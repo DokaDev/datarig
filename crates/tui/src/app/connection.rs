@@ -762,6 +762,8 @@ impl App {
         } else {
             Notice::new(Msg::ConnDisconnected { name }, Level::Info)
         };
+        // Exports that end with their sessions say so before the connection's own word, not over it.
+        self.sweep_exports();
         match left {
             // It does not wait: it says what not to do with the file.
             Some(left) => {
@@ -929,6 +931,8 @@ impl App {
             (false, false, true) => Notice::new(Msg::ProfilesDeletedQueued { name, count }, Level::Warning),
             (false, false, false) => Notice::new(Msg::ProfilesDeletedTabs { name, count }, Level::Success),
         };
+        // As a disconnect does.
+        self.sweep_exports();
         self.say_closed(id, of, Inside::of(tx, commit), saved.unwrap_or(msg), SayIn::Flash);
         if self.profiles.is_empty() {
             self.focus = Focus::Tree;

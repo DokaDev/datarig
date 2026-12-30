@@ -359,7 +359,11 @@ fn a_cancel_stops_the_table_being_written_and_the_rest() {
     let partial = dir.join("out").join("b.csv.partial");
     assert!(matches!(&s[1], TableState::Cancelled { rows: 4, partial: Some(p) } if *p == partial), "{s:?}");
     assert_eq!(s[2], TableState::NotRun);
-    assert_eq!(h.app.tables_export().unwrap().counts(), (1, 1, 1));
+    let c = h.app.tables_export().unwrap().counts();
+    assert_eq!((c.done, c.failed, c.stopped, c.skipped), (1, 0, 1, 1), "stopped, not failed");
+    let said = "Export stopped at b: 1 table exported, 0 failed, 1 not exported";
+    assert_eq!(status_text(&h), said);
+    assert!(h.app.tables_status_shown(), "a click there shows it");
     assert!(!h.app.stop_tables_export(), "nothing runs any more");
 }
 
@@ -458,4 +462,8 @@ fn quit_disconnect_and_delete_count_the_job() {
     let s = states(&h);
     assert!(matches!(s[0], TableState::Cancelled { rows: 0, partial: None }), "{s:?}");
     assert_eq!(s[1], TableState::NotRun);
+    // Both are said: the disconnect in the status bar, how the export ended in the Messages.
+    assert!(h.status(160, 45).contains("Disconnected from local-pg"), "{}", h.status(160, 45));
+    let kept = "Export stopped at a: 0 tables exported, 0 failed, 1 not exported";
+    assert!(h.app.notices.iter().any(|n| *n.render(&h.app.i18n) == *kept), "{:?}", h.app.notices);
 }

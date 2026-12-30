@@ -26,6 +26,7 @@
 "export.tables.confirm_environment" = { one = "{environment} is a read-only or prod-like environment: {count} table may be read in one statement, which holds its read lock until its last row is written.", other = "{environment} is a read-only or prod-like environment: {count} tables may be read in one statement each, which holds a read lock until its last row is written." }
 "export.tables.progress" = { one = "Exporting {index}/{total} {table} · {count} row", other = "Exporting {index}/{total} {table} · {count} rows" }
 "export.tables.ended" = { one = "Exported {count} table; {failed} failed, {skipped} not exported", other = "Exported {count} tables; {failed} failed, {skipped} not exported" }
+"export.tables.stopped" = { one = "Export stopped at {table}: {count} table exported, {failed} failed, {skipped} not exported", other = "Export stopped at {table}: {count} tables exported, {failed} failed, {skipped} not exported" }
 "export.tables.not_here" = "Export works on a table, a view, the Tables or Views group, or a schema: put the cursor on one"
 "export.tables.listing" = "Reading the tables of {schema}: export again once they are listed"
 "export.tables.none_listed" = "{schema} has no table or view to export"
@@ -83,6 +84,7 @@
 "export.tables.head_rows" = { one = "{count} row", other = "{count} rows" }
 "export.tables.head_running" = { one = "{count} of {total} tables", other = "{count} of {total} tables" }
 "export.tables.head_failed" = { one = "{count} failed", other = "{count} failed" }
+"export.tables.head_stopped" = { one = "{count} stopped", other = "{count} stopped" }
 "export.tables.head_exported" = { one = "{count} exported", other = "{count} exported" }
 "export.tables.head_skipped" = { one = "{count} not exported", other = "{count} not exported" }
 "export.tables.title_running" = { one = "Exporting {count} table of {schema}", other = "Exporting {count} tables of {schema}" }

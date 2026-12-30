@@ -237,6 +237,8 @@ pub struct TablesJob {
     step: Step,
     stop: Option<Stop>,
     session: Option<Session>,
+    /// The user closed its connection.
+    closed: bool,
     generation: u64,
     language: Option<Language>,
     values: Option<SessionValues>,
@@ -274,15 +276,26 @@ impl TablesJob {
             .sum()
     }
 
-    /// Tables exported, failed (or cancelled), and not exported.
-    pub fn counts(&self) -> (u64, u64, u64) {
+    pub fn counts(&self) -> TableCounts {
         let n = |f: fn(&TableState) -> bool| self.tables.iter().filter(|t| f(&t.state)).count() as u64;
-        (
-            n(|s| matches!(s, TableState::Done { .. })),
-            n(|s| matches!(s, TableState::Failed { .. } | TableState::Cancelled { .. })),
-            n(|s| matches!(s, TableState::NotRun)),
-        )
+        TableCounts {
+            done: n(|s| matches!(s, TableState::Done { .. })),
+            failed: n(|s| matches!(s, TableState::Failed { .. })),
+            stopped: n(|s| matches!(s, TableState::Cancelled { .. })),
+            skipped: n(|s| matches!(s, TableState::NotRun)),
+        }
     }
+}
+
+/// What the tables of an explorer export came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TableCounts {
+    pub done: u64,
+    pub failed: u64,
+    /// The one being written as the user stopped the export.
+    pub stopped: u64,
+    /// Not exported.
+    pub skipped: u64,
 }
 
 /// What a worker of the explorer's export answers ([`AppEvent::Tables`]).
@@ -492,6 +505,7 @@ impl App {
             step: Step::Idle,
             stop: None,
             session: Some(session),
+            closed: false,
             generation,
             language: None,
             values: None,
@@ -1070,6 +1084,7 @@ impl App {
             return;
         }
         let Some(j) = self.exports.tables.as_mut() else { return };
+        j.closed = true;
         if let Some(s) = j.session.take() {
             s.close();
         }
@@ -1113,19 +1128,28 @@ impl App {
         // A late word of its session is dropped.
         j.generation = generation;
         let writer = j.writer.take();
-        let (count, failed, skipped) = j.counts();
+        let TableCounts { done: count, failed, stopped, skipped } = j.counts();
+        let at = j.tables.iter().find(|t| matches!(t.state, TableState::Cancelled { .. })).map(|t| t.name.clone());
+        let closed = j.closed;
         if let Some(w) = writer {
             let _ = w.ctl.send(Ctl::Cancel);
             self.keep_writer(w.thread);
         }
-        let level = if failed + skipped == 0 { Level::Success } else { Level::Warning };
+        let level = if failed + stopped + skipped == 0 { Level::Success } else { Level::Warning };
+        let (failed, skipped) = (failed.to_string(), skipped.to_string());
         let m = Notice::new(
-            Msg::ExportTablesEnded { count, failed: failed.to_string(), skipped: skipped.to_string() },
+            match at {
+                Some(table) => Msg::ExportTablesStopped { count, table, failed, skipped },
+                None => Msg::ExportTablesEnded { count, failed, skipped },
+            },
             level,
         );
-        self.show_status(m.clone());
         self.tables_ended_hidden(&m);
-        self.flash(m);
+        // The user closed its connection: the status bar says that.
+        if !closed {
+            self.show_status(m.clone());
+            self.flash(m);
+        }
     }
 
     /// What the status bar says while the explorer's export runs: the table, its place, rows.
