@@ -24,7 +24,11 @@ use std::time::Duration;
 const ALL: &str = r#"SELECT * FROM "shop"."users""#;
 
 fn lang_tag(l: Lang) -> &'static str {
-    if l == Lang::En { "en" } else { "ko" }
+    match l {
+        Lang::En => "en",
+        Lang::Ko => "ko",
+        Lang::Ja => "ja",
+    }
 }
 
 /// Open `shop.users` from the explorer (a table tab, which runs its query).
@@ -387,7 +391,7 @@ fn the_filter_mark_follows_the_condition_read() {
 
 #[test]
 fn the_sort_screens() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let tag = lang_tag(lang);
         let mut h = users(lang);
         h.keys("i");
@@ -527,7 +531,7 @@ fn a_refused_sort_or_filter_says_why_at_80_columns() {
 fn every_refusal_of_a_sort_or_filter_by_value_fits_80_columns() {
     use datarig_i18n::{Label, Msg};
     use datarig_tui::app::{Level, Notice};
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut h = users(lang);
         let column = || "email".to_string();
         let ty = || "jsonb".to_string();

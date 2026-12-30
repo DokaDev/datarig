@@ -20,7 +20,11 @@ const W: u16 = 120;
 const H: u16 = 30;
 
 fn lang_tag(l: Lang) -> &'static str {
-    if l == Lang::En { "en" } else { "ko" }
+    match l {
+        Lang::En => "en",
+        Lang::Ko => "ko",
+        Lang::Ja => "ja",
+    }
 }
 
 /// The edge-case users, the grid's cell moved with `keys`, then the inspector clicked (it has
@@ -93,7 +97,7 @@ fn enter_in_the_inspector_shows_the_value_whole() {
 /// just enough to show it, one still in view leaves them where they are.
 #[test]
 fn the_row_tab_follows_the_grids_column_and_keeps_it_in_view() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut h = wide(lang, 40);
         h.draw(W, H);
         let room = h.app.layout.detail_list.height as usize;

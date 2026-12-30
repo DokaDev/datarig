@@ -19,7 +19,11 @@ use std::time::Duration;
 const ALL: &str = r#"SELECT * FROM "shop"."users""#;
 
 fn lang_tag(l: Lang) -> &'static str {
-    if l == Lang::En { "en" } else { "ko" }
+    match l {
+        Lang::En => "en",
+        Lang::Ko => "ko",
+        Lang::Ja => "ja",
+    }
 }
 
 /// Open `shop.users` from the explorer (a table tab, which runs its query).
@@ -365,7 +369,7 @@ fn a_new_limit_over_pending_edits_asks_first_and_enter_keeps_them() {
 
 #[test]
 fn the_limit_screens() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let tag = lang_tag(lang);
         // Applied with a condition and an order: the title says the limit.
         let mut h = users(lang);

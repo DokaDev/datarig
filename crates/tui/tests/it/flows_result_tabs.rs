@@ -19,7 +19,11 @@ const W: u16 = 120;
 const H: u16 = 30;
 
 fn lang_tag(l: Lang) -> &'static str {
-    if l == Lang::En { "en" } else { "ko" }
+    match l {
+        Lang::En => "en",
+        Lang::Ko => "ko",
+        Lang::Ja => "ja",
+    }
 }
 
 fn s(v: &str) -> Option<String> {
@@ -95,7 +99,7 @@ fn open_users(h: &mut Harness) {
 /// A console's first result: Result, Chart and Messages, before any chart was asked for.
 #[test]
 fn a_console_shows_result_chart_and_messages_from_its_first_result() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut h = Harness::connected(lang);
         per_day(&mut h, 5);
         h.app.focus = Focus::Results;
@@ -112,7 +116,7 @@ fn a_console_shows_result_chart_and_messages_from_its_first_result() {
 /// result tab named for what is coming; Messages and the Chart (nothing to draw yet) are there.
 #[test]
 fn a_running_first_query_shows_the_three_tabs() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let i18n = I18n::new(lang);
         let mut h = Harness::connected(lang);
         h.sent();
@@ -141,7 +145,7 @@ fn a_running_first_query_shows_the_three_tabs() {
 /// A table tab has the same tabs, while it loads too; its Messages list its query.
 #[test]
 fn a_table_tab_shows_result_chart_and_messages() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let i18n = I18n::new(lang);
         let mut h = Harness::connected(lang);
         open_users(&mut h);
@@ -226,13 +230,13 @@ fn the_chart_is_made_only_when_its_tab_is_viewed() {
 /// no rows, no numbers.
 #[test]
 fn the_chart_tab_says_why_it_has_nothing_to_draw() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let i18n = I18n::new(lang);
         let shows = |h: &mut Harness, l: Label| {
             let screen = h.screen(W, H);
             // The first sentence: a long reason wraps.
             let text = i18n.label(l).to_string();
-            let first = text.split(". ").next().unwrap().to_string();
+            let first = text.split(". ").next().unwrap().split('。').next().unwrap().to_string();
             assert!(screen.contains(&first), "{first}:\n{screen}");
         };
         // A run without rows: its Messages are shown; the Chart tab is one key away.

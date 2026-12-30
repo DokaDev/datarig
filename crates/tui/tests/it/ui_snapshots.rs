@@ -1398,7 +1398,7 @@ fn three_tabs(lang: Lang) -> Harness {
 
 #[test]
 fn tab_bar_en_ko_sizes() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for (w, hh) in SIZES {
             let mut h = three_tabs(lang);
             assert_screen!(format!("tab_bar_{}_{w}x{hh}", lang_tag(lang)), lang, h.draw(w, hh));
@@ -1427,10 +1427,10 @@ fn tab_bar_with_icons_and_many_tabs() {
 
 /// Idle paging: the results panel's title counts down on its right while the portal
 /// is open (`(paging · 23s)`); once closed it says `(paging closed)` and the grid keeps its
-/// rows with a footer saying why paging stopped (fake clock, en and ko, both sizes).
+/// rows with a footer saying why paging stopped (fake clock, en, ko and ja, both sizes).
 #[test]
 fn idle_paging_countdown_and_closed_footer() {
-    for (lang, (w, hh)) in [Lang::En, Lang::Ko].into_iter().flat_map(|l| SIZES.map(|s| (l, s))) {
+    for (lang, (w, hh)) in [Lang::En, Lang::Ko, Lang::Ja].into_iter().flat_map(|l| SIZES.map(|s| (l, s))) {
         let name = format!("{}_{w}x{hh}", lang_tag(lang));
         let mut h = Harness::connected(lang);
         h.ctrl('e');
@@ -1814,7 +1814,7 @@ fn join_result(lang: Lang, icons: bool) -> Harness {
 /// member of a composite key, nothing for the expression; glyphs with icons on, letters off.
 #[test]
 fn grid_key_marks_en_ko_icons_on_off() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for icons in [false, true] {
             for (w, hh) in SIZES {
                 let mut h = join_result(lang, icons);
@@ -1848,7 +1848,7 @@ fn grid_key_marks_en_ko_icons_on_off() {
 /// tab with the key marks of a JOIN's columns.
 #[test]
 fn inspector_cell_and_row_en_ko_sizes() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for (w, hh) in SIZES {
             let mut h = with_edge_results(lang);
             h.key(KeyCode::Tab);
