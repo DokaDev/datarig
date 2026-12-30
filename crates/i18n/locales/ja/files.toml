@@ -41,7 +41,7 @@
 "files.gone" = "{name} がディスクから消えています · :w で再度書き込めます"
 "files.restore_gone" = "ファイル {name} が消えているため、タブを復元しませんでした"
 "files.restore_gone_kept" = "ファイル {name} が消えていますが、未保存のテキストはタブに保持されています · :w で再度書き込めます"
-"files.restore_unreadable" = "{name} の未保存テキストを読み取れませんでした ({error})。タブは後日のため残します"
+"files.restore_unreadable" = "{name} の未保存テキストを読み取れませんでした ({error})。タブは次回以降のために残しておきます"
 "files.close.title" = "{name} を閉じますか?"
 "files.close.text" = "変更内容が {path} に保存されていません。"
 "files.close.save" = "s: ファイルに保存してから閉じる"
