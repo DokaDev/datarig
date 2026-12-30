@@ -15,9 +15,15 @@ any code is written. As more maintainers join, this process will be made lighter
    Please don't use closing keywords such as `Closes` or `Fixes`: the maintainers decide when
    an issue is done.
 
-Pull requests that arrive without an agreed issue may wait a long time or be closed, even when
-the code is good: with a single maintainer, unplanned changes are hard to review and to fit
-into the plan. Small fixes such as typos or broken links can skip the issue: say so in the
+A pull request that names no issue, or whose author is not assigned to an issue it names, is
+closed automatically with a comment, even when the code is good: two people should not work on
+the same thing, and with a single maintainer, unplanned changes are hard to review and to fit
+into the plan. Nothing is lost. Comment on the issue that you would like to take it; once you
+are assigned and the description names the issue, the pull request opens again by itself.
+Please don't delete or force-push its branch in the meantime: GitHub can't open it again then,
+and you would need a new one.
+
+Small fixes such as typos or broken links need no issue and no assignment: say so in the
 description with the line `no issue: <reason>`.
 
 To report a security vulnerability, please don't open an issue: follow
@@ -151,6 +157,10 @@ budget again; counts, memory and the binary size fail at once (docs/perf.md, "Bu
   description runs the check again. Closing keywords in the description or commit messages
   make the check fail: `Closes`, `Fixes` or `Resolves` (in any form) followed by an issue,
   such as `Fixes #123`. This applies to everyone, maintainers included.
+- `.github/workflows/unassigned-pulls.yml` closes and opens pull requests by the assignment (see
+  "Before you open a pull request"). It leaves alone those of maintainers and bots, and one that
+  a maintainer opened again. It opens only what it closed itself, which it marks with a label: a
+  maintainer who wants such a pull request to stay closed takes the label off.
 - Keep a pull request to one change, with tests for what it fixes or adds.
 - The code, comments and documentation are in English.
 

@@ -1,0 +1,72 @@
+name: Unassigned pull requests
+
+# A pull request from outside that names no issue, or whose author is not assigned to an issue
+# it names, is closed with a comment and a label, and opens again by itself once that is so
+# (.github/scripts/unassigned-pulls.py, which says what is exempt).
+#
+# It is off unless the repository variable CLOSE_UNASSIGNED_SINCE has the time from which on
+# pull requests are closed (2027-01-02T00:00:00Z): older ones are never touched. While it is
+# off, the log says what would happen. By hand, `force` tries it on a pull request of our own,
+# also while it is off.
+#
+# pull_request_target, as the token of a pull request from a fork can only read otherwise. So
+# nothing here checks out, runs or pastes into a shell what comes from the pull request: the
+# checkout is this repository's default branch, and the script gets the texts from the API.
+# GitHub blocks this event in public repositories until an Actions policy of the repository
+# allows it (Settings, Actions, Policies), which can be limited to this file.
+#
+# The token's own changes start no run of this workflow, so closing and opening cannot loop.
+# After such an opening the other workflows wait for "Approve workflows to run".
+on:
+  pull_request_target:
+    types: [opened, reopened, edited]
+  issues:
+    types: [assigned]
+  workflow_dispatch:
+    inputs:
+      pull:
+        description: Number of the pull request
+        required: true
+        type: string
+      force:
+        description: Try it on our own pull request, also while it is switched off
+        type: boolean
+        default: false
+
+permissions: {}
+
+# One run at a time for each kind of event of a pull request. Not one for all: a waiting run is
+# dropped when another one comes, and an edit must not take the place of an opening.
+concurrency:
+  group: >-
+    unassigned-pulls-${{ github.event_name }}-${{ github.event.action }}-${{
+    github.event.pull_request.number || github.event.inputs.pull || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  judge:
+    name: assignment
+    # An edit matters to a closed pull request with the label only. A text that is edited often
+    # starts no machine.
+    if: >-
+      github.event_name != 'pull_request_target' || github.event.action != 'edited'
+      || (github.event.pull_request.state == 'closed' && !github.event.pull_request.merged)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Judge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          API: ${{ github.api_url }}
+          REPO: ${{ github.repository }}
+          SINCE: ${{ vars.CLOSE_UNASSIGNED_SINCE }}
+        run: python3 .github/scripts/unassigned-pulls.py
