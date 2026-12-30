@@ -174,3 +174,25 @@ fn the_folder_of_a_socket_is_no_unclear_server_on_postgres_only() {
         assert!(of(driver).misread_address(), "{driver}");
     }
 }
+
+/// What an option of the address says about the server is read as the server itself is.
+#[cfg(unix)]
+#[test]
+fn a_server_in_an_option_is_read_as_one_in_its_place() {
+    let of = |rest: &str| ConnectionConfig {
+        driver: "postgres".into(),
+        dsn: Some(format!("postgres://me@{rest}")),
+        ..ConnectionConfig::default()
+    };
+    for rest in [
+        "/d?host=/tmp/pg%4017",
+        "%2Ftmp%2Fpg%4017/d?application_name=x",
+        "%3A%3A1/d?application_name=x",
+        "/d?host=::1",
+        "/d?host=a,b",
+        "/d?host=my%20label&hostaddr=127.0.0.1",
+        "[fe80::1%25en0]/d?application_name=x",
+    ] {
+        assert!(!of(rest).misread_address(), "{rest}");
+    }
+}

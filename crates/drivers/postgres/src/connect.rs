@@ -152,7 +152,7 @@ impl Driver for PgDriver {
 /// handshake without the SSLRequest) is not supported.
 fn pg_config(c: &ConnectionConfig) -> Result<(Config, PgTls), DbError> {
     if c.misread_address() {
-        return Err(DbError::Settings(datarig_core::profile::misread_fault()));
+        return Err(DbError::Settings(datarig_core::profile::misread_fault(c)));
     }
     let settings = c.tls();
     let mut cfg = if let Some(dsn) = &c.dsn {

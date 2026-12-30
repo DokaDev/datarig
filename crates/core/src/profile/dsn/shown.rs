@@ -123,25 +123,75 @@ pub fn after_a_password_key(text: &str) -> Option<usize> {
 /// it.
 const ENDS: [char; 3] = ['@', ';', '#'];
 
-/// The value of a field for a server has more in it than a name: a whole address was pasted there.
-pub fn misread_server(text: &str) -> bool {
-    text.contains("://")
-        || text.rfind('@').is_some_and(|i| i > 0)
-        || text.contains(';')
-        || secret_of_field(text).is_some()
+/// `text` with all that is encoded in it read, as far as any program would.
+fn read_through(text: &str) -> String {
+    let mut out = text.to_string();
+    for _ in 0..5 {
+        let next = decode_lossy(&out);
+        if next == out {
+            break;
+        }
+        out = next;
+    }
+    out.replace('+', " ")
+}
+
+/// `name` is the name of a server or its address. This is the one rule for what is looked up: `name` is what
+/// the driver takes, so nothing in it is encoded any more.
+pub fn is_server_name(name: &str) -> bool {
+    let name = name.trim();
+    let address = name.strip_prefix('[').and_then(|n| n.strip_suffix(']')).unwrap_or(name);
+    let (address, zone) = address.split_once('%').unwrap_or((address, ""));
+    let plain = |t: &str| t.chars().all(|c| c.is_alphanumeric() || "-._~".contains(c));
+    plain(name) || address.parse::<std::net::Ipv6Addr>().is_ok() && plain(zone)
+}
+
+/// Server `name`, as the driver takes it, may be shown: it is one ([`is_server_name`]), or the folder of a
+/// socket with a plain name. Or several of them, with commas.
+pub fn shows_server(name: &str) -> bool {
+    // Some have colons in their names: `/cloudsql/project:region:instance`.
+    let folder = |c: char| c.is_alphanumeric() || "-._~/: ".contains(c);
+    let one = |name: &str| {
+        is_server_name(name) || name.starts_with('/') && !name.starts_with("//") && name.chars().all(folder)
+    };
+    name.split(',').all(one)
+}
+
+/// PostgreSQL's library takes `host` for the folder of a socket: it begins with a slash, on a system with
+/// sockets. No name server is asked for it, so it may have any character, such as a space or an at sign, but
+/// no option with a password.
+pub fn is_socket_folder(host: &str) -> bool {
+    cfg!(unix) && host.starts_with('/') && secret_of_field(host).is_none()
+}
+
+/// `login`, what stands before a server, has the name of a password in it, as an option has. A password may have
+/// such a text of its own when it is encoded, a user's name not.
+fn names_a_password(login: &str) -> bool {
+    let user = login.split(':').next().unwrap_or_default();
+    after_a_password_key(login).is_some() || after_a_password_key(&read_through(user)).is_some()
+}
+
+/// Every server in `encoded`, a part of a URL, is `right` as the driver takes it.
+fn servers(encoded: &str, right: impl Fn(&str) -> bool) -> bool {
+    decode(encoded).is_ok_and(|all| all.split(',').all(right))
 }
 
 /// The byte ranges of the value of a field for a server that must not be shown.
 pub fn secrets_of_server(text: &str) -> Vec<(usize, usize)> {
-    match misread_server(text) {
-        true if text.contains("://") => secrets(text),
-        true => {
-            let login = text.rfind('@').filter(|i| *i > 0).map(|at| (0, at));
-            let options = text.find(';').map(|i| (i + 1, text.len()));
-            login.into_iter().chain(options.or(secret_of_field(text))).collect()
-        }
-        false => Vec::new(),
+    if shows_server(text) {
+        return Vec::new();
     }
+    if text.contains("://") {
+        return secrets(text);
+    }
+    let login = text.rfind('@').filter(|i| *i > 0).map(|at| (0, at));
+    let options = text.find(';').map(|i| (i + 1, text.len()));
+    let found: Vec<_> = login.into_iter().chain(options).chain(secret_of_field(text)).collect();
+    // A port, or the beginning of an address, is no password.
+    let number = |t: &str| t.chars().all(|c| c.is_ascii_hexdigit() || ":.".contains(c));
+    let read = read_through(text);
+    let more = read.contains(['@', ';', '=', '?', '&', '#']) || read.split_once(':').is_some_and(|(_, t)| !number(t));
+    if more && (found.is_empty() || read != text) { vec![(0, text.len())] } else { joined(found) }
 }
 
 /// `text` has a password as an option after a semicolon, as other programs write them.
@@ -153,16 +203,25 @@ fn lists_options(text: &str) -> bool {
 }
 
 /// The byte range of a user or a database, as it stands in a field of its own, that must not be shown:
-/// options with a password that were pasted with it. A name can have a semicolon of its own.
+/// options with a password, or a login, that were pasted with it. A name can have a semicolon of its own.
 pub fn secret_of_field(text: &str) -> Option<(usize, usize)> {
-    let options = text.find([';', '&']).filter(|_| lists_options(text)).map(|i| i + 1);
-    let from = options.into_iter().chain(after_a_password_key(text)).min();
-    from.filter(|i| *i < text.len()).map(|i| (i, text.len()))
+    let written = |text: &str| {
+        let options = text.find([';', '&']).filter(|_| lists_options(text)).map(|i| i + 1);
+        let login = text.find(':').filter(|i| text[*i..].contains('@')).map(|i| i + 1);
+        let from = options.into_iter().chain(login).chain(after_a_password_key(text)).min();
+        from.filter(|i| *i < text.len())
+    };
+    // Of an encoded text all is hidden.
+    let read = read_through(text);
+    let from = if read == text { written(text) } else { written(&read).map(|_| 0) };
+    from.map(|i| (i, text.len()))
 }
 
 /// The same of a user, who has no colon in the name: what follows one is a password, as in a URL.
 pub fn secret_of_user(text: &str) -> Option<(usize, usize)> {
-    let from = text.find(':').map(|i| i + 1).into_iter().chain(secret_of_field(text).map(|(i, _)| i)).min();
+    let read = read_through(text);
+    let colon = if read == text { text.find(':').map(|i| i + 1) } else { read.contains(':').then_some(0) };
+    let from = colon.into_iter().chain(secret_of_field(text).map(|(i, _)| i)).min();
     from.filter(|i| *i < text.len()).map(|i| (i, text.len()))
 }
 
@@ -180,7 +239,7 @@ pub fn misread(text: &str, by: Reader) -> bool {
                 }
                 None => u.hosts.clone(),
             };
-            let servers = &text[hosts.clone()];
+            let names = &text[hosts.clone()];
             // One more at sign may be the one before the server, and options before it may have the server.
             let options = text[hosts.end..].find('?').map_or(text.len(), |i| hosts.end + i);
             let later = text[hosts.end..options].contains('@')
@@ -188,22 +247,29 @@ pub fn misread(text: &str, by: Reader) -> bool {
                     let first = o.start < hosts.end;
                     !first && text[o.clone()].contains('@') && (hosts.start == start || u.option(o) != Some(false))
                 });
+            // Only PostgreSQL has sockets, and takes a server from an option.
+            let postgres = text.trim_start().get(..8).is_some_and(|s| s.eq_ignore_ascii_case("postgres"));
+            let right = |name: &str| is_server_name(name) || postgres && is_socket_folder(name);
             // A port may be left out after its colon.
-            !servers.split(',').all(|s| is_server(s.strip_suffix(':').unwrap_or(s)))
-                || (later
-                    || lists_options(&text[..hosts.start])
-                    || after_a_password_key(&text[..hosts.start]).is_some())
-                    && !servers.split(',').all(is_no_password)
+            !hosts_are(names, |s| is_server(s.strip_suffix(':').unwrap_or(s), right))
+                || postgres && !u.names_are(right)
+                || u.ends_twice(&text[start..hosts.start]) && !hosts_are(names, is_no_password)
+                || (later || lists_options(&text[..hosts.start]) || names_a_password(&text[start..hosts.start]))
+                    && !hosts_are(names, is_no_password)
         }
         None => conninfo(text).is_some_and(|all| {
             let of = |key: &'static str| all.iter().filter(move |p| p.key == key);
             // Next to an address the name is only what a certificate is checked against.
             let looked_up = of("hostaddr").next().is_none();
-            let name = |h: &str| is_host(h.trim()) || is_socket_folder(h);
+            let name = |h: &str| is_server_name(h) || is_socket_folder(h.trim_start());
             of("host").chain(of("hostaddr")).any(|p| secret_of_field(&p.value).is_some())
                 || looked_up && of("host").any(|p| !p.value.split(',').all(name))
         }),
     }
+}
+
+fn hosts_are(all: &str, right: impl Fn(&str) -> bool) -> bool {
+    all.split(',').all(right)
 }
 
 /// Who reads a URL for its server, which differs where an at sign is not encoded.
@@ -225,7 +291,8 @@ fn is_no_password(server: &str) -> bool {
 /// as a file that one names gets a field too. What must not be shown of a user or a database is hidden there
 /// as well ([`secret_of_field`]).
 pub fn splits(text: &str) -> bool {
-    url(text).is_some_and(|u| !misread(text, Reader::Own) && u.options.iter().all(|o| u.is_option(o)))
+    let known = |u: &Url<'_>| !u.odd_database() && u.options.iter().all(|o| u.is_option(o));
+    url(text).is_some_and(|u| known(&u) && !misread(text, Reader::Own))
 }
 
 /// A URL in its parts, with where each is in the text.
@@ -288,27 +355,77 @@ impl Url<'_> {
     }
 
     fn well_written(&self) -> bool {
+        let before = &self.text[self.login.as_ref().map_or(self.hosts.start, |l| l.start)..self.hosts.start];
         let hosts = &self.text[self.hosts.clone()];
+        // Its port is still to be typed.
+        let hosts = hosts.strip_suffix(':').filter(|_| self.hosts.end == self.text.len()).unwrap_or(hosts);
         // The user's name has no at sign: the form takes a typed password out at the first one, and a
         // second one comes from the password.
         let user = self.login.as_ref().map_or("", |l| &self.text[l.start..self.password_at().unwrap_or(l.end)]);
         !user.contains(ENDS)
             && !lists_options(self.text)
-            && hosts.split(',').all(is_server)
+            && hosts_are(hosts, |s| is_server(s, shows_server))
             && self.text[self.hosts.end..self.options.first().map_or(self.text.len(), |o| o.start)].find(ENDS).is_none()
             && decode(&self.text[self.database.clone()]).is_ok()
+            && !self.odd_database()
+            && !self.ends_twice(before)
+            && !names_a_password(before)
             && self.options.iter().all(|o| self.is_option(o))
             && self.unclear().next().is_none()
+    }
+
+    /// An at sign in the database's name, encoded as it has to be, belongs to the name: after a login and one
+    /// server, and with no slash that is not encoded. Else the address is not certain.
+    fn odd_database(&self) -> bool {
+        let one = self.login.is_some() && !self.text[self.hosts.clone()].contains(',');
+        let name = &self.text[self.database.clone()];
+        (!one || name.contains('/')) && read_through(name).contains('@')
     }
 
     /// Option `o` is one, as it has to be written: nothing else can be in it.
     fn is_option(&self, o: &Range<usize>) -> bool {
         let o = &self.text[o.clone()];
         let (key, value) = o.split_once('=').unwrap_or((o, ""));
-        after_a_password_key(value).is_none()
+        let server = matches!(decode_lossy(key).as_str(), "host" | "hostaddr");
+        // The value of one that is not known has no at sign, or it is not certain that it is one.
+        let login = holds_password(&decode_lossy(key)).is_none() && read_through(value).contains('@');
+        let port = decode_lossy(key) == "port" && !value.chars().all(|c| c.is_ascii_digit() || c == ',');
+        let user = decode_lossy(key) == "user" && secret_of_user(value).is_some();
+        !login
+            && !port
+            && !user
+            && !value.contains('?')
+            && secret_of_field(value).is_none()
+            && after_a_password_key(value).is_none()
+            && (!server || servers(value, shows_server))
             && !o.contains(ENDS)
             && decode(key).is_ok_and(|k| k.is_empty() || is_key(&k))
             && decode(o).is_ok()
+    }
+
+    /// The at sign before the server, with `before` it, may be another one than that of the login: it is in the
+    /// value of an option, or it is the second one and the login has its colon encoded. With a colon as it has
+    /// to be, what follows that is the password, with any character in it.
+    fn ends_twice(&self, before: &str) -> bool {
+        let before = before.strip_suffix('@').unwrap_or(before);
+        let option = before.rsplit(['?', '&']).next().filter(|o| o.len() < before.len());
+        // A question mark can be in a password that has begun.
+        let begun = before.split('?').next().is_some_and(|t| t.contains(':'));
+        let known = option.is_some_and(|o| {
+            let key = o.split_once('=').map_or("", |(k, _)| k);
+            !begun || holds_password(key).is_some() || after_a_password_key(&read_through(o)).is_some()
+        });
+        let second = before.split_once('@').filter(|_| !before.contains(':')).map_or("", |(_, t)| t);
+        known || read_through(second).contains(':') || secret_of_field(second).is_some()
+    }
+
+    /// The servers that the options name are `right`. Next to an address a name is not looked up.
+    fn names_are(&self, right: impl Fn(&str) -> bool) -> bool {
+        let of = |key: &'static str| {
+            let pairs = self.options.iter().filter_map(|o| self.text[o.clone()].split_once('='));
+            pairs.filter(move |(k, _)| decode_lossy(k) == key).map(|(_, v)| v)
+        };
+        of("hostaddr").next().is_some() || of("host").all(|v| servers(v, &right))
     }
 
     /// The user and the database, as written.
@@ -320,7 +437,9 @@ impl Url<'_> {
     /// Those of them that must not be shown as they are: options are encoded in them, as a field was
     /// written so.
     fn with_options(&self) -> impl Iterator<Item = Range<usize>> {
-        self.names().filter(|r| decode(&self.text[r.clone()]).is_ok_and(|t| secret_of_field(&t).is_some()))
+        // A colon that is still in the user's name was encoded twice.
+        let user = self.names().nth(1).filter(|r| read_through(&self.text[r.clone()]).contains(':'));
+        self.names().filter(|r| secret_of_field(&self.text[r.clone()]).is_some()).chain(user)
     }
 
     /// The options that are not known and may be the end of a password that is not encoded, their names as
@@ -348,42 +467,30 @@ fn is_key(key: &str) -> bool {
     !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
 }
 
-/// `host`, `host:port` or `[address]:port`.
-fn is_server(text: &str) -> bool {
+/// `host`, `host:port` or `[address]:port`, with a server that is `right`.
+fn is_server(text: &str, right: impl Fn(&str) -> bool) -> bool {
     let (name, port) = match text.strip_prefix('[').map(|t| t.split_once(']')) {
-        Some(Some((ip, port))) => match ip.split('%').next().unwrap_or_default().parse::<std::net::Ipv6Addr>() {
-            Ok(_) => ("", port),
-            Err(_) => return false,
+        Some(Some((ip, port))) => match is_server_name(&decode_lossy(ip)) {
+            true => ("", port),
+            false => return false,
         },
         Some(None) => return false,
         None => text.find(':').map_or((text, ""), |i| text.split_at(i)),
     };
-    name.chars().all(|c| c.is_alphanumeric() || "-._~%".contains(c))
-        && (port.is_empty() || port.strip_prefix(':').is_some_and(|p| p.parse::<u16>().is_ok()))
-}
-
-/// The value of `host` is a name, an address or the folder of a socket (`@`: one without a file), and
-/// nothing else can be in it.
-fn is_host(value: &str) -> bool {
-    let v = value.strip_prefix('@').unwrap_or(value);
-    v.chars().all(|c| c.is_alphanumeric() || "-._~%:/".contains(c)) && !v.contains("://")
-}
-
-/// PostgreSQL's library takes `host` for the folder of a socket: it begins with a slash, on a system with
-/// sockets. No name server is asked for it, so it may have any character, such as a space or an at sign, but
-/// no option with a password.
-pub fn is_socket_folder(host: &str) -> bool {
-    cfg!(unix) && host.starts_with('/') && secret_of_field(host).is_none()
+    servers(name, right) && (port.is_empty() || port.strip_prefix(':').is_some_and(|p| p.parse::<u16>().is_ok()))
 }
 
 /// The pairs of a `key=value` string that is read for certain.
 fn pairs(text: &str) -> Option<Vec<ConninfoPair>> {
     let all = conninfo(text)?;
     let known = |p: &ConninfoPair| match p.key.as_str() {
-        "host" | "hostaddr" => p.value.split(',').all(is_host),
+        "host" | "hostaddr" => p.value.split(',').all(shows_server),
         "port" => p.value.split(',').all(|p| p.is_empty() || p.parse::<u16>().is_ok()),
         key => {
-            let options = p.value.contains(';') || after_a_password_key(&p.value).is_some();
+            // It may end with the name of an option, whose value is the next pair.
+            let value = &p.value;
+            let options =
+                value.contains(';') || after_a_password_key(value).is_some() || secret_of_field(value).is_some();
             is_key(key) && (holds_password(key) == Some(true) || !options)
         }
     };
@@ -493,46 +600,40 @@ pub fn secrets(text: &str) -> Vec<(usize, usize)> {
     if !certain(text) {
         // Whatever the form is, what follows the name of a password is one.
         out.extend(after_a_password_key(text).map(|from| (from, text.len())));
+        // Without a scheme there may be no part that can be told.
+        out.extend(secret_of_field(text).filter(|_| !text.contains("://") && read_through(text) != text));
     }
-    out.retain(|(from, to)| from < to);
-    out.sort_unstable();
-    // Each place once.
-    out.dedup_by(|next, last| {
+    joined(out)
+}
+
+/// `all` in order, each place once.
+fn joined(mut all: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    all.retain(|(from, to)| from < to);
+    all.sort_unstable();
+    all.dedup_by(|next, last| {
         let joined = next.0 <= last.1;
         if joined {
             last.1 = last.1.max(next.1);
         }
         joined
     });
-    out
+    all
 }
 
 fn of_url(u: &Url<'_>) -> Vec<(usize, usize)> {
-    let mut out: Vec<_> = u.unclear().map(|o| (o.start, o.end)).collect();
+    // Of one that is not known for certain all is hidden but how it begins.
+    if !u.certain() {
+        let from = u.login.as_ref().map_or(u.hosts.start, |l| l.start);
+        let start =
+            u.text[from..].find(':').filter(|i| !u.text[from..from + i].contains(['@', '%', ';', '#', '?', '/']));
+        return vec![(start.map_or(from, |i| from + i + 1), u.text.len())];
+    }
     let value = |o: &Range<usize>| {
         let (key, _) = u.text[o.clone()].split_once('=')?;
         (u.option(o) != Some(false)).then_some((o.start + key.len() + 1, o.end))
     };
-    out.extend(u.options.iter().filter_map(value));
-    out.extend(u.with_options().map(|r| (r.start, r.end)));
-    if u.certain() {
-        out.extend(u.password_at().zip(u.login.as_ref()).map(|(i, l)| (i + 1, l.end)));
-        return out;
-    }
-    // From where the password may begin to the last at sign, or to the end when there is none after it.
-    let from = u.login.as_ref().map_or(u.hosts.start, |l| l.start);
-    let rest = &u.text[from..];
-    // Options as other programs write them, `;password=...`: an at sign further on is the password's then.
-    if let Some(end) = rest.find([';', '#']) {
-        let start = colon(rest).map_or(end, |i| i.min(end));
-        out.push((from + start + 1, u.text.len()));
-        return out;
-    }
-    match rest.rfind('@') {
-        Some(at) => out.push((colon(&rest[..at]).map_or(from, |i| from + i + 1), from + at)),
-        None => out.push((colon(rest).map_or(u.text.len(), |i| from + i + 1), u.text.len())),
-    }
-    out
+    let password = u.password_at().zip(u.login.as_ref()).map(|(i, l)| (i + 1, l.end));
+    u.options.iter().filter_map(value).chain(password).collect()
 }
 
 fn of_pairs(text: &str) -> Vec<(usize, usize)> {
@@ -697,14 +798,14 @@ mod tests {
         assert!(address(text).is_none() && !hidden(text).contains(PW), "{}", hidden(text));
         assert_eq!(secret_of_field("password=x"), Some((9, 10)));
         for text in ["ssh://me:zzMARK@h:22", "me:zzMARK@h", "sqlserver://h;password=zzMARK", "h;pwd=zzMARK"] {
-            assert!(misread_server(text), "{text}");
+            assert!(!shows_server(text), "{text}");
             let all = secrets_of_server(text);
             let shown = |i: usize| !all.iter().any(|(from, to)| (*from..*to).contains(&i));
             let shown: String = text.char_indices().filter(|(i, _)| shown(*i)).map(|(_, c)| c).collect();
             assert!(!shown.contains(PW), "{text}: {shown}");
         }
-        for text in ["h", "::1", "fe80::1%en0", "/run/postgresql", "@abstract", "a,b", ""] {
-            assert!(!misread_server(text) && secrets_of_server(text).is_empty(), "{text}");
+        for text in ["h", "::1", "fe80::1%en0", "/run/postgresql", "a,b", ""] {
+            assert!(shows_server(text) && secrets_of_server(text).is_empty(), "{text}");
         }
         for text in ["h", "me@corp", "pwd", "a;b", "a;b=c", "x;"] {
             assert_eq!(secret_of_field(text), None, "{text}");
@@ -767,10 +868,17 @@ mod tests {
         assert_eq!(shown("postgres://u:p%2Fw@[::1]:5/db?sslmode=require&x=1"), of("[::1]:5", "db", "require"));
         assert_eq!(shown("postgres://u:pw@a:1,b/d%20e"), of("a:1,b", "d e", ""));
         assert_eq!(shown("mssql://sa:pw@h/d?encrypt=true"), of("h", "d", ""));
+        // Written as datarig says.
+        assert_eq!(shown("mysql://u:p%40w@h:3306/a%40b"), of("h:3306", "a@b", ""));
+        assert!(splits("mysql://u:p%40w@h:3306/a%40b") && splits("postgres://u@h/a%40b%2Fc"));
         assert_eq!(shown("host=h port=1"), of("h:1", "", ""));
         assert_eq!(shown("host=a,b port=1,2 dbname=d password='x y'"), of("a:1,b:2", "d", ""));
         assert_eq!(shown("host=/run/postgresql dbname=d"), of("/run/postgresql", "d", ""));
-        assert_eq!(hidden("postgres://u@zzMARK@h/d"), "postgres://@h/d");
+        let cloud = "/cloudsql/project:region:instance";
+        assert_eq!(shown(&format!("host={cloud} dbname=d")), of(cloud, "d", ""));
+        assert_eq!(shown("postgres://u:p@%2Fcloudsql%2Fproject%3Aregion%3Ainstance/d"), of(cloud, "d", ""));
+        assert!(shows_server(cloud) && secrets_of_server(cloud).is_empty());
+        assert_eq!(hidden("postgres://u@zzMARK@h/d"), "postgres://");
         for text in ["nothing", "", "postgres://u@x@h/d", "postgres://u:1/x@h/d", "host=h password=a b"] {
             assert_eq!(shown(text), None, "{text}");
         }

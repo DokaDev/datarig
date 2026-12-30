@@ -105,14 +105,15 @@ fn redact_dsn(text: &str) -> String {
 /// Why a connection with [`ConnectionConfig::misread_address`] is not opened.
 pub const MISREAD_ADDRESS: &str = "the name of the server has something else in it, such as options after a semicolon";
 
-/// The fault of a connection with [`ConnectionConfig::misread_address`].
-pub fn misread_fault() -> Fault {
-    Fault::new(FaultKind::ServerUnclear, MISREAD_ADDRESS)
+/// The fault of connection `c` with [`ConnectionConfig::misread_address`].
+pub fn misread_fault(c: &ConnectionConfig) -> Fault {
+    let kind = if c.dsn.is_some() { FaultKind::ServerUnclear } else { FaultKind::HostUnclear };
+    Fault::new(kind, MISREAD_ADDRESS)
 }
 
 /// Server `host` of a field, for the user to see: [`HIDDEN_DSN`] when it has more in it than a name.
 pub fn shown_server(host: &str) -> &str {
-    if dsn::misread_server(host) { HIDDEN_DSN } else { host.trim() }
+    if !dsn::shows_server(host) { HIDDEN_DSN } else { host.trim() }
 }
 
 /// User `user` of a field, for the user to see: without the password that was written after it.
@@ -432,6 +433,10 @@ impl ConnectionConfig {
                 None => HIDDEN_DSN.to_string(),
             };
         }
+        let more = |text: &str| dsn::secret_of_field(text).is_some();
+        if !dsn::shows_server(&self.host) || dsn::secret_of_user(&self.user).is_some() || more(&self.database) {
+            return HIDDEN_DSN.to_string();
+        }
         let scheme = self.scheme();
         dsn::format(&dsn::Dsn {
             scheme,
@@ -479,7 +484,7 @@ impl ConnectionConfig {
             Some(text) => dsn::misread(text, dsn::Reader::Own),
             None => {
                 let folder = self.scheme() == dsn::Scheme::Postgres && dsn::is_socket_folder(&self.host);
-                !folder && dsn::misread_server(&self.host)
+                !folder && !dsn::is_server_name(&self.host)
             }
         }
     }
@@ -499,7 +504,7 @@ impl ConnectionConfig {
             // An older version could put the options of a pasted address into these two.
             None => {
                 let hidden = |s: &str| dsn::secret_of_field(s).is_some();
-                let host = if dsn::misread_server(&self.host) {
+                let host = if !dsn::shows_server(&self.host) {
                     HIDDEN_DSN.into()
                 } else {
                     dsn::host_port(&self.host, Some(self.port))
@@ -516,7 +521,7 @@ impl ConnectionConfig {
     pub(crate) fn normalize(&mut self) {
         let Some(text) = &self.dsn else { return };
         let Ok(d) = dsn::parse(text) else { return };
-        if !self.has_fields_for(&d) || dsn::misread(text, dsn::Reader::Own) {
+        if !self.has_fields_for(&d) || !dsn::splits(text) {
             return;
         }
         self.host = if d.host.is_empty() { default_host() } else { d.host.clone() };

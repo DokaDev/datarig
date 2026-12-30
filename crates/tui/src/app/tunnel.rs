@@ -794,7 +794,7 @@ impl App {
 
     /// A tunnel to `host` ended for `loss`, in words (the details go to the error log).
     fn loss_notice(&self, host: &str, loss: &Loss) -> Notice {
-        let host = host.to_string();
+        let host = shown_server(host).to_string();
         let msg = match loss {
             Loss::Keepalive => Msg::SshLostKeepalive { host },
             Loss::Closed(_) => Msg::SshLostClosed { host },

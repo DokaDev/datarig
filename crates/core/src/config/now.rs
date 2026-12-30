@@ -454,7 +454,7 @@ pub(super) fn facts(here: &Here) -> Vec<Fact> {
 fn field_shown(key: &str, value: Option<&String>) -> Option<String> {
     let Some(value) = value else { return Some(String::new()) };
     let more = match key {
-        "host" => dsn::misread_server(value),
+        "host" => !dsn::shows_server(value),
         "user" => dsn::secret_of_user(value).is_some(),
         "driver" => crate::profile::shown_name(value) != value,
         _ => value.contains("://") || dsn::secret_of_field(value).is_some(),

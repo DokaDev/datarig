@@ -57,7 +57,7 @@ impl Target {
     pub(crate) fn of(cfg: &ConnectionConfig) -> Result<Self, DbError> {
         let settings = |why: String| DbError::Settings(Fault::other(why));
         if cfg.misread_address() {
-            return Err(DbError::Settings(datarig_core::profile::misread_fault()));
+            return Err(DbError::Settings(datarig_core::profile::misread_fault(cfg)));
         }
         let some = |s: &str| (!s.is_empty()).then(|| s.to_string());
         let server_key = cfg.server_public_key_file.as_deref().map(crate::server_key::read).transpose()?;
