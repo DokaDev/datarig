@@ -33,7 +33,7 @@ class FakeGitHub:
     def __init__(self):
         self.pulls, self.issues, self.writers = {}, {5: [], 6: []}, {"owner"}
         self.changes, self.reopened, self.refuses, self.on_close = [], {}, False, None
-        self.people_closed, self.looked_up, self.locked = set(), 0, False
+        self.people_closed, self.looked_up = set(), 0
 
     def add(self, number, body, author="ann", **more):
         self.pulls[number] = {
@@ -78,8 +78,6 @@ class FakeGitHub:
         self.pulls[number]["labels"] = []
 
     def comment(self, number, text):
-        if self.locked:
-            raise RuntimeError("403")
         self.changes.append(text)
 
 
@@ -178,12 +176,44 @@ class Closing(Case):
         self.hub.add(1, "Part of #" + "1" * 5000)
         self.assertIn("closed", self.on_pull("opened"))
 
-    def test_a_comment_that_fails_leaves_it_closed_with_the_label(self):
-        self.hub.add(1, "")
-        self.hub.locked = True
-        with self.assertRaises(RuntimeError):
+    def test_what_fails_half_way_is_put_back(self):
+        for step in ("add_label", "set_state", "comment"):
+            self.hub = FakeGitHub()
+            self.hub.add(1, "")
+            before, real = self.hub.pull(1), getattr(self.hub, step)
+
+            def fails(number, value=None, real=real):
+                if value == "open":
+                    return real(number, value)
+                raise RuntimeError("403")
+
+            setattr(self.hub, step, fails)
+            with self.assertRaises(RuntimeError):
+                self.on_pull("opened")
+            self.assertEqual(self.hub.pull(1), before, step)
+
+    def test_odd_descriptions_are_judged_or_left(self):
+        odd = [None, "\0", "\ud800 #5", "#", "#0", "#00005", "#" + "9" * 65535, "#\u0665", "Part of #5\u202e",
+               "{login} {0} %s", "<!--" * 16384, "```" * 21845, "@everyone ::error::x", "\r" * 65536,
+               "https://github.com/" * 3449, "DokaDev/datarig#" * 4096, "\U0001f600" * 16384]
+        for body in odd:
+            for action in ("opened", "edited"):
+                self.hub = FakeGitHub()
+                self.hub.add(1, body)
+                self.on_pull(action)
+                pull = self.hub.pull(1)
+                self.assertEqual(pull["state"] == "closed", bool(pull["labels"]), repr(body)[:30])
+                self.assertLessEqual(self.hub.looked_up, 2 * unassigned.ISSUES)
+
+    def test_an_error_while_judging_changes_nothing(self):
+        def broken(number):
+            raise ValueError("odd")
+
+        self.hub.assignees = broken
+        self.hub.add(1, "Part of #5")
+        with self.assertRaises(ValueError):
             self.on_pull("opened")
-        self.assertEqual(self.hub.changes, ["label", "closed"])
+        self.assertEqual(self.hub.changes, [])
 
 
 class Opening(Case):
@@ -193,6 +223,15 @@ class Opening(Case):
         self.hub.add(3, "Part of #6", state="closed", labels=[{"name": unassigned.LABEL}])
         self.assertEqual(self.assign("ann"), ["open", "no label"])
         self.assertEqual([p["state"] for p in self.hub.pulls.values()], ["open", "closed", "closed"])
+
+    def test_one_that_fails_does_not_hold_up_the_others(self):
+        self.closed()
+        self.hub.add(2, "Part of #5", state="closed", labels=[{"name": unassigned.LABEL}])
+        real = self.hub.closed_by_bot
+        self.hub.closed_by_bot = lambda number: real(number) if number == 2 else 1 / 0
+        with self.assertRaises(SystemExit):
+            self.assign("ann")
+        self.assertEqual([p["state"] for p in self.hub.pulls.values()], ["closed", "open"])
 
     def test_an_edit_opens_it(self):
         self.closed("Adds a thing")
@@ -235,11 +274,26 @@ class Opening(Case):
 class Switch(Case):
     def test_off_changes_nothing_and_says_what_would_be(self):
         self.hub.add(1, "")
-        self.assertEqual(self.on_pull("opened", since=None), [])
+        self.assertEqual(self.by_hand(since=None), [])
         self.assertIn("#1 would be closed: names no issue", self.log)
-        self.closed()
-        self.assertEqual(self.assign("ann", since=None), [])
+        self.closed("no issue: typo")
+        self.assertEqual(self.by_hand(since=None), [])
         self.assertIn("#1 would open again", self.log)
+
+    def test_off_an_event_asks_github_nothing(self):
+        self.hub = None
+
+        class Nothing:
+            def __getattr__(self, name):
+                raise AssertionError(f"asked for {name}")
+
+        for name, event in (
+            ("pull_request_target", {"action": "opened", "pull_request": {"number": 1}}),
+            ("pull_request_target", {"action": "edited", "pull_request": {"number": 1}}),
+            ("issues", {"assignee": {"login": "ann"}}),
+        ):
+            unassigned.run(unassigned.Rule(Nothing(), None, self.log.append), name, event)
+        self.assertEqual(self.log, ["Switched off: nothing is looked at"] * 3)
 
     def test_what_is_a_time(self):
         for text in (None, "", "off", "true", "1"):

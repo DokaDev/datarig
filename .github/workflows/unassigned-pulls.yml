@@ -6,8 +6,8 @@ name: Unassigned pull requests
 #
 # It is off unless the repository variable CLOSE_UNASSIGNED_SINCE has the time from which on
 # pull requests are closed (2027-01-02T00:00:00Z): older ones are never touched. While it is
-# off, the log says what would happen. By hand, `force` tries it on a pull request of our own,
-# also while it is off.
+# off, events start no job. A run by hand then says what would happen, and with `force` it
+# happens, to a pull request of our own only.
 #
 # pull_request_target, as the token of a pull request from a fork can only read otherwise. So
 # nothing here checks out, runs or pastes into a shell what comes from the pull request: the
@@ -46,11 +46,13 @@ concurrency:
 jobs:
   judge:
     name: assignment
-    # An edit matters to a closed pull request with the label only. A text that is edited often
+    # Off: events end here, before any request to GitHub. An edit matters to a closed pull request with the label only. A text that is edited often
     # starts no machine.
     if: >-
-      github.event_name != 'pull_request_target' || github.event.action != 'edited'
-      || (github.event.pull_request.state == 'closed' && !github.event.pull_request.merged)
+      github.event_name == 'workflow_dispatch'
+      || (vars.CLOSE_UNASSIGNED_SINCE != ''
+      && (github.event.action != 'edited'
+      || (github.event.pull_request.state == 'closed' && !github.event.pull_request.merged)))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

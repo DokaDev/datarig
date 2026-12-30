@@ -17,13 +17,17 @@ Not closed: those of people with write access and of bots, those made before the
 one that somebody with write access opened again.
 
 SINCE is the switch: the time from which on pull requests are closed, such as
-2027-01-02T00:00:00Z. Without it (or with anything else) nothing is changed and the log says
-what would be. The text of a pull request is only ever read as data from the API."""
+2027-01-02T00:00:00Z. Without it (or with anything else) an event ends before any request to
+GitHub, and a run by hand changes nothing and says what it would do.
+
+The text of a pull request is only ever read as data from the API. Whatever goes wrong with one
+is logged and fails the run, and the pull request is left, or put back, as it was."""
 
 import json
 import os
 import sys
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -204,13 +208,26 @@ class Rule:
         if not self.acts:
             return
         # The label first: closed without it, nothing would open the pull request again. The
-        # comment last: it says that the pull request is closed.
-        self.github.add_label(number)
-        self.github.set_state(number, "closed")
-        self.github.comment(number, missing.format(login=pull["user"]["login"]))
+        # comment last: it says that the pull request is closed. None is closed without a word.
+        try:
+            self.github.add_label(number)
+            self.github.set_state(number, "closed")
+            self.github.comment(number, missing.format(login=pull["user"]["login"]))
+        except Exception:
+            self.put_back(number)
+            raise
         # Assigned or edited meanwhile: that event found the pull request still open.
         self.wait()
         self.judge_closed(number)
+
+    def put_back(self, number):
+        """Closing failed half way: open and without the label, each if it can be."""
+        self.say(f"#{number} could not be closed as it should: put back")
+        for undo in (lambda: self.github.set_state(number, "open"), lambda: self.github.remove_label(number)):
+            try:
+                undo()
+            except Exception:
+                self.say(traceback.format_exc())
 
     def judge_closed(self, number):
         """A closed pull request with the label: opened again if it lacks nothing any more."""
@@ -237,8 +254,16 @@ class Rule:
         self.github.remove_label(number)
 
     def assigned(self, login):
+        failed = []
         for number in self.github.closed_with_label(login):
-            self.judge_closed(number)
+            try:
+                self.judge_closed(number)
+            except Exception:
+                # The others are judged all the same.
+                self.say(traceback.format_exc())
+                failed.append(number)
+        if failed:
+            raise SystemExit(f"not judged: {failed}")
 
     def by_hand(self, number, force):
         """`force`: also while switched off, and whoever its author is among those with write
@@ -256,7 +281,9 @@ class Rule:
 
 def run(rule, name, event):
     if not rule.acts:
-        rule.say("Switched off: this only says what would happen")
+        if name != "workflow_dispatch":
+            return rule.say("Switched off: nothing is looked at")
+        rule.say("Switched off: without force this only says what would happen")
     if name == "pull_request_target":
         number = event["pull_request"]["number"]
         if event["action"] == "edited":
