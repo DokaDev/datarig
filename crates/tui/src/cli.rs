@@ -45,7 +45,7 @@ pub(crate) fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Cli, 
                 let long = a.starts_with("--");
                 let name =
                     if long { a.split('=').next().unwrap_or(&a).into() } else { a.chars().take(2).collect::<String>() };
-                return Err(format!("unknown option {name}\n{USAGE}"));
+                return Err(format!("unknown option {}\n{USAGE}", without_password(&name)));
             }
             _ if profile.is_none() => profile = Some(a),
             _ => return Err(format!("only one profile name is allowed\n{USAGE}")),
@@ -55,6 +55,17 @@ pub(crate) fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Cli, 
         return Err(format!("--config takes the path of a file, not an address\n{USAGE}"));
     }
     Ok(Cli::Run { config, profile })
+}
+
+/// Option `name` without what may be a password: it ends after the first word for one, and where something is
+/// that no option has in its name.
+fn without_password(name: &str) -> &str {
+    let end = name.find(|c: char| !c.is_ascii_alphanumeric() && !"-_".contains(c));
+    let name = end.map_or(name, |end| &name[..end]);
+    let lower = name.to_ascii_lowercase();
+    // The one that begins first, and of two in the same place the longer one.
+    let words = ["password", "passwd", "pass", "pwd"].into_iter().filter_map(|w| Some((lower.find(w)?, w.len())));
+    words.min_by_key(|(at, len)| (*at, usize::MAX - len)).map_or(name, |(at, len)| &name[..at + len])
 }
 
 #[cfg(test)]

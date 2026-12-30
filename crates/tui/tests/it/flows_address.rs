@@ -10,7 +10,7 @@ use datarig_core::fault::{Fault, FaultKind};
 use datarig_core::profile::session::{Dbms, SessionPreset};
 use datarig_core::profile::ssh::SshSettings;
 use datarig_core::profile::tunnel::TunnelPreset;
-use datarig_core::profile::{ConnectionConfig, dsn};
+use datarig_core::profile::{ConnectionConfig, dsn, shown_server, shown_user};
 use datarig_core::transport::{BoxedStream, DialError, Dialer, DialerRef};
 use datarig_i18n::Lang;
 use datarig_tui::app::TabKind;
@@ -52,6 +52,7 @@ const STRINGS: &[(&str, &str, Option<&str>)] = &[
     ("sqlserver", "sqlserver:/sa:zzMARK@srv:1/shop?encrypt=true", None),
     ("postgres", "jdbc:postgresql://me:zzMARK@srv:1/shop?x=1", Some("srv:1")),
     ("postgres", "postgre://me:zzMARK@srv:1/shop?x=1", Some("srv:1")),
+    ("postgres", "srv%253Fpassword%253DzzMARK/shop?dbname=d", None),
 ];
 
 struct Look {
@@ -298,8 +299,16 @@ const SECRET: &str = "QzXj7Vw9Kp3N";
 
 /// Whether `text` has four characters in a row of [`SECRET`].
 fn leaks(text: &str) -> bool {
-    let (text, secret) = (text.to_lowercase(), SECRET.to_lowercase());
-    (0..=secret.len() - 4).any(|i| text.contains(&secret[i..i + 4]))
+    let mut text = text.to_string();
+    // Whoever sees it encoded can read it.
+    for _ in 0..4 {
+        let (low, secret) = (text.to_lowercase(), SECRET.to_lowercase());
+        if (0..=secret.len() - 4).any(|i| low.contains(&secret[i..i + 4])) {
+            return true;
+        }
+        text = dsn::decode_lossy(&text);
+    }
+    false
 }
 
 /// The same addresses in each run, from a number that a failure names.
@@ -436,7 +445,96 @@ impl Dice {
         all.join(join) + self.one(&["", "", ";", " ", "'"])
     }
 
+    /// `text` encoded in one of the ways that something decodes.
+    fn encoded(&mut self, text: &str, any: bool) -> String {
+        // With a plain at sign, what is before it is the user's name.
+        let how = if any { self.below(8) } else { 1 + self.below(5) };
+        let hex = |b: u8, low: bool| if low { format!("%{b:02x}") } else { format!("%{b:02X}") };
+        let some = |all: bool, low: bool, text: &str| -> String {
+            let one = |b: u8| match b.is_ascii_alphanumeric() && !all || b == b'.' {
+                true => (b as char).to_string(),
+                false => hex(b, low),
+            };
+            text.bytes().map(one).collect()
+        };
+        match how {
+            0 => text.to_string(),
+            1 => some(false, false, text),
+            2 => some(false, true, text),
+            3 => some(true, false, text),
+            4 => some(false, false, &some(false, false, text)),
+            5 => some(false, true, &some(false, true, text)),
+            6 => some(false, false, &text.replace(' ', "+")).replace("%2B", "+"),
+            _ => text.chars().map(|c| if c == '@' { "%40".into() } else { c.to_string() }).collect(),
+        }
+    }
+
+    /// A login or options with the password, as they are pasted where one name belongs. `true`: also where a
+    /// name can have an at sign.
+    fn pasted(&mut self) -> (String, bool) {
+        const ALL: [(&str, bool); 24] = [
+            ("me:PW@srv", true),
+            ("PW@srv", false),
+            ("me:PW@srv:1", true),
+            ("/PW@srv;x", false),
+            ("/me:PW@srv", true),
+            ("//me:PW@srv/d", true),
+            ("srv;password=PW", true),
+            ("srv;PassWord = PW", true),
+            ("srv;user=me;pwd=PW;x=1", true),
+            ("srv?password=PW", true),
+            ("srv&password=PW", true),
+            ("srv password=PW", true),
+            ("srv,me:PW@b", true),
+            ("a,PW@b", false),
+            ("/tmp/s;password=PW", true),
+            ("/tmp/s?password=PW", true),
+            ("/tmp/s password=PW", true),
+            ("/tmp/s,me:PW@b", true),
+            ("[me:PW@srv]", true),
+            ("[::1]:PW@b", true),
+            ("postgres://me:PW@srv/d", true),
+            ("jdbc:sqlserver://srv;password=PW", true),
+            ("me:PW@", true),
+            ("x=1;pass=PW", true),
+        ];
+        let (text, any) = ALL[self.below(ALL.len())];
+        let password = if self.below(3) == 0 { self.password() } else { SECRET.to_string() };
+        (text.replace("PW", &password), any)
+    }
+
+    /// An address with [`Self::pasted`] in one of its parts, and whether that is the server's.
+    fn hidden(&mut self) -> (String, bool) {
+        let (text, any) = self.pasted();
+        let text = self.encoded(&text, any);
+        let scheme = self.one(&["postgres://", "postgresql://", "mysql://", "mariadb://", "sqlserver://", "mssql://"]);
+        let login = self.one(&["", "me@", "me:x@"]);
+        let (port, more) =
+            (self.one(&["", ":1", ":"]), self.one(&["", "?application_name=x", "?sslmode=require", "?a=1"]));
+        let and = if more.is_empty() { "?" } else { "&" };
+        let key = self.one(&["host", "ho%73t", "hostaddr"]);
+        let place = self.below(if any { 13 } else { 6 });
+        let out = match place {
+            0 | 1 => format!("{scheme}{login}{text}{port}/d{more}"),
+            2 => format!("{scheme}{login}a,{text}/d{more}"),
+            3 => format!("{scheme}{login}/d{more}{and}{key}={text}"),
+            4 => format!("{scheme}{login}srv/d{more}{and}{key}={text}"),
+            5 => format!("{key}='{}' user=me dbname=d", text.replace('\\', "\\\\").replace('\'', "\\'")),
+            6 => format!("{scheme}{login}srv{port}/{text}{more}"),
+            7 => format!("{scheme}{text}@srv{port}/d{more}"),
+            8 => format!("{scheme}{login}srv/d{more}{and}application_name={text}"),
+            9 => format!("{scheme}{login}srv/d{more}{and}{text}"),
+            10 => format!("{scheme}{login}srv/d{more}{and}user={text}"),
+            11 => format!("host=srv dbname='{}'", text.replace('\\', "\\\\").replace('\'', "\\'")),
+            _ => format!("host=srv user=me application_name='{}'", text.replace('\\', "\\\\").replace('\'', "\\'")),
+        };
+        (out, place < 6)
+    }
+
     fn address(&mut self) -> String {
+        if self.below(2) == 0 {
+            return self.hidden().0;
+        }
         if self.below(3) == 0 { self.pairs() } else { self.url() }
     }
 }
@@ -451,6 +549,22 @@ impl Dialer for Nowhere {
         let fault = Fault::new(FaultKind::HostNotFound, format!("no address for {host}:{port}"));
         Box::pin(std::future::ready(Err(DialError::Failed(fault))))
     }
+}
+
+/// `text` as a field shows it.
+fn masked(text: &str, hide: Vec<(usize, usize)>) -> String {
+    let mut open = text.to_string();
+    for (from, to) in hide.into_iter().rev() {
+        open.replace_range(from..to, "*");
+    }
+    open
+}
+
+/// The connection as it is read from the config file: an address may become fields there.
+fn read(driver: &str, dsn: &str) -> ConnectionConfig {
+    let quoted: String = dsn.chars().map(|c| format!("\\U{:08X}", c as u32)).collect();
+    let text = format!("version = 2\n[[connections]]\nname = \"one\"\ndriver = \"{driver}\"\ndsn = \"{quoted}\"\n");
+    datarig_core::config::parse(&text).unwrap().connections.remove(0)
 }
 
 fn rounds(few: usize) -> usize {
@@ -486,8 +600,28 @@ async fn no_driver_says_or_looks_up_a_piece_of_a_password() {
     for i in 0..rounds(4000) {
         let mut dice = Dice(0x9E37_79B9_7F4A_7C15 ^ (i as u64 + 1));
         let dsn = dice.address();
-        for name in ENGINES {
-            let c = ConnectionConfig { driver: name.into(), dsn: Some(dsn.clone()), ..ConnectionConfig::default() };
+        for (name, from_file) in ENGINES.into_iter().flat_map(|e| [(e, false), (e, true)]) {
+            let mut c = ConnectionConfig { driver: name.into(), dsn: Some(dsn.clone()), ..ConnectionConfig::default() };
+            if from_file {
+                c = read(name, &dsn);
+                // It became fields.
+                if c.dsn.is_none() {
+                    let fields = [
+                        masked(&c.host, dsn::secrets_of_server(&c.host)),
+                        masked(&c.database, dsn::secret_of_field(&c.database).into_iter().collect()),
+                        masked(&c.user, dsn::secret_of_user(&c.user).into_iter().collect()),
+                    ];
+                    assert!(!fields.iter().any(|t| leaks(t)), "{i} {name} {dsn:?} as fields: {fields:?}");
+                }
+            }
+            // A login, one server with a port and a database's name with an at sign: no reader can tell.
+            let path = dsn.split_once("://").and_then(|(_, t)| t.split('?').next()?.split_once('/'));
+            let told = path.is_some_and(|(server, name)| {
+                server.contains('@') && !server.contains(',') && server.contains(':') && !name.contains('/')
+            });
+            if told && dsn::parse(&dsn).is_ok_and(|d| d.port.is_some() && d.database.contains('@')) {
+                continue;
+            }
             // What lists and titles have of it, and the form.
             let mut open = dsn.as_str();
             let mut shown = vec![format!("{:?}", c.endpoint()), c.display_dsn()];
@@ -496,6 +630,7 @@ async fn no_driver_says_or_looks_up_a_piece_of_a_password() {
                 open = &open[..from.min(open.len())];
             }
             shown.push(open.to_string());
+            shown.extend(dsn::without_passwords(&dsn));
             assert!(!shown.iter().any(|t| leaks(t)), "{i} {name} {dsn:?}: {shown:?}");
             let (error, names) = said(&c, name).await;
             assert!(!leaks(&format!("{error:?}")), "{i} {name} {dsn:?}: {error:?}");
@@ -523,7 +658,11 @@ async fn no_screen_and_no_line_of_the_log_has_a_piece_of_a_password() {
         cfg.connections[0].password = SECRET.into();
         let c = cfg.connections[0].clone();
         let (error, _) = said(&c, name).await;
-        let library = DbError::Connection(Fault::other(format!("cannot connect with {dsn}")));
+        let library = DbError::Connection(Fault::other(match &c.dsn {
+            Some(dsn) => format!("cannot connect with {dsn}"),
+            // A library gets no more than the fields.
+            None => format!("cannot connect to {} as {} with {} for {}", c.database, c.user, c.password, c.host),
+        }));
         let server = DbError::Server(ServerMessage::from(format!("login {SECRET} failed")));
 
         let state = std::env::temp_dir().join(format!("datarig-dice-{}-{i}", std::process::id()));
@@ -848,5 +987,146 @@ async fn a_refused_address_says_how_it_has_to_be_written() {
                 assert!(form.contains("%40") && form.contains("%3D") && !form.contains(MARK), "{dsn}, {w}:\n{form}");
             }
         }
+    }
+}
+
+/// The same pasted into a field of its own.
+#[tokio::test]
+async fn no_field_shows_or_looks_up_a_piece_of_a_password() {
+    for i in 0..rounds(4000) {
+        let mut dice = Dice(0xA076_1D64_78BD_642F ^ (i as u64 + 1));
+        let (text, any) = dice.pasted();
+        let text = dice.encoded(&text, any);
+        for name in ENGINES {
+            let base = ConnectionConfig { driver: name.into(), host: "srv".into(), ..ConnectionConfig::default() };
+            let mut all =
+                vec![(ConnectionConfig { host: text.clone(), ..base.clone() }, dsn::secrets_of_server(&text))];
+            if any {
+                let field = dsn::secret_of_field(&text).into_iter().collect();
+                all.push((ConnectionConfig { database: text.clone(), ..base.clone() }, field));
+                let user = dsn::secret_of_user(&text).into_iter().collect();
+                all.push((ConnectionConfig { user: text.clone(), ..base.clone() }, user));
+            }
+            for (at, (c, hide)) in all.into_iter().enumerate() {
+                let shown = [
+                    format!("{:?}", c.endpoint()),
+                    masked(&text, hide),
+                    shown_server(&c.host).into(),
+                    shown_user(&c.user),
+                ];
+                assert!(!shown.iter().any(|t| leaks(t)), "{i} {name} {at} {text:?}: {shown:?}");
+                let (error, names) = said(&c, name).await;
+                assert!(!leaks(&names.join(" ")), "{i} {name} {at} {text:?} looks up {names:?}");
+                assert!(at > 0 || !leaks(&format!("{error:?}")), "{i} {name} {at} {text:?}: {error:?}");
+            }
+        }
+        // An SSH server.
+        assert!(!dsn::is_server_name(&text), "{i} {text:?}");
+    }
+}
+
+/// A login, or options with a password, where the name of a server belongs: encoded once, twice or not at all,
+/// for each engine. 0.67.1 still looked these up.
+#[tokio::test]
+async fn a_login_in_the_place_of_the_server_is_not_looked_up_and_not_shown() {
+    let of = |driver: &str, dsn: Option<&str>, host: &str| ConnectionConfig {
+        name: "one".into(),
+        driver: driver.into(),
+        dsn: dsn.map(String::from),
+        host: host.into(),
+        user: "me".into(),
+        password: "typed".into(),
+        ..ConnectionConfig::default()
+    };
+    let mut all = Vec::new();
+    for (driver, scheme) in
+        [("postgres", "postgres"), ("mysql", "mysql"), ("mariadb", "mariadb"), ("sqlserver", "mssql")]
+    {
+        for host in ["me%3AzzMARK%40srv", "me%253AzzMARK%2540srv", "srv%3Bpassword%3DzzMARK"] {
+            all.push(of(driver, Some(&format!("{scheme}://{host}/d")), ""));
+            all.push(of(driver, None, host));
+        }
+        // The password has an at sign as it is.
+        all.push(of(driver, Some(&format!("{scheme}://srv%3Bpassword%3Da@zzMARK/d")), ""));
+    }
+    for dsn in [
+        "postgres://me%3AzzMARK%40srv/d?application_name=x",
+        "postgres:///d?host=me%3AzzMARK%40srv",
+        "postgres:///d?host=srv%3Bpassword%3DzzMARK",
+        "postgres://me@/d?host=me:zzMARK@srv",
+        "host=me%3AzzMARK%40srv user=me",
+        "host=me:zzMARK@srv user=me",
+    ] {
+        all.push(of("postgres", Some(dsn), ""));
+    }
+    for (i, c) in all.into_iter().enumerate() {
+        let what = format!("{} {:?} {:?}", c.driver, c.dsn, c.host);
+        let (error, asked) = said(&c, &c.driver).await;
+        assert!(asked.is_empty(), "{what} looks up {asked:?}");
+        assert!(!format!("{error:?}").contains(MARK), "{what}: {error:?}");
+        let state = std::env::temp_dir().join(format!("datarig-place-{}-{i}", std::process::id()));
+        std::fs::create_dir_all(&state).unwrap();
+        let mut h = Harness::with_config(&Config { connections: vec![c], ..Config::default() }, Lang::En);
+        h.app.set_paths(datarig_core::paths::Paths { data: None, state: Some(state.clone()) });
+        let mut l = Look { h, what };
+        l.h.explore("one");
+        l.h.key(KeyCode::Enter);
+        l.h.meta_db("one", DbEvent::ConnectFailed { error, auth: false });
+        l.at("the failure");
+        l.h.command("messages");
+        l.at("the messages");
+        l.escape();
+        l.h.command("conn.quick_connect");
+        l.at("the list");
+        l.escape();
+        l.h.explore("one");
+        l.h.keys("e");
+        assert!(l.h.form_open(), "{}", l.what);
+        l.at("the form");
+        let log = std::fs::read_to_string(state.join("errors.log")).unwrap_or_default();
+        assert!(log.contains("db.settings") && !log.contains(MARK), "{}: {log}", l.what);
+        let _ = std::fs::remove_dir_all(&state);
+    }
+}
+
+/// The same for the server of an SSH tunnel, with the real tunnels: it is refused before it is looked up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_login_in_the_host_of_a_tunnel_is_not_looked_up_and_not_in_the_log() {
+    for (i, host) in
+        ["me%3AzzMARK%40hop", "me%253AzzMARK%2540hop", "hop%3Bpassword%3DzzMARK", "me:zzMARK@hop", "hop;pwd=zzMARK"]
+            .into_iter()
+            .enumerate()
+    {
+        let state = std::env::temp_dir().join(format!("datarig-hop-{}-{i}", std::process::id()));
+        std::fs::create_dir_all(&state).unwrap();
+        let mut cfg = config("postgres", "postgres://me@srv/shop");
+        cfg.connections.remove(1);
+        let hop = SshSettings { host: host.into(), user: "me%3AzzMARK".into(), ..SshSettings::default() };
+        cfg.tunnels =
+            vec![TunnelPreset::new("hop", SshSettings { auth: datarig_core::profile::ssh::SshAuth::Agent, ..hop })];
+        let mut h = Harness::with_config(&cfg, Lang::En);
+        h.app.set_paths(datarig_core::paths::Paths { data: None, state: Some(state.clone()) });
+        h.app.set_tunnels(Arc::new(datarig_tui::app::tunnel::SshTunnels));
+        h.app.set_env_lookup(Arc::new(|_: &str| None));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        h.app.start(tx, datarig_tui::app::Startup::Normal);
+        h.app.tunnels_expanded = true;
+        let mut l = Look { h, what: host.into() };
+        l.at("the explorer");
+        l.h.explore("via");
+        l.h.key(KeyCode::Enter);
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        while !l.at("connecting").contains("could not be found") {
+            assert!(std::time::Instant::now() < end, "{host}: no answer\n{}", l.h.screen(200, 40));
+            if let Ok(Some(e)) = tokio::time::timeout(Duration::from_millis(100), rx.recv()).await {
+                l.h.app.on_app_event(e);
+            }
+        }
+        l.h.command("messages");
+        l.at("the messages");
+        let log = std::fs::read_to_string(state.join("errors.log")).unwrap_or_default();
+        assert!(log.contains("ssh.failed") && log.contains("something else in it"), "{host} was looked up: {log}");
+        assert!(!log.contains(MARK), "{host}: {log}");
+        let _ = std::fs::remove_dir_all(&state);
     }
 }
