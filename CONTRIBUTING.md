@@ -284,7 +284,9 @@ US spelling outside code goes in its `ALLOW_PHRASES` or `ALLOW_KEYS`, with the r
 
 ## Releases
 
-Maintainers release by pushing a tag; `.github/workflows/release.yml` does the rest.
+Maintainers release by pushing a tag; `.github/workflows/release.yml` does the rest. Release pull
+requests are opened by maintainers only: from anybody else, `no issue: release` counts as naming
+no issue, and the pull request is closed.
 
 1. In one pull request: set `version` in `[workspace.package]` of `Cargo.toml` (see
    [Versions](https://dokadev.github.io/datarig/install.html#versions) on the docs site), run

@@ -13,6 +13,9 @@ matter. The event only says where to look:
 LABEL marks what this script closed. Only a pull request with it that a bot closed last opens
 again, never one that a person closed. To keep one closed for good, take the label off.
 
+A release (`no issue: release`) comes from somebody with write access. From others that line
+counts for nothing.
+
 Not closed: those of people with write access and of bots, those made before the switch, and
 one that somebody with write access opened again.
 
@@ -172,10 +175,17 @@ class Rule:
         # Whether anything is changed, or only said.
         self.acts = since is not None
 
+    def needs_no_issue(self, pull):
+        """Whether the description has a reason that counts. A release is one of maintainers only."""
+        reasons = pr_text.reasons(pr_text.visible(pull["body"]))
+        if any(not pr_text.is_release(reason) for reason in reasons):
+            return True
+        return bool(reasons) and self.github.may_write(pull["user"]["login"])
+
     def missing(self, pull):
         """What the pull request lacks, as the comment that says so; None: nothing."""
         text = pr_text.visible(pull["body"])
-        if pr_text.says_no_issue(text):
+        if self.needs_no_issue(pull):
             return None
         if not pr_text.names_issue(text):
             return NO_ISSUE
@@ -264,8 +274,7 @@ class Rule:
         # Two runs can come here at once (assigned and edited): the one that takes the label off
         # says it. The pull request is open by now, and stays so if the comment fails.
         if self.github.remove_label(number):
-            fix = pr_text.says_no_issue(pr_text.visible(pull["body"]))
-            why = WHY_NO_ISSUE if fix else WHY_ASSIGNED
+            why = WHY_NO_ISSUE if self.needs_no_issue(pull) else WHY_ASSIGNED
             self.github.comment(number, OPEN_AGAIN.format(login=pull["user"]["login"], why=why))
 
     def assigned(self, login):

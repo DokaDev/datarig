@@ -5,7 +5,7 @@ Name the issue with "Part of #123", not with Closes or Fixes: the maintainers de
 issue is done. You need to be assigned to it: otherwise the pull request is closed
 automatically, and opens again by itself once you are. A small fix without an issue (a typo, a
 broken link) says why instead, on its own line outside this comment: no issue: <reason>
-A release pull request says: no issue: release
+Release pull requests are opened by maintainers, and say: no issue: release
 -->
 
 ## What and why

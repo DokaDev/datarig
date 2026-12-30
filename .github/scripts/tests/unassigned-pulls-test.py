@@ -143,6 +143,22 @@ class Closing(Case):
             self.hub.add(1, body)
             self.assertIn("closed", self.on_pull("opened"), body)
 
+    def test_a_release_comes_from_a_maintainer(self):
+        said = unassigned.NO_ISSUE.format(login="ann")
+        for reason in ("release", "Release", "RELEASE.", "release 0.68.0", "release: 0.68.0", "**release**"):
+            self.hub = FakeGitHub()
+            self.hub.add(1, f"no issue: {reason}")
+            self.assertEqual(self.on_pull("opened"), ["label", "closed", said], reason)
+            self.assertEqual(self.on_pull("edited"), [], "the same reason opens nothing")
+            # Of a maintainer it counts, also where nothing else exempts (force).
+            self.hub.add(2, f"no issue: {reason}", "owner")
+            self.assertEqual(self.on_pull("opened", 2) + self.by_hand(2, force=True), [], reason)
+
+    def test_a_reason_about_a_release_is_none_of_a_release(self):
+        for reason in ("typo in the release notes", "release notes typo", "release-note link", "released twice", "release tooling"):
+            self.hub.add(1, f"no issue: {reason}")
+            self.assertEqual(self.on_pull("opened"), [], reason)
+
     def test_who_is_exempt(self):
         for more in ({"author": "owner"}, {"user": {"login": "dep[bot]", "type": "Bot"}},
                      {"created_at": "2026-12-31T23:59:59Z"}):
@@ -293,6 +309,13 @@ class Opening(Case):
 
         self.hub.set_state = set_state
         self.assertEqual(self.on_pull("edited"), ["open"])
+
+    def test_a_release_from_outside_opens_as_any_other(self):
+        self.closed("no issue: release\nno issue: typo")
+        self.assertEqual(self.on_pull("edited"), ["open", "no label", SMALL_FIX])
+        self.closed("no issue: release\nPart of #5")
+        self.assertEqual(self.on_pull("edited"), [])
+        self.assertEqual(self.assign("ann"), ["open", "no label", ASSIGNED])
 
     def test_without_the_label_or_merged_it_never_opens(self):
         self.hub.issues[5] = ["ann"]

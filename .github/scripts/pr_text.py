@@ -37,9 +37,21 @@ def names_issue(text):
     return re.search(REF, text) is not None
 
 
+def reasons(text):
+    """What a visible text says in its lines `no issue: <reason>`."""
+    return re.findall(r"^[^\S\n]*no issue:[ \t]*(\S.*)", text, flags=re.I | re.M)
+
+
 def says_no_issue(text):
     """Whether a visible text has the line `no issue: <reason>`."""
-    return re.search(r"^[^\S\n]*no issue:[ \t]*\S", text, flags=re.I | re.M) is not None
+    return bool(reasons(text))
+
+
+def is_release(reason):
+    """Whether a reason says that this is a release: `release`, `release 0.68.0`, `Release.`, and
+    not that it is about one: `typo in the release notes`, `release notes typo`, `release tooling`."""
+    about = r"notes?|tool(?:s|ing)?|workflows?|scripts?|process|docs?|links?"
+    return re.match(rf"\W*release\b(?![ \t-]*(?:{about})\b)", reason, flags=re.I) is not None
 
 
 def issues_of(text, repo, most):
