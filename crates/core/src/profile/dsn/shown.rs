@@ -188,16 +188,20 @@ pub fn misread(text: &str, by: Reader) -> bool {
                     let first = o.start < hosts.end;
                     !first && text[o.clone()].contains('@') && (hosts.start == start || u.option(o) != Some(false))
                 });
-            !servers.split(',').all(is_server)
+            // A port may be left out after its colon.
+            !servers.split(',').all(|s| is_server(s.strip_suffix(':').unwrap_or(s)))
                 || (later
                     || lists_options(&text[..hosts.start])
                     || after_a_password_key(&text[..hosts.start]).is_some())
                     && !servers.split(',').all(is_no_password)
         }
         None => conninfo(text).is_some_and(|all| {
-            let named = |p: &&ConninfoPair| matches!(p.key.as_str(), "host" | "hostaddr");
-            let mut hosts = all.iter().filter(named);
-            hosts.any(|p| secret_of_field(&p.value).is_some() || pairs(&text[p.span.clone()]).is_none())
+            let of = |key: &'static str| all.iter().filter(move |p| p.key == key);
+            // Next to an address the name is only what a certificate is checked against.
+            let looked_up = of("hostaddr").next().is_none();
+            let name = |h: &str| is_host(h.trim()) || is_socket_folder(h);
+            of("host").chain(of("hostaddr")).any(|p| secret_of_field(&p.value).is_some())
+                || looked_up && of("host").any(|p| !p.value.split(',').all(name))
         }),
     }
 }
@@ -358,16 +362,25 @@ fn is_server(text: &str) -> bool {
         && (port.is_empty() || port.strip_prefix(':').is_some_and(|p| p.parse::<u16>().is_ok()))
 }
 
+/// The value of `host` is a name, an address or the folder of a socket (`@`: one without a file), and
+/// nothing else can be in it.
+fn is_host(value: &str) -> bool {
+    let v = value.strip_prefix('@').unwrap_or(value);
+    v.chars().all(|c| c.is_alphanumeric() || "-._~%:/".contains(c)) && !v.contains("://")
+}
+
+/// PostgreSQL's library takes `host` for the folder of a socket: it begins with a slash, on a system with
+/// sockets. No name server is asked for it, so it may have any character, such as a space or an at sign, but
+/// no option with a password.
+pub fn is_socket_folder(host: &str) -> bool {
+    cfg!(unix) && host.starts_with('/') && secret_of_field(host).is_none()
+}
+
 /// The pairs of a `key=value` string that is read for certain.
 fn pairs(text: &str) -> Option<Vec<ConninfoPair>> {
     let all = conninfo(text)?;
-    // A host is a name, an address or the folder of a socket (`@`: one without a file).
-    let host = |v: &str| {
-        let v = v.strip_prefix('@').unwrap_or(v);
-        v.chars().all(|c| c.is_alphanumeric() || "-._~%:/".contains(c)) && !v.contains("://")
-    };
     let known = |p: &ConninfoPair| match p.key.as_str() {
-        "host" | "hostaddr" => p.value.split(',').all(host),
+        "host" | "hostaddr" => p.value.split(',').all(is_host),
         "port" => p.value.split(',').all(|p| p.is_empty() || p.parse::<u16>().is_ok()),
         key => {
             let options = p.value.contains(';') || after_a_password_key(&p.value).is_some();

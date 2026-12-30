@@ -159,3 +159,18 @@ fn a_name_with_something_else_in_it_is_not_repeated() {
     }
     assert_eq!(shown_typed("work/shop"), "work/shop");
 }
+
+/// Only PostgreSQL has sockets: for the others a folder is looked up as a name.
+#[cfg(unix)]
+#[test]
+fn the_folder_of_a_socket_is_no_unclear_server_on_postgres_only() {
+    let of = |driver: &str| ConnectionConfig {
+        driver: driver.into(),
+        host: "/tmp/a@b".into(),
+        ..ConnectionConfig::default()
+    };
+    assert!(!of("postgres").misread_address());
+    for driver in ["mysql", "mariadb", "sqlserver"] {
+        assert!(of(driver).misread_address(), "{driver}");
+    }
+}

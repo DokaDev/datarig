@@ -477,7 +477,10 @@ impl ConnectionConfig {
                 dsn::misread(text, dsn::Reader::Library) || fields() && dsn::misread(text, dsn::Reader::Own)
             }
             Some(text) => dsn::misread(text, dsn::Reader::Own),
-            None => dsn::misread_server(&self.host),
+            None => {
+                let folder = self.scheme() == dsn::Scheme::Postgres && dsn::is_socket_folder(&self.host);
+                !folder && dsn::misread_server(&self.host)
+            }
         }
     }
 
