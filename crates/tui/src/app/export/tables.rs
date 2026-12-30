@@ -919,7 +919,10 @@ impl App {
             }
             ExportNews::Progress { rows, bytes } => {
                 j.tables[c].state = TableState::Running { rows, bytes };
-                if let Some(m) = self.tables_export_status() {
+                // The last rows of an export that stops are counted, not said as progress.
+                if j.stop.is_none()
+                    && let Some(m) = self.tables_export_status()
+                {
                     self.show_status(Notice::new(m, Level::Info));
                 }
             }
@@ -1145,8 +1148,10 @@ impl App {
             level,
         );
         self.tables_ended_hidden(&m);
-        // The user closed its connection: the status bar says that.
-        if !closed {
+        // The user closed its connection: the status bar says that, and no progress from before.
+        if closed {
+            self.status.take_if(|s| matches!(s.msg, Msg::ExportTablesProgress { .. }));
+        } else {
             self.show_status(m.clone());
             self.flash(m);
         }
