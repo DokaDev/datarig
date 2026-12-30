@@ -99,12 +99,13 @@ jobs:
       # Every recording the README and the site show is one a tape makes.
       - name: Demo recordings named in the pages
         run: bash .github/scripts/demo-refs.sh
-      - name: Tests of docs-rule.sh, changes.sh, code-changed.sh and release-ci-gate.sh
+      - name: Tests of the scripts for pull requests, fragments and releases
         run: |
           bash .github/scripts/tests/docs-rule-test.sh
           bash .github/scripts/tests/changes-test.sh
           bash .github/scripts/tests/code-changed-test.sh
           bash .github/scripts/tests/release-ci-gate-test.sh
+          python3 .github/scripts/tests/unassigned-pulls-test.py
 
   # On every OS the tests run on: code behind `cfg(unix)` / `cfg(windows)` warns differently.
   # Skipped step by step for a docs-only pull request: a matrix job skipped as a whole would
