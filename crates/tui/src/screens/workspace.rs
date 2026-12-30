@@ -1154,7 +1154,7 @@ fn results_title(app: &App, width: u16) -> (datarig_i18n::Localized, Option<(Vec
     let full = with_states(long.to_string());
     let brief = std::iter::once(short.to_string()).chain(states.first().cloned()).collect::<Vec<_>>().join(" · ");
     let least = states.first().cloned().unwrap_or_else(|| short.to_string());
-    let held = matches!(paging, Paging::Open { .. });
+    let held = matches!(paging, Paging::Open { in_block: false, .. });
     // Narrower: the arrows go before the page number does, then the state before the page
     // number (the line below the rows says a closed portal too).
     // Held results must show their timer or paging state

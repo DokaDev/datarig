@@ -326,7 +326,7 @@ fn a_narrow_title_keeps_the_paging_state() {
     }
 }
 
-/// At 80 columns the title shows the full row range
+/// At narrow widths the title shows the full row range
 #[test]
 fn a_narrow_title_shows_its_full_row_range() {
     for (lang, state) in [(Lang::En, "rows 1–500"), (Lang::Ko, "1–500행")] {
@@ -344,6 +344,53 @@ fn a_narrow_title_shows_its_full_row_range() {
         assert!(title.contains(state), "{title}");
         assert_eq!(datarig_tui::text::width(&title), 80, "{title}");
     }
+
+    for (lang, state) in [(Lang::En, "rows 1,001–1,500"), (Lang::Ko, "1,001–1,500행")] {
+        let mut h = Harness::connected(lang);
+
+        let id = first_page(&mut h, 500, true);
+
+        h.key(KeyCode::Tab);
+        h.keys("n");
+        h.tab_db(0, DbEvent::Page { id, columns: None, rows: page(500, 500), more: true, elapsed: SEC / 100 });
+        h.keys("n");
+        h.tab_db(0, DbEvent::Page { id, columns: None, rows: page(1000, 500), more: true, elapsed: SEC / 100 });
+
+        assert_eq!(first_shown(&h).as_deref(), Some("1000"));
+
+        let title = results_title(&mut h, 100, 24);
+
+        assert!(title.contains(state), "{title}");
+        assert_eq!(datarig_tui::text::width(&title), 100, "{title}");
+    }
+
+    // Full range shown on second page in korean
+    let mut h = Harness::connected(Lang::Ko);
+
+    let id = first_page(&mut h, 500, true);
+
+    h.key(KeyCode::Tab);
+    h.keys("n");
+
+    h.tab_db(0, DbEvent::Page { id, columns: None, rows: page(500, 500), more: true, elapsed: SEC / 100 });
+
+    assert_eq!(first_shown(&h).as_deref(), Some("500"));
+
+    let title = results_title(&mut h, 80, 24);
+
+    assert!(title.contains("501–1,000행"), "{title}");
+    assert!(title.contains("(30s)"), "{title}");
+    assert_eq!(datarig_tui::text::width(&title), 80, "{title}");
+
+    // Full range shown with an open transaction in korean
+    let mut h = Harness::connected(Lang::Ko);
+    h.tab_db(0, DbEvent::Block(true));
+    first_page(&mut h, 500, true);
+
+    let title = results_title(&mut h, 80, 24);
+
+    assert!(title.contains("1–500행"), "{title}");
+    assert_eq!(datarig_tui::text::width(&title), 80, "{title}");
 }
 
 /// The title is clipped when the full row range cannot fit
