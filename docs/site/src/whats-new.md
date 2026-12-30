@@ -3,6 +3,99 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.68.0 (2026-12-31)
+
+**The server monitor works on SQL Server.** Press `M` on a connection to see the server's load, what each session runs and waits for, and who waits for whom, with the table and index they wait for. `X` ends a session, only if it is still the one shown. It needs SQL Server 2017 or later and a login with `VIEW SERVER PERFORMANCE STATE` (`VIEW SERVER STATE` before SQL Server 2022). Replication and Azure SQL Database are not read yet. See [Server monitor](https://dokadev.github.io/datarig/guide/monitoring.html#sql-server).
+
+**A running datarig notices when another program changes a connection in the config file.** Before, a rule such as `read_only = true` that you set in another window or in an editor held here only after a restart. Now datarig looks at the file before it opens a connection. When something is different it shows what, and opens the connection with the settings of the file only when you press `y`. Sessions that are already open go on as they were opened, and a few changes, such as one of the default rules, still need a restart.
+
+**On SQL Server, half a character no longer costs you a transaction.** A value, name or message with an emoji cut in two ended the session, and what was not committed was lost. A long `FOR JSON` or `FOR XML` result could do this with valid data. Now the session goes on, and the value is shown with a mark.
+
+**SQLite: check cells that hold bytes in a text column, if you edited any.** The grid shows such a value as `0x…`. In 0.67.1 and earlier the cell editor started with those characters, so a change stored them in place of the bytes. Now it starts empty and says why. To find text that looks like this, run `SELECT * FROM t WHERE typeof(x) = 'text' AND x LIKE '0x%'` with your table and column.
+
+**SQLite: an edit no longer overwrites what another program changed meanwhile.** datarig compares a value with the one it read before it writes over it. It left out, without a word, cells with bytes or with text such as `0xC9A1`, and every cell of a `BLOB` or `REAL` column or of one without a type. Now it compares these too, also before it deletes a row. If one has changed, nothing is applied and datarig says so.
+
+**Numbers from SQLite are numbers in Excel,** whatever the type of their column. In `NUMERIC` and `DECIMAL` columns, and in columns without a type, the export wrote them as text, which Excel does not add up.
+
+**Japanese is on its way.** Thank you, @Ogunaru, for more than half of the Japanese texts. Japanese cannot be chosen yet: that comes when all texts are there and a native speaker has read the warnings.
+
+### Added
+
+- **Server monitor for SQL Server** 2017 and later: `M` on a connection shows its load, its sessions with what
+  each runs and waits for, and who waits for whom as a tree, with the table and index they wait for. `X` ends a
+  session, only if it is still the one shown, and says how far its rollback is. The login needs
+  `VIEW SERVER PERFORMANCE STATE` (`VIEW SERVER STATE` before SQL Server 2022), and `ALTER ANY CONNECTION` to
+  end a session. See [Server monitor](https://dokadev.github.io/datarig/guide/monitoring.html#sql-server).
+- When another program changed a connection in the config file, datarig offers to open it with the settings
+  of the file, without a restart. It shows what is different first and marks what allows more. Only `y`
+  takes it over, and a password that the window remembers does not go to another server.
+
+### Changed
+
+- The Host field takes only the name or the address of a server. With anything else in it, such as `host,1433` or
+  `host:5432`, datarig says at once that the port goes into the Port field. Before, it looked for a server of that
+  name and did not find one.
+- Server monitor: until the server answers a cancel or the end of a session, the status bar says what is
+  waited for and for how long.
+- SQLite: setting `PRAGMA hard_heap_limit`, `soft_heap_limit` or `count_changes` is refused, with the reason.
+  Reading them still works. A heap limit holds for the whole program, so a hard one set in a console could
+  make other SQLite connections fail with "out of memory". With `count_changes` on, no edit could be applied.
+
+### Fixed
+
+- While a commit or rollback waits for its answer, the status bar no longer offers `Ctrl+C`, which did
+  nothing then. Pressing it says that a commit cannot be cancelled and how to stop waiting.
+- A connection no longer opens by rules that another program has made stricter in the config file since
+  datarig started, such as `read_only = true` set in another window. datarig looks at the file before it
+  opens a session, and names the setting and its line. The same goes for another address, tunnel or
+  Startup SQL, and for a file that cannot be read. Names, colours and display settings hold up nothing.
+- Windows: a file that another program replaces at the moment datarig looks it up is no longer taken for
+  another one. The check for SQLite files that an earlier connection left beside a database is not passed
+  over then, and a tab goes on knowing which file it shows.
+- SQLite: files that an earlier connection left beside a database are also found when the new file is named
+  in upper or lower case where the old one was not, on a file system that takes both for the same name.
+- SQLite: when datarig cannot look a database file up, it does not connect and says so. Before, it went on
+  without the check for files that were left beside it.
+- A long error in the Result tab is shown whole. The last character of each full line was missing, and an
+  error longer than the pane ended without a sign: its last line now says so, and `j` and `k` scroll it.
+- Server monitor: the Locks view of a server with thousands of waiting sessions no longer holds up the screen.
+- Server monitor on MySQL and MariaDB: while the monitor's connection is lost, what was read stays on screen in
+  the server's own words. Before, it changed to PostgreSQL's, and the header could call the server a primary or
+  a standby, which it had not said. On every engine, a cloud provider's name also stays.
+- PostgreSQL: with several servers in `host='a, b'` and a space after the comma, the second one is reached as well.
+- PostgreSQL: some connections that were refused since 0.67.1, as an address that can be read in two ways, work again:
+  through a socket whose folder has `@`, a space or another special character in its name, such as
+  `/opt/homebrew/var/postgresql@17`; with nothing after the colon of the port (`host:/db`); with a space after a comma
+  between hosts; and with a `hostaddr` beside a `host` that is only a label.
+- **Worth checking.** On SQLite, applying an edit could overwrite, without a word, a value that another program had
+  changed since it was read. This happened when the cell held bytes, text that is not UTF-8 or text that looks like
+  `0xC9A1`, and for any value in a `BLOB` or `REAL` column or in a column without a type. Now nothing is applied then,
+  and datarig says that the row was changed, as for other values. Deleting a row checks these values too.
+- On SQLite, a cell with a long text (over about 130,000 characters) can be edited, and its row deleted, as can a row
+  with hundreds of columns. Before, datarig said that it can't apply the change, or SQLite refused it.
+- SQLite: editing a cell that holds bytes in a text column (shown as `0x…`) no longer stores those characters
+  in place of the bytes. The editor starts empty there and says why, and with nothing typed the value stays.
+- SQLite: datarig says that a connection is disconnected, closed for being idle or deleted once its file
+  is closed, not before. When that takes longer than a moment, it says that it is still closing the file.
+- SQLite: the Excel export writes a number as a number cell whatever the type of its column, so that Excel adds
+  it up. In `NUMERIC`, `DECIMAL`, `BOOLEAN` and `BLOB` columns and in columns without a type it was text. Text that
+  spells a number stays text, and so does a number with more digits than Excel shows.
+- SQLite on Windows: a database that is made anew at once under the name of a deleted or moved one is told
+  from the old one, so datarig does not open it while a `-wal` file of the old one is still beside it.
+- SQL Server: a value, name or message that holds half of a character, such as an emoji cut in two, no longer
+  ends the session and its open transaction. A long `FOR JSON` or `FOR XML` result could do this with valid
+  data, because the server cuts it into rows in the middle of a character. Such a value is shown marked, with
+  `�` in each broken place. Every copy, export, filter and row search refuses it, so that it is never
+  written as if it were the value.
+- SQL Server 2022 and later: after a lost connection, datarig can ask whether the lost session is still on the
+  server also when the login holds only `VIEW SERVER PERFORMANCE STATE`.
+- A table opened on a connection that is open but may open no more sessions says why in its tab. Before, it said
+  that `Ctrl+E` loads it, which it did not. A long reason there and in a Monitor tab breaks between words.
+
+### Security
+
+- The form hides more of an address that datarig cannot read for certain.
+
 ## 0.67.1 (2026-12-30)
 
 **This version stops datarig from showing passwords of your connection settings and from writing them to its log file.** 0.67.0 did so when the password is written in the connection string (`dsn`) itself in certain ways, or in a place that is not meant for it. The code is there since 0.1.0, so take every version from 0.1.0 to 0.67.0 as affected. Only 0.67.0 was run to see it. A plain address such as `postgres://user:password@host/db`, without special characters in the password, is not affected. Nor is a password in its own field or in the keychain, unless you typed it as a part of an address. The ways of writing are listed under Security, and the details are in the [security advisory](https://github.com/DokaDev/datarig/security/advisories/GHSA-qq3x-g6m4-jfh9). If one of them is yours, please do this:
