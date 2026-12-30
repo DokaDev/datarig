@@ -57,12 +57,15 @@ pub(crate) fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Cli, 
     Ok(Cli::Run { config, profile })
 }
 
-/// Option `name` as far as it names a password: what is written right after that can be one.
+/// Option `name` without what may be a password: it ends after the first word for one, and where something is
+/// that no option has in its name.
 fn without_password(name: &str) -> &str {
+    let end = name.find(|c: char| !c.is_ascii_alphanumeric() && !"-_".contains(c));
+    let name = end.map_or(name, |end| &name[..end]);
     let lower = name.to_ascii_lowercase();
-    let end = |word: &str| lower.find(word).map(|i| i + word.len());
-    let end = ["password", "passwd", "pass", "pwd"].into_iter().find_map(end);
-    end.and_then(|end| name.get(..end)).unwrap_or(name)
+    // The one that begins first, and of two in the same place the longer one.
+    let words = ["password", "passwd", "pass", "pwd"].into_iter().filter_map(|w| Some((lower.find(w)?, w.len())));
+    words.min_by_key(|(at, len)| (*at, usize::MAX - len)).map_or(name, |(at, len)| &name[..at + len])
 }
 
 #[cfg(test)]

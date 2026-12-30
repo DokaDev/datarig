@@ -31,7 +31,18 @@ fn cli_arguments() {
         let said = parse(args).unwrap_err();
         assert!(!said.contains("hunter2"), "{said}");
     }
-    assert!(parse(&["--passwordhunter2"]).unwrap_err().starts_with("unknown option --password\n"));
+    for (option, told) in [
+        ("--passwordhunter2", "--password"),
+        ("--PWDMyPass123", "--PWD"),
+        ("--passMypassword1", "--pass"),
+        ("--db-passwdx", "--db-passwd"),
+        ("--postgres://me:hunter2@h/d", "--postgres"),
+        ("--userme:hunter2", "--userme"),
+        ("--é", "--"),
+        ("--no_such-option2", "--no_such-option2"),
+    ] {
+        assert!(parse(&[option]).unwrap_err().starts_with(&format!("unknown option {told}\n")), "{option}");
+    }
     assert!(parse(&["--config"]).is_err());
 }
 
