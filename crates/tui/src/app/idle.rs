@@ -393,7 +393,7 @@ impl App {
         let keys = std::mem::replace(&mut c.keys, super::conn::Keys::Unknown);
         let (expanded, language) = (c.expanded, c.language);
         self.conns.next_generation(id);
-        let time = format_timeout(Some(limit));
+        let (of, time) = (name.clone(), format_timeout(Some(limit)));
         let m = match had_tx {
             true if self.profile(id).is_some_and(|p| p.expected().opens_file()) => {
                 Notice::new(Msg::ConnIdleClosedFileTx { name, time }, Level::Warning)
@@ -407,6 +407,7 @@ impl App {
         c.expand_on_connect = expanded;
         c.idle_closed = Some(m.clone());
         self.cursor_off_profile(id);
-        self.show_status(m);
+        let inside = super::closing::Inside::of(had_tx, false);
+        self.say_closed(id, of, inside, m, super::closing::SayIn::Status);
     }
 }

@@ -24,6 +24,7 @@ impl App {
             })
             || self.conn_test.as_ref().is_some_and(|t| t.state == TestState::Running)
             || self.wal_look_due(self.now()).is_some()
+            || self.closing_due().is_some()
             || self.save_pending()
             || self.conns.auxes().any(|a| self.aux_idle(a))
             // The open transaction's time in the status bar (the active tab's only).
@@ -142,6 +143,10 @@ impl App {
         if let Some(due) = self.structures_again_due() {
             at(due);
         }
+        // A file that takes long to close.
+        if let Some(due) = self.closing_due() {
+            at(due);
+        }
         // What closed sessions left beside a file.
         if let Some(due) = self.wal_look_due(now) {
             at(due);
@@ -172,6 +177,8 @@ impl App {
         self.table_view_tick(now);
         self.keys_retry_tick(now);
         self.structures_again_tick(now);
+        // Before what stays beside the file, which matters more.
+        self.closing_tick(now);
         self.wal_look_tick(now);
         // Aux sessions no tab works in, unused for a while, close; what they read stays.
         let idle: Vec<u64> = self

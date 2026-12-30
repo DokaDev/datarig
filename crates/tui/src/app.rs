@@ -25,6 +25,7 @@ pub mod action;
 pub mod animation;
 pub mod chart;
 pub mod chooser;
+mod closing;
 pub mod cmdline;
 mod column_order;
 pub mod column_popup;
@@ -363,6 +364,8 @@ pub enum AppEvent {
     FilterHistory(filter_history::Saved),
     /// The hidden columns' writer wrote (or failed to).
     TableView(filter_history::Saved),
+    /// The files of a connection that ended are closed.
+    FilesClosed,
 }
 
 /// Which session a driver event comes from.
@@ -510,6 +513,8 @@ pub struct App {
     /// SQLite files whose sessions were told to close, with their profile and how long to wait for
     /// them ([`App::wal_look_tick`]).
     wal_looks: Vec<(PathBuf, ProfileId, Instant)>,
+    /// Files that closed connections still have open, and what is said once they are closed.
+    closings: closing::Closings,
     pub layout: Layout,
     pub keymap: Keymap,
     /// An unfinished key sequence (`g …`, `Space c …`).
@@ -893,6 +898,7 @@ impl App {
             quit: false,
             parting: Vec::new(),
             wal_looks: Vec::new(),
+            closings: Default::default(),
             layout: Layout::default(),
             keymap,
             key_state: KeyState::default(),

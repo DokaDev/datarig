@@ -92,9 +92,10 @@ impl App {
     /// that is not in its place was said as the profile disconnected.)
     pub(super) fn wal_look_tick(&mut self, now: Instant) {
         for (path, id, until) in std::mem::take(&mut self.wal_looks) {
-            if held::is_open(&path) {
+            let closing = self.files_open(id);
+            if closing || held::is_open(&path) {
                 // Not closed yet, or connected again.
-                if now < until {
+                if closing || now < until {
                     self.wal_looks.push((path, id, until));
                 }
                 continue;

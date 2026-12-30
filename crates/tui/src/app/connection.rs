@@ -3,6 +3,7 @@
 //! statements, saving a typed password), disconnecting, deleting profiles and folders, opening
 //! a table in its profile's tab, test connections and the profile form.
 
+use super::closing::{Inside, SayIn};
 use super::config_look::Look;
 use super::*;
 use crate::widgets::tree::Tree;
@@ -29,6 +30,7 @@ impl App {
         let known = self.conns.get(id).filter(|c| c.idle_closed.is_some()).and_then(|c| c.resolved.as_ref());
         let known = known.map(|r| r.password.clone());
         self.close_profile_sessions(id);
+        self.opened_again(id);
         self.conns.next_generation(id);
         self.notices.clear();
         let c = self.conns.entry(id);
@@ -374,7 +376,8 @@ impl App {
             .lock_wait(self.lock_wait_of(cfg.id))
             .server_idle(server_idle.map(|d| d + super::idle::SERVER_IDLE_MARGIN))
             .session_sql(session_sql)
-            .kept(self.conns.get(cfg.id).map(|c| c.keep.kept()).unwrap_or_default());
+            .kept(self.conns.get(cfg.id).map(|c| c.keep.kept()).unwrap_or_default())
+            .files(self.conns.get(cfg.id).map(|c| c.files.clone()).unwrap_or_default());
         self.barrier.learn(cfg);
         // The config file may have changed since this window read it: only a look at it opens the session.
         let look = self.look(cfg, false, false);
@@ -438,6 +441,12 @@ impl App {
     pub(super) fn close_profile_sessions(&mut self, id: ProfileId) {
         self.look_what_stays(id);
         self.close_tab_sessions(|t| t.profile == Some(id));
+        // A peek's own session too, which would keep the file open.
+        for t in self.tabs.iter_mut().filter(|t| t.profile == Some(id)) {
+            if let Some(p) = t.peek.as_deref_mut() {
+                p.close_own();
+            }
+        }
         self.tables_session_closed(id);
         self.import_session_closed(id);
         // A DDL that was asked for is never answered now (one waiting for the connection
@@ -451,6 +460,7 @@ impl App {
             c.facts = None;
         }
         self.conns.close_aux(Some(id));
+        self.files_closing(id);
     }
 
     /// Close every metadata session and every tab's query session.
@@ -691,6 +701,7 @@ impl App {
             return;
         }
         let name = self.profile(id).map(|p| p.name.clone()).unwrap_or_default();
+        let of = name.clone();
         let tabs: Vec<TabId> = self.tabs.iter().filter(|t| t.profile == Some(id)).map(|t| t.id).collect();
         let tx = self.tabs.iter().any(|t| t.profile == Some(id) && t.exec.tx_at_risk());
         let commit = self.leaves_commit(&tabs);
@@ -751,9 +762,19 @@ impl App {
         } else {
             Notice::new(Msg::ConnDisconnected { name }, Level::Info)
         };
-        let m = left.unwrap_or(m);
-        self.show_status(m.clone());
-        self.flash(m);
+        match left {
+            // It does not wait: it says what not to do with the file.
+            Some(left) => {
+                self.show_status(left.clone());
+                self.flash(left);
+            }
+            // The file is opened again right away.
+            None if reconnect => {
+                self.show_status(m.clone());
+                self.flash(m);
+            }
+            None => self.say_closed(id, of, Inside::of(tx, commit), m, SayIn::Both),
+        }
         if reconnect {
             let c = self.conns.entry(id);
             c.expand_on_connect = true;
@@ -897,6 +918,7 @@ impl App {
         }
         let rows = self.explorer_rows();
         self.explorer.select(&rows, at.saturating_sub(1).max(usize::from(rows.len() > 1)));
+        let of = p.name.clone();
         let (name, count) = (p.name, tabs.len() as u64);
         let msg = match (running, tx, !queued.is_empty()) {
             _ if count == 0 => Notice::new(Msg::ProfilesDeleted { name }, Level::Success),
@@ -907,7 +929,7 @@ impl App {
             (false, false, true) => Notice::new(Msg::ProfilesDeletedQueued { name, count }, Level::Warning),
             (false, false, false) => Notice::new(Msg::ProfilesDeletedTabs { name, count }, Level::Success),
         };
-        self.flash(saved.unwrap_or(msg));
+        self.say_closed(id, of, Inside::of(tx, commit), saved.unwrap_or(msg), SayIn::Flash);
         if self.profiles.is_empty() {
             self.focus = Focus::Tree;
         }

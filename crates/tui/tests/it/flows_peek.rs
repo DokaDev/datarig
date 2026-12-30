@@ -540,6 +540,20 @@ fn own_db(h: &mut Harness, ev: DbEvent) {
     });
 }
 
+/// A disconnect closes a peek's own session too: it would keep a file open.
+#[test]
+fn a_disconnect_closes_the_own_session_of_a_peek() {
+    let mut h = mysql_held(Some(utc()));
+    let own = h.roles().len();
+    h.keys("K");
+    assert!(!h.session_closed(own));
+    h.app.dispatch(datarig_tui::app::action::Action::DisconnectCurrent);
+    if h.overlay_kind().is_some() {
+        h.keys("y");
+    }
+    assert!(h.session_closed(own));
+}
+
 /// MySQL holds the tab's result on its session: `K` reads on a session of its own, opened for
 /// it and closed with the answer, and the peek's title says so.
 #[test]
