@@ -31,8 +31,10 @@ fn file(cfg: &ConnectionConfig) -> Result<DbFile, DbError> {
     let path = cfg.path.as_deref().unwrap_or("");
     let file = open::file_of(Path::new(path)).map_err(|why| path_refused(path, &why))?;
     match held::left_beside(file.path()) {
-        Some(astray) => Err(DbError::OldFilesBeside(astray)),
-        None => Ok(file),
+        Ok(Some(astray)) => Err(DbError::OldFilesBeside(astray)),
+        Ok(None) => Ok(file),
+        // Whether some are there cannot be told.
+        Err(e) => Err(path_refused(path, &open::lookup_refused(&e))),
     }
 }
 

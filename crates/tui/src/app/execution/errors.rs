@@ -319,6 +319,7 @@ impl App {
             Refused::NotFound => Label::DbFileNotFound,
             Refused::NotAFile => Label::DbFileNotAFile,
             Refused::Unreadable(_) => Label::DbFileUnreadable,
+            Refused::Replaced => Label::DbFileReplacedNow,
         };
         let why = self.i18n.label(why).to_string();
         self.i18n.msg(&Msg::DbFileRefused { path: path.to_string(), why }).to_string()

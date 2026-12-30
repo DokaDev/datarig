@@ -46,6 +46,8 @@ pub enum Refused {
     NotAFile,
     /// Its metadata could not be read (permissions, a broken link, ...).
     Unreadable(io::ErrorKind),
+    /// It was replaced each time it was looked up.
+    Replaced,
 }
 
 impl From<PathProblem> for Refused {
@@ -70,6 +72,7 @@ impl fmt::Display for Refused {
             Self::NotFound => f.write_str("no file at that path"),
             Self::NotAFile => f.write_str("not a regular file"),
             Self::Unreadable(_) => f.write_str("the file cannot be read"),
+            Self::Replaced => f.write_str("another program was replacing the file"),
         }
     }
 }

@@ -1,4 +1,5 @@
 use super::*;
+use std::fs;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("datarig-filepath-{}-{tag}", std::process::id()));
