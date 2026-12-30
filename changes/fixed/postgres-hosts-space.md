@@ -1,1 +1,0 @@
-- PostgreSQL: with several servers in `host='a, b'` and a space after the comma, the second one is reached as well.
