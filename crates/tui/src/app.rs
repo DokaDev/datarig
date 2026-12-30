@@ -322,7 +322,7 @@ pub enum AppEvent {
     /// The password command of connection attempt `generation` of profile `profile` finished.
     Resolved { profile: ProfileId, generation: u64, result: Result<Secret, SourceError> },
     /// Whether attempt `generation` of profile `profile` may go on, by the config file as it is now.
-    Looked { profile: ProfileId, generation: u64, answer: datarig_core::config::look::Answer },
+    Looked { profile: ProfileId, generation: u64, reply: datarig_core::config::look::Reply },
     /// The config file allows more for a profile than this window does.
     ConfigLooser { profile: ProfileId, change: datarig_core::config::now::Change },
     /// Test `seq` tried nothing: the config file is not as this window read it.
@@ -564,6 +564,10 @@ pub struct App {
     config_known: datarig_core::config::look::Known,
     /// Looks at the file before something opens (`None`: headless, or there is no file).
     config_looker: Option<datarig_core::config::look::Looker>,
+    /// The settings of the file that the user is asked about, for which connection, and the console and
+    /// the tree that its attempt was to open.
+    #[allow(clippy::type_complexity)]
+    offered: Vec<(ProfileId, Box<datarig_core::config::take::Offer>, (Option<bool>, bool))>,
     /// Where the file allows more than this window does, by connection: each is said once.
     config_looser: std::collections::HashSet<(ProfileId, String)>,
     /// How things were after the last save, to go back to when the next one is refused.
@@ -915,6 +919,7 @@ impl App {
             config_base: cfg.base.clone(),
             config_known: config_look::known(&cfg.base),
             config_looker: None,
+            offered: Vec::new(),
             config_looser: Default::default(),
             kept: dispatch::Kept::default(),
             prefs: cfg.prefs,

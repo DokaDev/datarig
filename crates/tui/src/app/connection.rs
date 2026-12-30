@@ -17,6 +17,11 @@ impl App {
     /// or after the prompt (`prompt` source). What waits for the attempt (a console,
     /// statements) stays with it.
     pub(super) fn connect(&mut self, id: ProfileId) {
+        self.connect_or_take(id, None)
+    }
+
+    /// [`App::connect`], with the settings of the config file `take` when it still says them.
+    pub(super) fn connect_or_take(&mut self, id: ProfileId, take: Option<Box<datarig_core::config::take::Offer>>) {
         let Some(conn) = self.profile(id).cloned() else { return };
         // After its sessions closed for being idle: again with the password it connected with
         // where getting it would ask the user (the prompt, the keychain); a command, a variable
@@ -76,7 +81,11 @@ impl App {
         }
         self.show_status(Notice::new(Msg::ConnConnecting { name: conn.name.clone() }, Level::Info));
         // And the same as the config file is now: another program may have changed it.
-        self.look_then(&conn, super::config_look::Step::Password(known));
+        let step = match take {
+            Some(offer) => super::config_look::Step::Take(offer),
+            None => super::config_look::Step::Password(known),
+        };
+        self.look_then(&conn, step);
     }
 
     /// The attempt goes on with the password of `conn`'s source, or with `known`, which it had before,
@@ -368,19 +377,19 @@ impl App {
             .kept(self.conns.get(cfg.id).map(|c| c.keep.kept()).unwrap_or_default());
         self.barrier.learn(cfg);
         // The config file may have changed since this window read it: only a look at it opens the session.
-        let look = self.look(cfg, false);
+        let look = self.look(cfg, false, false);
         let (caps, failed, cfg) = (driver.capabilities(), etx.clone(), cfg.clone());
         let profile = cfg.id;
         let open = move || driver.connect(&cfg, role, opts, etx);
         let answer = match look {
-            Look::None | Look::Done(Ok(_)) => return Some(open()),
-            Look::Done(Err(_)) if self.tx.is_none() => return None,
+            Look::None | Look::Done((Ok(_), _)) => return Some(open()),
+            Look::Done((Err(_), _)) if self.tx.is_none() => return None,
             Look::Done(answer) => Box::pin(std::future::ready(answer)),
             Look::Wait(answer) => answer,
         };
         let tx = self.tx.clone();
         let may = async move {
-            match answer.await {
+            match answer.await.0 {
                 Ok(None) => Ok(()),
                 Ok(Some(change)) => {
                     let _ = tx.map(|tx| tx.send(AppEvent::ConfigLooser { profile, change }));

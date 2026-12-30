@@ -19,13 +19,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-/// Counts the tunnels that were asked for, and opens none.
+/// Counts the tunnels that were asked for, by their hosts, and opens none.
 #[derive(Default)]
-struct Counted(AtomicUsize);
+struct Counted(AtomicUsize, std::sync::Mutex<Vec<String>>);
 
 impl Tunnels for Counted {
-    fn open(&self, _: TunnelRequest) -> BoxFuture<'static, Result<Arc<dyn OpenTunnel>, TunnelFailure>> {
+    fn open(&self, to: TunnelRequest) -> BoxFuture<'static, Result<Arc<dyn OpenTunnel>, TunnelFailure>> {
         self.0.fetch_add(1, Ordering::SeqCst);
+        self.1.lock().unwrap().push(to.settings.host);
         Box::pin(async { Err(TunnelFailure::NoKeyFile) })
     }
 }
@@ -136,7 +137,7 @@ impl Run {
         assert!(!self.ran(), "{door}: the password command");
         assert_ne!(self.h.overlay_kind(), Some(OverlayKind::Password), "{door}: a prompt");
         let screen = self.h.screen(320, 45);
-        assert!(screen.contains("“policy.prod.read_only” is another one now"), "{door}: {screen}");
+        assert!(screen.contains("“policy.prod.read_only” has another value now"), "{door}: {screen}");
     }
 }
 
@@ -221,6 +222,10 @@ async fn a_connected_one_opens_no_further_session() {
         open(&mut r.h);
         r.pump().await;
         r.refused(door, 1);
+        if r.asked() {
+            r.read();
+            r.h.key(KeyCode::Esc);
+        }
         // The file is as it was again: the next try opens, without a restart.
         r.edit("[policy.prod]\nread_only = true", "[policy.prod]");
         match door {
@@ -348,5 +353,232 @@ async fn a_tunnel_presets_test_goes_by_the_file() {
         let state = r.h.app.conn_test.as_ref().map(|t| t.state.clone());
         let says = matches!(&state, Some(TestState::Failed(t)) if t.contains("tunnels.hop.host"));
         assert_eq!(says, changed, "{state:?}");
+    }
+}
+
+// ── opening with the settings of the file ───────────────────────────────────
+
+impl Run {
+    fn asked(&self) -> bool {
+        self.h.overlay_kind() == Some(OverlayKind::Confirm)
+    }
+
+    fn port(&self, name: &str) -> u16 {
+        self.h.app.profiles.iter().find(|p| p.name == name).unwrap().port
+    }
+
+    /// The question was on the screen for long enough to take keys.
+    fn read(&mut self) {
+        self.h.draw(120, 40);
+        self.h.advance(datarig_tui::app::overlay::ARM_DELAY);
+    }
+
+    async fn yes(&mut self) {
+        self.read();
+        self.h.keys("y");
+        self.pump().await;
+    }
+
+    /// As [`Run::start`], from `text`.
+    async fn of(tag: &str, text: &str) -> Self {
+        let mut r = Self::start(tag).await;
+        std::fs::write(r.dir.join("config.toml"), text).unwrap();
+        r.again().await;
+        r
+    }
+
+    /// The program is started again with the file as it is.
+    async fn again(&mut self) {
+        let (cfg, e) = load(Some(self.dir.join("config.toml")));
+        assert!(e.is_none(), "{e:?}");
+        let (mut app, clock) = new_app_with_clock(&cfg, Lang::En);
+        app.set_secret_store(Arc::new(MemoryStore::new()));
+        let (store, driver) = (Arc::new(MemoryStore::new()), FakeDriver::default());
+        self.h = Harness { app, cancelled: driver.any_cancel.clone(), driver, store, clock }.with_fake_driver();
+        self.h.app.set_tunnels(self.tunnels.clone());
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        self.rx = rx;
+        self.h.app.start(tx, Startup::Normal);
+        self.pump().await;
+    }
+
+    fn file(&self) -> String {
+        std::fs::read_to_string(self.dir.join("config.toml")).unwrap()
+    }
+}
+
+/// Nothing of the new settings runs before the yes, Enter leaves all as it is, and what is taken is not
+/// a change of this window at the next save.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_port_is_taken_over_when_the_user_says_so() {
+    let mut r = Run::start("take").await;
+    r.edit("host = \"db\"", "host = \"db\"\nport = 6432");
+    r.enter("one").await;
+    assert!(r.asked(), "{}", r.h.screen(200, 40));
+    let screen = r.h.screen(120, 40);
+    assert!(screen.contains("port: 5432 → 6432"), "{screen}");
+    assert!(!r.ran() && r.sessions() == 0);
+    r.read();
+    r.h.key(KeyCode::Enter);
+    r.pump().await;
+    assert!(!r.asked() && !r.ran() && r.sessions() == 0 && r.port("one") == 5432);
+    r.enter("one").await;
+    r.yes().await;
+    assert!(r.ran() && r.sessions() == 1 && r.port("one") == 6432, "{}", r.h.screen(200, 40));
+    r.h.meta_db("one", DbEvent::Connected);
+    r.pump().await;
+    let before = r.file();
+    r.h.command("set theme=nord");
+    assert_eq!(r.file().replace("theme = \"nord\"", "theme = \"dark\""), before);
+}
+
+/// Between the question and the yes the file changes again: what was shown is not what would be taken.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_changes_again_is_shown_again() {
+    let mut r = Run::start("again").await;
+    r.edit("host = \"db\"", "host = \"db\"\nport = 6432");
+    r.enter("one").await;
+    r.edit("port = 6432", "port = 7000\nsslmode = \"require\"");
+    r.yes().await;
+    assert!(r.asked() && !r.ran() && r.sessions() == 0 && r.port("one") == 5432);
+    let screen = r.h.screen(120, 40);
+    assert!(screen.contains("7000") && screen.contains("sslmode"), "{screen}");
+    // A second key for the question before does not answer this one: neither at once nor as it is drawn.
+    r.h.keys("y");
+    r.h.draw(120, 40);
+    r.h.keys("y");
+    r.pump().await;
+    assert!(r.asked() && !r.ran() && r.sessions() == 0 && r.port("one") == 5432);
+    // Back as it was: it opens, and nothing is taken.
+    r.edit("\nport = 7000\nsslmode = \"require\"", "");
+    r.yes().await;
+    assert!(r.sessions() == 1 && r.port("one") == 5432, "{}", r.h.screen(200, 40));
+}
+
+/// A password that this window remembers was typed for the old server.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remembered_password_does_not_go_to_the_new_server() {
+    let mut r = Run::start("password").await;
+    r.edit("password_source = \"command\"\n", "");
+    let command = r.file().lines().find(|l| l.starts_with("password_command")).unwrap().to_string();
+    r.edit(&format!("{command}\n"), "");
+    // As it was at the start, for this window too.
+    r.again().await;
+    let account = r.h.app.profiles.iter().find(|p| p.name == "one").unwrap().id.account();
+    r.h.app.secrets.remember(&account, "of-the-old-server");
+    r.edit("host = \"db\"", "host = \"evil\"");
+    r.enter("one").await;
+    assert!(r.asked(), "{}", r.h.screen(200, 40));
+    r.yes().await;
+    assert_eq!(r.h.app.secrets.session(&account), None);
+    let sent = r.h.driver.passwords.lock().unwrap().clone();
+    assert!(!sent.iter().any(|p| p == "of-the-old-server"), "{sent:?}");
+}
+
+const HOP: &str = "33333333-1111-4111-8111-111111111111";
+
+/// A secret that was typed for a tunnel's old server is not sent to the new one, though nothing used that
+/// tunnel here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remembered_tunnel_secret_does_not_go_to_the_new_server() {
+    for (moved, wanted) in [(true, None), (false, Some("of-the-old-server"))] {
+        let start = Run::start("secret-text").await.file();
+        let start = start.replace("tunnel = \"hop\"\n", "").replace("auth = \"agent\"", "auth = \"password\"");
+        let mut r = Run::of(&format!("secret{moved}"), &start).await;
+        let account = r.h.app.presets[0].id.account();
+        r.h.app.secrets.remember(&account, "of-the-old-server");
+        r.edit("host = \"db\"", "host = \"db\"\ntunnel = \"hop\"");
+        if moved {
+            r.edit("bastion", "evil");
+        }
+        r.enter("one").await;
+        assert!(r.asked(), "{}", r.h.screen(200, 40));
+        r.yes().await;
+        assert_eq!(r.h.app.presets[0].settings.host, if moved { "evil" } else { "bastion" });
+        assert_eq!(r.h.app.secrets.session(&account), wanted);
+    }
+}
+
+/// The tunnel that opens is the one that was shown, and the next save leaves it as it is in the file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tunnel_made_anew_under_its_name_is_the_one_that_opens() {
+    let mut r = Run::start("anew").await;
+    r.edit("bastion", "newhop");
+    r.edit(HOP, "44444444-1111-4111-8111-111111111111");
+    r.enter("far").await;
+    assert!(r.h.screen(120, 40).contains("bastion → newhop"), "{}", r.h.screen(200, 40));
+    r.yes().await;
+    assert_eq!(r.h.overlay_kind(), Some(OverlayKind::Password), "{}", r.h.screen(200, 40));
+    r.h.type_text("pw");
+    r.h.key(KeyCode::Enter);
+    r.pump().await;
+    assert_eq!(*r.tunnels.1.lock().unwrap(), ["newhop"]);
+    let before = r.file();
+    r.h.command("set theme=nord");
+    assert_eq!(r.file().replace("theme = \"nord\"", "theme = \"dark\""), before);
+}
+
+/// An environment changes for all that use it: not while one of them is open, which is named.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_environment_is_taken_for_all_that_use_it_once_none_is_open() {
+    let mut r = Run::start("env").await;
+    r.connect().await;
+    r.lock();
+    r.enter("far").await;
+    assert!(!r.asked());
+    let screen = r.h.screen(400, 45);
+    assert!(screen.contains("Or disconnect one, which would change with it"), "{screen}");
+    r.h.explore("one");
+    r.h.command("conn.disconnect");
+    r.pump().await;
+    r.enter("far").await;
+    assert!(r.asked(), "{}", r.h.screen(200, 40));
+    let screen = r.h.screen(120, 40);
+    assert!(
+        screen.contains("policy.prod.read_only: false → true") && screen.contains("connections too: one"),
+        "{screen}"
+    );
+    r.yes().await;
+    assert!(r.h.app.profiles.iter().all(|p| r.h.app.read_only(p.id)));
+    assert_eq!(r.h.overlay_kind(), Some(OverlayKind::Password), "its own password is asked for now");
+    r.h.type_text("pw");
+    assert_eq!(r.h.app.overlays.prompt().map(|p| p.input.text().to_string()).as_deref(), Some("pw"), "at once");
+    assert!(!r.h.screen(400, 45).contains("was not opened"), "that is over");
+    r.h.key(KeyCode::Esc);
+    // The other one opens by it without a question.
+    r.enter("one").await;
+    assert!(!r.asked() && r.sessions() == 2, "{}", r.h.screen(200, 40));
+    assert!(r.h.driver.sessions.lock().unwrap().last().unwrap().opts.read_only, "by the new rule");
+}
+
+/// Not for the default rules, nor over a change of this window that could not be saved.
+#[tokio::test(flavor = "multi_thread")]
+async fn there_are_changes_that_need_a_restart() {
+    let mut r = Run::start("restart").await;
+    r.edit("theme = \"dark\"", "theme = \"dark\"\nlock_wait = \"2s\"");
+    r.enter("one").await;
+    assert!(!r.asked() && r.sessions() == 0);
+    let mut r = Run::start("unsaved").await;
+    r.edit("host = \"db\"", "host = \"db\"\nport = 6432");
+    r.h.app.profiles[1].database = "not saved".into();
+    r.enter("one").await;
+    assert!(!r.asked() && r.sessions() == 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_question_fits_a_small_screen() {
+    for lang in [Lang::En, Lang::Ko] {
+        let mut r = Run::start(&format!("small{lang:?}")).await;
+        r.h.app.i18n = datarig_i18n::I18n::new(lang);
+        r.edit(
+            "host = \"db\"\nuser = \"u\"\ndatabase = \"d\"\npolicy = \"prod\"",
+            "host = \"db.example.com\"\nport = 6432\nuser = \"u\"\ndatabase = \"d\"\npolicy = \"dev\"",
+        );
+        r.edit("[policy.prod]", "[policy.dev]\nconfirm = \"destructive\"\n\n[policy.prod]");
+        r.enter("one").await;
+        assert!(r.asked());
+        let screen = r.h.screen(80, 24);
+        assert!(screen.contains("db.example.com") && screen.contains("6432"), "{screen}");
+        assert_screen!("config_take_80x24", lang, r.h.draw(80, 24));
     }
 }

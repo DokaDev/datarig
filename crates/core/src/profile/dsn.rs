@@ -12,6 +12,7 @@ mod shown;
 pub use shown::{
     Address, Reader, address, after_a_password_key, certain, decode_lossy, holds_password, host_port, known_options,
     misread, misread_server, names, option_name, secret_of_field, secret_of_user, secrets, secrets_of_server, splits,
+    without_passwords,
 };
 
 use std::fmt;

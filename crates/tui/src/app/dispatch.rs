@@ -737,6 +737,7 @@ impl App {
             ConfirmAction::TablesStop => {
                 self.stop_tables_export();
             }
+            ConfirmAction::TakeFile(id) => self.take_confirmed(id),
             ConfirmAction::DiscardForm => self.cancel_form(),
             ConfirmAction::DiscardFormQuit => self.discard_forms_and_quit(),
             ConfirmAction::DiscardEdits { tab, result } => self.edit_discard(tab, result),
@@ -964,7 +965,7 @@ impl App {
     }
 
     /// `f` with the config file as this process knows it, and what it holds now.
-    fn on_config<T>(&mut self, f: impl FnOnce(&mut config::Base, Settings, Profiles) -> T) -> T {
+    pub(super) fn on_config<T>(&mut self, f: impl FnOnce(&mut config::Base, Settings, Profiles) -> T) -> T {
         let mut base = std::mem::take(&mut self.config_base);
         let profiles = Profiles {
             connections: &self.profiles,

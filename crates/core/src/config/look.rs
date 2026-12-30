@@ -10,6 +10,7 @@
 
 use super::ConfigError;
 use super::now::{Change, Here, Verdict, View, judge, judge_with};
+use super::take::{Offer, offer};
 use crate::fault::{Fault, FaultKind};
 use crate::fsutil;
 use crate::policy::Policies;
@@ -62,7 +63,12 @@ pub struct Ask {
     /// The connection is one of a form: only what it takes from elsewhere in the file is compared, not
     /// what the user is writing.
     pub form: bool,
+    /// When the file says something else: whether it can be taken over is asked for too.
+    pub offer: bool,
 }
+
+/// An answer, and what the user can be offered when it was refused.
+pub type Reply = (Answer, Option<Box<Offer>>);
 
 impl Ask {
     fn here(&self) -> Here<'_> {
@@ -96,7 +102,7 @@ impl Known {
 
 struct Request {
     ask: Ask,
-    answer: oneshot::Sender<Answer>,
+    answer: oneshot::Sender<Reply>,
 }
 
 /// See the module's docs.
@@ -128,11 +134,14 @@ impl Looker {
         Ok(Self { ask, quiet })
     }
 
-    pub async fn look(&self, ask: Ask) -> Answer {
-        self.look_for(ask, ANSWER).await
+    pub async fn look(&self, ask: Ask) -> Reply {
+        match self.look_for(ask, ANSWER).await {
+            Ok(reply) => reply,
+            Err(refused) => (Err(refused), None),
+        }
     }
 
-    async fn look_for(&self, ask: Ask, limit: Duration) -> Answer {
+    async fn look_for(&self, ask: Ask, limit: Duration) -> Result<Reply, Refused> {
         let quiet = || self.quiet.lock().unwrap_or_else(PoisonError::into_inner);
         let (answer, answered) = oneshot::channel();
         // Also while nobody waits: its answer ends that.
@@ -141,7 +150,7 @@ impl Looker {
             return Err(Refused::NoAnswer);
         }
         match tokio::time::timeout(limit, answered).await {
-            Ok(Ok(answer)) => answer,
+            Ok(Ok(reply)) => Ok(reply),
             // The thread is gone: a bug, and never a yes.
             Ok(Err(_)) => Err(Refused::NoAnswer),
             Err(_) => {
@@ -166,7 +175,7 @@ impl Reader {
     }
 
     /// The answers to `asks`, from one reading.
-    pub fn answer(&mut self, asks: &[&Ask]) -> Vec<Answer> {
+    pub fn answer(&mut self, asks: &[&Ask]) -> Vec<Reply> {
         let mut read = Ok(None);
         let mut known = self.known.now();
         for _ in 0..TRIES {
@@ -183,22 +192,31 @@ impl Reader {
             Some(text) => self.views(&known, text).map(Some),
             None => Ok(None),
         });
-        let one = |ask: &&Ask| match &seen {
-            Err(refused) => Err(refused.clone()),
-            Ok(None) => Ok(None),
-            Ok(Some(())) => {
-                let (Some((_, was)), Some((_, is))) = (&self.was, &self.is) else { return Err(Refused::NoAnswer) };
-                let verdict = if ask.form { judge_with(was, is, &ask.here()) } else { judge(was, is, &ask.here()) };
-                match verdict {
-                    Verdict::Same => Ok(None),
-                    Verdict::Looser(c) => Ok(Some(c)),
-                    Verdict::Changed(c) => Err(Refused::Changed(c)),
-                    Verdict::Unknown(c) => Err(Refused::Unknown(c)),
-                    Verdict::Gone => Err(Refused::Gone),
+        let one = |ask: &&Ask| -> Answer {
+            match &seen {
+                Err(refused) => Err(refused.clone()),
+                Ok(None) => Ok(None),
+                Ok(Some(())) => {
+                    let (Some((_, was)), Some((_, is))) = (&self.was, &self.is) else { return Err(Refused::NoAnswer) };
+                    let verdict = if ask.form { judge_with(was, is, &ask.here()) } else { judge(was, is, &ask.here()) };
+                    match verdict {
+                        Verdict::Same => Ok(None),
+                        Verdict::Looser(c) => Ok(Some(c)),
+                        Verdict::Changed(c) => Err(Refused::Changed(c)),
+                        Verdict::Unknown(c) => Err(Refused::Unknown(c)),
+                        Verdict::Gone => Err(Refused::Gone),
+                    }
                 }
             }
         };
-        asks.iter().map(one).collect()
+        let with_offer = |ask: &&Ask| {
+            let answer = one(ask);
+            let can = ask.offer && !ask.form && matches!(answer, Err(Refused::Changed(_)));
+            let views = self.was.as_ref().zip(self.is.as_ref()).filter(|_| can);
+            let offered = views.and_then(|((_, was), (_, is))| offer(was, is, &ask.here())).map(Box::new);
+            (answer, offered)
+        };
+        asks.iter().map(with_offer).collect()
     }
 
     fn views(&mut self, known: &Arc<Option<String>>, text: String) -> Result<(), Refused> {

@@ -456,6 +456,7 @@ const SAME_IN_KO: &[&str] = &[
     "query.done_command",
     "editor.hint.command",
     "setting.changed",
+    "config.take.row",
     "detail.preview",
     "ssh.failed",
     "edit.paste.value_reason",
