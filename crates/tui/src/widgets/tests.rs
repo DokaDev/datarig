@@ -9,7 +9,7 @@ fn a_status_shortens_before_the_title_is_clipped() {
         title_and_status("Results · 500 rows", &[full, short], 60),
         ("Results · 500 rows".into(), Some(full.into()))
     );
-    // The full title fits, the status shortens 
+    // The full title fits, the status shortens
     let (t, s) = title_and_status("結果 · 1,234,567行", &["(分頁中 · 23s)", "(23s)"], 30);
     assert_eq!(s.as_deref(), Some("(23s)"));
     assert_eq!(t, "結果 · 1,234,567行");
