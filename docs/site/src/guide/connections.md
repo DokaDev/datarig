@@ -218,5 +218,27 @@ and badge of an environment, close nothing.
   value in the settings and then the default.
 - Passwords in plain text are not moved from such a file to the keychain. Messages names their connections at
   the start.
-- A restriction that another datarig adds while this one runs is noticed only after a restart.
+- One that another program writes while this datarig runs counts at once: see below.
 - A file that is not valid TOML, or of a newer format `version`, is not used at all, and nothing is saved.
+
+<a id="changed-file"></a>**When another program changes the file.** Another datarig or an editor may
+change the config file while this one runs. This one does not read the changes in, but it looks at the
+file right before it opens a connection, and before it asks for a password, runs a password command or
+opens a tunnel for it:
+
+| In the file now | Then |
+|---|---|
+| a rule of the connection is stricter, such as `read_only = true` or a shorter `lock_wait` | it is not opened |
+| its address, user, TLS, tunnel, password command or Startup SQL is another one | it is not opened |
+| it was deleted, or something new concerns it that this datarig does not know | it is not opened |
+| a rule allows more | it opens by the stricter rule that this datarig read, and Messages says so |
+| a name, a colour, a display setting, the place of a password, or another connection | it opens |
+
+- The message names the setting and its line. Start datarig again to use the new settings. When the file
+  is as it was, the next try opens the connection without a restart.
+- A file that is missing, empty, not valid or not readable at that moment opens nothing either, as datarig
+  cannot tell what its rules are. It has 5 seconds to answer. After that nobody waits for it again for half
+  a minute, and what is opened meanwhile is refused at once.
+- The same goes for every further session of a connection: the one of a tab, a monitor, an import, an
+  export, and the tests of a connection or a tunnel.
+- Sessions that are already open go on by the rules that they were opened with.

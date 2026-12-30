@@ -518,6 +518,7 @@ impl App {
             Ok(Route::Inline(s)) => (s.clone(), SshSettings::account(cfg.id), true),
             _ => return,
         };
+        let Ok(look) = self.look_before_test(&cfg) else { return };
         self.clear_test();
         self.test_seq += 1;
         let seq = self.test_seq;
@@ -551,9 +552,12 @@ impl App {
             }
             (Some(d), Some(tunnels), Some(tx)) => {
                 let request = self.tunnel_request(account, settings, tx.clone(), Owner::Test(seq), typed);
-                let open = tunnels.open(request);
                 let barrier = self.barrier.clone();
                 let task = tokio::spawn(async move {
+                    if !super::config_look::test_may(look, seq, &cfg.name, &tx).await {
+                        return;
+                    }
+                    let open = tunnels.open(request);
                     let start = Instant::now();
                     let t = match open.await {
                         Ok(t) => t,

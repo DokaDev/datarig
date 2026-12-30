@@ -22,6 +22,7 @@ mod flows_column_order;
 mod flows_column_popup;
 mod flows_config_every;
 mod flows_config_in_part;
+mod flows_config_now;
 mod flows_config_others;
 mod flows_context;
 mod flows_ddl;

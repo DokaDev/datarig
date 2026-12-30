@@ -166,6 +166,7 @@ impl App {
             }
             // Who asked to end the transaction says that the transaction is still open.
             DbError::TxStillOpen(error) => return self.db_error_text(error),
+            DbError::Config(r) => return self.i18n.msg(&self.refused_reason(r)).to_string(),
             DbError::NoAnswer(d) => return self.i18n.msg(&Msg::DbNoAnswer { elapsed: *d }).to_string(),
             DbError::TimedOut(d) => {
                 return self

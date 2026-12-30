@@ -96,8 +96,13 @@ impl View {
     }
 
     fn here(&self, i: usize) -> Here<'_> {
+        self.with(&self.config.connections[i])
+    }
+
+    /// Connection `c` with all else as the file has it.
+    fn with<'a>(&'a self, connection: &'a ConnectionConfig) -> Here<'a> {
         Here {
-            connection: &self.config.connections[i],
+            connection,
             policies: &self.config.policies,
             tunnels: &self.config.tunnels,
             sessions: &self.config.sessions,
@@ -191,17 +196,44 @@ pub fn judge(known: &View, now: &View, here: &Here) -> Verdict {
     }
 }
 
+/// [`judge`] for a connection that is not one of the file but of a form: only what it takes from
+/// elsewhere there is compared, the rules, the tunnel and the Startup SQL that it names.
+pub fn judge_with(known: &View, now: &View, here: &Here) -> Verdict {
+    if known.text == now.text {
+        return Verdict::Same;
+    }
+    let c = here.connection;
+    let closed = |v: &View| v.unread.iter().find(|u| u.closes(c, &v.config.policies)).map(|u| (u.key.clone(), u.line));
+    if let (Some((key, line)), None) = (closed(now), closed(known)) {
+        return Verdict::Unknown(Change { key, line });
+    }
+    let of = |v: &View| facts(&v.with(c));
+    differ(known, None, now, usize::MAX, (of(known), of(now), facts(here)))
+}
+
 /// [`judge`] for the connection that is number `was` in `known` and number `is` in `now`.
 fn compare(known: &View, was: Option<usize>, now: &View, is: usize, here: &Here) -> Verdict {
     if let Some(u) = now.closed(is).filter(|_| was.is_none_or(|w| known.closed(w).is_none())) {
         return Verdict::Unknown(Change { key: u.key.clone(), line: u.line });
     }
-    let (theirs, mine) = (facts(&now.here(is)), facts(here));
-    let before = was.map(|w| facts(&known.here(w)));
+    // One that was not in the file: all that is there counts.
+    let before = was.map(|w| facts(&known.here(w))).unwrap_or_default();
+    differ(known, was, now, is, (before, facts(&now.here(is)), facts(here)))
+}
+
+/// The first of the facts that keeps the connection closed: `before` as the file was (or none), `theirs`
+/// as it is now, `mine` as it would open with.
+fn differ(
+    known: &View,
+    was: Option<usize>,
+    now: &View,
+    is: usize,
+    (before, theirs, mine): (Vec<Fact>, Vec<Fact>, Vec<Fact>),
+) -> Verdict {
     let mut looser = None;
     for (i, (there, mine)) in theirs.iter().zip(&mine).enumerate() {
         // Nobody else changed it. If it is another one here, that is a change that could not be saved.
-        if before.as_ref().is_some_and(|b| b[i].holds == there.holds) {
+        if before.get(i).is_some_and(|b| b.holds == there.holds) {
             continue;
         }
         match there.holds.against(&mine.holds) {
@@ -425,11 +457,12 @@ fn route(here: &Here, tunnel: Option<&str>, out: &mut Vec<Fact>) {
     } = settings;
     let [command, env] = if auth.has_secret() { runs(&settings.source()) } else { [Vec::new(), Vec::new()] };
     let mut hop = |key: &'static str, value: Vec<String>| {
-        let place = match tunnel {
-            Some(name) => Place::Entry("tunnels", name.to_string(), key),
-            None => Place::Own(vec!["ssh", key]),
+        let places = match tunnel {
+            // Or it is another tunnel that the connection names now.
+            Some(name) => vec![Place::Entry("tunnels", name.to_string(), key), Place::Own(vec!["tunnel"])],
+            None => vec![Place::Own(vec!["ssh", key])],
         };
-        out.push(Fact { holds: Holds::Exactly(value), places: vec![place] });
+        out.push(Fact { holds: Holds::Exactly(value), places });
     };
     hop("host", vec![host.clone()]);
     hop("port", vec![port.to_string()]);
@@ -459,6 +492,8 @@ fn startup(here: &Here, env: &str, rules: &Policy, session: &SessionRef, own: &[
     let mut places: Vec<Place> = [table, old_table].into_iter().filter_map(entry).collect();
     places.extend([table, old_ref].map(|k| Place::Own(vec![k])));
     places.extend([table, old_ref].map(|k| Place::Entry("policy", env.to_string(), k)));
+    // Or the one of another environment that the connection has now.
+    places.push(Place::Own(vec!["policy"]));
     out.push(Fact { holds: Holds::Exactly(says), places });
     let places = [own_key, old_own].map(|k| Place::Own(vec![k])).into();
     out.push(Fact { holds: Holds::Exactly(own.to_vec()), places });

@@ -237,6 +237,9 @@ pub enum DbError {
     /// The transport the session reaches the server through (a tunnel) did not give it a
     /// connection.
     Transport(DialError),
+    /// Nothing was opened, as the config file does not say any more what this process goes by, or cannot
+    /// be read ([`crate::config::look`]).
+    Config(Box<crate::config::look::Refused>),
     /// The session does not do this (a statement sent to the metadata session).
     NotSupported,
     /// The driver of the profile's engine does not open connections yet: nothing was opened.
@@ -638,6 +641,7 @@ impl DbError {
             | DbError::IdleSessionTimeout(s) => Cow::Borrowed(s),
             DbError::Settings(f) | DbError::Connection(f) => Cow::Borrowed(&f.detail),
             DbError::Transport(e) => Cow::Borrowed(e.raw()),
+            DbError::Config(r) => Cow::Owned(format!("not opened, by the config file: {r:?}")),
             DbError::CancelNotTaken(CancelFailure::NotSent(why)) => why.raw(),
             DbError::SessionSql { error, .. } | DbError::TxStillOpen(error) => error.raw(),
             DbError::ApplyWarnings(w) => Cow::Owned(w.join("; ")),

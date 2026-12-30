@@ -231,6 +231,12 @@ impl App {
                 self.on_resolved(profile, result)
             }
             AppEvent::Resolved { .. } => {}
+            AppEvent::Looked { profile, generation, answer } if self.conns.is_current(profile, generation) => {
+                self.on_looked(profile, answer)
+            }
+            AppEvent::Looked { .. } => {}
+            AppEvent::ConfigLooser { profile, change } => self.say_looser(profile, &change),
+            AppEvent::TestRefused { seq, name, refused } => self.on_test_refused(seq, name, &refused),
             AppEvent::TestSource { seq, error } => self.on_test_source(seq, error),
             AppEvent::KeychainProbed(r) => self.on_keychain_probed(r),
             AppEvent::Keychain(done) => self.on_keychain_done(done),

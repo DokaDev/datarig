@@ -80,6 +80,7 @@
 //! place that has a name and its old one is an error.
 
 pub mod doc;
+pub mod look;
 mod merge;
 pub mod now;
 pub mod part;

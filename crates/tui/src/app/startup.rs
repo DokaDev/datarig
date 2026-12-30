@@ -9,6 +9,7 @@ impl App {
     /// [`App::first_frame_drawn`].
     pub fn start(&mut self, tx: UnboundedSender<AppEvent>, startup: Startup) {
         self.tx = Some(tx);
+        self.start_looking();
         self.hear_late_keychain();
         self.launch(startup);
     }
@@ -179,6 +180,7 @@ impl App {
         }
         self.config_version = r.version;
         self.config_base = r.base;
+        super::config_look::keep(&mut self.config_known.hold(), &self.config_base);
         self.keep();
         if let Some(e) = r.save_failed {
             let error = self.fault_text("migrate.save_failed", &e);
