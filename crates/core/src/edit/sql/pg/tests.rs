@@ -115,7 +115,7 @@ fn run(t: &EditTarget, b: &EditBatch, matches: &[(usize, u64)], choices: &[(usiz
             invalid_for: b.revision(),
         },
     );
-    p.unwrap_or_else(|e| panic!("{e:?}")).steps.into_iter().map(|s| s.sql).collect()
+    p.unwrap_or_else(|e| panic!("{e:?}")).steps.into_iter().map(|s| s.sql.to_string()).collect()
 }
 
 fn text(s: &str) -> Value {

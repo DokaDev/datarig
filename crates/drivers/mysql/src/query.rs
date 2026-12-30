@@ -828,7 +828,7 @@ fn user_text(cmd: &DbCommand) -> Vec<&str> {
         | DbCommand::Estimate { sql, .. }
         | DbCommand::CheckRepeat { sql, .. }
         | DbCommand::Export { sql, .. } => vec![sql.as_str()],
-        DbCommand::ApplyEdits { steps, .. } => steps.iter().map(|s| s.sql.as_str()).collect(),
+        DbCommand::ApplyEdits { steps, .. } => steps.iter().map(|s| &*s.sql).collect(),
         // The statements of an import come later: it looks at each.
         DbCommand::PrepareImport { .. }
         | DbCommand::AskKeys { .. }

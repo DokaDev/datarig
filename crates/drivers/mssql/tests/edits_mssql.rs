@@ -496,7 +496,7 @@ async fn a_date_is_written_as_a_typed_literal_in_every_statement() {
         b.add(2, None, vec![text("2026-02-03"), text("3")]);
         e.q.run("SET LANGUAGE British").await;
         let steps = e.steps(&t, &b).await.unwrap();
-        let sql: Vec<&str> = steps.iter().map(|s| s.sql.as_str()).collect();
+        let sql: Vec<&str> = steps.iter().map(|s| &*s.sql).collect();
         for day in ["2026-01-02", "2026-01-13", "2026-01-14", "2026-02-03"] {
             let typed = format!("CAST(N'{day}' AS date)");
             assert!(sql.iter().any(|s| s.contains(&typed)), "{typed} in {sql:#?}");

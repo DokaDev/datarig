@@ -61,13 +61,13 @@ pub enum PreviewLine {
     Head(String),
     /// A statement and the count it must give; `risky`: it deletes, or changes several rows.
     Step {
-        sql: String,
+        sql: std::sync::Arc<str>,
         expect: String,
         risky: bool,
     },
     /// The statement the last Apply failed at, with the count it had to give.
     Failed {
-        sql: String,
+        sql: std::sync::Arc<str>,
         expect: String,
     },
     /// A row that matches several identical rows: which to change.

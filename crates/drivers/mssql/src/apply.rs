@@ -100,7 +100,7 @@ async fn before(conn: &mut Conn) -> Result<Before, tiberius::error::Error> {
 /// a read of the table's columns), or the one count the server gave (a write); with the names
 /// of the first result set's columns (none for a write).
 async fn run_step(conn: &mut Conn, io: &Io, step: &Step) -> Result<(u64, Vec<String>), Stop> {
-    let mut stream = match io.watched(conn.simple_query_unlimited(&step.sql)).await {
+    let mut stream = match io.watched(conn.simple_query_unlimited(&*step.sql)).await {
         Watched::Done(Ok(stream)) => stream,
         Watched::Done(Err(e)) => return Err(Stop::Failed(e)),
         Watched::Stopped => return Err(Stop::Cancel),

@@ -772,7 +772,7 @@ fn every_command_of_user_text_is_compared_with_the_sessions_verdict() {
         };
         let (sink, _) = tokio::sync::mpsc::channel(1);
         let step = EditStep {
-            sql: format!("UPDATE t SET a = {call}"),
+            sql: format!("UPDATE t SET a = {call}").into(),
             expect: Expect::Affected(1),
             origin: Origin::Row(0),
             one: false,

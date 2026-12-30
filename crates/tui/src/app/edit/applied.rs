@@ -53,7 +53,7 @@ pub struct Applied {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ApplyFailed {
     pub text: String,
-    pub sql: Option<String>,
+    pub sql: Option<std::sync::Arc<str>>,
     pub revision: u64,
 }
 

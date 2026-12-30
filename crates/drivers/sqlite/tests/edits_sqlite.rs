@@ -280,7 +280,7 @@ async fn all_of_identical_rows_is_applied_only_where_the_table_has_the_columns_r
     let mut b = EditBatch::new();
     b.set(&[(1, 0)], &text("deux"), |i| rows[i].clone());
     let planned = steps(&t, &b, &columns, &[(1, 2)]);
-    assert_eq!(planned[1].sql, r#"SELECT * FROM "main"."notes" WHERE 0"#);
+    assert_eq!(&*planned[1].sql, r#"SELECT * FROM "main"."notes" WHERE 0"#);
     assert_eq!(planned[1].expect, Expect::Columns(vec!["body".into(), "n".into()]));
     let mut other = planned.clone();
     other[1].expect = Expect::Columns(vec!["body".into(), "n".into(), "extra".into()]);

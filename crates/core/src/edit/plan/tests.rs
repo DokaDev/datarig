@@ -97,7 +97,7 @@ fn plan_with(
 }
 
 fn steps(p: &Plan) -> Vec<(&str, Expect)> {
-    p.steps.iter().map(|s| (s.sql.as_str(), s.expect.clone())).collect()
+    p.steps.iter().map(|s| (&*s.sql, s.expect.clone())).collect()
 }
 
 #[test]
@@ -168,7 +168,7 @@ fn a_delete_finds_its_row_by_the_key_and_every_exact_value_and_null_by_is_null()
     });
     let p = plan_with(&keyed(), &b, &ALL, &[], &[]).unwrap();
     assert_eq!(
-        p.steps[1].sql, r#"DELETE FROM app.t WHERE id IS NOT DISTINCT FROM '7' AND name IS NULL"#,
+        *p.steps[1].sql, *r#"DELETE FROM app.t WHERE id IS NOT DISTINCT FROM '7' AND name IS NULL"#,
         "score is inexact, upper(name) is not the table's"
     );
     assert_eq!(p.counts.deletes, 1);
@@ -402,7 +402,7 @@ fn the_tables_columns_are_read_once_after_the_checks_only_for_one_or_all_of_seve
             ("UPDATE", row(3)),
         ]
     );
-    assert_eq!(p.steps[4].sql, "SELECT * FROM app.t WHERE false");
+    assert_eq!(&*p.steps[4].sql, "SELECT * FROM app.t WHERE false");
     assert_eq!(p.steps[4].expect, Expect::Columns(vec!["id".into(), "name".into(), "score".into()]));
     assert!(!p.steps[4].one);
     // Rows that each match one, or found by a key: no read of the columns, nothing more sent.
@@ -452,10 +452,10 @@ fn names_that_are_key_words_and_values_that_look_like_the_condition_are_planned(
     b.add(1, None, vec![Value::Default, text("from"), Value::Null, Value::Default]);
     let p = plan_with(&t, &b, &ALL, &[], &[]).unwrap();
     assert_eq!(
-        p.steps[1].sql,
+        &*p.steps[1].sql,
         "UPDATE app.t SET update = 'id IS NOT DISTINCT FROM ''1''' WHERE id IS NOT DISTINCT FROM '1' AND update IS NOT DISTINCT FROM 'n1'"
     );
-    assert_eq!(p.steps[2].sql, "INSERT INTO app.t (update, delete) VALUES ('from', NULL)");
+    assert_eq!(&*p.steps[2].sql, "INSERT INTO app.t (update, delete) VALUES ('from', NULL)");
 }
 
 #[test]
@@ -905,5 +905,22 @@ fn a_change_that_a_rule_may_make_elsewhere_is_not_planned() {
                 assert!(got.is_ok(), "{event:?}: {got:?}");
             }
         }
+    }
+}
+
+/// What replaced a search for a condition says what the search said.
+#[test]
+fn what_follows_a_head_is_what_a_search_finds() {
+    let parts = [" FROM t WHERE ", " FROM t", " WHERE ", "a = 1", " ", "'x FROM t WHERE a = 1'", "é", ""];
+    let mut n = 7usize;
+    let mut pick = || {
+        n = n.wrapping_mul(1103515245).wrapping_add(12345) & 0x7fff_ffff;
+        parts[n >> 8 & 7]
+    };
+    for _ in 0..20_000 {
+        let sql: String = (0..6).map(|_| pick()).collect();
+        let rest: String = (0..2).map(|_| pick()).collect();
+        let head = " FROM t WHERE ";
+        assert_eq!(follows(&sql, head, &rest), sql.contains(&format!("{head}{rest}")), "{sql:?} {rest:?}");
     }
 }

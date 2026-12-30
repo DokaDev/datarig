@@ -201,10 +201,14 @@ impl EditSql for Sqlite {
                 StorageClass::Blob => in_bytes(&col, "blob", &col, v)?,
                 // `length` and `substr` read a text up to a NUL.
                 StorageClass::Text => {
-                    let ends: Vec<usize> = v.char_indices().map(|(i, _)| i).chain([v.len()]).collect();
-                    let chars = v.chars().position(|c| c == '\0').unwrap_or(ends.len() - 1);
+                    let read = &v[..v.find('\0').unwrap_or(v.len())];
+                    // Where each character starts; of ASCII alone that is its place.
+                    let ends: Option<Vec<usize>> =
+                        (!read.is_ascii()).then(|| read.char_indices().map(|(i, _)| i).chain([read.len()]).collect());
+                    let at = |i: usize| ends.as_ref().map_or(i, |ends| ends[i]);
+                    let chars = ends.as_ref().map_or(read.len(), |ends| ends.len() - 1);
                     let piece = |(from, n): (usize, usize)| {
-                        let text = literal(StorageClass::Text, &v[ends[from]..ends[from + n]])?;
+                        let text = literal(StorageClass::Text, &read[at(from)..at(from + n)])?;
                         Some(format!("substr({col}, {}, {n}) = {text} COLLATE BINARY", from + 1))
                     };
                     let whole = format!("typeof({col}) = 'text' AND length({col}) = {chars}");
