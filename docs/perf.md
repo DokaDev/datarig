@@ -89,3 +89,5 @@ measurements, so a slow time can be read against the runner's speed at that mome
 
 To change a budget, measure first (`datarig-bench <scenario>` a few times on a quiet
 machine), then keep the headroom the file's comments describe.
+
+This line is a test and goes away again.
