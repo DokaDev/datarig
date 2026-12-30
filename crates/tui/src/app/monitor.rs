@@ -988,8 +988,12 @@ impl App {
             "" => self.monitor_profile().ok_or(Notice::new(Label::MonitorNoProfile, Level::Error)),
             name => {
                 let p = self.profiles.iter().find(|p| p.name == name);
-                p.map(|p| p.id)
-                    .ok_or_else(|| Notice::new(Msg::MonitorNoSuchProfile { name: name.into() }, Level::Error))
+                p.map(|p| p.id).ok_or_else(|| {
+                    Notice::new(
+                        Msg::MonitorNoSuchProfile { name: datarig_core::profile::shown_typed(name).to_string() },
+                        Level::Error,
+                    )
+                })
             }
         }
     }

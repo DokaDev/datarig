@@ -6,7 +6,6 @@ use crate::app::runlog::StatementOutcome;
 use crate::app::tabs::{ResultKey, SessionThere, TxEnd, Uncommitted};
 use crate::app::*;
 use datarig_core::driver::{DbError, ReadIn, ServerEnd, TxOutcome};
-use datarig_core::fault::ErrorLog;
 use datarig_core::policy::format_timeout;
 use datarig_i18n::fmt_count;
 
@@ -1117,7 +1116,7 @@ impl App {
                             Notice::new(Msg::ResultsCut { result, count, limit }, Level::Warning)
                         }
                         Some(fault) => {
-                            let log = ErrorLog::new(self.paths.errors_log());
+                            let log = datarig_core::fault::ErrorLog::new(self.paths.errors_log(), self.barrier.clone());
                             log.record("results.spill_failed", &fault);
                             let error = self.i18n.msg(&persist::fault_reason(&fault)).to_string();
                             Notice::new(Msg::ResultsCutFailed { result, count, error }, Level::Error)
@@ -1405,7 +1404,8 @@ impl App {
                             }
                             Ok(_) => rs.more = more,
                             Err(fault) => {
-                                let log = ErrorLog::new(self.paths.errors_log());
+                                let log =
+                                    datarig_core::fault::ErrorLog::new(self.paths.errors_log(), self.barrier.clone());
                                 log.record("results.spill_failed", &fault);
                                 let error = self.i18n.msg(&persist::fault_reason(&fault)).to_string();
                                 stop = Some(Notice::new(Msg::ResultsSpillFailed { error }, Level::Error));

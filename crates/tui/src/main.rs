@@ -121,7 +121,7 @@ fn main() -> ExitCode {
     // process: it gets the time for that.
     datarig_tui::drivers::wait_closed(
         datarig_tui::app::QUIT_GRACE,
-        &ErrorLog::new(datarig_core::paths::Paths::from_env().errors_log()),
+        &ErrorLog::new(datarig_core::paths::Paths::from_env().errors_log(), Default::default()),
         &commits,
     );
     match result {

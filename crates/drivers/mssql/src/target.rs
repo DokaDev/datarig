@@ -7,6 +7,7 @@ use datarig_core::profile::ConnectionConfig;
 use datarig_core::profile::dsn::{self, Scheme};
 use datarig_core::tls::TlsSettings;
 use datarig_core::transport::{BoxedStream, DialError, DialerRef};
+use socket2::{SockRef, TcpKeepalive};
 use std::time::Duration;
 
 /// The server, the login and the database of a profile, and its TLS settings.
@@ -26,6 +27,9 @@ impl Target {
     /// no parameters: the TLS settings are the profile's fields.
     pub(crate) fn of(cfg: &ConnectionConfig) -> Result<Self, DbError> {
         let settings = |why: String| DbError::Settings(Fault::other(why));
+        if cfg.misread_address() {
+            return Err(DbError::Settings(datarig_core::profile::misread_fault()));
+        }
         let tls = cfg.tls().map_err(DbError::Tls)?;
         match &cfg.dsn {
             Some(text) => {
@@ -34,8 +38,8 @@ impl Target {
                 if d.scheme != Scheme::SqlServer {
                     return Err(settings("not a sqlserver:// URL".to_string()));
                 }
-                if let Some((k, _)) = d.params.first() {
-                    return Err(settings(format!("a sqlserver:// URL takes no parameters (it has {k})")));
+                if !d.params.is_empty() {
+                    return Err(settings("a sqlserver:// URL takes no parameters".to_string()));
                 }
                 // The password the app resolved for the profile, else the URL's own.
                 let password =
@@ -75,6 +79,7 @@ impl Target {
                 match tokio::time::timeout(timeout, connect).await {
                     Ok(Ok(s)) => {
                         let _ = s.set_nodelay(true);
+                        let _ = keep_alive(&s);
                         Ok(Box::new(s) as BoxedStream)
                     }
                     Ok(Err(e)) => Err(DbError::Connection(io_fault(&e))),
@@ -86,6 +91,17 @@ impl Target {
             }
         }
     }
+}
+
+/// How a server that is gone without a word (its machine or the network between) is noticed while an
+/// answer is waited for as long as it takes: the system asks for a sign of life after a minute without
+/// traffic, then every 15 seconds, and ends the connection when 8 in a row stay unanswered (3 minutes in
+/// all). A server that works or waits for a lock answers them without the statement's doing. Through an
+/// SSH tunnel the tunnel's own keepalive does it.
+fn keep_alive(s: &tokio::net::TcpStream) -> std::io::Result<()> {
+    let asks =
+        TcpKeepalive::new().with_time(Duration::from_secs(60)).with_interval(Duration::from_secs(15)).with_retries(8);
+    SockRef::from(s).set_tcp_keepalive(&asks)
 }
 
 /// An io error as a fault: a host name that did not resolve, else its kind.

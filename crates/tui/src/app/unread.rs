@@ -8,7 +8,7 @@ use super::overlay::Buttons;
 use super::*;
 use crate::text::{cut_middle, sanitize_cell};
 use datarig_core::config::part::{Careful, Effect, Unread};
-use datarig_core::fault::{ErrorLog, Fault, FaultKind};
+use datarig_core::fault::{Fault, FaultKind};
 
 /// The most columns of a key that is shown: the file can have any text there.
 const KEY_MOST: usize = 60;
@@ -50,7 +50,7 @@ impl App {
 
     /// At the start: what is not known and what follows, each once, and in the error log.
     pub(super) fn unread_at_launch(&mut self) {
-        let log = ErrorLog::new(self.paths.errors_log());
+        let log = self.error_log();
         for u in &self.unread {
             let kind = FaultKind::Unknown { name: Self::unread_key(u), line: u.line.unwrap_or_default() };
             log.record("config.unread", &Fault::new(kind, format!("{:?}", u.effect)));

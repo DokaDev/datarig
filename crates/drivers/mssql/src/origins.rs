@@ -38,7 +38,7 @@ pub(crate) fn wanted(sql: &str) -> bool {
 /// error of its own) is none: the statement still runs.
 pub(crate) async fn described(conn: &mut Conn, io: &Io, sql: &str) -> Read<Option<Described>> {
     let read = async {
-        let stream = conn.query(DESCRIBE, &[&sql]).await?;
+        let stream = conn.query_unlimited(DESCRIBE, &[&sql]).await?;
         stream.into_first_result().await
     };
     match io.watched(read).await {

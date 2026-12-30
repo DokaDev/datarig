@@ -29,7 +29,7 @@ use crate::clipboard::{self, Plan as ClipPlan};
 use datarig_core::driver::ColumnOrigin;
 use datarig_core::edit::paste::{self, Format, PasteError, PasteOpts};
 use datarig_core::edit::{Origin, PasteOps, PasteRefused};
-use datarig_core::fault::{ErrorLog, Fault};
+use datarig_core::fault::Fault;
 use datarig_i18n::{Lang, fmt_count};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -457,7 +457,7 @@ impl App {
 
     /// The system clipboard could not be read, for `e`: logged and said.
     fn clip_failed(&mut self, e: String) {
-        ErrorLog::new(self.paths.errors_log()).record("paste.system", &Fault::other(e.clone()));
+        self.error_log().record("paste.system", &Fault::other(e.clone()));
         self.flash(Notice::new(Msg::EditPasteReadFailed { error: e }, Level::Warning));
     }
 

@@ -672,7 +672,9 @@ pub(crate) fn draw_profile_form(app: &mut App, area: Rect, buf: &mut Buffer) -> 
                         rules_tones(i18n, &e.policy, icons_on)
                     }
                     (EnvChoice::Named(name) | EnvChoice::Preset(name), None) => {
-                        let missing = i18n.msg(&Msg::FormEnvMissing { name: name.clone() }).to_string();
+                        let missing = i18n
+                            .msg(&Msg::FormEnvMissing { name: datarig_core::profile::shown_name(name).to_string() })
+                            .to_string();
                         parts.push((missing, Style::new().fg(th.error)));
                         vec![(i18n.label(Label::FormEnvMissingHint).to_string(), RuleTone::Dim)]
                     }
@@ -848,14 +850,21 @@ pub(crate) fn draw_profile_form(app: &mut App, area: Rect, buf: &mut Buffer) -> 
             _ => {
                 let mask = matches!(f, Field::Password | Field::SshSecret);
                 let inp = form.input_mut(f)?;
-                let cx = inp.render(
-                    Rect::new(x, y, input_w, 1),
-                    buf,
-                    Style::new().fg(th.fg).patch(field_bg),
-                    focused,
-                    mask,
-                    None,
-                );
+                use datarig_core::profile::dsn;
+                let hide = match f {
+                    Field::Host | Field::SshHost => dsn::secrets_of_server(inp.text()),
+                    Field::User | Field::SshUser => dsn::secret_of_user(inp.text()).into_iter().collect(),
+                    Field::Database | Field::TlsCa | Field::TlsCert | Field::TlsKey => {
+                        dsn::secret_of_field(inp.text()).into_iter().collect()
+                    }
+                    _ => Vec::new(),
+                };
+                let at = Rect::new(x, y, input_w, 1);
+                let style = Style::new().fg(th.fg).patch(field_bg);
+                let cx = match hide.is_empty() {
+                    true => inp.render(at, buf, style, focused, mask, None),
+                    false => inp.render_hiding(at, buf, style, focused, &hide),
+                };
                 if focused {
                     cursor = Some((cx, y));
                 }
@@ -1007,15 +1016,14 @@ pub(crate) fn draw_profile_form(app: &mut App, area: Rect, buf: &mut Buffer) -> 
         put(buf, inner.x + 1, y, &i18n.label(Field::Dsn.label()), label_w, label_style(focused));
         let x = inner.x + 1 + label_w as u16;
         let field_bg = if focused { th.selection } else { Style::new().bg(th.surface_alt) };
-        let hide = datarig_core::profile::dsn::secret_span(form.dsn.text());
+        let hide = datarig_core::profile::dsn::secrets(form.dsn.text());
         let dsn_w = inner.width.saturating_sub(label_w as u16 + 2);
-        let cx = form.dsn.render(
+        let cx = form.dsn.render_hiding(
             Rect::new(x, y, dsn_w, 1),
             buf,
             Style::new().fg(th.fg).patch(field_bg),
             focused,
-            false,
-            hide,
+            &hide,
         );
         if focused {
             cursor = Some((cx, y));

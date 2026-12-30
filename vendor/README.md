@@ -457,6 +457,13 @@ Every change in the source is marked with a `datarig:` comment.
   returns `()`; `TokenStream::flush_done_attention` is removed and `TokenDone::is_attention`
   is unused.
 
+**The limit on an answer**:
+
+- `src/client.rs`, `src/tds/stream/token.rs`: `Client::simple_query_unlimited` and
+  `Client::query_unlimited`, whose answer is waited for as long as it takes. Upstream has one limit
+  for every answer of a connection (`Config::command_timeout`, 30 seconds unless set): a statement for
+  which the server sends nothing that long, as it waits for a lock or works, loses the connection.
+
 **Results**:
 
 - `src/tds/stream/query.rs`: `QueryStream::take_counts` and `QueryStream::take_messages`, the

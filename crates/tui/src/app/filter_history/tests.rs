@@ -28,7 +28,7 @@ fn a_stuck_write_keeps_one_text_waiting_the_latest() {
         text: seq.to_string(),
         seq,
         out: Out::Local(tx.clone()),
-        log: None,
+        log: Default::default(),
         event: AppEvent::FilterHistory,
         context: "filter_history.save_failed",
     };

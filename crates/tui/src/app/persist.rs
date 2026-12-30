@@ -8,7 +8,7 @@
 //! to their file (with the stamp check of [`ScriptStore::save`]); every write is atomic.
 
 use super::*;
-use datarig_core::fault::{ConfigConflict, ConfigItem, ErrorLog, Fault, FaultKind, KeychainFault};
+use datarig_core::fault::{ConfigConflict, ConfigItem, Fault, FaultKind, KeychainFault};
 use datarig_core::query::{Filter, KeyOrigin, Query, TableName};
 use datarig_core::scripts::{SaveError, ScriptStore};
 use datarig_core::workspace::{self, Acquired, ExplorerState, TabState, WorkspaceState};
@@ -498,7 +498,7 @@ impl App {
     /// detail goes to `errors.log` in the state directory (with `context`, a message key), never
     /// to the screen.
     pub(super) fn fault_text(&self, context: &str, f: &Fault) -> String {
-        ErrorLog::new(self.paths.errors_log()).record(context, f);
+        self.error_log().record(context, f);
         self.reason_text(&fault_reason(f))
     }
 
@@ -516,7 +516,7 @@ impl App {
     /// Delete the spill files of runs that crashed (only theirs: see `results::spill::sweep`).
     /// What cannot be looked at or deleted goes to the error log; nothing is guessed.
     fn sweep_spill(&mut self, state: &std::path::Path) {
-        let log = ErrorLog::new(self.paths.errors_log());
+        let log = self.error_log();
         for (path, e) in datarig_core::results::spill::sweep(state).failed {
             log.record("results.spill_sweep", &Fault::io_at(&e, &path));
         }
@@ -604,8 +604,7 @@ impl App {
             Err(e) => {
                 let reason = self.save_reason(&e);
                 if let SaveError::Io(kind, detail) = &e {
-                    ErrorLog::new(self.paths.errors_log())
-                        .record("scripts.save_failed", &Fault::new(FaultKind::Io(*kind), detail.clone()));
+                    self.error_log().record("scripts.save_failed", &Fault::new(FaultKind::Io(*kind), detail.clone()));
                 }
                 let Some(t) = self.tabs.get_mut(id) else { return Saved::Ok };
                 let first = t.doc.save_error.is_none();
@@ -837,10 +836,14 @@ pub fn fault_reason(f: &Fault) -> Msg {
     match &f.kind {
         FaultKind::Io(kind) => io_reason(*kind),
         FaultKind::HostNotFound => Label::DbHostNotFound.into(),
+        FaultKind::ServerUnclear => Label::DbServerUnclear.into(),
         FaultKind::Toml { line: Some(line) } => Msg::FaultTomlLine { line: line.to_string() },
         FaultKind::Toml { line: None } => Label::FaultToml.into(),
         FaultKind::NotStored { name, line } => Msg::SecretErrorNoNew { key: name.clone(), line: line.to_string() },
         FaultKind::Unknown { name, line } => Msg::FaultTomlUnknown { name: name.clone(), line: line.to_string() },
+        FaultKind::NotOneOf(v) => {
+            Msg::FaultTomlNotOneOf { key: v.key.clone(), allowed: v.allowed.clone(), line: v.line.to_string() }
+        }
         FaultKind::Shape { key } => Msg::FaultShape { key: key.clone() },
         FaultKind::Keychain(k) => match k {
             KeychainFault::Locked => Label::FaultKeychainLocked,

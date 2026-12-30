@@ -50,6 +50,13 @@ pub fn split(line: &str) -> Result<Vec<String>, CommandError> {
     Ok(words)
 }
 
+fn shown_program(words: &[String]) -> String {
+    match words {
+        [one] if !one.contains(['/', '\\']) => crate::profile::UNSHOWN.to_string(),
+        all => all[0].clone(),
+    }
+}
+
 /// Run `line` and return its output without one trailing newline. Blocking (up to `timeout`).
 pub fn run(line: &str, timeout: Duration) -> Result<String, CommandError> {
     let words = split(line)?;
@@ -59,7 +66,7 @@ pub fn run(line: &str, timeout: Duration) -> Result<String, CommandError> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| CommandError::Start { program: words[0].clone(), error: e.into() })?;
+        .map_err(|e| CommandError::Start { program: shown_program(&words), error: e.into() })?;
     // Drain both pipes on their own threads so a chatty command never blocks on a full pipe.
     let drain = |pipe: Option<Box<dyn Read + Send>>| {
         thread::spawn(move || {
@@ -84,7 +91,7 @@ pub fn run(line: &str, timeout: Duration) -> Result<String, CommandError> {
                 return Err(CommandError::Timeout(timeout));
             }
             Ok(None) => thread::sleep(Duration::from_millis(10)),
-            Err(e) => return Err(CommandError::Start { program: words[0].clone(), error: e.into() }),
+            Err(e) => return Err(CommandError::Start { program: shown_program(&words), error: e.into() }),
         }
     };
     let stdout = out.join().unwrap_or_default();

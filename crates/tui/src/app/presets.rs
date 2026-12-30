@@ -18,6 +18,7 @@ use super::*;
 use datarig_core::config::part::{Effect, Unread};
 use datarig_core::profile::ssh::SshSettings;
 use datarig_core::profile::tunnel::{self as preset, TunnelId, TunnelPreset};
+use datarig_core::profile::{shown_server, shown_user};
 use datarig_core::secret::source;
 
 /// At most this many database addresses are tried by a preset's test.
@@ -93,7 +94,8 @@ impl App {
     /// `user@host[:port]` of `s`, as the explorer and the profile form show a bastion.
     pub fn bastion_text(s: &SshSettings) -> String {
         let port = if s.port == 22 { String::new() } else { format!(":{}", s.port) };
-        format!("{}@{}{port}", s.user.trim(), s.host.trim())
+        let user = shown_user(&s.user);
+        format!("{user}@{}{port}", shown_server(&s.host))
     }
 
     // ── the form ────────────────────────────────────────────────────────────
@@ -388,7 +390,7 @@ impl App {
         self.test_seq += 1;
         let seq = self.test_seq;
         let mut targets: Vec<(String, u16)> = Vec::new();
-        for c in self.preset_users(&p.name) {
+        for c in self.preset_users(&p.name).into_iter().filter(|c| !c.misread_address()) {
             let (addr, _, _) = c.endpoint();
             let target = match addr.rsplit_once(':') {
                 Some((h, port)) if c.dsn.is_none() => {
@@ -402,7 +404,7 @@ impl App {
         }
         let settings = p.settings.clone();
         let tunnel = Some(TunnelTest {
-            host: settings.host.trim().to_string(),
+            host: shown_server(&settings.host).to_string(),
             name: p.name.clone(),
             settings: settings.clone(),
             stage: None,
@@ -498,7 +500,8 @@ impl App {
             return self.flash(Notice::new(Label::TunnelSaveAsFieldsMissing, Level::Warning));
         }
         f.attempted = was;
-        let host = f.ssh_host.text().trim().to_string();
+        let host = Some(f.ssh_host.text().trim()).filter(|h| !datarig_core::profile::dsn::misread_server(h));
+        let host = host.unwrap_or_default().to_string();
         let taken = |n: &str| self.presets.iter().any(|p| preset::same_name(&p.name, n));
         // The bastion's first name (`bastion` of `bastion.example.com`); an address names nothing.
         let ip = host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok();
