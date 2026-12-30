@@ -210,10 +210,26 @@ fn without_tls_params(text: &str) -> String {
     }
     let Some(pairs) = dsn::conninfo(text) else { return text.to_string() };
     let mut out = text.to_string();
-    for p in pairs.iter().rev().filter(|p| TLS_PARAMS.contains(&p.key.as_str())) {
-        out.replace_range(p.span.clone(), "");
+    for p in pairs.iter().rev() {
+        if TLS_PARAMS.contains(&p.key.as_str()) {
+            out.replace_range(p.span.clone(), "");
+        } else if let Some(names) = trimmed(&p.value).filter(|_| p.key == "host") {
+            let quoted = names.replace('\\', r"\\").replace('\'', r"\'");
+            out.replace_range(p.span.clone(), &format!("host='{quoted}'"));
+        }
     }
     out
+}
+
+/// The servers of `host='a, b'` without the blanks around them, with which the library would look them up.
+/// `None`: there are none. The folder of a socket keeps those at its end.
+fn trimmed(hosts: &str) -> Option<String> {
+    let one = |h: &str| match h.trim_start() {
+        folder if folder.starts_with('/') => folder.to_string(),
+        name => name.trim_end().to_string(),
+    };
+    let names = hosts.split(',').map(one).collect::<Vec<_>>().join(",");
+    (names != hosts).then_some(names)
 }
 
 /// The startup setting that makes every transaction of the session read-only unless it asks
