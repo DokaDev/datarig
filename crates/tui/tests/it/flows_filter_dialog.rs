@@ -588,6 +588,7 @@ fn a_server_error_closes_the_dialog_and_f_shows_it() {
         text: "permission denied for table users".into(),
         position: None,
         hint: None,
+        ..Default::default()
     });
     h.tab_db(index, DbEvent::Failed { id, error, cancelled: false });
     h.keys("f");

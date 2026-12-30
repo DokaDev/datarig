@@ -26,6 +26,9 @@ impl Target {
     /// no parameters: the TLS settings are the profile's fields.
     pub(crate) fn of(cfg: &ConnectionConfig) -> Result<Self, DbError> {
         let settings = |why: String| DbError::Settings(Fault::other(why));
+        if cfg.misread_address() {
+            return Err(DbError::Settings(datarig_core::profile::misread_fault()));
+        }
         let tls = cfg.tls().map_err(DbError::Tls)?;
         match &cfg.dsn {
             Some(text) => {
@@ -34,8 +37,8 @@ impl Target {
                 if d.scheme != Scheme::SqlServer {
                     return Err(settings("not a sqlserver:// URL".to_string()));
                 }
-                if let Some((k, _)) = d.params.first() {
-                    return Err(settings(format!("a sqlserver:// URL takes no parameters (it has {k})")));
+                if !d.params.is_empty() {
+                    return Err(settings("a sqlserver:// URL takes no parameters".to_string()));
                 }
                 // The password the app resolved for the profile, else the URL's own.
                 let password =

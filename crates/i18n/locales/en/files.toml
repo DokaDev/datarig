@@ -108,6 +108,7 @@
 "io.other" = "an unexpected file system error (details in errors.log)"
 "fault.toml" = "a TOML error"
 "fault.toml_line" = "a TOML error on line {line}"
+"fault.toml_not_one_of" = "the value of {key} on line {line} is not one that it takes: {allowed}"
 "fault.toml_unknown" = "this datarig does not know “{name}” on line {line}. A newer datarig may have written it, or it is misspelt"
 "fault.shape" = "“{key}” does not have the expected form"
 "fault.keychain.locked" = "the keychain is locked or access was denied"

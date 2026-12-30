@@ -660,7 +660,12 @@ fn fail(h: &mut Harness, cancelled: bool) {
     let error = if cancelled {
         DbError::Cancelled
     } else {
-        DbError::Server(datarig_core::driver::ServerMessage { text: "no".into(), position: None, hint: None })
+        DbError::Server(datarig_core::driver::ServerMessage {
+            text: "no".into(),
+            position: None,
+            hint: None,
+            ..Default::default()
+        })
     };
     h.tab_db(index, DbEvent::Failed { id, error, cancelled });
 }
@@ -843,8 +848,12 @@ fn the_bar_screens() {
         assert_screen!(format!("query_bar_running_en_{w}x{hh}"), Lang::En, h.draw(w, hh));
         let id = h.app.tab().exec.query_id;
         let index = h.app.tabs.active_index();
-        let error =
-            DbError::Server(datarig_core::driver::ServerMessage { text: "no".into(), position: None, hint: None });
+        let error = DbError::Server(datarig_core::driver::ServerMessage {
+            text: "no".into(),
+            position: None,
+            hint: None,
+            ..Default::default()
+        });
         h.tab_db(index, DbEvent::Failed { id, error, cancelled: false });
         assert_screen!(format!("query_bar_failed_en_{w}x{hh}"), Lang::En, h.draw(w, hh));
 

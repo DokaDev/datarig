@@ -104,7 +104,7 @@ fn child(path: &Path) {
     });
     rt.shutdown_background();
     let wait = Duration::from_millis(std::env::var(WAIT).unwrap().parse().unwrap());
-    wait_closed(wait, &ErrorLog::new(Some(path.with_file_name("errors.log"))), &[]);
+    wait_closed(wait, &ErrorLog::new(Some(path.with_file_name("errors.log")), Default::default()), &[]);
     std::process::exit(0);
 }
 
@@ -176,7 +176,7 @@ fn committing_child(path: &Path) {
         std::mem::take(&mut app.waiting_commits)
     });
     rt.shutdown_background();
-    let log = ErrorLog::new(Some(path.with_file_name("errors.log")));
+    let log = ErrorLog::new(Some(path.with_file_name("errors.log")), Default::default());
     wait_closed(datarig_tui::app::QUIT_GRACE, &log, &commits);
     std::process::exit(0);
 }

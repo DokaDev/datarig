@@ -188,8 +188,7 @@ impl App {
         if let Some(path) = self.state_dir().map(|s| s.join(shown::FILE))
             && let Err(e) = shown::add(&path, &id)
         {
-            datarig_core::fault::ErrorLog::new(self.paths.errors_log())
-                .record("shown.save_failed", &datarig_core::fault::Fault::io_at(&e, &path));
+            self.error_log().record("shown.save_failed", &datarig_core::fault::Fault::io_at(&e, &path));
         }
         let msg = Msg::ThemeUnlisted { name: self.theme_name.clone(), count: missing.len() as u64 };
         Some(Notice::new(msg, Level::Info))

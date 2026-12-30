@@ -80,7 +80,7 @@ fn url_dsn_becomes_fields_other_dsn_kept() {
     assert_eq!(a.display_dsn(), "postgres://u@[::1]:5432/db?sslmode=require");
     assert_eq!(a.endpoint(), ("[::1]:5432".into(), "db".into(), "require".into()));
     assert_eq!(cfg.connections[1].endpoint(), ("h".into(), "db".into(), String::new()));
-    assert_eq!(cfg.connections[2].endpoint(), ("host=h port=1".into(), String::new(), String::new()));
+    assert_eq!(cfg.connections[2].endpoint(), ("h:1".into(), String::new(), String::new()));
 }
 
 #[test]
@@ -480,7 +480,10 @@ fn password_sources_are_read_and_checked() {
     for (bad, what) in [
         ("[secrets]\ndefault_source = \"vault\"\n", "secrets.default_source"),
         ("[secrets]\ndefault = \"file\"\n", "unknown field"),
-        ("[[connections]]\nname = \"x\"\npassword_source = \"vault\"\n", "Unknown { name: \"vault\", line: 3 }"),
+        (
+            "[[connections]]\nname = \"x\"\npassword_source = \"vault\"\n",
+            "NotOneOf(NotOneOf { key: \"password_source\", allowed: \"keychain, file, command, env, prompt\", line: 3 }",
+        ),
         ("[[connections]]\nname = \"x\"\npassword_source = \"command\"\n", "Missing { key: \"password_command\""),
         (
             "[[connections]]\nname = \"x\"\npassword_source = \"command\"\npassword_command = \" \"\n",
@@ -489,7 +492,7 @@ fn password_sources_are_read_and_checked() {
         ("[[connections]]\nname = \"x\"\npassword_source = \"env\"\n", "Missing { key: \"password_env\""),
         (
             "[[connections]]\nname = \"x\"\npassword_source = \"env\"\npassword_env = \"DB-PW\"\n",
-            "key: \"password_env\", value: \"DB-PW\"",
+            "key: \"password_env\", value: \"…\"",
         ),
     ] {
         let e = parse(bad).unwrap_err();
@@ -2492,7 +2495,7 @@ fn session_preset_errors() {
     assert!(matches!(err("[[connections]]\nname = \"p\"\nsession = false\n"), ConfigError::Syntax(_)));
     assert!(matches!(
         err("[[connections]]\nname = \"p\"\nsession = \"None\"\n"),
-        ConfigError::Value { key, value, allowed: Some("\"none\""), .. } if key == "session" && value == "None"
+        ConfigError::Value { key, value, allowed: Some("\"none\""), .. } if key == "session" && value == "…"
     ));
     assert!(matches!(
         err("[[connections]]\nname = \"p\"\nsession = \"\"\n"),
@@ -2641,7 +2644,7 @@ session_sql = ["SET work_mem = '1MB'"]
     assert_eq!(err("[startup.None]\ndbms = \"postgres\"\n"), ConfigError::SessionReserved("None".into()));
     assert!(matches!(
         err("[[connections]]\nname = \"p\"\nstartup = \"None\"\n"),
-        ConfigError::Value { key, value, .. } if key == "startup" && value == "None"
+        ConfigError::Value { key, value, .. } if key == "startup" && value == "…"
     ));
     assert!(matches!(
         err("[[connections]]\nname = \"p\"\nstartup = \"\"\n"),

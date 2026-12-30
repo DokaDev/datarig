@@ -81,7 +81,7 @@ impl fmt::Debug for TunnelId {
 impl<'de> Deserialize<'de> for TunnelId {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let s = String::deserialize(d)?;
-        TunnelId::parse(&s).ok_or_else(|| serde::de::Error::custom(format!("id = {s:?} is not a UUID")))
+        TunnelId::parse(&s).ok_or_else(|| serde::de::Error::custom("the id is not a UUID"))
     }
 }
 

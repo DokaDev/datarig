@@ -79,6 +79,8 @@ fn tls_settings_come_from_the_fields_or_a_postgres_dsn() {
     let t = kv.tls().unwrap();
     assert_eq!((t.mode, t.ca_file), (TlsMode::Prefer, None));
     let bad = ConnectionConfig { dsn: Some("host=h sslmode=verify".into()), ..pg.clone() };
+    assert_eq!(bad.tls(), Err(TlsProblem::DsnUnreadable));
+    let bad = ConnectionConfig { sslmode: "verify".into(), ..pg.clone() };
     assert_eq!(bad.tls(), Err(TlsProblem::UnknownMode("verify".into())));
     // A URL the profile keeps as written (several hosts): its parameters still count.
     let hosts = ConnectionConfig { dsn: Some("postgres://u@h1,h2/db?sslmode=require".into()), ..pg.clone() };

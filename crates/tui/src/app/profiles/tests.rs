@@ -60,7 +60,7 @@ fn invalid_dsn_keeps_fields() {
     let mut f = ProfileForm::from_profile(&ConnectionConfig::test_db(), String::new(), Some(0));
     focus(&mut f, Field::Dsn);
     typ(&mut f, "x"); // ...?sslmode=disablex
-    assert_eq!(f.dsn_problem, Some(DsnProblem::SslMode("disablex".into())));
+    assert_eq!(f.dsn_problem, Some(DsnProblem::SslMode));
     assert_eq!(f.port.text(), "55432");
     clear(&mut f);
     typ(&mut f, "mysql://h/db");
@@ -68,7 +68,7 @@ fn invalid_dsn_keeps_fields() {
     assert_eq!(f.host.text(), "127.0.0.1", "fields untouched on error");
     clear(&mut f);
     typ(&mut f, "postgres://h:99999/db");
-    assert!(matches!(f.dsn_problem, Some(DsnProblem::Parse(DsnError::Port(_)))));
+    assert!(matches!(f.dsn_problem, Some(DsnProblem::Parse(DsnError::Port))));
     clear(&mut f);
     typ(&mut f, "postgres://h/db?application_name=x");
     assert_eq!(f.dsn_problem, Some(DsnProblem::Param("application_name".into())));

@@ -40,10 +40,18 @@ pub(crate) fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Cli, 
             "--config" if options => config = Some(PathBuf::from(args.next().ok_or(USAGE)?)),
             "--" if options => options = false,
             _ if options && a.starts_with("--config=") => config = Some(PathBuf::from(&a["--config=".len()..])),
-            _ if options && a.starts_with('-') && a.len() > 1 => return Err(format!("unknown option {a}\n{USAGE}")),
+            _ if options && a.starts_with('-') && a.len() > 1 => {
+                let long = a.starts_with("--");
+                let name =
+                    if long { a.split('=').next().unwrap_or(&a).into() } else { a.chars().take(2).collect::<String>() };
+                return Err(format!("unknown option {name}\n{USAGE}"));
+            }
             _ if profile.is_none() => profile = Some(a),
             _ => return Err(format!("only one profile name is allowed\n{USAGE}")),
         }
+    }
+    if config.as_deref().is_some_and(|c| c.to_string_lossy().contains("://")) {
+        return Err(format!("--config takes the path of a file, not an address\n{USAGE}"));
     }
     Ok(Cli::Run { config, profile })
 }

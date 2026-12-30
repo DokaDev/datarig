@@ -469,6 +469,10 @@ impl Tunnel {
         let fail = |kind| SshError { host: hop.host.clone(), port: hop.port, kind };
         let deadline = Deadline::new();
         let limit = options.timeout;
+        if datarig_core::profile::dsn::misread_server(&hop.host) {
+            let why = "the name of the SSH server has something else in it";
+            return Err(fail(ErrorKind::HostNotFound(Fault::new(FaultKind::HostNotFound, why))));
+        }
         asker.stage(Stage::Connecting);
         let addrs = match deadline.run(limit, tokio::net::lookup_host((hop.host.as_str(), hop.port))).await {
             Err(()) => return Err(fail(ErrorKind::Timeout(Stage::Connecting, limit))),

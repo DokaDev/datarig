@@ -7,6 +7,13 @@
 //! fields). Userinfo, database and query values are percent-decoded on parse and encoded on
 //! format; IPv6 hosts are written in brackets. Multi-host URLs are rejected.
 
+mod shown;
+
+pub use shown::{
+    Address, Reader, address, after_a_password_key, certain, decode_lossy, holds_password, host_port, known_options,
+    misread, misread_server, names, option_name, secret_of_field, secret_of_user, secrets, secrets_of_server, splits,
+};
+
 use std::fmt;
 
 /// Which database a URL is for, by its scheme.
@@ -76,11 +83,11 @@ pub enum DsnError {
     /// `sqlserver://` or `mssql://`.
     Scheme,
     /// Port is not a number in 1..=65535.
-    Port(String),
+    Port,
     /// Malformed `%XX` escape or escape that is not UTF-8.
     Encoding,
     /// Unbalanced `[` / `]`, several hosts, or a bare IPv6 address.
-    Host(String),
+    Host,
 }
 
 impl Dsn {
@@ -125,11 +132,11 @@ fn encode(s: &str) -> String {
 
 fn parse_port(p: &str) -> Result<Option<u16>, DsnError> {
     if p.is_empty() {
-        return Err(DsnError::Port(String::new()));
+        return Err(DsnError::Port);
     }
     match p.parse::<u16>() {
         Ok(n) if n > 0 => Ok(Some(n)),
-        _ => Err(DsnError::Port(p.to_string())),
+        _ => Err(DsnError::Port),
     }
 }
 
@@ -168,15 +175,15 @@ pub fn parse(input: &str) -> Result<Dsn, DsnError> {
         }
     }
     if let Some(v6) = hostport.strip_prefix('[') {
-        let (h, after) = v6.split_once(']').ok_or_else(|| DsnError::Host(hostport.to_string()))?;
+        let (h, after) = v6.split_once(']').ok_or(DsnError::Host)?;
         if h.is_empty() {
-            return Err(DsnError::Host(hostport.to_string()));
+            return Err(DsnError::Host);
         }
         d.host = h.to_string();
         if let Some(p) = after.strip_prefix(':') {
             d.port = parse_port(p)?;
         } else if !after.is_empty() {
-            return Err(DsnError::Host(hostport.to_string()));
+            return Err(DsnError::Host);
         }
     } else {
         let (h, p) = match hostport.split_once(':') {
@@ -184,7 +191,7 @@ pub fn parse(input: &str) -> Result<Dsn, DsnError> {
             None => (hostport, None),
         };
         if h.contains([',', ']', '[']) || p.is_some_and(|p| p.contains(':')) {
-            return Err(DsnError::Host(hostport.to_string()));
+            return Err(DsnError::Host);
         }
         d.host = decode(h)?;
         if let Some(p) = p {

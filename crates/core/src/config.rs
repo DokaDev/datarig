@@ -92,7 +92,7 @@ use crate::profile::folder::{FolderPath, Folders};
 use crate::profile::session::{self, Dbms, SessionMap, SessionPreset, SessionPresetId, SessionRef, SessionSection};
 use crate::profile::ssh::{SshProblem, SshSettings};
 use crate::profile::tunnel::{self, TunnelId, TunnelPreset, TunnelSection};
-use crate::profile::{ConnectionConfig, ProfileId};
+use crate::profile::{ConnectionConfig, ProfileId, UNSHOWN};
 use crate::secret::source::{DefaultSource, SourceKind, valid_env_name};
 pub use crate::sql::format::KeywordCase;
 use serde::Deserialize;
@@ -1492,9 +1492,18 @@ impl ConfigError {
     }
 
     /// A [`ConfigError::Value`] in the table of profile `name`.
-    fn in_profile(mut self, name: &str) -> Self {
-        if let ConfigError::Value { profile, .. } = &mut self {
-            *profile = Some(name.to_string());
+    fn in_profile(self, name: &str) -> Self {
+        match self.unshown() {
+            ConfigError::Value { key, value, allowed, .. } => {
+                ConfigError::Value { key, value, profile: Some(name.to_string()), allowed }
+            }
+            e => e,
+        }
+    }
+
+    fn unshown(mut self) -> Self {
+        if let ConfigError::Value { value, .. } = &mut self {
+            *value = UNSHOWN.to_string();
         }
         self
     }
@@ -1720,7 +1729,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
                     "port" => p.settings.port.to_string(),
                     _ => p.settings.secret_env.clone().unwrap_or_default(),
                 };
-                return Err(bad(&format!("tunnels.{name}.{key}"), value));
+                return Err(bad(&format!("tunnels.{name}.{key}"), value).unshown());
             }
             None => {}
         }

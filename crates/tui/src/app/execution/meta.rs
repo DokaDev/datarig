@@ -3,7 +3,6 @@
 use crate::app::*;
 use datarig_core::driver::DbError;
 use datarig_core::driver::structure::TableStructure;
-use datarig_core::fault::ErrorLog;
 use datarig_core::sql::values::check_values;
 
 impl App {
@@ -108,7 +107,7 @@ impl App {
                 // the error log, and the app's Messages, one entry per database.
                 let why = if raw.is_empty() { &text } else { &raw };
                 let detail = datarig_core::fault::Fault::other(format!("{database}: {why}"));
-                ErrorLog::new(self.paths.errors_log()).record("aux.failed", &detail);
+                self.error_log().record("aux.failed", &detail);
                 let m = Notice::new(Msg::AuxFailed { database: database.clone(), error: text }, Level::Error);
                 self.forget_aux_failure(&database);
                 self.notices.push(m.clone());
@@ -204,7 +203,7 @@ impl App {
     pub(in crate::app) fn log_read_only_unconfirmed(&self, role: SessionRole, detail: &str) {
         let session = if role == SessionRole::Monitor { "monitor" } else { "metadata" };
         let fault = datarig_core::fault::Fault::other(format!("{session} session: {detail}"));
-        ErrorLog::new(self.paths.errors_log()).record("db.read_only_unconfirmed", &fault);
+        self.error_log().record("db.read_only_unconfirmed", &fault);
     }
 
     /// A profile set to one engine of a family whose metadata session found the other: said once

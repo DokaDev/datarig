@@ -94,7 +94,7 @@ impl App {
                     }
                 }
                 if let Some(name) = waiting.first().and_then(|p| self.profile(*p)).map(|p| p.name.clone()) {
-                    let host = settings.host.trim().to_string();
+                    let host = shown_server(&settings.host).to_string();
                     let stage = self.i18n.label(stage_label(stage)).to_string();
                     self.show_status(Notice::new(Msg::SshConnecting { name, host, stage }, Level::Info));
                 }
@@ -102,7 +102,7 @@ impl App {
             // Questions nobody waits for any more are dropped (which cancels them).
             TunnelEvent::Ask(_) if !self.owner_current(Owner::Shared(serial)) => {}
             TunnelEvent::Ask(ask) => {
-                let name = self.preset_name(tunnel).unwrap_or_else(|| settings.host.trim().to_string());
+                let name = self.preset_name(tunnel).unwrap_or_else(|| shown_server(&settings.host).to_string());
                 self.queue_ask(Owner::Shared(serial), name, settings, ask);
             }
             TunnelEvent::Opened(handle) => self.shared_opened(serial, handle),

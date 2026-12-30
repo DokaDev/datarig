@@ -30,7 +30,7 @@ pub struct TextInput {
     /// Where the last render drew it, and what it masked (for the mouse, and for `Ctrl+W`).
     drawn: Rect,
     drawn_mask: bool,
-    drawn_hide: Option<(usize, usize)>,
+    drawn_hide: Vec<(usize, usize)>,
 }
 
 pub const MASK: &str = "•";
@@ -51,7 +51,7 @@ impl TextInput {
 
     /// Whether the text was cut at its start and at its end where it was drawn last.
     pub fn cut(&self) -> (bool, bool) {
-        let total: usize = cells(&self.text, self.drawn_mask, self.drawn_hide).iter().map(|c| c.1).sum();
+        let total: usize = cells(&self.text, self.drawn_mask, &self.drawn_hide).iter().map(|c| c.1).sum();
         (self.scroll > 0, total > self.scroll + self.drawn.width as usize)
     }
 
@@ -111,10 +111,10 @@ impl TextInput {
     /// text, or a byte range such as a DSN's password) is one word whatever it holds, so the key
     /// never shows where the words of a secret end.
     pub fn delete_word_back(&mut self) -> InputResult {
-        let (mask, hide) = (self.drawn_mask, self.drawn_hide);
+        let (mask, hide) = (self.drawn_mask, &self.drawn_hide);
         // 0: a blank, 1: a letter, digit or `_`, 2: another symbol, 3: masked.
         let class = |&(at, g): &(usize, &str)| {
-            if mask || hide.is_some_and(|(s, e)| at >= s && at < e) {
+            if mask || hide.iter().any(|(s, e)| at >= *s && at < *e) {
                 3
             } else if g.chars().all(char::is_whitespace) {
                 0
@@ -209,7 +209,7 @@ impl TextInput {
         let col = self.scroll + usize::from(x - a.x);
         let mut at = 0;
         let mut cursor = None;
-        for (i, (_, w)) in cells(&self.text, self.drawn_mask, self.drawn_hide).into_iter().enumerate() {
+        for (i, (_, w)) in cells(&self.text, self.drawn_mask, &self.drawn_hide).into_iter().enumerate() {
             if col < at + w {
                 cursor = Some(i);
                 break;
@@ -224,11 +224,11 @@ impl TextInput {
     /// nothing masked) by a copy of it: the cursor goes where [`TextInput::click`] puts it after
     /// a render there. `false` when (x, y) is not in `area`.
     pub fn click_at(&mut self, area: Rect, focused: bool, x: u16, y: u16) -> bool {
-        let cells = cells(&self.text, false, None);
+        let cells = cells(&self.text, false, &[]);
         let cursor_x: usize = cells.iter().take(self.cursor).map(|c| c.1).sum();
         let total: usize = cells.iter().map(|c| c.1).sum();
         self.scroll = fit_scroll(self.scroll, cursor_x, total, usize::from(area.width), focused);
-        (self.drawn, self.drawn_mask, self.drawn_hide) = (area, false, None);
+        (self.drawn, self.drawn_mask, self.drawn_hide) = (area, false, Vec::new());
         self.click(x, y)
     }
 
@@ -249,7 +249,18 @@ impl TextInput {
         mask: bool,
         hide: Option<(usize, usize)>,
     ) -> u16 {
-        self.draw(area, buf, style, focused, mask, hide, &[])
+        self.draw(area, buf, style, focused, mask, hide.as_slice(), &[])
+    }
+
+    pub fn render_hiding(
+        &mut self,
+        area: Rect,
+        buf: &mut Buffer,
+        style: Style,
+        focused: bool,
+        hide: &[(usize, usize)],
+    ) -> u16 {
+        self.draw(area, buf, style, focused, false, hide, &[])
     }
 
     /// Draw as [`TextInput::render`] does (nothing masked), each grapheme in `style` with the
@@ -263,7 +274,7 @@ impl TextInput {
         focused: bool,
         spans: &[(Range<usize>, Style)],
     ) -> u16 {
-        self.draw(area, buf, style, focused, false, None, spans)
+        self.draw(area, buf, style, focused, false, &[], spans)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -274,11 +285,11 @@ impl TextInput {
         style: Style,
         focused: bool,
         mask: bool,
-        hide: Option<(usize, usize)>,
+        hide: &[(usize, usize)],
         spans: &[(Range<usize>, Style)],
     ) -> u16 {
         let w = area.width as usize;
-        (self.drawn, self.drawn_mask, self.drawn_hide) = (area, mask, hide);
+        (self.drawn, self.drawn_mask, self.drawn_hide) = (area, mask, hide.to_vec());
         if w == 0 {
             return area.x;
         }
@@ -335,11 +346,11 @@ fn fit_scroll(scroll: usize, cursor_x: usize, total: usize, w: usize, focused: b
 
 /// (shown text, width) of each grapheme of `text`: `mask` shows every one as `•`, `hide` the
 /// ones in a byte range.
-fn cells(text: &str, mask: bool, hide: Option<(usize, usize)>) -> Vec<(&str, usize)> {
+fn cells<'a>(text: &'a str, mask: bool, hide: &[(usize, usize)]) -> Vec<(&'a str, usize)> {
     let mut b = 0;
     text.graphemes(true)
         .map(|g| {
-            let hidden = mask || hide.is_some_and(|(s, e)| b >= s && b < e);
+            let hidden = mask || hide.iter().any(|(s, e)| b >= *s && b < *e);
             b += g.len();
             if hidden { (MASK, 1) } else { (g, grapheme_width(g)) }
         })
