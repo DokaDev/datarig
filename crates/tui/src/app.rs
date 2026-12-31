@@ -326,6 +326,8 @@ pub enum AppEvent {
     Looked { profile: ProfileId, generation: u64, reply: datarig_core::config::look::Reply },
     /// The config file allows more for a profile than this window does.
     ConfigLooser { profile: ProfileId, change: datarig_core::config::now::Change },
+    /// The config file has another password for the profile, whose session opened with the one that is here.
+    ConfigPassword { profile: ProfileId, password: datarig_core::config::now::Password },
     /// Test `seq` tried nothing: the config file is not as this window read it.
     TestRefused { seq: u64, name: String, refused: datarig_core::config::look::Refused },
     /// The password source of test connection `seq` failed.
@@ -575,6 +577,8 @@ pub struct App {
     offered: Vec<(ProfileId, Box<datarig_core::config::take::Offer>, (Option<bool>, bool))>,
     /// Where the file allows more than this window does, by connection: each is said once.
     config_looser: std::collections::HashSet<(ProfileId, String)>,
+    /// The other password that the file has for a profile, once it was said.
+    config_passwords: std::collections::HashMap<ProfileId, (datarig_core::config::now::Password, Msg)>,
     /// How things were after the last save, to go back to when the next one is refused.
     kept: dispatch::Kept,
     /// Step 2's settings: the command line's position, the result inspector's form, the
@@ -927,6 +931,7 @@ impl App {
             config_looker: None,
             offered: Vec::new(),
             config_looser: Default::default(),
+            config_passwords: Default::default(),
             kept: dispatch::Kept::default(),
             prefs: cfg.prefs,
             detail: Detail::default(),

@@ -7,6 +7,7 @@ use super::closing::{Inside, SayIn};
 use super::config_look::Look;
 use super::*;
 use crate::widgets::tree::Tree;
+use datarig_core::config::look::Reply;
 use datarig_core::driver::DbError;
 use datarig_core::profile::folder::FolderPath;
 use datarig_core::profile::ssh::SshSettings;
@@ -27,7 +28,7 @@ impl App {
         // After its sessions closed for being idle: again with the password it connected with
         // where getting it would ask the user (the prompt, the keychain); a command, a variable
         // or the secrets file is read again (a short-lived token).
-        let known = self.conns.get(id).filter(|c| c.idle_closed.is_some()).and_then(|c| c.resolved.as_ref());
+        let known = self.conns.get(id).filter(|c| c.idle_closed.is_some()).and_then(|c| c.resolved());
         let known = known.map(|r| r.password.clone());
         self.clear_for_attempt(id);
         self.opened_again(id);
@@ -36,6 +37,8 @@ impl App {
         let c = self.conns.entry(id);
         c.error = None;
         c.connected = false;
+        c.opened = false;
+        c.goes_on = None;
         c.connecting = None;
         c.cache_off_said = false;
         c.prompted = false;
@@ -204,7 +207,7 @@ impl App {
             self.open_session(&cfg, SessionRole::Meta, EventTarget::Meta(cfg.id), generation, Default::default());
         let c = self.conns.entry(conn.id);
         c.meta = meta;
-        c.resolved = Some(cfg);
+        c.connects_with(Some(cfg));
     }
 
     /// What a connect checks before anything is asked or sent, checked again before a session of
@@ -299,7 +302,8 @@ impl App {
     /// tree and catalog reload), once [`App::session_checks`] pass (else the status bar says
     /// why and nothing opens).
     pub(super) fn reopen_meta(&mut self, id: ProfileId) {
-        let Some(cfg) = self.conns.get(id).and_then(|c| c.resolved.clone()) else { return };
+        let opened = self.conns.get(id).filter(|c| !c.connects_first());
+        let Some(cfg) = opened.and_then(|c| c.resolved().cloned()) else { return };
         if let Err(m) = self.session_checks(&cfg) {
             self.status = Some(m);
             return;
@@ -331,7 +335,7 @@ impl App {
         let started = self.now();
         let c = self.conns.entry(p.id);
         c.meta = meta;
-        c.resolved = Some(p.clone());
+        c.connects_with(Some(p.clone()));
         c.expanded = true;
         c.connecting =
             Some(Connecting { name: p.name.clone(), started, had_password: true, keychain: false, tunnel: None });
@@ -443,19 +447,19 @@ impl App {
             .files(self.conns.get(cfg.id).map(|c| c.files.clone()).unwrap_or_default());
         self.barrier.learn(cfg);
         // The config file may have changed since this window read it: only a look at it opens the session.
-        let look = self.look(cfg, false, false);
+        let look = self.look_at_the_door(cfg, false);
         let (caps, failed, cfg) = (driver.capabilities(), etx.clone(), cfg.clone());
         let profile = cfg.id;
         let open = move || driver.connect(&cfg, role, opts, etx);
         let answer = match look {
-            Look::None | Look::Done((Ok(_), _)) => return Some(open()),
-            Look::Done((Err(_), _)) if self.tx.is_none() => return None,
+            Look::None | Look::Done(Reply { answer: Ok(_), .. }) => return Some(open()),
+            Look::Done(_) if self.tx.is_none() => return None,
             Look::Done(answer) => Box::pin(std::future::ready(answer)),
             Look::Wait(answer) => answer,
         };
         let tx = self.tx.clone();
         let may = async move {
-            match answer.await.0 {
+            match answer.await.answer {
                 Ok(None) => Ok(()),
                 Ok(Some(change)) => {
                     let _ = tx.map(|tx| tx.send(AppEvent::ConfigLooser { profile, change }));
@@ -552,6 +556,7 @@ impl App {
         let c = self.conns.entry(id);
         c.connected = true;
         c.tunnel_left = false;
+        c.opened = true;
         c.error = None;
         c.connecting = None;
         if std::mem::take(&mut c.expand_on_connect) {
@@ -668,6 +673,7 @@ impl App {
         c.connecting = None;
         c.connected = false;
         c.facts = None;
+        c.opened = false;
         c.expand_on_connect = false;
         c.console = None;
         c.error = Some(why);
@@ -811,6 +817,7 @@ impl App {
             t.tx_reset();
             // Closed by the user, who was told: the next run does not say it again.
             t.exec.lost_tx = false;
+            t.exec.reconnects = None;
             t.exec.paging = Paging::None;
             // A run that was refused for it says it already.
             if !left.as_ref().is_some_and(|n| t.exec.run.notes.contains(n)) {

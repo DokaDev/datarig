@@ -310,7 +310,7 @@ impl App {
         };
         if let Err(fault) = self.try_persist() {
             for id in moved {
-                if let Some(r) = self.conns.get_mut(id).and_then(|c| c.resolved.as_mut()) {
+                if let Some(r) = self.conns.get_mut(id).and_then(|c| c.resolved_mut()) {
                     r.policy = renamed.clone();
                 }
             }
@@ -336,7 +336,7 @@ impl App {
         if self.policies.environment(name).is_some() {
             return Vec::new();
         }
-        let copy = |id| self.conns.get(id).and_then(|c| c.resolved.as_ref()).and_then(|r| r.policy.as_deref());
+        let copy = |id| self.conns.get(id).and_then(|c| c.resolved()).and_then(|r| r.policy.as_deref());
         self.profiles
             .iter()
             .filter(|c| Some(c.id) != except)
@@ -391,7 +391,7 @@ impl App {
         }
         let mut moved = Vec::new();
         for (id, c) in self.conns.iter_mut() {
-            if let Some(r) = c.resolved.as_mut().filter(|r| r.policy.as_deref() == Some(from)) {
+            if let Some(r) = c.resolved_mut().filter(|r| r.policy.as_deref() == Some(from)) {
                 r.policy = Some(to.to_string());
                 moved.push(id);
             }

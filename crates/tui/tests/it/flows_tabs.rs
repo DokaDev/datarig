@@ -277,6 +277,8 @@ fn a_lost_tab_reconnects_on_its_next_run() {
     // The next run opens a new session and says the transaction is gone.
     h.ctrl('e');
     assert_eq!(h.roles(), [Meta, Query, Query]);
+    assert!(!h.status(160, 45).contains("Reconnected"), "not before it is open");
+    h.tab_db(0, DbEvent::Connected);
     assert!(h.status(160, 45).contains("Reconnected; the transaction that was open is gone"));
     assert!(!tab_line(&mut h, 160, 45).contains('⚠'));
     // Events of the lost session's generation are dropped.

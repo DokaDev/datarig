@@ -121,6 +121,17 @@ impl Base {
         matches!((parse(&self.ours), now), (Ok(saved), Ok(now)) if rest(&saved) == rest(&now))
     }
 
+    /// Connection `id` is as it was saved.
+    pub fn saved(&self, id: &str, settings: Settings, profiles: Profiles) -> bool {
+        let now = render(&self.ours, settings, Some(profiles)).and_then(|t| parse(&t));
+        let (Ok(saved), Ok(now)) = (parse(&self.ours), now) else { return false };
+        let says = |doc: &DocumentMut| {
+            let all = entries(doc, ConfigItem::Connection);
+            all.iter().find(|e| e.id.as_deref() == Some(id)).map(Entry::body)
+        };
+        says(&now).is_some_and(|now| says(&saved) == Some(now))
+    }
+
     /// Write what changed here into the file at `path`: see the module's docs. Creates the file and
     /// its directory if needed. A symbolic link (dotfiles) is written through to its target, and the
     /// write is atomic ([`crate::fsutil::atomic_write`]). On an error nothing was written.

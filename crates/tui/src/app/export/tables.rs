@@ -439,7 +439,7 @@ impl App {
             return Err(TablesRefused::BadCsv(e));
         }
         let pid = req.profile;
-        let Some(cfg) = self.conns.get(pid).filter(|c| c.connected).and_then(|c| c.resolved.clone()) else {
+        let Some(cfg) = self.conns.get(pid).filter(|c| c.connected).and_then(|c| c.resolved().cloned()) else {
             return Err(TablesRefused::NotConnected);
         };
         if !self.profile_capabilities(Some(pid)).is_some_and(|c| c.export) {

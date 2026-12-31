@@ -15,6 +15,7 @@ use super::chooser::{NameInput, NamePurpose};
 use super::profiles::{FormKind, ProfileForm};
 use super::tunnel::{Probe, secret_store};
 use super::*;
+use datarig_core::config::look::Reply;
 use datarig_core::config::part::{Effect, Unread};
 use datarig_core::profile::ssh::SshSettings;
 use datarig_core::profile::tunnel::{self as preset, TunnelId, TunnelPreset};
@@ -391,7 +392,7 @@ impl App {
             ConnectionConfig { name: p.name.clone(), tunnel: Some(p.name.clone()), ..ConnectionConfig::default() };
         let look = match self.look(&through, true, false) {
             super::config_look::Look::Wait(answer) => Some(answer),
-            super::config_look::Look::Done((Err(refused), _)) => {
+            super::config_look::Look::Done(Reply { answer: Err(refused), .. }) => {
                 let text = self.not_opened_notice(&p.name, &refused).render(&self.i18n).to_string();
                 return self.test_refused(text);
             }

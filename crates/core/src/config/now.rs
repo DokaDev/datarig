@@ -14,7 +14,8 @@
 //!
 //! **Which differences count.** A rule that has an order (stricter, looser) keeps the connection closed
 //! only when the file is stricter. Anything else keeps it closed when it is different at all. Display
-//! settings, where a password is stored, and the plain password in the file are not looked at.
+//! settings and where a password is stored are not looked at. That the password in the file is another one
+//! is told beside the verdict ([`password`]): the server is the same, so it keeps nothing closed.
 //! [`facts`] takes the settings apart without `..`: a new one does not compile until it is decided here
 //! what it does.
 //!
@@ -140,6 +141,92 @@ impl View {
         }
         inline.or_else(|| Some(plain(item)))
     }
+}
+
+/// How the password in the file stands to the one that this process read there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasswordNow {
+    /// Another one.
+    Another,
+    /// There is one, and there was none: it may be the one that is stored.
+    New,
+    /// It is gone from the connection string.
+    Gone,
+    /// The one beside the address is gone: datarig itself moves it to a store.
+    Moved,
+}
+
+/// The password in the file is not the one that was read ([`password`]). It has what is there now, so that
+/// the same change is known again. That never leaves it, also not by `Debug`.
+#[derive(Clone)]
+pub struct Password {
+    pub is: PasswordNow,
+    /// The connection string can be told from its password, so it can be taken over.
+    pub clear: bool,
+    there: Secrets,
+}
+
+/// The same change of the file. How it stands to the password that this process has is no part of that: one from a
+/// store is not here before it was read, and is after that.
+impl PartialEq for Password {
+    fn eq(&self, other: &Self) -> bool {
+        self.there == other.there
+    }
+}
+
+impl Eq for Password {}
+
+impl std::fmt::Debug for Password {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Password").field("is", &self.is).field("clear", &self.clear).finish_non_exhaustive()
+    }
+}
+
+/// The passwords that a connection has in the file. No `Debug`.
+#[derive(Clone, PartialEq, Eq)]
+struct Secrets {
+    /// Of its connection string, or all of a string that is not known for certain.
+    dsn: Result<Vec<(String, String)>, String>,
+    /// The one beside the address, where it is used.
+    plain: String,
+}
+
+impl Secrets {
+    fn of(c: &ConnectionConfig) -> Self {
+        let dsn = c.dsn.as_deref().map_or(Ok(Vec::new()), |d| dsn::passwords(d).ok_or_else(|| d.to_string()));
+        let plain = if super::has_movable_plaintext(c) { c.password.clone() } else { String::new() };
+        Self { dsn, plain }
+    }
+
+    fn in_dsn(&self) -> bool {
+        self.dsn.as_ref().map_or(true, |all| !all.is_empty())
+    }
+
+    fn any(&self) -> bool {
+        self.in_dsn() || !self.plain.is_empty()
+    }
+}
+
+/// Whether others changed the password of the connection that would open as `here`. `None` as well when it is
+/// the one that `here` has, or when the connection has no id to be found by.
+pub fn password(known: &View, now: &View, here: &Here) -> Option<Password> {
+    let id = here.connection.id.to_string();
+    let find = |v: &View| {
+        let i = v.written.iter().position(|e| e.id.as_deref() == Some(&id))?;
+        Some(Secrets::of(&v.config.connections[i]))
+    };
+    let (before, there, mine) = (find(known)?, find(now)?, Secrets::of(here.connection));
+    if there == before || there == mine {
+        return None;
+    }
+    let is = match () {
+        () if there.dsn == before.dsn && there.plain.is_empty() => PasswordNow::Moved,
+        () if there.any() && (before.any() || mine.any()) => PasswordNow::Another,
+        () if there.any() => PasswordNow::New,
+        () if before.in_dsn() => PasswordNow::Gone,
+        () => PasswordNow::Moved,
+    };
+    Some(Password { is, clear: before.dsn.is_ok() && there.dsn.is_ok(), there })
 }
 
 /// Which of `places` made the difference, for the connection that is number `was` in `known` and number
@@ -369,7 +456,7 @@ pub(super) fn facts(here: &Here) -> Vec<Fact> {
         host,
         port,
         user,
-        // It is moved to a store as datarig starts, and asked for when it is wrong.
+        // By [`password`].
         password: _,
         database,
         path,

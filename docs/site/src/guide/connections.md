@@ -232,6 +232,7 @@ opens a tunnel for it:
 | its address, user, TLS, tunnel, password command or Startup SQL is another one | it is not opened |
 | it was deleted, or something new concerns it that this datarig does not know | it is not opened |
 | a rule allows more | it opens by the stricter rule that this datarig read, and Messages says so |
+| another password is in its address, or in plain text beside it | it asks whether to use that one |
 | a name, a colour, a display setting, the place of a password, or another connection | it opens |
 
 - The message names the setting and its line. When the file is as it was, the next try opens the connection.
@@ -240,11 +241,28 @@ opens a tunnel for it:
   for this connection and opens it, `Enter` and `Esc` leave it closed. Nothing of the new settings is used
   before that, and a password that this window remembers for the connection or for a changed tunnel is
   dropped, as the server may be another one.
+- **A password that changed in the file** is one line of that question, such as `password: another one (not
+  shown here)`. datarig compares the two in memory and shows neither. With `y` the one in the file is used.
+  With `Enter` and `Esc` the connection stays closed, so no login is tried before you say so.
+  A password in the keychain is not touched: it is used again after a restart if the file has none then.
+  When nothing but the password is another one, datarig asks as well while cell edits wait or something else in
+  this window is not saved: they stay as they are.
+- When only the password is another one and datarig cannot ask (see below), the connection opens with the
+  password that this window has. Messages says so once for each change of the file. It also says so when a
+  connected one opens a further session, or when the password is gone from a connection string. A test of a
+  connection that is not open sends nothing then: open the connection to take the new password over. A
+  password that is gone from beside the address is no change, as datarig itself moves it to the store. With
+  `password_source` set to `command`, `env` or `prompt` a plain text `password` is not used, so it is not
+  compared.
+- When the server ended the explorer's session and a tab still has its own, that tab goes on, with the
+  transaction it has open. Nothing new opens for the connection by a password that the file no longer has:
+  disconnect it, and connect again.
 - An environment, a tunnel or a Startup SQL is taken over as a whole, so the other connections that use it
   change as well. They are named, and have to be disconnected first.
 - Start datarig again instead when it does not ask: when the default rules or a setting at the top of the
-  file changed, when a change of yours in this window is not saved yet, when a new tunnel has no `id` in
-  the file, or when a connection string has a part that datarig cannot tell from a password.
+  file changed, when a change of yours in this window is not saved yet (for another password alone: a change
+  of that connection), when a new tunnel has no `id` in the file, or when a connection string has a part that
+  datarig cannot tell from a password.
 - A file that is missing, empty, not valid or not readable at that moment opens nothing either, as datarig
   cannot tell what its rules are. It has 5 seconds to answer. After that nobody waits for it again for half
   a minute, and what is opened meanwhile is refused at once.

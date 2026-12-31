@@ -296,6 +296,78 @@ fn a_dsn_counts_without_its_password() {
     assert_eq!(verdict(&known, &of("postgres://app:one@a,c/shop?application_name=x")), Verdict::Changed(place));
 }
 
+/// The password in the file is another one: that is told, and never one of them.
+#[test]
+fn another_password_is_told_and_not_shown() {
+    use PasswordNow::{Another, Gone, Moved, New};
+    let of = |lines: &str| format!("version = 2\n[[connections]]\nid = \"{ID}\"\nname = \"shop\"\n{lines}\n");
+    let dsn = |d: &str| of(&format!("dsn = \"{d}\""));
+    let told = |known: &str, now: &str| {
+        let (known, now) = (view(known), view(now));
+        let p = password(&known, &now, &known.here(0));
+        let said = format!("{p:?}");
+        assert!(!said.contains("zzOLD") && !said.contains("zzNEW"), "{said}");
+        p.map(|p| (p.is, p.clear))
+    };
+    // It stays a connection string, and has it in it.
+    for form in [
+        "postgres://app:{}@a,b/shop",
+        "postgres://app%40corp:{}@a/shop?application_name=x",
+        "postgres://app@a,b/shop?password={}&connect_timeout=3",
+        "postgres://app@a/shop?p%61ssword={}&connect_timeout=3",
+        "host=a user=app password={}",
+        "user=app password = '{}' host=a",
+    ] {
+        let (old, new) = (dsn(&form.replace("{}", "zzOLD")), dsn(&form.replace("{}", "zzNEW")));
+        assert!(view(&old).here(0).connection.dsn.is_some(), "{form}");
+        assert_eq!(told(&old, &new), Some((Another, true)), "{form}");
+        assert_eq!(verdict(&old, &new), Verdict::Same, "{form}");
+        assert_eq!(told(&old, &old.replace("name = \"shop\"", "name = \"store\"")), None, "{form}");
+        assert_eq!(told(&old, &dsn(&form.replace("{}", ""))), Some((Gone, true)), "{form}");
+        assert_eq!(told(&dsn(&form.replace("{}", "")), &new), Some((New, true)), "{form}");
+    }
+    // The same one, written in another way.
+    let same = ("postgres://app:zz%4fLD@a,b/shop", "postgres://app:zzOLD@a,b/shop");
+    assert_eq!(told(&dsn(same.0), &dsn(same.1)), None);
+    // What is the password cannot be told for certain, only that something is another one.
+    let unclear = |p: &str| dsn(&format!("postgres://app:1/{p}@a/shop?application_name=x"));
+    assert_eq!(told(&unclear("zzOLD"), &unclear("zzNEW")), Some((Another, false)));
+
+    // Beside the address, as a URL becomes fields: datarig moves it to a store, so what is there is new.
+    for (driver, url) in [("postgres", "postgres"), ("mysql", "mysql"), ("mariadb", "mariadb"), ("sqlserver", "mssql")]
+    {
+        let fields = |more: &str| {
+            of(&format!("driver = \"{driver}\"\nhost = \"a\"\nuser = \"app\"\ndatabase = \"shop\"\n{more}"))
+        };
+        let (moved, old) = (fields(""), fields("password = \"zzOLD\""));
+        let new = of(&format!("driver = \"{driver}\"\ndsn = \"{url}://app:zzNEW@a/shop\""));
+        assert_eq!(told(&moved, &new), Some((New, true)), "{driver}");
+        assert_eq!(told(&old, &new), Some((Another, true)), "{driver}");
+        assert_eq!(told(&old, &moved), Some((Moved, true)), "{driver}");
+        assert_eq!(told(&moved, &moved.replace("shop\"\n", "shop\"\n\n")), None, "{driver}");
+        // It is not used with these.
+        for source in ["command\"\npassword_command = \"x", "env\"\npassword_env = \"X", "prompt"] {
+            let of = |p: &str| fields(&format!("password_source = \"{source}\"\n{p}"));
+            assert_eq!(told(&of(""), &of("password = \"zzNEW\"")), None, "{driver} {source}");
+        }
+    }
+    // The same change of the file, whether this process has a password by now or not: it was read from a store.
+    let of_dsn = |d: &str| view(&dsn(d));
+    let (known, now) = (of_dsn("host=a"), of_dsn("host=a password=zzNEW"));
+    let mut read = known.here(0).connection.clone();
+    read.password = "zzOLD".into();
+    let read = known.with(&read);
+    let (first, then) = (password(&known, &now, &known.here(0)).unwrap(), password(&known, &now, &read).unwrap());
+    assert_eq!((first.is, then.is), (New, Another));
+    assert!(first == then, "it is the same change");
+    let other = password(&known, &of_dsn("host=a password=zzOTHER"), &read).unwrap();
+    assert!(then != other, "it is another change");
+
+    // The one that this process has is the one in the file: a change that could not be saved.
+    let (known, now) = (view(&dsn("host=a password=zzOLD")), view(&dsn("host=a password=zzNEW")));
+    assert_eq!(password(&known, &now, &now.here(0)), None);
+}
+
 #[test]
 fn the_order_of_what_is_allowed_does_not_count() {
     let of = |all: &str| ruled("prod", &format!("read_only_functions = {all}"), RO);

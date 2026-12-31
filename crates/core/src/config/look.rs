@@ -9,7 +9,7 @@
 //! ([`Known`]), and holds that while it saves. A look that met a save reads again.
 
 use super::ConfigError;
-use super::now::{Change, Here, Verdict, View, judge, judge_with};
+use super::now::{Change, Here, Password, PasswordNow, Verdict, View, judge, judge_with, password};
 use super::take::{Offer, offer};
 use crate::fault::{Fault, FaultKind};
 use crate::fsutil;
@@ -50,6 +50,8 @@ pub enum Refused {
     NoAnswer,
     /// It is read, but is not a config file of this version.
     Broken(Box<ConfigError>),
+    /// Only its password is another one there. Not said by a look: it is for the app to refuse a login by it.
+    Password,
 }
 
 /// What is asked for.
@@ -67,8 +69,21 @@ pub struct Ask {
     pub offer: bool,
 }
 
-/// An answer, and what the user can be offered when it was refused.
-pub type Reply = (Answer, Option<Box<Offer>>);
+/// What a look says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reply {
+    pub answer: Answer,
+    /// The password in the file is another one. It may open all the same.
+    pub password: Option<Password>,
+    /// What the user can be offered, when it was refused or the password is another one.
+    pub offer: Option<Box<Offer>>,
+}
+
+impl From<Refused> for Reply {
+    fn from(refused: Refused) -> Self {
+        Self { answer: Err(refused), password: None, offer: None }
+    }
+}
 
 impl Ask {
     fn here(&self) -> Here<'_> {
@@ -137,7 +152,7 @@ impl Looker {
     pub async fn look(&self, ask: Ask) -> Reply {
         match self.look_for(ask, ANSWER).await {
             Ok(reply) => reply,
-            Err(refused) => (Err(refused), None),
+            Err(refused) => refused.into(),
         }
     }
 
@@ -211,10 +226,18 @@ impl Reader {
         };
         let with_offer = |ask: &&Ask| {
             let answer = one(ask);
-            let can = ask.offer && !ask.form && matches!(answer, Err(Refused::Changed(_)));
-            let views = self.was.as_ref().zip(self.is.as_ref()).filter(|_| can);
-            let offered = views.and_then(|((_, was), (_, is))| offer(was, is, &ask.here())).map(Box::new);
-            (answer, offered)
+            // What was read before is not the file as it is, when that is as it was or could not be read.
+            let read = matches!(seen, Ok(Some(()))) && !ask.form;
+            let views =
+                || self.was.as_ref().zip(self.is.as_ref()).filter(|_| read).map(|((_, was), (_, is))| (was, is));
+            let password = views().and_then(|(was, is)| password(was, is, &ask.here()));
+            let another = |p: &Password| matches!(p.is, PasswordNow::Another | PasswordNow::New);
+            let can = match &answer {
+                Ok(_) => password.as_ref().is_some_and(another),
+                Err(refused) => matches!(refused, Refused::Changed(_)),
+            };
+            let offer = views().filter(|_| ask.offer && can).and_then(|(was, is)| offer(was, is, &ask.here()));
+            Reply { answer, password, offer: offer.map(Box::new) }
         };
         asks.iter().map(with_offer).collect()
     }

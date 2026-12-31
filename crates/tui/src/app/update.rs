@@ -238,6 +238,7 @@ impl App {
             }
             AppEvent::Looked { .. } => {}
             AppEvent::ConfigLooser { profile, change } => self.say_looser(profile, &change),
+            AppEvent::ConfigPassword { profile, password } => self.say_password(profile, password),
             AppEvent::TestRefused { seq, name, refused } => self.on_test_refused(seq, name, &refused),
             AppEvent::TestSource { seq, error } => self.on_test_source(seq, error),
             AppEvent::KeychainProbed(r) => self.on_keychain_probed(r),

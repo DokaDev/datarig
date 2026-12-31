@@ -527,7 +527,7 @@ impl App {
             },
             (false, OwnValues::Always) => Ok(Expect::Nothing),
         };
-        let cfg = t.profile.and_then(|p| self.conns.get(p)).filter(|c| c.connected).and_then(|c| c.resolved.clone());
+        let cfg = t.profile.and_then(|p| self.conns.get(p)).filter(|c| c.connected).and_then(|c| c.resolved().cloned());
         let expect = match (refused, cfg.as_ref()) {
             (Err(n), _) => return self.peek_refused(n),
             (Ok(_), None) => return self.peek_refused(Notice::new(Label::PeekSessionClosed, Level::Warning)),

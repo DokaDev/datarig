@@ -816,7 +816,7 @@ impl App {
         let c = self.conns.entry(id);
         c.tunnel_lost = Some(m.clone());
         c.connected = false;
-        c.resolved = None;
+        c.connects_with(None);
         c.error = Some(m.clone());
         if let Some(s) = c.meta.take() {
             s.close();

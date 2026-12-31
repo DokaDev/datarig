@@ -60,7 +60,7 @@ fn known(text: Option<&str>) -> Known {
 }
 
 fn look(dir: &Dir, was: Option<&str>) -> Answer {
-    Reader::new(dir.file(), known(was)).answer(&[&ask(false)]).remove(0).0
+    Reader::new(dir.file(), known(was)).answer(&[&ask(false)]).remove(0).answer
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn a_form_is_compared_by_what_it_takes_from_the_file() {
         let mut a = ask(true);
         a.connection.host = "typed".into();
         a.connection.id = crate::profile::ProfileId::new();
-        Reader::new(dir.file(), known(Some(FILE))).answer(&[&a]).remove(0).0
+        Reader::new(dir.file(), known(Some(FILE))).answer(&[&a]).remove(0).answer
     };
     assert_eq!(said(&FILE.replace("name = \"shop\"", "name = \"shop\"\nhost = \"other\"")), Ok(None));
     let c = Change { key: "tunnels.hop.host".into(), line: Some(11) };
@@ -158,7 +158,7 @@ fn the_apps_own_save_is_not_a_change_of_others() {
     let mut reader = Reader::new(dir.file(), known);
     let mut looks = 0;
     while !done.load(std::sync::atomic::Ordering::SeqCst) {
-        let a = reader.answer(&[&ask(false)]).remove(0).0;
+        let a = reader.answer(&[&ask(false)]).remove(0).answer;
         assert!(a.is_ok(), "{a:?}");
         looks += 1;
     }
@@ -172,7 +172,7 @@ async fn one_look_answers_and_one_without_an_answer_is_waited_for_once() {
     dir.write(FILE);
     let known = known(Some(FILE));
     let looker = Looker::start(dir.file(), known.clone()).unwrap();
-    assert_eq!(looker.look(ask(false)).await.0, Ok(None));
+    assert_eq!(looker.look(ask(false)).await.answer, Ok(None));
     // The reader waits for the app as for a disk that does not answer.
     let limit = Duration::from_millis(50);
     let held = known.0.clone();
@@ -192,12 +192,12 @@ async fn one_look_answers_and_one_without_an_answer_is_waited_for_once() {
     .unwrap();
     assert_eq!(looker.look_for(ask(false), limit).await, Err(Refused::NoAnswer));
     let start = Instant::now();
-    assert_eq!(looker.look(ask(false)).await.0, Err(Refused::NoAnswer));
+    assert_eq!(looker.look(ask(false)).await.answer, Err(Refused::NoAnswer));
     assert!(start.elapsed() < Duration::from_secs(1), "nobody waits again");
     drop(held);
     // It answers again: the next one is told.
     let until = Instant::now() + Duration::from_secs(5);
-    while looker.look(ask(false)).await.0.is_err() {
+    while looker.look(ask(false)).await.answer.is_err() {
         assert!(Instant::now() < until);
         tokio::time::sleep(Duration::from_millis(10)).await;
     }

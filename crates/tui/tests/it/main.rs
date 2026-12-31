@@ -21,6 +21,7 @@ mod flows_closed;
 mod flows_closing;
 mod flows_column_order;
 mod flows_column_popup;
+mod flows_config_alive;
 mod flows_config_every;
 mod flows_config_in_part;
 mod flows_config_now;

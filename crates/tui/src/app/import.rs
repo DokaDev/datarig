@@ -419,7 +419,7 @@ impl App {
             return self.show_import();
         }
         self.drop_import();
-        let cfg = self.conns.get(id).filter(|c| c.connected).and_then(|c| c.resolved.clone());
+        let cfg = self.conns.get(id).filter(|c| c.connected).and_then(|c| c.resolved().cloned());
         let Some(cfg) = cfg else {
             return self.flash(Notice::new(Label::ImportNotConnected, Level::Warning));
         };
