@@ -35,6 +35,7 @@ impl App {
         self.sweep_cell_edit();
         self.sweep_as_plan();
         self.sweep_exports();
+        self.sweep_tunnels();
         self.keychain_offer_check();
         self.forms_follow_keychain();
         self.show_waiting();
@@ -211,6 +212,7 @@ impl App {
             app.sweep_cell_edit();
             app.sweep_as_plan();
             app.sweep_exports();
+            app.sweep_tunnels();
             app.follow_cancel_write();
             app.follow_commit_way();
             app.keychain_offer_check();

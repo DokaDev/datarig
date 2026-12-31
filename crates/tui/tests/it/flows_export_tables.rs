@@ -52,7 +52,7 @@ pub(crate) fn structure(key: bool) -> datarig_core::driver::structure::TableStru
 }
 
 /// The request for `tables` of `shop` (every one a table) into `dir/out`, as CSV.
-fn request(h: &Harness, dir: &std::path::Path, tables: &[&str]) -> TablesRequest {
+pub(crate) fn request(h: &Harness, dir: &std::path::Path, tables: &[&str]) -> TablesRequest {
     TablesRequest {
         profile: h.app.profiles[0].id,
         database: None,

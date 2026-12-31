@@ -297,6 +297,8 @@ pub struct ProfileConn {
     pub cache_off_said: bool,
     /// The profile's open SSH tunnel.
     pub tunnel: Option<super::tunnel::ProfileTunnel>,
+    /// An attempt ended, and its tunnel stays only for what else works through it ([`App::sweep_tunnels`]).
+    pub(super) tunnel_left: bool,
     /// The profile with its database password, waiting for the tunnel to open.
     pub tunnel_wait: Option<ConnectionConfig>,
     /// Why its tunnel ended, while the profile is not connected again.
@@ -377,6 +379,7 @@ impl ProfileConn {
             open_dbs: BTreeSet::new(),
             cache_off_said: false,
             tunnel: None,
+            tunnel_left: false,
             tunnel_wait: None,
             tunnel_lost: None,
             language: None,

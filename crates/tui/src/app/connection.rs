@@ -29,7 +29,7 @@ impl App {
         // or the secrets file is read again (a short-lived token).
         let known = self.conns.get(id).filter(|c| c.idle_closed.is_some()).and_then(|c| c.resolved.as_ref());
         let known = known.map(|r| r.password.clone());
-        self.close_profile_sessions(id);
+        self.clear_for_attempt(id);
         self.opened_again(id);
         self.conns.next_generation(id);
         self.notices.clear();
@@ -49,7 +49,7 @@ impl App {
         }
         // Something about it is not known here: nothing is asked, run or sent.
         if let Some(m) = self.closed_notice(&conn) {
-            self.close_tunnel(id);
+            self.close_tunnel_for_attempt(id);
             self.attempt_failed(id, m.clone());
             self.status = Some(m);
             return;
@@ -67,7 +67,7 @@ impl App {
         if let Err(e) = self.route_of(&conn) {
             let m = self.route_error_notice(&conn.name, &e);
             // A tunnel it still held (its preset deleted or renamed since) is let go.
-            self.close_tunnel(id);
+            self.close_tunnel_for_attempt(id);
             self.attempt_failed(id, m.clone());
             self.status = Some(m);
             return;
@@ -164,14 +164,18 @@ impl App {
             }),
             Err(e) => {
                 let m = self.route_error_notice(&conn.name, &e);
-                self.close_tunnel(conn.id);
+                self.close_tunnel_for_attempt(conn.id);
                 return self.attempt_failed(conn.id, m);
             }
         };
         // Through its SSH tunnel: opened first (or the open one, when its settings are the
         // same; a preset's shared one when another profile opened it); the attempt goes on once
         // it is open.
+        // One that others work through is taken as it is.
+        let through = |c: &super::conn::ProfileConn| c.tunnel.as_ref().is_some_and(|t| t.handle.is_open());
+        let in_use = self.works_on(conn.id) && self.conns.get(conn.id).is_some_and(through);
         if let Some((settings, preset)) = route
+            && !in_use
             && !self.tunnel_ready(conn.id, &settings, preset)
         {
             let started = self.now();
@@ -230,6 +234,65 @@ impl App {
             return Err(self.route_error_notice(&cfg.name, &e));
         }
         Ok(())
+    }
+
+    /// Something works on a session of profile `id` that the server let in, though the explorer's may be gone.
+    pub(super) fn works_on(&self, id: ProfileId) -> bool {
+        let ready = |t: &Tab| t.exec.session.is_some() && t.exec.state == SessionState::Ready;
+        self.tabs.iter().any(|t| t.profile == Some(id) && ready(t))
+            || self.importing() && self.import_on(id)
+            || self.tables_exporting_on(id)
+    }
+
+    /// Whether a disconnect of profile `id` has something to close. Asked of what is there, not only of what the explorer
+    /// shows, which is one session of several.
+    pub(super) fn to_disconnect(&self, id: ProfileId) -> bool {
+        self.conns.state(id) != NodeState::Disconnected
+            || self.has_sessions(id)
+            || self.conns.get(id).is_some_and(|c| c.tunnel.is_some())
+    }
+
+    /// A tab, an import or an export of profile `id` has a session, or waits for one.
+    fn has_sessions(&self, id: ProfileId) -> bool {
+        self.tabs.iter().any(|t| t.profile == Some(id) && t.exec.session.is_some())
+            || self.import_on(id)
+            || self.tables_exporting_on(id)
+    }
+
+    /// An attempt to connect profile `id` begins, or ends without a connection: what was there before it goes. The one
+    /// rule for every attempt, however it was asked for and however it ends: while something works on the profile, that
+    /// is only the explorer's own session. The others stay, with what they have open and the tunnel under them. The
+    /// user's own disconnect closes them ([`App::disconnect`]), which asks.
+    pub(super) fn clear_for_attempt(&mut self, id: ProfileId) {
+        if !self.works_on(id) {
+            return self.close_profile_sessions(id);
+        }
+        if let Some(c) = self.conns.get_mut(id) {
+            if let Some(s) = c.meta.take() {
+                s.close();
+            }
+            c.facts = None;
+        }
+        self.conns.close_aux(Some(id));
+    }
+
+    /// [`Self::clear_for_attempt`], for the tunnel.
+    pub(super) fn close_tunnel_for_attempt(&mut self, id: ProfileId) {
+        if !self.works_on(id) {
+            self.close_tunnel(id);
+        } else if let Some(c) = self.conns.get_mut(id) {
+            c.tunnel_left = true;
+        }
+    }
+
+    /// A tunnel that an attempt left open for others closes as the last of them ends, however it does.
+    pub(super) fn sweep_tunnels(&mut self) {
+        let left = |c: &super::conn::ProfileConn| c.tunnel_left && !c.connected && c.connecting.is_none();
+        let left: Vec<ProfileId> = self.conns.iter().filter(|(_, c)| left(c)).map(|(id, _)| id).collect();
+        for id in left.into_iter().filter(|id| !self.has_sessions(*id)).collect::<Vec<_>>() {
+            self.conns.entry(id).tunnel_left = false;
+            self.close_tunnel(id);
+        }
     }
 
     /// Reopen the metadata session of profile `id` after it was lost (a new generation; the
@@ -488,6 +551,7 @@ impl App {
         let Some(name) = self.profile(id).map(|p| p.name.clone()) else { return };
         let c = self.conns.entry(id);
         c.connected = true;
+        c.tunnel_left = false;
         c.error = None;
         c.connecting = None;
         if std::mem::take(&mut c.expand_on_connect) {
@@ -595,7 +659,12 @@ impl App {
         self.monitor_profile_failed(id, &text);
         self.ddl_stop(id, None, super::tabs::DdlState::Failed(text), true);
         self.drop_pending(id);
+        let stays = self.works_on(id);
         let c = self.conns.entry(id);
+        // The explorer's session that did not open beside others is none: the next use opens another.
+        if let Some(s) = c.meta.take_if(|_| stays) {
+            s.close();
+        }
         c.connecting = None;
         c.connected = false;
         c.facts = None;
@@ -608,6 +677,7 @@ impl App {
             // runs; one still marked running (its session never opened) ends here the same way.
             if let Some(t) = self.tabs.get_mut(t)
                 && t.exec.running.is_some()
+                && t.exec.state != SessionState::Ready
             {
                 t.session_closed();
             }
@@ -619,10 +689,10 @@ impl App {
     /// generation). `why` is what its node says.
     pub(super) fn abort_connect(&mut self, id: ProfileId, why: Notice) {
         if self.conns.get(id).is_some_and(|c| c.connecting.is_some()) {
-            self.close_profile_sessions(id);
+            self.clear_for_attempt(id);
             self.conns.next_generation(id);
             // Its tunnel, and what the tunnel asked, go with the attempt.
-            self.close_tunnel(id);
+            self.close_tunnel_for_attempt(id);
             self.drop_tunnel_asks(id);
             if let Some(c) = self.conns.get_mut(id) {
                 c.tunnel_wait = None;
@@ -637,9 +707,7 @@ impl App {
         let name = self.profile(id).map(|p| p.name.clone()).unwrap_or_default();
         let m = Notice::new(Msg::ConnCancelled { name: name.clone() }, Level::Warning);
         self.abort_connect(id, m.clone());
-        if let Some(c) = self.conns.get_mut(id) {
-            c.error = None;
-        }
+        self.back_to_not_connected(id, m.clone());
         // The status bar said what the attempt waited for (the keychain, the server): it says
         // now that it was cancelled, not the wait that is over.
         let waiting = |m: &Msg| match m {
@@ -650,6 +718,13 @@ impl App {
             self.status = Some(m.clone());
         }
         self.flash(m);
+    }
+
+    /// The user stopped the attempt of profile `id` (`m` says so): its node is as if there had been none. Beside
+    /// sessions that are still there it is no closed connection: the node says what happened to its own.
+    pub(super) fn back_to_not_connected(&mut self, id: ProfileId, m: Notice) {
+        let stays = self.works_on(id);
+        self.conns.entry(id).error = stays.then_some(m);
     }
 
     /// The explorer's cursor on a row under profile `id` (its tree, its error), which goes when
@@ -697,7 +772,7 @@ impl App {
     /// rolls back open transactions) and forget its tree. Its tabs stay, with their text and
     /// results, marked as not connected.
     pub(super) fn disconnect(&mut self, id: ProfileId, reconnect: bool) {
-        if self.conns.state(id) == NodeState::Disconnected && !reconnect {
+        if !self.to_disconnect(id) && !reconnect {
             return;
         }
         let name = self.profile(id).map(|p| p.name.clone()).unwrap_or_default();

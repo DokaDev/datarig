@@ -8,11 +8,14 @@ use datarig_core::driver::{DbEvent, SessionRole};
 use datarig_core::secret::MemoryStore;
 use datarig_i18n::Lang;
 use datarig_tui::app::explorer::RowKind;
+use datarig_tui::app::monitor::MonState;
 use datarig_tui::app::overlay::OverlayKind;
+use datarig_tui::app::tabs::SessionState;
 use datarig_tui::app::tunnel::{OpenTunnel, TunnelFailure, TunnelRequest, Tunnels};
 use datarig_tui::app::{AppEvent, NodeState, Startup, TestState};
 use futures::future::BoxFuture;
 use ratatui::crossterm::event::KeyCode;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -36,6 +39,10 @@ struct Run {
     rx: UnboundedReceiver<AppEvent>,
     dir: PathBuf,
     tunnels: Arc<Counted>,
+    /// What had reached the driver as the last wait ended, and how much has to for each attempt since
+    /// ([`Run::on_its_way`]).
+    reached: usize,
+    attempts: HashMap<String, (u64, usize)>,
 }
 
 impl Drop for Run {
@@ -84,14 +91,14 @@ impl Run {
         h.app.set_tunnels(tunnels.clone());
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         h.app.start(tx, startup);
-        let mut run = Run { h, rx, dir, tunnels };
+        let mut run = Run { h, rx, dir, tunnels, reached: 0, attempts: HashMap::new() };
         run.pump().await;
         run.h.app.first_frame_drawn();
         run.pump().await;
         run
     }
 
-    /// Until nothing has come for a while. A connect that waits for the look at the file is waited for
+    /// Until nothing has come for a while. A session that waits for the look at the file is waited for
     /// longer: on a slow machine the answer takes its time.
     async fn pump(&mut self) {
         let end = std::time::Instant::now() + Duration::from_secs(20);
@@ -99,7 +106,8 @@ impl Run {
             while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(250), self.rx.recv()).await {
                 self.h.app.on_app_event(ev);
             }
-            if !self.looks() || std::time::Instant::now() > end {
+            if !self.on_its_way() || std::time::Instant::now() > end {
+                self.reached = self.count();
                 return;
             }
         }
@@ -115,10 +123,37 @@ impl Run {
         }
     }
 
-    /// A connect has begun, and neither a session nor a tunnel nor a question came of it yet.
-    fn looks(&mut self) -> bool {
-        let went = self.sessions() > 0 || self.tunnels.0.load(Ordering::SeqCst) > 0;
-        !went && self.h.overlay_kind().is_none() && self.h.screen(200, 40).contains("Connecting to ")
+    /// The sessions and tunnels that were asked of the drivers.
+    fn count(&self) -> usize {
+        self.sessions() + self.tunnels.0.load(Ordering::SeqCst)
+    }
+
+    /// An attempt has begun, and neither a session nor a tunnel nor a question came of it yet. By the app's own count
+    /// of its attempts: another session may have been opened before, and the words on the screen change.
+    fn on_its_way(&mut self) -> bool {
+        let asks = self.h.overlay_kind().is_some();
+        let count = self.count();
+        let app = &self.h.app;
+        let connects = app.profiles.iter().filter(|p| app.conns.state(p.id) == NodeState::Connecting);
+        let connects = connects.map(|p| (format!("{:?}", p.id), app.conns.get(p.id).map_or(0, |c| c.generation)));
+        let opens = app.tabs.iter().filter(|t| t.exec.session.is_some() && t.exec.state == SessionState::Opening);
+        let mut now: Vec<(String, u64)> =
+            connects.chain(opens.map(|t| (format!("{:?}", t.id), t.exec.generation))).collect();
+        let monitors = app.tabs.iter().filter_map(|t| Some((t.id, app.monitor_of(t.id)?)));
+        let monitors = monitors.filter(|(_, m)| m.state == MonState::Opening);
+        now.extend(monitors.map(|(t, m)| (format!("monitor {t:?}"), m.generation)));
+        let tests = app.conn_test.iter().filter(|t| t.state == TestState::Running);
+        // What waits for an answer of the user is there; the test of a form has the form over it.
+        now.retain(|_| !asks);
+        now.extend(tests.map(|t| ("test".to_string(), t.seq)));
+        for (who, attempt) in &now {
+            if self.attempts.get(who).is_none_or(|(known, _)| known != attempt) {
+                let before = self.attempts.values().map(|(_, needs)| *needs).max().unwrap_or(0);
+                self.attempts.insert(who.clone(), (*attempt, before.max(self.reached) + 1));
+            }
+        }
+        self.attempts.retain(|who, _| now.iter().any(|(w, _)| w == who));
+        self.attempts.values().any(|(_, needs)| *needs > count)
     }
 
     fn edit(&self, from: &str, to: &str) {

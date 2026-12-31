@@ -308,7 +308,7 @@ impl App {
                 self.table_keys_wait_again(keys);
                 // A tunnel stays open only for the password asked for now.
                 if ask.is_none() {
-                    self.close_tunnel(id);
+                    self.close_tunnel_for_attempt(id);
                 }
                 if let Some(c) = ask {
                     let pc = self.conns.entry(id);

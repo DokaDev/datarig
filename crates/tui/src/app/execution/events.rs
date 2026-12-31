@@ -16,6 +16,7 @@ impl App {
             app.sweep_cell_edit();
             app.sweep_as_plan();
             app.sweep_exports();
+            app.sweep_tunnels();
             app.keychain_offer_check();
         });
         self.show_waiting();

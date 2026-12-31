@@ -652,7 +652,7 @@ impl App {
             // defaults: one console item, which says where.
             Action::OpenConsole => profile.is_some() && !in_database,
             Action::EditProfile | Action::DuplicateProfile | Action::TestConnection => profile.is_some(),
-            Action::Disconnect => profile.is_some_and(|id| self.conns.state(id) != NodeState::Disconnected),
+            Action::Disconnect => profile.is_some_and(|id| self.to_disconnect(id)),
             // A connection whose driver monitors its server.
             Action::Monitor(super::monitor::MonitorAction::Open) => profile.is_some_and(|id| self.monitor_on(id)),
             // Profile and folder actions of the explorer have nothing to do on the scripts.
@@ -1429,8 +1429,8 @@ impl App {
         let Some(target) = self.tab_target() else { return };
         let mut off = Vec::new();
         let mut own = self.available(TAB_MENU, &mut off);
-        // Disconnecting a tab's profile that is not connected does nothing.
-        let gone = self.tab().profile.is_none_or(|id| self.conns.state(id) == NodeState::Disconnected);
+        // Disconnecting a tab's profile that has nothing open does nothing.
+        let gone = self.tab().profile.is_none_or(|id| !self.to_disconnect(id));
         for g in &mut own {
             g.retain(|i| !(gone && *i == MenuItem::Action(Action::DisconnectCurrent)));
         }

@@ -144,7 +144,7 @@ impl App {
                 let wanted = (c.console, c.expand_on_connect);
                 let name = self.profile(id).map(|p| p.name.clone()).unwrap_or_default();
                 let m = self.not_opened_notice(&name, &refused);
-                self.close_tunnel(id);
+                self.close_tunnel_for_attempt(id);
                 self.attempt_failed(id, m.clone());
                 self.status = Some(m.clone());
                 // Over what a reconnect just said of the disconnect.
