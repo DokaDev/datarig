@@ -2709,7 +2709,8 @@ fn a_check_reads_values_again_in_the_settings_they_came_in() {
         let steps = steps.expect("an Apply");
         let Expect::Same(same) = &steps[0].expect else { panic!("{steps:?}") };
         assert_eq!(same.columns, ["nickname"]);
-        assert_eq!(same.text_in, (!other_page).then(|| pg_style("ISO, MDY")), "another page: {other_page}");
+        let read = (!other_page).then(|| datarig_core::edit::WrittenIn::Style(pg_style("ISO, MDY")));
+        assert_eq!(same.text_in, read, "another page: {other_page}");
     }
 }
 

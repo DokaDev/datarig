@@ -254,7 +254,7 @@ impl Editing {
                 matches: &matches,
                 choices: &choices,
                 invalid: &BTreeSet::new(),
-                text_in: self.text_in.as_ref(),
+                text_in: self.text_in.clone().map(edit::WrittenIn::Style),
                 invalid_for: b.revision(),
                 zone: None,
             },

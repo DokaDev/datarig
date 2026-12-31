@@ -18,13 +18,17 @@
 //! is kept. An undo that itself warns (a table that does not take part in transactions kept its
 //! changes) answers [`DbError::ApplyKept`].
 
-use super::{COMMIT, Closed, Env, Link, ROLLBACK, START, State, Stop, after, drain, failure, idle, rest};
+use super::{COMMIT, Closed, Env, Link, ROLLBACK, START, State, Stop, after, cells, drain, failure, idle, rest};
 use crate::session::my_error;
-use datarig_core::driver::{AppliedStep, ApplyError, ApplyFailure, ApplyTx, DbError, DbEvent};
-use datarig_core::edit::{Expect, Step};
+use crate::values::value_kind;
+use datarig_core::driver::{
+    AppliedStep, ApplyError, ApplyFailure, ApplyTx, DbError, DbEvent, SessionValues, ValueKind,
+};
+use datarig_core::edit::{Expect, Same, Step, WrittenIn};
 use mysql_async::Conn;
 use mysql_async::consts::StatusFlags;
 use mysql_async::prelude::Queryable;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering;
 
 /// The savepoint an Apply runs under inside a transaction.
@@ -93,6 +97,56 @@ pub(super) async fn run_step(conn: &mut Conn, sql: &str, listing: bool) -> Resul
     Ok(Ran { count, insert_id: insert_id.filter(|n| *n > 0), warnings, columns })
 }
 
+/// Run check `sql`, which reads values again, and compare each row with `same`, its cells made as a result's are:
+/// what the step did, and the kinds of the columns that differ (`None`: one of them is NULL on one side alone).
+async fn read_again(
+    conn: &mut Conn,
+    sql: &str,
+    same: &Same,
+) -> Result<(Ran, Vec<Option<ValueKind>>), mysql_async::Error> {
+    let mut qr = conn.query_iter(sql).await?;
+    let columns = qr.columns().unwrap_or_default();
+    let (mut count, mut differ) = (0, BTreeMap::new());
+    while let Some(row) = qr.next_in_set().await? {
+        count += 1;
+        let now = cells(&columns, &row);
+        for i in 0..same.cells.len().max(now.len()) {
+            let (read, now) = (same.cells.get(i), now.get(i));
+            if read != now {
+                let one_null = read.is_none_or(Option::is_none) || now.is_none_or(Option::is_none);
+                differ.insert(i, columns.get(i).map(value_kind).filter(|_| !one_null));
+            }
+        }
+    }
+    let warnings = qr.warnings();
+    rest(&mut qr, None).await?;
+    Ok((Ran { count, insert_id: None, warnings, columns: Vec::new() }, differ.into_values().collect()))
+}
+
+/// Why values of the kinds `differ` look other than they were read under `read`, in a session that writes them under
+/// `now`: changed, unless each may be only written in another way.
+fn looks_other(differ: &[Option<ValueKind>], read: Option<&WrittenIn>, now: Option<&SessionValues>) -> ApplyError {
+    let read = match read {
+        Some(WrittenIn::Session(v)) => Some(v),
+        _ => None,
+    };
+    let known = |v: &str| v != SessionValues::UNKNOWN;
+    let same = |of: fn(&SessionValues) -> &str| matches!((read, now), (Some(read), Some(now)) if of(read) == of(now) && known(of(now)));
+    let (zone, charset) = (same(|v| &v.time_zone), same(|v| &v.charset));
+    let setting = |kind: &Option<ValueKind>| match kind {
+        Some(ValueKind::TimestampTz) if !zone => Some("time_zone"),
+        // Also what comes as bytes: a text that is not converted does.
+        Some(ValueKind::Text | ValueKind::Json | ValueKind::Bytes | ValueKind::Other) if !charset => {
+            Some("character_set_results")
+        }
+        _ => None,
+    };
+    match differ.iter().map(setting).collect::<Option<BTreeSet<&str>>>() {
+        Some(settings) => ApplyError::Settings { settings: settings.into_iter().map(String::from).collect() },
+        None => ApplyError::Count { got: 0 },
+    }
+}
+
 /// The most warnings of a step an Apply's failure shows.
 const WARNINGS_SHOWN: usize = 5;
 
@@ -148,12 +202,6 @@ pub(super) async fn apply(
         answer(Err(fail(None, DbError::NotSupported)));
         return Ok(());
     }
-    // Never written for this engine ([`EditSql::reads_again`](datarig_core::edit::EditSql::reads_again)): its rows
-    // alone would be counted, and a changed value taken for the one read.
-    if steps.iter().any(|s| matches!(s.expect, Expect::Same(_))) {
-        answer(Err(fail(None, DbError::NotSupported)));
-        return Ok(());
-    }
     if steps.is_empty() {
         answer(Ok(Vec::new()));
         return Ok(());
@@ -201,7 +249,11 @@ pub(super) async fn apply(
     // Before a read of the table's columns the limit is reset whatever it is known to be:
     // `SHOW COLUMNS` is cut by it too, and a cut list may be just the columns the rows were
     // compared on.
-    let most = steps.iter().filter_map(|st| matches!(st.expect, Expect::Rows(_)).then_some(st.expect.count())).max();
+    let most = steps
+        .iter()
+        .filter(|st| matches!(st.expect, Expect::Rows(_) | Expect::Same(_)))
+        .map(|st| st.expect.count())
+        .max();
     let listing = steps.iter().any(|st| matches!(st.expect, Expect::Columns(_)));
     let cuts = s.limit.current.is_some_and(|limit| most.is_some_and(|most| limit <= most));
     if listing || cuts {
@@ -226,7 +278,14 @@ pub(super) async fn apply(
         }
         env.busy.store(true, Ordering::SeqCst);
         let listing = matches!(step.expect, Expect::Columns(_) | Expect::Zone(_));
-        let ran = match link.guard(Some(env.killer), run_step(conn, &step.sql, listing)).await {
+        let mut differ = Vec::new();
+        let run = async {
+            let Expect::Same(same) = &step.expect else { return run_step(conn, &step.sql, listing).await };
+            let (ran, others) = read_again(conn, &step.sql, same).await?;
+            differ = others;
+            Ok(ran)
+        };
+        let ran = match link.guard(Some(env.killer), run).await {
             Ok(ran) => ran,
             // A kill that did not take cut the connection: the step ends cancelled all the same,
             // and the server rolls back what is open as the connection ends.
@@ -270,6 +329,14 @@ pub(super) async fn apply(
             Ok(ran) if matches!(&step.expect, Expect::Zone(read) if ran.columns != [read.as_str()]) => {
                 let got = ran.columns.into_iter().next().unwrap_or_default();
                 failed = Some((ApplyFailure { step: Some(i), why: ApplyError::Zone { got } }, None));
+            }
+            Ok(_) if !differ.is_empty() => {
+                let read = match &step.expect {
+                    Expect::Same(same) => same.text_in.as_ref(),
+                    _ => None,
+                };
+                let why = looks_other(&differ, read, s.tracked.values().as_ref());
+                failed = Some((ApplyFailure { step: Some(i), why }, None));
                 break;
             }
             // The table there has other columns than the rows were found the same in.

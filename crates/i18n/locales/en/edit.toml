@@ -215,6 +215,7 @@
 "changes.unchecked_kind" = "Not checked for a newer value: {columns} (values of this type are not compared)"
 "changes.unchecked_long" = "Not checked for a newer value: {columns} (too long)"
 "changes.unchecked_as_shown" = "Checked for a newer value only as shown: {columns} (not shown whole)"
+"changes.unchecked_rounded" = "Checked for a newer value only as shown: {columns} (the server rounds it)"
 "changes.unchecked_parts" = "Checked for a newer value in parts only: {columns} (too long)"
 "changes.unchecked_masked" = "Not checked for a newer value: {columns} (the server shows a mask)"
 "changes.unchecked_not_whole" = "Not checked for a newer value: {columns} (not read whole)"

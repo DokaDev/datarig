@@ -10,7 +10,7 @@
 
 use super::preview::{PreviewLine, VALUE_W, literals};
 use super::*;
-use datarig_core::driver::ReadIn;
+use datarig_core::driver::{ReadIn, SessionValues, ValueKind};
 use datarig_core::edit::{Choice, Facts, Origin, Plan, PlanError, RowEdit};
 use datarig_i18n::{Lang, Localized};
 use std::cell::{Cell as Count, RefCell};
@@ -219,6 +219,8 @@ struct ModelKey {
     text: Option<datarig_core::driver::TextStyle>,
     /// How the rows' own were written: a check reads them again so.
     came_in: Option<datarig_core::driver::TextStyle>,
+    /// What the session's values are read in now.
+    values: Option<SessionValues>,
     styled: Vec<super::PastedStyle>,
     dated: Vec<datarig_core::driver::Dated>,
     /// The NULL token a paste reads (an empty pasted value's problem names it).
@@ -271,6 +273,23 @@ fn zone_read(rs: &ResultSet) -> Option<&str> {
         ReadIn::Values(v) => Some(&v.time_zone),
         ReadIn::Unknown | ReadIn::Changed => None,
     }
+}
+
+/// The columns of `rs` (found as `target` says) that hold text which is not compared exactly, where the session writes
+/// text in another character set `now` than when they were read: the same text may be another value there (`?` for
+/// what the set does not have). A point in time needs no such look: the Apply reads the time zone first
+/// ([`edit::Expect::Zone`]), and what was read in settings that are not known is not whole ([`not_whole`]).
+fn moved(rs: &ResultSet, target: &EditTarget, now: Option<&SessionValues>) -> BTreeSet<usize> {
+    let ReadIn::Values(read) = &rs.read_in else { return BTreeSet::new() };
+    if now.is_some_and(|now| now.charset == read.charset) {
+        return BTreeSet::new();
+    }
+    let exact = |c: usize| {
+        let column = target.columns.get(c).and_then(Option::as_ref);
+        column.is_none_or(|c| c.exact == edit::Exactness::Exact)
+    };
+    let text = |c: usize| matches!(rs.columns[c].meta.kind, ValueKind::Text | ValueKind::Json | ValueKind::Other);
+    (0..rs.columns.len()).filter(|&c| text(c) && !exact(c)).collect()
 }
 
 /// `v` as a line of the changes says it: a text quoted and cut as the preview's values are.
@@ -466,6 +485,7 @@ impl App {
             read_in: rs.read_in.clone(),
             text: t.exec.text.clone(),
             came_in: rs.text_came_in.clone(),
+            values: t.exec.values.clone(),
             styled: rs.edit.styled.clone(),
             dated: rs.columns.iter().map(|c| c.meta.dated).collect(),
             null: self.prefs.paste_null,
@@ -559,7 +579,8 @@ impl App {
             };
         }
         let not_whole = not_whole(self.tab_dialect(t.id), rs, zone, t.exec.text.as_ref());
-        let whole = |r: usize, c: usize| !not_whole.contains(&(r, c));
+        let moved = moved(rs, target, t.exec.values.as_ref());
+        let whole = |r: usize, c: usize| !not_whole.contains(&(r, c)) && !moved.contains(&c);
         let class = |r: usize, c: usize, v: &str| rs.class_read(r, c, v);
         // What was counted for other changes is not theirs.
         let none = Checks::default();
@@ -572,7 +593,10 @@ impl App {
             matches: &checks.matches,
             choices: &checks.choices,
             invalid: &invalid.set,
-            text_in: rs.text_came_in.as_ref(),
+            text_in: match &rs.read_in {
+                ReadIn::Values(v) => Some(edit::WrittenIn::Session(v.clone())),
+                _ => rs.text_came_in.clone().map(edit::WrittenIn::Style),
+            },
             invalid_for: invalid.revision,
             zone: zone_read(rs),
         };
@@ -649,6 +673,7 @@ impl App {
                 edit::Unchecked::Long => Msg::ChangesUncheckedLong { columns },
                 edit::Unchecked::Parts => Msg::ChangesUncheckedParts { columns },
                 edit::Unchecked::AsShown => Msg::ChangesUncheckedAsShown { columns },
+                edit::Unchecked::Rounded => Msg::ChangesUncheckedRounded { columns },
                 edit::Unchecked::Kind => Msg::ChangesUncheckedKind { columns },
             })
         };

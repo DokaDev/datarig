@@ -17,7 +17,7 @@ use crate::engine::DIALECT;
 use crate::route::Held;
 use crate::values::{styled_in, text_as_shown};
 use datarig_core::driver::{AppliedStep, ApplyError, ApplyFailure, ApplyTx, DbError, DbEvent, TextStyle};
-use datarig_core::edit::{Expect, Same, Step};
+use datarig_core::edit::{Expect, Same, Step, WrittenIn};
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -144,7 +144,11 @@ async fn read_again(
     };
     // Only what the server writes itself is written by its settings.
     let now = env.events.style();
-    let other = same.text_in.as_ref().filter(|read| asked.contains(&0) && now.as_ref().is_some_and(|now| now != *read));
+    let text_in = match &same.text_in {
+        Some(WrittenIn::Style(read)) => Some(read),
+        _ => None,
+    };
+    let other = text_in.filter(|read| asked.contains(&0) && now.as_ref().is_some_and(|now| now != *read));
     if asked.contains(&0) && reading.digits.is_none() {
         let rows = client.simple_query(LOWERED).await?;
         let value = |m: &SimpleQueryMessage| match m {
@@ -195,7 +199,7 @@ async fn read_again(
         let stmt = ran.statement.as_ref();
         stmt.and_then(|s| s.columns().get(*c)).is_some_and(|col| styled_in(col.type_(), 0))
     };
-    if (same.text_in.is_none() || now.is_none()) && differing.iter().any(dated) {
+    if (text_in.is_none() || now.is_none()) && differing.iter().any(dated) {
         settings.extend(["DateStyle", "IntervalStyle", "TimeZone"].map(String::from));
     }
     Ok(Some(match settings.is_empty() {

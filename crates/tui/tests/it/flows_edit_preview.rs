@@ -9,7 +9,8 @@ use common::*;
 use datarig_core::config::Config;
 use datarig_core::driver::structure::{ColumnFill, TableStructure};
 use datarig_core::driver::{
-    AppliedStep, ApplyTx, ColumnMeta, DbCommand, DbError, DbEvent, EditFormat, MySqlEdit, ReadIn, ValueKind,
+    AppliedStep, ApplyTx, ColumnMeta, DbCommand, DbError, DbEvent, EditFormat, MySqlEdit, ReadIn, SessionValues,
+    ValueKind,
 };
 use datarig_core::edit::{Step, Value};
 use datarig_core::policy::{CommitRule, Policy};
@@ -736,6 +737,11 @@ fn discard_asks_and_enter_keeps_the_changes() {
 /// A MySQL profile (connected, the keys of `shop.products` read) whose tab's first run read
 /// `shop.products` as its session said its values when it connected; resolved, nothing sent.
 fn mysql_products() -> Harness {
+    mysql_products_priced(Lang::En, "decimal", ValueKind::Decimal)
+}
+
+/// [`mysql_products`] with a `price` of type `ty`.
+fn mysql_products_priced(lang: Lang, ty: &str, kind: ValueKind) -> Harness {
     use datarig_core::driver::keys::{KeyCatalog, KeyKind, NameRule};
     use datarig_core::driver::{ColumnOrigin, SessionValues};
     let driver = FakeDriver::default();
@@ -743,12 +749,13 @@ fn mysql_products() -> Harness {
     let cfg = Config {
         connections: vec![ConnectionConfig {
             driver: "mysql".into(),
-            policy: Some("stg".into()),
+            // `stg` asks in a dialog.
+            policy: (ty == "decimal").then(|| "stg".into()),
             ..ConnectionConfig::test_db()
         }],
         ..writes_config()
     };
-    let mut h = Harness::with_driver(&cfg, Lang::En, driver);
+    let mut h = Harness::with_driver(&cfg, lang, driver);
     h.db(DbEvent::Connected);
     let mut k = KeyCatalog::default();
     k.set_names(NameRule::MySql { tables_ignore_case: false });
@@ -761,11 +768,8 @@ fn mysql_products() -> Harness {
         let origin = ColumnOrigin::Named { schema: "shop".into(), table: "products".into(), column: name.into() };
         ColumnMeta::new(name.into(), ty.into(), kind, Some(origin))
     };
-    let columns = vec![
-        col("id", "bigint", ValueKind::Integer),
-        col("name", "varchar", ValueKind::Text),
-        col("price", "decimal", ValueKind::Decimal),
-    ];
+    let columns =
+        vec![col("id", "bigint", ValueKind::Integer), col("name", "varchar", ValueKind::Text), col("price", ty, kind)];
     h.app.run(vec!["SELECT id, name, price FROM shop.products".to_string()]);
     h.db(DbEvent::SessionValues(SessionValues { time_zone: "SYSTEM".into(), charset: "utf8mb4".into() }));
     let id = h.app.tab().exec.query_id;
@@ -784,7 +788,7 @@ fn mysql_products() -> Harness {
     };
     st.columns[2] = datarig_core::driver::structure::StructureColumn {
         name: "price".into(),
-        type_name: "decimal(12,2)".into(),
+        type_name: if ty == "decimal" { "decimal(12,2)".into() } else { ty.into() },
         not_null: true,
         default: None,
         ..st.columns[2].clone()
@@ -799,6 +803,51 @@ fn mysql_products() -> Harness {
     h.app.transient = None;
     h.sent();
     h
+}
+
+/// A `FLOAT` is checked as far as the server shows it: said so before the Apply, and in the changes with the reason.
+/// A `DOUBLE` is checked whole.
+#[test]
+fn a_mysql_float_is_said_to_be_checked_in_part() {
+    let part = "Checked for a newer value only as shown: price (the server rounds it)";
+    let part_ko = "\u{C0C8} \u{AC12}\u{C774} \u{C788}\u{B294}\u{C9C0} \u{BCF4}\u{C774}\u{B294} \u{B9CC}\u{D07C}\u{B9CC} \u{AC80}\u{C0AC}\u{D568}: price";
+    for (lang, ty, said) in [
+        (Lang::En, "float", Some(("Not fully checked: 1 column \u{B7} ", part))),
+        (
+            Lang::Ko,
+            "float",
+            Some(("\u{C77C}\u{BD80}\u{B9CC} \u{AC80}\u{C0AC}\u{D568}: \u{CEEC}\u{B7FC} 1\u{AC1C} \u{B7} ", part_ko)),
+        ),
+        (Lang::En, "double", None),
+    ] {
+        let mut h = mysql_products_priced(lang, ty, ValueKind::Float);
+        h.keys("D");
+        h.command("apply");
+        let question = h.app.status_ask_line().and_then(|(forms, _)| forms.first().cloned()).expect("asked");
+        let m = h.app.shown_changes().expect("a model");
+        match said {
+            Some((ask, line)) => {
+                assert!(question.starts_with(ask), "{question}");
+                assert!(m.unchecked[0].starts_with(line), "{:?}", m.unchecked);
+            }
+            None => assert!(m.unchecked.is_empty() && !question.contains("checked"), "{question} {:?}", m.unchecked),
+        }
+    }
+}
+
+/// A `TIMESTAMP` is shown in the session's time zone. Once that is another one the same text is another instant, so it
+/// is not compared as if it were the same: said to be not fully checked.
+#[test]
+fn a_mysql_timestamp_read_in_another_time_zone_is_said_to_be_checked_in_part() {
+    for (now, said) in [("+09:00", true), ("SYSTEM", false)] {
+        let mut h = mysql_products_priced(Lang::En, "timestamp", ValueKind::TimestampTz);
+        h.keys("D");
+        let values = SessionValues { time_zone: now.into(), charset: "utf8mb4".into() };
+        h.db(DbEvent::SessionValues(values));
+        h.command("apply");
+        let question = h.app.status_ask_line().and_then(|(forms, _)| forms.first().cloned()).expect("asked");
+        assert_eq!(question.starts_with("Not fully checked: 1 column"), said, "{now}: {question}");
+    }
 }
 
 /// QA saw a MySQL new row's `price` (DECIMAL) refused as read across a change of the session's

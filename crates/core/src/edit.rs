@@ -33,8 +33,8 @@ pub use input::{
     listed_labels, same_value, unsure_numbers,
 };
 pub use plan::{
-    Choice, Expect, Facts, Origin, Plan, PlanError, Same, Step, Unchecked, Where, count_statements, no_default,
-    not_shown, plan, plan_problems,
+    Choice, Expect, Facts, Origin, Plan, PlanError, Same, Step, Unchecked, Where, WrittenIn, count_statements,
+    no_default, not_shown, plan, plan_problems,
 };
 pub use shown::{DefaultShown, default_shown, needs_value};
 pub use sql::{

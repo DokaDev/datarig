@@ -231,6 +231,10 @@ impl<F: Family> EditSql for F {
         format!("{col} <=> {}", sql_value(self.dialect(), Kind::from(c.kind), Some(v)))
     }
 
+    fn reads_again(&self) -> bool {
+        true
+    }
+
     fn count(&self, t: &TableRef, w: &Where) -> String {
         format!("SELECT count(*) FROM {} WHERE {}", self.table(t), w.as_str())
     }
