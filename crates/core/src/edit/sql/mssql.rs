@@ -210,6 +210,10 @@ impl EditSql for Mssql {
         format!("{col} = {lit}")
     }
 
+    fn reads_again(&self) -> bool {
+        true
+    }
+
     fn count(&self, t: &TableRef, w: &Where) -> String {
         format!("SELECT COUNT_BIG(*) FROM {} WHERE {}", self.table(t), w.as_str())
     }

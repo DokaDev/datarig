@@ -268,7 +268,7 @@ const DROP: &str = "IF OBJECT_ID(N'zz_edit.zz_hist', N'U') IS NOT NULL \
      DROP VIEW IF EXISTS zz_edit.zz_view; \
      DROP TABLE IF EXISTS zz_edit.zz_keyed, zz_edit.zz_unique, zz_edit.zz_nullable, zz_edit.zz_loose, zz_edit.zz_twins, \
          zz_edit.zz_audited, zz_edit.zz_log, zz_edit.zz_hist, zz_edit.zz_hist_history, zz_edit.zz_pages, \
-         zz_edit.zz_sized, zz_edit.zz_dated, zz_edit.zz_coded, zz_edit.zz_coded_key, zz_edit.zz_server_pages, zz_edit.zz_twin, zz_edit.zz_moment, zz_edit.zz_moments, zz_edit.zz_anew, zz_edit.zz_masked, \
+         zz_edit.zz_sized, zz_edit.zz_dated, zz_edit.zz_coded, zz_edit.zz_coded_key, zz_edit.zz_server_pages, zz_edit.zz_twin, zz_edit.zz_moment, zz_edit.zz_moments, zz_edit.zz_anew, zz_edit.zz_masked, zz_edit.zz_any, \
          zz_edit.zz_tpl_keyed, zz_edit.zz_tpl_loose; \
      DROP TYPE IF EXISTS zz_edit.zz_code; \
      DROP TYPE IF EXISTS zz_edit.zz_short; \
@@ -328,16 +328,25 @@ impl Edits {
 
     /// The steps of batch `b` on target `t`, the rows found by their values counted first.
     async fn steps(&mut self, t: &EditTarget, b: &EditBatch) -> Result<Vec<Step>, PlanError> {
-        let whole = |_: usize, _: usize| true;
+        self.steps_of(t, b, &|_, _| true).await
+    }
+
+    /// [`Edits::steps`] with the values that were read whole.
+    async fn steps_of(
+        &mut self,
+        t: &EditTarget,
+        b: &EditBatch,
+        whole: &dyn Fn(usize, usize) -> bool,
+    ) -> Result<Vec<Step>, PlanError> {
         let mut matches = BTreeMap::new();
-        for (row, sql) in count_statements(t, b, &edit::Mssql, &whole)? {
+        for (row, sql) in count_statements(t, b, &edit::Mssql, whole)? {
             matches.insert(row, self.q.count(&sql).await);
         }
         let choices: BTreeMap<usize, Choice> = BTreeMap::new();
         let invalid: BTreeSet<(Origin, usize)> = BTreeSet::new();
         let facts = Facts {
             class: &|_, _, _| None,
-            whole: &whole,
+            whole,
             matches: &matches,
             choices: &choices,
             invalid: &invalid,
@@ -1361,6 +1370,218 @@ async fn a_mask_is_never_compared_with_what_is_stored() {
         done.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         let left = e.q.rows("SELECT id, name FROM zz_edit.zz_masked").await.1;
         assert_eq!(left, [[Some("2".to_string()), Some("new".to_string())]]);
+    })
+    .await;
+}
+
+/// A type, a value of it, another one and one that only looks like it (or that the server compares as equal to it).
+const SAMPLES: &[(&str, &str, &str, &str)] = &[
+    ("tinyint", "7", "8", "8"),
+    ("smallint", "7", "8", "-7"),
+    ("int", "7", "8", "-7"),
+    ("bigint", "9223372036854775807", "8", "9223372036854775806"),
+    ("bit", "1", "0", "0"),
+    ("decimal(6, 2)", "1.50", "2", "1.51"),
+    ("numeric(6, 2)", "1.50", "2", "1.51"),
+    ("money", "1.5", "2", "1.5001"),
+    ("smallmoney", "1.5", "2", "1.5001"),
+    ("float", "0.1e0 + 0.2e0", "2", "0.3e0"),
+    ("real", "0.1", "2", "0.10000001"),
+    ("date", "'20260102'", "'20260103'", "'20260103'"),
+    ("time", "'10:00:00.1234567'", "'11:00'", "'10:00:00.1234568'"),
+    ("datetime", "'2026-01-02T10:00:00.997'", "'2026-01-03T10:00:00'", "'2026-01-02T10:00:00.993'"),
+    ("datetime2", "'2026-01-02T10:00:00.1234567'", "'2026-01-03'", "'2026-01-02T10:00:00.1234568'"),
+    ("smalldatetime", "'2026-01-02T10:00:00'", "'2026-01-03T10:00:00'", "'2026-01-02T10:01:00'"),
+    ("datetimeoffset", "'2026-01-02T10:00:00+01:00'", "'2026-01-03T10:00:00+01:00'", "'2026-01-02T09:00:00+00:00'"),
+    ("char(5)", "'ab'", "'x'", "'AB'"),
+    ("varchar(20)", "'ab'", "'x'", "'ab '"),
+    ("nchar(5)", "N'ab'", "N'x'", "N'AB'"),
+    ("nvarchar(20)", "N'ab'", "N'x'", "N'ab '"),
+    ("nvarchar(max)", "N'ab'", "N'x'", "N'ab '"),
+    ("sysname", "N'ab'", "N'x'", "N'AB'"),
+    ("text", "'ab'", "'x'", "'ab '"),
+    ("ntext", "N'ab'", "N'x'", "N'AB'"),
+    ("image", "0x61", "0x62", "0x6100"),
+    ("binary(4)", "0x61", "0x62", "0x6100000A"),
+    ("varbinary(8)", "0x61", "0x62", "0x6100"),
+    ("uniqueidentifier", "'6F9619FF-8B86-D011-B42D-00C04FC964FF'", "NEWID()", "'6F9619FF-8B86-D011-B42D-00C04FC964FE'"),
+    ("xml", "N'<a b=\"1\"/>'", "N'<b/>'", "N'<a b=\"1 \"/>'"),
+    (
+        "geography",
+        "geography::Point(47, -122, 4326)",
+        "geography::Point(47, -121, 4326)",
+        "geography::Point(47, -122, 4267)",
+    ),
+    ("geometry", "geometry::Point(1, 2, 0)", "geometry::Point(1, 3, 0)", "geometry::Point(1, 2, 4326)"),
+    ("hierarchyid", "'/1/'", "'/2/'", "'/1/1/'"),
+    ("sql_variant", "N'ab'", "N'x'", "N'AB'"),
+    ("zz_edit.zz_short", "N'ab'", "N'x'", "N'AB'"),
+];
+
+/// Whatever the type of a column: a value that nobody changed is overwritten and its row deleted, and one that was
+/// changed since it was read is not, also when it became NULL or was it. Each type the server has is tried: one that
+/// a new version brings fails the test until it has a sample.
+#[tokio::test]
+async fn a_value_of_any_type_changed_since_it_was_read_is_never_overwritten() {
+    with_fixture("a_value_of_any_type_changed_since_it_was_read_is_never_overwritten", async |e, url| {
+        // A row version is the server's own, and another one after each change of the row.
+        let known = e.q.rows("SELECT name FROM sys.types WHERE is_user_defined = 0 AND name <> 'timestamp'").await.1;
+        for ty in known.into_iter().filter_map(|mut r| r.remove(0)) {
+            assert!(SAMPLES.iter().any(|(s, ..)| s.split('(').next() == Some(&ty)), "{ty} has no sample");
+        }
+        let columns: Vec<String> = SAMPLES.iter().enumerate().map(|(i, (ty, ..))| format!("c{i} {ty} NULL")).collect();
+        let made = "id int NOT NULL CONSTRAINT zz_any_pk PRIMARY KEY";
+        e.q.run(&format!("CREATE TABLE zz_edit.zz_any ({made}, {})", columns.join(", "))).await;
+        let mut side = Query::open(url).await;
+        let mut e = Edits::on(url).await;
+        let mut wrong = Vec::new();
+        for (k, (ty, value, other, alike)) in SAMPLES.iter().enumerate() {
+            let cases = [
+                ("same", *value, None),
+                ("other", *value, Some(*other)),
+                ("alike", *value, Some(*alike)),
+                ("gone", *value, Some("NULL")),
+                ("come", "NULL", Some(*value)),
+                ("still NULL", "NULL", None),
+            ];
+            side.run("DELETE FROM zz_edit.zz_any").await;
+            for (i, (_, from, _)) in cases.iter().enumerate() {
+                for id in [i, i + 10] {
+                    side.run(&format!("INSERT INTO zz_edit.zz_any (id, c{k}) VALUES ({id}, {from})")).await;
+                }
+            }
+            let (t, rows) = e.target("zz_any", "SELECT * FROM zz_edit.zz_any ORDER BY id").await.unwrap();
+            for (i, (_, _, to)) in cases.iter().enumerate() {
+                if let Some(to) = to {
+                    let sql = format!("UPDATE zz_edit.zz_any SET c{k} = {to} WHERE id IN ({i}, {})", i + 10);
+                    side.run(&sql).await;
+                }
+            }
+            for (i, (what, _, to)) in cases.iter().enumerate() {
+                for delete in [false, true] {
+                    let row = if delete { i + cases.len() } else { i };
+                    let mut b = EditBatch::new();
+                    if delete {
+                        b.delete(&[row], |r| rows[r].clone());
+                    } else if ["geography", "geometry", "hierarchyid", "sql_variant"].contains(ty) {
+                        // Never written.
+                        continue;
+                    } else {
+                        let shown = rows[0][k + 1].clone().expect("a value");
+                        let set = if rows[row][k + 1].is_none() { text(&shown) } else { Value::Null };
+                        b.set(&[(row, k + 1)], &set, |r| rows[r].clone());
+                    }
+                    assert_eq!(e.unchecked(&t, &b), [], "{ty}");
+                    let steps = e.steps(&t, &b).await.unwrap();
+                    let got = e.q.apply(steps).await.map(drop);
+                    let changed = ApplyFailure { step: Some(0), why: ApplyError::Count { got: 0 } };
+                    let want = if to.is_some() { Err(changed) } else { Ok(()) };
+                    if got != want {
+                        wrong.push(format!("{ty} {what} delete={delete}: {got:?}"));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    })
+    .await;
+}
+
+/// A row that no key finds may be gone, and another one there with the same values in what compares exactly: an edit
+/// of any column does not go to that one, nor a delete.
+#[tokio::test]
+async fn another_row_is_never_changed_in_place_of_the_one_read() {
+    with_fixture("another_row_is_never_changed_in_place_of_the_one_read", async |e, url| {
+        let mut side = Query::open(url).await;
+        for set in [Some(1), Some(2), None] {
+            for gone in [false, true] {
+                side.run("DELETE FROM zz_edit.zz_loose; INSERT INTO zz_edit.zz_loose VALUES ('a', 1, 0.5)").await;
+                let (t, rows) = e.target("zz_loose", "SELECT * FROM zz_edit.zz_loose").await.unwrap();
+                let mut b = EditBatch::new();
+                match set {
+                    Some(c) => b.set(&[(0, c)], &text("7"), |r| rows[r].clone()),
+                    None => b.delete(&[0], |r| rows[r].clone()),
+                };
+                let steps = e.steps(&t, &b).await.unwrap();
+                if gone {
+                    side.run("DELETE FROM zz_edit.zz_loose; INSERT INTO zz_edit.zz_loose VALUES ('a', 1, 0.25)").await;
+                }
+                let got = e.q.apply(steps).await.map(drop);
+                let changed = ApplyFailure { step: Some(0), why: ApplyError::Count { got: 0 } };
+                assert_eq!(got, if gone { Err(changed) } else { Ok(()) }, "set: {set:?}, gone: {gone}");
+            }
+        }
+    })
+    .await;
+}
+
+/// `TEXTSIZE` cuts what the server sends. Under the one that a value was read in it is the same again; under another
+/// one it is said that it may only be cut, unless it is no beginning of the one read.
+#[tokio::test]
+async fn a_value_that_only_textsize_cuts_is_not_told_as_changed() {
+    with_fixture("a_value_that_only_textsize_cuts_is_not_told_as_changed", async |e, url| {
+        e.q.run("CREATE TABLE zz_edit.zz_any (id int NOT NULL CONSTRAINT zz_any_pk PRIMARY KEY, v text NULL)").await;
+        let mut side = Query::open(url).await;
+        let mut e = Edits::on(url).await;
+        let changed = || Err(ApplyFailure { step: Some(0), why: ApplyError::Count { got: 0 } });
+        let said = || {
+            let settings = vec!["TEXTSIZE".to_string()];
+            Err(ApplyFailure { step: Some(0), why: ApplyError::Settings { settings } })
+        };
+        for (read, now, then, want) in [
+            (5, 5, "'abcdefgh'", Ok(())),
+            (5, -1, "'abcdefgh'", said()),
+            (5, -1, "'abXdefgh'", changed()),
+            (-1, 5, "'abcdefgh'", said()),
+            (-1, 5, "'abXdefgh'", changed()),
+            (-1, -1, "'abcdefghi'", changed()),
+            (-1, -1, "'abcdefgh'", Ok(())),
+        ] {
+            side.run("DELETE FROM zz_edit.zz_any; INSERT INTO zz_edit.zz_any VALUES (1, 'abcdefgh')").await;
+            e.q.run(&format!("SET TEXTSIZE {read}")).await;
+            let (t, rows) = e.target("zz_any", "SELECT * FROM zz_edit.zz_any").await.unwrap();
+            assert_eq!(rows[0][1].as_deref(), Some(if read == 5 { "abcde" } else { "abcdefgh" }));
+            let mut b = EditBatch::new();
+            b.delete(&[0], |r| rows[r].clone());
+            let steps = e.steps_of(&t, &b, &|_, c| c != 1 || read != 5).await.unwrap();
+            side.run(&format!("UPDATE zz_edit.zz_any SET v = {then}")).await;
+            e.q.run(&format!("SET TEXTSIZE {now}")).await;
+            let got = e.q.apply(steps).await.map(drop);
+            assert_eq!(got, want, "read under {read}, applied under {now}, then {then}");
+        }
+    })
+    .await;
+}
+
+/// A text too long for a statement is read again: it is edited and its row deleted, and a change of one character is
+/// seen.
+#[tokio::test]
+async fn a_text_too_long_for_a_statement_is_read_again() {
+    with_fixture("a_text_too_long_for_a_statement_is_read_again", async |e, url| {
+        let mut side = Query::open(url).await;
+        for length in [300_000, 5_000_000] {
+            for case in 0..4 {
+                let (delete, change) = (case & 1 != 0, case & 2 != 0);
+                let value = format!("REPLICATE(CAST(N'x' AS nvarchar(max)), {length})");
+                side.run("DELETE FROM zz_edit.zz_sized").await;
+                side.run(&format!("INSERT INTO zz_edit.zz_sized (id, big) VALUES (1, {value})")).await;
+                let (t, rows) = e.target("zz_sized", "SELECT id, big FROM zz_edit.zz_sized").await.unwrap();
+                assert_eq!(rows[0][1].as_ref().map(String::len), Some(length), "read whole");
+                let mut b = EditBatch::new();
+                match delete {
+                    true => b.delete(&[0], |r| rows[r].clone()),
+                    false => b.set(&[(0, 1)], &text("mine"), |r| rows[r].clone()),
+                };
+                assert_eq!(e.unchecked(&t, &b), []);
+                let steps = e.steps(&t, &b).await.unwrap();
+                if change {
+                    side.run(&format!("UPDATE zz_edit.zz_sized SET big = STUFF(big, {}, 1, N'y')", length / 2)).await;
+                }
+                let got = e.q.apply(steps).await.map(drop);
+                let changed = ApplyFailure { step: Some(0), why: ApplyError::Count { got: 0 } };
+                assert_eq!(got, if change { Err(changed) } else { Ok(()) }, "{length} {delete} {change}");
+            }
+        }
     })
     .await;
 }
