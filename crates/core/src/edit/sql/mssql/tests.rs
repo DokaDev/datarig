@@ -203,6 +203,8 @@ fn writer_statements() -> String {
         "real",
         "datetimeoffset(7)",
         "xml",
+        "json",
+        "vector(3)",
         "text",
         "ntext",
         "image",

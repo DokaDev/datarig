@@ -268,7 +268,7 @@ const DROP: &str = "IF OBJECT_ID(N'zz_edit.zz_hist', N'U') IS NOT NULL \
      DROP VIEW IF EXISTS zz_edit.zz_view; \
      DROP TABLE IF EXISTS zz_edit.zz_keyed, zz_edit.zz_unique, zz_edit.zz_nullable, zz_edit.zz_loose, zz_edit.zz_twins, \
          zz_edit.zz_audited, zz_edit.zz_log, zz_edit.zz_hist, zz_edit.zz_hist_history, zz_edit.zz_pages, \
-         zz_edit.zz_sized, zz_edit.zz_dated, zz_edit.zz_coded, zz_edit.zz_coded_key, zz_edit.zz_server_pages, zz_edit.zz_twin, zz_edit.zz_moment, zz_edit.zz_moments, zz_edit.zz_anew, zz_edit.zz_masked, zz_edit.zz_any, \
+         zz_edit.zz_sized, zz_edit.zz_dated, zz_edit.zz_coded, zz_edit.zz_coded_key, zz_edit.zz_server_pages, zz_edit.zz_twin, zz_edit.zz_moment, zz_edit.zz_moments, zz_edit.zz_anew, zz_edit.zz_masked, zz_edit.zz_any, zz_edit.zz_vector, \
          zz_edit.zz_tpl_keyed, zz_edit.zz_tpl_loose; \
      DROP TYPE IF EXISTS zz_edit.zz_code; \
      DROP TYPE IF EXISTS zz_edit.zz_short; \
@@ -1418,6 +1418,12 @@ const SAMPLES: &[(&str, &str, &str, &str)] = &[
     ("zz_edit.zz_short", "N'ab'", "N'x'", "N'AB'"),
 ];
 
+/// Samples of the types that SQL Server 2025 brought: tried where the server has them.
+const NEWER: &[(&str, &str, &str, &str)] = &[
+    ("json", r#"N'{"a":1}'"#, r#"N'{"a":2}'"#, r#"N'{"a":"1"}'"#),
+    ("vector(3)", "N'[1,2,3]'", "N'[1,2,4]'", "N'[1,2,3.000001]'"),
+];
+
 /// Whatever the type of a column: a value that nobody changed is overwritten and its row deleted, and one that was
 /// changed since it was read is not, also when it became NULL or was it. Each type the server has is tried: one that
 /// a new version brings fails the test until it has a sample.
@@ -1426,16 +1432,19 @@ async fn a_value_of_any_type_changed_since_it_was_read_is_never_overwritten() {
     with_fixture("a_value_of_any_type_changed_since_it_was_read_is_never_overwritten", async |e, url| {
         // A row version is the server's own, and another one after each change of the row.
         let known = e.q.rows("SELECT name FROM sys.types WHERE is_user_defined = 0 AND name <> 'timestamp'").await.1;
-        for ty in known.into_iter().filter_map(|mut r| r.remove(0)) {
-            assert!(SAMPLES.iter().any(|(s, ..)| s.split('(').next() == Some(&ty)), "{ty} has no sample");
-        }
-        let columns: Vec<String> = SAMPLES.iter().enumerate().map(|(i, (ty, ..))| format!("c{i} {ty} NULL")).collect();
+        let known: Vec<String> = known.into_iter().filter_map(|mut r| r.remove(0)).collect();
+        let named = |ty: &str| ty.split('(').next().unwrap_or_default().to_string();
+        let newer = NEWER.iter().filter(|(ty, ..)| known.contains(&named(ty)));
+        let samples: Vec<_> = SAMPLES.iter().chain(newer).collect();
+        let without: Vec<_> = known.iter().filter(|ty| !samples.iter().any(|(s, ..)| named(s) == **ty)).collect();
+        assert!(without.is_empty(), "no sample of {without:?}");
+        let columns: Vec<String> = samples.iter().enumerate().map(|(i, (ty, ..))| format!("c{i} {ty} NULL")).collect();
         let made = "id int NOT NULL CONSTRAINT zz_any_pk PRIMARY KEY";
         e.q.run(&format!("CREATE TABLE zz_edit.zz_any ({made}, {})", columns.join(", "))).await;
         let mut side = Query::open(url).await;
         let mut e = Edits::on(url).await;
         let mut wrong = Vec::new();
-        for (k, (ty, value, other, alike)) in SAMPLES.iter().enumerate() {
+        for (k, (ty, value, other, alike)) in samples.iter().enumerate() {
             let cases = [
                 ("same", *value, None),
                 ("other", *value, Some(*other)),
@@ -1471,7 +1480,11 @@ async fn a_value_of_any_type_changed_since_it_was_read_is_never_overwritten() {
                         let set = if rows[row][k + 1].is_none() { text(&shown) } else { Value::Null };
                         b.set(&[(row, k + 1)], &set, |r| rows[r].clone());
                     }
-                    assert_eq!(e.unchecked(&t, &b), [], "{ty}");
+                    let said: &[_] = match named(ty).as_str() {
+                        "vector" if rows[row][k + 1].is_some() => &[(format!("c{k}"), edit::Unchecked::AsShown)],
+                        _ => &[],
+                    };
+                    assert_eq!(e.unchecked(&t, &b), said, "{ty}");
                     let steps = e.steps(&t, &b).await.unwrap();
                     let got = e.q.apply(steps).await.map(drop);
                     let changed = ApplyFailure { step: Some(0), why: ApplyError::Count { got: 0 } };
@@ -1483,6 +1496,44 @@ async fn a_value_of_any_type_changed_since_it_was_read_is_never_overwritten() {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    })
+    .await;
+}
+
+/// A `vector` (SQL Server 2025) is shown with fewer digits than it holds, so two may look the same: that is said, and
+/// a row that no key finds is not changed by it, as it may be another one.
+#[tokio::test]
+async fn a_vector_is_said_to_be_checked_only_as_it_is_shown() {
+    with_fixture("a_vector_is_said_to_be_checked_only_as_it_is_shown", async |e, url| {
+        if e.q.count("SELECT COUNT(*) FROM sys.types WHERE name = 'vector'").await == 0 {
+            let _ = writeln!(std::io::stderr(), "SKIPPED: the server has no vector");
+            return;
+        }
+        // Next to each other as 32-bit numbers.
+        let near = "(1, N'[108.76169586]'), (2, N'[108.76170349]'), (3, NULL)";
+        for key in ["PRIMARY KEY", ""] {
+            e.q.run("DROP TABLE IF EXISTS zz_edit.zz_vector").await;
+            e.q.run(&format!("CREATE TABLE zz_edit.zz_vector (id int NOT NULL {key}, v vector(1) NULL)")).await;
+            e.q.run(&format!("INSERT INTO zz_edit.zz_vector VALUES {near}")).await;
+            let mut e = Edits::on(url).await;
+            let (t, rows) = e.target("zz_vector", "SELECT * FROM zz_edit.zz_vector ORDER BY id").await.unwrap();
+            let _ = writeln!(std::io::stderr(), "vector shown: {:?} and {:?}", rows[0][1], rows[1][1]);
+            for row in [0, 2] {
+                let mut b = EditBatch::new();
+                b.delete(&[row], |r| rows[r].clone());
+                let why = edit::Unchecked::AsShown;
+                if key.is_empty() && row == 0 {
+                    assert_eq!(e.steps(&t, &b).await.unwrap_err(), PlanError::Doubt { row, column: 1, why });
+                    continue;
+                }
+                let said = if row == 0 { vec![("v".to_string(), why)] } else { Vec::new() };
+                let steps = e.steps(&t, &b).await.unwrap();
+                if !key.is_empty() {
+                    assert_eq!(e.unchecked(&t, &b), said);
+                }
+                e.q.apply(steps).await.expect("nobody changed it");
+            }
+        }
     })
     .await;
 }

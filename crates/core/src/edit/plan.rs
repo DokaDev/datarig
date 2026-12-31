@@ -226,6 +226,7 @@ fn compared(
     match by_class.is_empty() {
         false => Compared::By(by_class),
         true if f.reads_again() => Compared::Again(match c.exact {
+            Exactness::Inexact(Inexact::InPart) if v.is_some() => Some(Unchecked::AsShown),
             _ if whole => None,
             Exactness::Inexact(Inexact::Approximate) => Some(Unchecked::Rounded),
             _ => Some(Unchecked::AsShown),
