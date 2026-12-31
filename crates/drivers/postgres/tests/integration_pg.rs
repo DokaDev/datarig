@@ -535,6 +535,7 @@ async fn table_structure_reads_the_catalog_in_one_statement() {
         money: None,
         unpadded: false,
         inherited_default: None,
+        reads: Default::default(),
     };
     assert_eq!(
         child.columns,

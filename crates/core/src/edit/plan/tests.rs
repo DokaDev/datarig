@@ -24,6 +24,7 @@ fn tcol(name: &str, kind: ValueKind) -> Option<TableColumn> {
         money: None,
         unpadded: false,
         inherited_default: None,
+        reads: Default::default(),
     };
     Some(TableColumn { column, kind, exact, repeated: false })
 }
@@ -64,6 +65,14 @@ fn orig(r: usize) -> Vec<Cell> {
     vec![Some(r.to_string()), Some(format!("n{r}")), Some("1.5".into()), Some(format!("N{r}"))]
 }
 
+/// [`orig`] with nothing in `score`, whose value is not compared: such a row is changed also when it is found by
+/// its values.
+fn known(r: usize) -> Vec<Cell> {
+    let mut o = orig(r);
+    o[2] = None;
+    o
+}
+
 fn text(s: &str) -> Value {
     Value::Text(s.into())
 }
@@ -91,6 +100,7 @@ fn plan_with(
             matches: &matches,
             choices: &choices,
             invalid: &BTreeSet::new(),
+            text_in: None,
             invalid_for: b.revision(),
             zone: None,
         },
@@ -137,6 +147,7 @@ fn an_inexact_or_cut_value_is_left_out_of_the_lost_update_check_but_not_out_of_t
             matches: &none,
             choices: &BTreeMap::new(),
             invalid: &BTreeSet::new(),
+            text_in: None,
             invalid_for: b.revision(),
             zone: None,
         },
@@ -154,6 +165,7 @@ fn an_inexact_or_cut_value_is_left_out_of_the_lost_update_check_but_not_out_of_t
             matches: &none,
             choices: &BTreeMap::new(),
             invalid: &BTreeSet::new(),
+            text_in: None,
             invalid_for: b.revision(),
             zone: None,
         },
@@ -232,7 +244,7 @@ fn a_column_that_may_not_be_set_refuses_the_plan() {
 fn rows_found_by_their_values_are_counted_first_and_must_match_one() {
     let t = by_values(Duplicates::Refuse);
     let mut b = EditBatch::new();
-    b.set(&[(3, 2)], &text("2"), orig);
+    b.set(&[(3, 2)], &text("2"), known);
     let counts = count_statements(&t, &b, &ALL, &all_whole).unwrap();
     let w = r#"id IS NOT DISTINCT FROM '3' AND name IS NOT DISTINCT FROM 'n3'"#;
     assert_eq!(counts, [(3, format!(r#"SELECT count(*) FROM app.t WHERE {w}"#))]);
@@ -251,7 +263,7 @@ fn rows_found_by_their_values_are_counted_first_and_must_match_one() {
 fn identical_rows_change_one_or_all_as_chosen() {
     let t = by_values(Duplicates::Choose);
     let mut b = EditBatch::new();
-    b.set(&[(3, 1)], &text("x"), orig);
+    b.set(&[(3, 1)], &text("x"), known);
     assert_eq!(plan_with(&t, &b, &ALL, &[(3, 3)], &[]), Err(PlanError::Choose { row: 3, matches: 3 }));
     let all = plan_with(&t, &b, &ALL, &[(3, 3)], &[(3, Choice::All)]).unwrap();
     // The table's columns are read on the session that applies it, after the check.
@@ -283,7 +295,7 @@ fn an_unchecked_choice_among_identical_rows_is_refused() {
     use crate::engine::Why;
     let t = EditTarget { choice_format: None, ..by_values(Duplicates::Choose) };
     let mut b = EditBatch::new();
-    b.set(&[(3, 1)], &text("x"), orig);
+    b.set(&[(3, 1)], &text("x"), known);
     for choice in [None, Some(Choice::One), Some(Choice::All)] {
         let choices: Vec<(usize, Choice)> = choice.map(|c| (3, c)).into_iter().collect();
         let got = plan_with(&t, &b, &ALL, &[(3, 3)], &choices);
@@ -320,9 +332,9 @@ fn withheld_duplicates_are_refused_with_their_count_and_cause() {
     let mut t = by_values(Duplicates::Withheld);
     t.withheld = Some(Why::VersionTooOld { needed: Version::new(8, 0, 17) });
     let mut u = EditBatch::new();
-    u.set(&[(3, 1)], &text("x"), orig);
+    u.set(&[(3, 1)], &text("x"), known);
     let mut d = EditBatch::new();
-    d.delete(&[3], orig);
+    d.delete(&[3], known);
     let why = Why::VersionTooOld { needed: Version::new(8, 0, 17) };
     for b in [&u, &d] {
         for choice in [None, Some(Choice::One), Some(Choice::All)] {
@@ -341,9 +353,9 @@ fn withheld_duplicates_are_refused_with_their_count_and_cause() {
 #[test]
 fn a_statement_that_is_not_what_it_must_be_is_an_internal_error_and_nothing_is_planned() {
     let mut b = EditBatch::new();
-    b.set(&[(1, 1)], &text("x"), orig);
+    b.set(&[(1, 1)], &text("x"), known);
     let mut d = EditBatch::new();
-    d.delete(&[1], orig);
+    d.delete(&[1], known);
     let writes =
         [Broken::NoWhere, Broken::AlwaysTrue, Broken::Two, Broken::Widened, Broken::Commented, Broken::Subquery];
     let others = [Broken::WritingCheck, Broken::CommittingCheck, Broken::Swapped, Broken::OtherTable, Broken::Joined];
@@ -382,10 +394,10 @@ fn a_statement_that_is_not_what_it_must_be_is_an_internal_error_and_nothing_is_p
 fn the_tables_columns_are_read_once_after_the_checks_only_for_one_or_all_of_several_rows() {
     let t = by_values(Duplicates::Choose);
     let mut b = EditBatch::new();
-    b.set(&[(1, 1)], &text("x"), orig);
-    b.set(&[(2, 1)], &text("y"), orig);
-    b.set(&[(3, 1)], &text("z"), orig);
-    b.delete(&[4], orig);
+    b.set(&[(1, 1)], &text("x"), known);
+    b.set(&[(2, 1)], &text("y"), known);
+    b.set(&[(3, 1)], &text("z"), known);
+    b.delete(&[4], known);
     let matches = [(1, 1), (2, 2), (3, 3), (4, 2)];
     let p = plan_with(&t, &b, &ALL, &matches, &[(2, Choice::All), (3, Choice::One), (4, Choice::All)]).unwrap();
     let kinds: Vec<(&str, Origin)> = p.steps.iter().map(|s| (s.sql.split(' ').next().unwrap(), s.origin)).collect();
@@ -419,7 +431,7 @@ fn the_tables_columns_are_read_once_after_the_checks_only_for_one_or_all_of_seve
     t.columns[2].as_mut().unwrap().column.invisible = true;
     let mut b = EditBatch::new();
     b.set(&[(1, 1)], &text("x"), |r| {
-        let mut o = orig(r);
+        let mut o = known(r);
         o.push(o[1].clone());
         o
     });
@@ -510,7 +522,7 @@ fn every_write_of_any_batch_is_one_statement_with_a_condition_on_the_rows_identi
             let row = rng.below(5) as usize;
             match rng.below(4) {
                 0 => {
-                    b.delete(&[row], orig);
+                    b.delete(&[row], known);
                 }
                 1 => {
                     let cells = (0..4).map(|_| values[rng.below(values.len() as u64) as usize].clone()).collect();
@@ -519,7 +531,7 @@ fn every_write_of_any_batch_is_one_statement_with_a_condition_on_the_rows_identi
                 _ => {
                     let col = rng.below(3) as usize;
                     b.set(&[(row, col)], &values[rng.below(values.len() as u64) as usize], |r| {
-                        let mut o = orig(r);
+                        let mut o = known(r);
                         o[1] = (r % 2 == 0).then(|| "it's".to_string());
                         o
                     });
@@ -649,6 +661,7 @@ fn problems_with(
             matches: &matches,
             choices: &choices,
             invalid: &BTreeSet::new(),
+            text_in: None,
             invalid_for: b.revision(),
             zone: None,
         },
@@ -661,12 +674,12 @@ fn every_row_s_problem_is_listed_in_the_order_the_plan_meets_them() {
     t.columns[1].as_mut().unwrap().column.not_null = true;
     t.unshown_required = vec!["email".into()];
     let mut b = EditBatch::new();
-    b.set(&[(1, 3)], &text("X"), orig);
-    b.set(&[(2, 1)], &text("x"), orig);
-    b.set(&[(3, 1)], &text("x"), orig);
-    b.delete(&[4], orig);
-    b.set(&[(5, 1)], &text("x"), orig);
-    b.set(&[(6, 1)], &text("x"), orig);
+    b.set(&[(1, 3)], &text("X"), known);
+    b.set(&[(2, 1)], &text("x"), known);
+    b.set(&[(3, 1)], &text("x"), known);
+    b.delete(&[4], known);
+    b.set(&[(5, 1)], &text("x"), known);
+    b.set(&[(6, 1)], &text("x"), known);
     let id = b.add(0, None, vec![Value::Default, Value::Default, Value::Default, text("X")]);
     let no_one = Fake { one: false, ..ALL };
     let matches = [(2, 0), (3, 3), (4, 1), (5, 2), (6, 2)];
@@ -708,8 +721,8 @@ type Case = (EditTarget, EditBatch, Fake, Vec<(usize, u64)>, Vec<(usize, Choice)
 #[test]
 fn a_batch_the_plan_takes_has_no_problem_and_one_it_refuses_has_its_error_first() {
     let mut clean = EditBatch::new();
-    clean.set(&[(1, 1)], &text("x"), orig);
-    clean.delete(&[2], orig);
+    clean.set(&[(1, 1)], &text("x"), known);
+    clean.delete(&[2], known);
     clean.add(0, None, vec![Value::Default, text("a"), Value::Null, Value::Default]);
     for t in [keyed(), by_values(Duplicates::Refuse), by_values(Duplicates::Choose)] {
         assert!(plan_with(&t, &clean, &ALL, &[(1, 1), (2, 1)], &[]).is_ok());
@@ -719,7 +732,7 @@ fn a_batch_the_plan_takes_has_no_problem_and_one_it_refuses_has_its_error_first(
     // Each refusal alone: the plan errs exactly when there are problems, with the first.
     let mut cases: Vec<Case> = Vec::new();
     let mut b = EditBatch::new();
-    b.set(&[(3, 1)], &text("x"), orig);
+    b.set(&[(3, 1)], &text("x"), known);
     for (m, c) in
         [(vec![], vec![]), (vec![(3, 0)], vec![]), (vec![(3, 2)], vec![]), (vec![(3, 2)], vec![(3, Choice::One)])]
     {
@@ -727,7 +740,7 @@ fn a_batch_the_plan_takes_has_no_problem_and_one_it_refuses_has_its_error_first(
         cases.push((by_values(Duplicates::Refuse), b.clone(), ALL, m, c));
     }
     let mut computed = EditBatch::new();
-    computed.set(&[(1, 3)], &text("X"), orig);
+    computed.set(&[(1, 3)], &text("X"), known);
     cases.push((keyed(), computed, ALL, vec![], vec![]));
     for (t, b, f, m, c) in &cases {
         let plan = plan_with(t, b, f, m, c);
@@ -739,8 +752,8 @@ fn a_batch_the_plan_takes_has_no_problem_and_one_it_refuses_has_its_error_first(
     }
     // A key value not shown whole: that row's problem, the other row is fine.
     let mut cut = EditBatch::new();
-    cut.set(&[(5, 1)], &text("x"), orig);
-    cut.set(&[(6, 1)], &text("x"), orig);
+    cut.set(&[(5, 1)], &text("x"), known);
+    cut.set(&[(6, 1)], &text("x"), known);
     let whole = |row: usize, col: usize| !(row == 5 && col == 0);
     let none = BTreeMap::new();
     let facts = Facts {
@@ -749,6 +762,7 @@ fn a_batch_the_plan_takes_has_no_problem_and_one_it_refuses_has_its_error_first(
         matches: &none,
         choices: &BTreeMap::new(),
         invalid: &BTreeSet::new(),
+        text_in: None,
         invalid_for: cut.revision(),
         zone: None,
     };
@@ -771,6 +785,7 @@ fn a_cell_known_invalid_stops_the_plan_before_any_statement() {
             matches: &none,
             choices: &none_chosen(),
             invalid,
+            text_in: None,
             invalid_for: b.revision(),
             zone: None,
         };
@@ -806,6 +821,7 @@ fn invalid_cells_found_for_another_revision_stop_the_plan() {
         matches: &none,
         choices: &none_chosen(),
         invalid: &invalid,
+        text_in: None,
         invalid_for: found_for,
         zone: None,
     };
@@ -814,7 +830,7 @@ fn invalid_cells_found_for_another_revision_stop_the_plan() {
     let problems = plan_problems(&keyed(), &b, &ALL, &facts);
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert_eq!(Some(&p.unwrap_err()), problems.first());
-    let facts = Facts { invalid_for: b.revision(), ..facts };
+    let facts = Facts { text_in: None, invalid_for: b.revision(), ..facts };
     assert!(plan(&keyed(), &b, &ALL, &facts).is_ok());
 }
 
@@ -866,6 +882,7 @@ fn no_plan_sends_an_invalid_value() {
             matches: &none,
             choices: &none_chosen(),
             invalid: &invalid,
+            text_in: None,
             invalid_for: b.revision(),
             zone: None,
         };
@@ -973,6 +990,7 @@ fn the_time_zone_is_read_first_where_a_moment_takes_part() {
                 matches: &BTreeMap::new(),
                 choices: &BTreeMap::new(),
                 invalid: &BTreeSet::new(),
+                text_in: None,
                 invalid_for: b.revision(),
                 zone: Some("+09:00"),
             };
@@ -981,5 +999,152 @@ fn the_time_zone_is_read_first_where_a_moment_takes_part() {
             assert_eq!(first, *asked && has, "{i}: {:?}", p.steps);
             assert_eq!(p.steps.iter().filter(|s| matches!(s.expect, Expect::Zone(_))).count(), usize::from(first));
         }
+    }
+}
+
+/// Every value a change overwrites or deletes is in a condition of its check, or named with the reason: no
+/// type, one that nobody thought of among them, is left out without a word.
+#[test]
+fn each_value_is_compared_or_named() {
+    use Inexact::*;
+    let kinds = [Approximate, Document, Geometry, Unknown, Opaque, Anew, Masked].map(Exactness::Inexact);
+    for exact in kinds.into_iter().chain([Exactness::Exact]) {
+        for (value, whole) in [(Some("1.5"), true), (Some("1.5"), false), (None, true)] {
+            for delete in [false, true] {
+                let mut t = keyed();
+                t.columns[2].as_mut().unwrap().exact = exact;
+                let read = |r| {
+                    let mut o = orig(r);
+                    o[2] = value.map(Into::into);
+                    o
+                };
+                let mut b = EditBatch::new();
+                if delete {
+                    b.delete(&[4], read)
+                } else {
+                    b.set(&[(4, 2)], &text("2"), read)
+                };
+                let none = BTreeMap::new();
+                let facts = Facts {
+                    class: &|_, _, _| None,
+                    whole: &|_, _| whole,
+                    matches: &none,
+                    choices: &BTreeMap::new(),
+                    invalid: &BTreeSet::new(),
+                    text_in: None,
+                    invalid_for: b.revision(),
+                    zone: None,
+                };
+                // `Opaque` is never set.
+                let Ok(p) = plan(&t, &b, &ALL, &facts) else {
+                    assert!(exact == Exactness::Inexact(Opaque) && !delete || !whole, "{exact:?} {value:?}");
+                    continue;
+                };
+                let compared = p.steps[0].sql.contains("score IS ");
+                let named: Vec<Unchecked> = p.unchecked.iter().filter(|(c, _)| *c == 2).map(|(_, why)| *why).collect();
+                let want = match exact {
+                    Exactness::Inexact(Anew) => vec![Unchecked::Anew],
+                    Exactness::Inexact(Masked) => vec![Unchecked::Masked],
+                    _ if value.is_none() => vec![],
+                    _ if !whole => vec![Unchecked::NotWhole],
+                    Exactness::Exact => vec![],
+                    Exactness::Inexact(_) => vec![Unchecked::Kind],
+                };
+                assert_eq!((named, compared), (want.clone(), want.is_empty()), "{exact:?} {value:?} {whole} {delete}");
+            }
+        }
+    }
+}
+
+/// Row 4 of `t` changed in column `set` (`None`: deleted), its columns read as `read` and judged whole by
+/// `whole`; one row of the table matches it.
+fn plan_of_one(
+    t: &EditTarget,
+    set: Option<usize>,
+    read: &dyn Fn(usize) -> Vec<Cell>,
+    whole: &dyn Fn(usize, usize) -> bool,
+) -> Result<Plan, PlanError> {
+    let mut b = EditBatch::new();
+    match set {
+        Some(c) => b.set(&[(4, c)], &text("2"), read),
+        None => b.delete(&[4], read),
+    };
+    let facts = Facts {
+        class: &|_, _, _| None,
+        whole,
+        matches: &BTreeMap::from([(4, 1)]),
+        choices: &BTreeMap::new(),
+        invalid: &BTreeSet::new(),
+        text_in: None,
+        invalid_for: b.revision(),
+        zone: None,
+    };
+    plan(t, &b, &ALL, &facts)
+}
+
+/// Without a key that finds it, a row is only what its values say. An edit checks every one of them as a delete
+/// does, not those alone that it changes, and one that cannot be compared leaves a doubt which row it is: then
+/// nothing is applied.
+#[test]
+fn a_row_found_by_its_values_is_changed_only_when_every_value_is_compared() {
+    use Inexact::*;
+    for exact in [Approximate, Document, Geometry, Unknown, Opaque, Anew, Masked].map(Exactness::Inexact) {
+        for (value, whole) in [(Some("1.5"), true), (Some("1.5"), false), (None, true)] {
+            // An edit of another column, and a delete.
+            for set in [Some(1), None] {
+                let mut t = by_values(Duplicates::Refuse);
+                t.columns[2].as_mut().unwrap().exact = exact;
+                let read = |r| {
+                    let mut o = orig(r);
+                    o[2] = value.map(Into::into);
+                    o
+                };
+                let got = plan_of_one(&t, set, &read, &|_, c| whole || c != 2);
+                let what = format!("{exact:?} {value:?} {whole} {set:?}");
+                let doubt = |why| Err(PlanError::Doubt { row: 4, column: 2, why });
+                match exact {
+                    // Its value follows from the row's others: no doubt, but it is said.
+                    Exactness::Inexact(Anew) => {
+                        assert_eq!(got.unwrap().unchecked, BTreeSet::from([(2, Unchecked::Anew)]), "{what}");
+                    }
+                    Exactness::Inexact(Masked) => assert_eq!(got, doubt(Unchecked::Masked), "{what}"),
+                    _ if value.is_none() => {
+                        let p = got.unwrap();
+                        assert!(p.steps[0].sql.contains("score IS NULL"), "{what}: {}", p.steps[0].sql);
+                        assert!(p.unchecked.is_empty(), "{what}");
+                    }
+                    _ if !whole => assert_eq!(got, doubt(Unchecked::NotWhole), "{what}"),
+                    _ => assert_eq!(got, doubt(Unchecked::Kind), "{what}"),
+                }
+            }
+        }
+    }
+}
+
+/// A primary key may hold NULL (SQLite's), in any number of rows: it does not find a row that has one, which is
+/// then only what its values say.
+#[test]
+fn a_row_whose_key_is_null_is_found_by_its_values() {
+    let no_key = |r| {
+        let mut o = orig(r);
+        o[0] = None;
+        o
+    };
+    let none_inexact = |r| {
+        let mut o = no_key(r);
+        o[2] = None;
+        o
+    };
+    for set in [Some(1), Some(2), None] {
+        let got = plan_of_one(&keyed(), set, &no_key, &all_whole);
+        assert_eq!(got, Err(PlanError::Doubt { row: 4, column: 2, why: Unchecked::Kind }), "{set:?}");
+        let p = plan_of_one(&keyed(), set, &none_inexact, &all_whole).unwrap();
+        let w = "id IS NULL AND name IS NOT DISTINCT FROM 'n4'";
+        assert_eq!(p.steps[0].expect, Expect::Rows(1), "{set:?}");
+        assert!(p.steps[0].sql.contains(&format!("{w} AND score IS NULL")), "{set:?}: {}", p.steps[0].sql);
+        assert!(p.steps[1].sql.ends_with(&format!("WHERE {w}")), "{set:?}: {}", p.steps[1].sql);
+        // With a key only what is changed is checked.
+        let p = plan_of_one(&keyed(), Some(1), &orig, &all_whole).unwrap();
+        assert!(p.unchecked.is_empty() && !p.steps[0].sql.contains("score"), "{}", p.steps[0].sql);
     }
 }

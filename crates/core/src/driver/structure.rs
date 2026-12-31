@@ -129,6 +129,24 @@ pub struct StructureColumn {
     /// when it was made), or one bound to it, on SQL Server (`sp_bindefault`): what is stored when the column is
     /// left out and has no [`StructureColumn::default`].
     pub inherited_default: Option<String>,
+    /// What a read of it gives.
+    pub reads: Reads,
+}
+
+/// What a read of a column gives: for all but the first, not what is stored, so a value that was read says
+/// nothing of whether the row was changed since.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Reads {
+    /// The value that is stored, or computed from stored ones alone.
+    #[default]
+    Stored,
+    /// Another value at each read, though nobody changes the row: a computed column of the time, a random
+    /// number or a new id (SQL Server's that are not deterministic; MariaDB does not say which of its virtual
+    /// ones are).
+    Anew,
+    /// A mask in place of the value (SQL Server, for a user who may not see it): the same for two values, or
+    /// another one at each read.
+    Masked,
 }
 
 impl StructureColumn {

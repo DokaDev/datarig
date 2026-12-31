@@ -56,6 +56,10 @@ pub(crate) trait Family: Sync {
     /// has none.
     fn super_read_only(&self) -> Option<&'static str>;
 
+    /// Whether a `VIRTUAL` column may have an expression that gives another value at each read. The catalogue does
+    /// not say of which column it is so.
+    fn virtual_may_vary(&self) -> bool;
+
     /// How long the server has run, in seconds, as an expression any account may read; `None` where
     /// a session without a confirmed marker is not looked for by its number.
     fn uptime(&self) -> Option<&'static str>;

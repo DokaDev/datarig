@@ -342,6 +342,9 @@ impl App {
                 let shown = |z: &str| if z.is_empty() { "?".into() } else { crate::text::escape_controls(z) };
                 Msg::EditFailedZone { now: shown(got), read: shown(read) }
             }
+            (ApplyError::Settings { settings }, Some(row)) => {
+                Msg::EditFailedSettings { row, settings: settings.join(", ") }
+            }
             (ApplyError::Db(DbError::LockBusy(_)), Some(row)) => Msg::EditFailedLocked { row },
             (ApplyError::Db(e @ (DbError::ReadWriteRefused | DbError::NotSupported)), _) => {
                 Msg::EditFailedPlain { error: self.db_error_text(e) }
@@ -356,7 +359,9 @@ impl App {
                 Msg::EditFailedDb { row, error: self.db_error_text(e), sql }
             }
             (ApplyError::Db(e), None) => Msg::EditFailedPlain { error: self.db_error_text(e) },
-            (ApplyError::Count { .. } | ApplyError::Columns { .. }, None) => Label::EditPreviewInternal.into(),
+            (ApplyError::Count { .. } | ApplyError::Columns { .. } | ApplyError::Settings { .. }, None) => {
+                Label::EditPreviewInternal.into()
+            }
         }
     }
 

@@ -16,6 +16,7 @@ fn tcol(name: &str) -> Option<TableColumn> {
         money: None,
         unpadded: false,
         inherited_default: None,
+        reads: Default::default(),
     };
     Some(TableColumn { column, kind: ValueKind::Text, exact: Exactness::Exact, repeated: false })
 }

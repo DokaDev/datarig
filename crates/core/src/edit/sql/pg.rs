@@ -168,12 +168,24 @@ impl EditSql for Postgres {
         }
     }
 
+    /// `IS NULL` is true for a composite value whose fields are all NULL too.
+    fn is_null(&self, c: &TableColumn) -> String {
+        match c.exact {
+            Exactness::Exact => self.eq_exact(c, None),
+            Exactness::Inexact(_) => format!("{} IS NOT DISTINCT FROM NULL", self.column(&c.column.name)),
+        }
+    }
+
     fn count(&self, t: &TableRef, w: &Where) -> String {
         format!("SELECT pg_catalog.count(*) FROM {} WHERE {}", self.table(t), w.as_str())
     }
 
     fn check(&self, t: &TableRef, w: &Where) -> String {
         format!("SELECT 1 FROM {} WHERE {} FOR UPDATE NOWAIT", self.table(t), w.as_str())
+    }
+
+    fn reads_again(&self) -> bool {
+        true
     }
 
     /// None: the check locks its rows by a clause of its own, or the transaction does.

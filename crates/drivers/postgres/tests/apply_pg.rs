@@ -15,7 +15,7 @@ mod template_live;
 
 use datarig_core::driver::{
     AppliedStep, ApplyError, ApplyFailure, ApplyTx, Cell, ColumnMeta, ConnectOptions, DbCommand, DbError, DbEvent,
-    Driver, EditFormat, KeyCatalog, PagingMode, Session, SessionRole, TxRule, TxStep,
+    Driver, EditFormat, KeyCatalog, PagingMode, Session, SessionRole, TextStyle, TxRule, TxStep,
 };
 use datarig_core::edit::{self, Choice, EditBatch, EditTarget, Expect, Facts, Plan, Value};
 use datarig_core::engine::{EngineId, Fact};
@@ -199,12 +199,23 @@ struct Editing {
     target: EditTarget,
     rows: Vec<Vec<Cell>>,
     format: Box<dyn edit::EditSql>,
+    /// What the server wrote the rows' dates and intervals in.
+    text_in: Option<TextStyle>,
 }
 
 impl Editing {
     async fn new(url: &str, c: &mut Conn, name: &str, select: &str) -> Editing {
         let (keys, structure) = meta(url, name).await;
         let (columns, rows) = c.read(select).await;
+        let mut style = Vec::new();
+        for name in ["DateStyle", "IntervalStyle", "TimeZone"] {
+            style.push(c.rows(&format!("SHOW {name}")).await[0][0].clone().expect("a setting"));
+        }
+        let text_in = <[String; 3]>::try_from(style).ok().map(|[date_style, interval_style, time_zone]| TextStyle {
+            date_style,
+            interval_style,
+            time_zone,
+        });
         let format = edit::format(EditFormat::Postgres);
         let source = edit::source(Dialect::Postgres, Some(&keys), &columns, select).expect("an editable result");
         let mut target = source.target(&structure, &*format).expect("an editable target");
@@ -212,7 +223,7 @@ impl Editing {
         // facts of the sessions).
         let Fact::Known(rules) = EngineId::Postgres.spec().edit else { panic!("PostgreSQL takes edits") };
         target.choice_on(rules.duplicates_choice(None, None, EditFormat::Postgres), EditFormat::Postgres);
-        Editing { target, rows, format }
+        Editing { target, rows, format, text_in }
     }
 
     fn orig(&self) -> impl Fn(usize) -> Vec<Cell> + '_ {
@@ -238,6 +249,7 @@ impl Editing {
                 matches: &matches,
                 choices: &choices,
                 invalid: &BTreeSet::new(),
+                text_in: self.text_in.as_ref(),
                 invalid_for: b.revision(),
                 zone: None,
             },
@@ -827,4 +839,374 @@ async fn a_row_with_a_moment_is_found_again_under_other_settings() {
             }
         }
     }
+}
+
+/// For each type a column can have: a value, another one, and one that the type's `=` or a glance takes for the
+/// first (or none).
+const SAMPLES: &[(&str, &str, &str, Option<&str>)] = &[
+    ("aclitem", "'pg_monitor=r/pg_monitor'", "'pg_monitor=w/pg_monitor'", None),
+    ("bit(3)", "'101'", "'111'", None),
+    ("bool", "true", "false", None),
+    ("box", "'(1,1),(0,0)'", "'(2,2),(0,0)'", None),
+    ("bpchar", "'ab'", "'ac'", Some("'ab '")),
+    ("char(5)", "'ab'", "'ac'", None),
+    ("bytea", r"'\x0102'", r"'\x0103'", None),
+    ("\"char\"", "'a'", "'b'", None),
+    ("cid", "'1'", "'2'", None),
+    ("cidr", "'10.0.0.0/8'", "'11.0.0.0/8'", None),
+    ("circle", "'<(0,0),1>'", "'<(0,0),2>'", Some("'<(1,0),1>'")),
+    ("date", "'2026-01-02'", "'2026-01-03'", None),
+    ("float4", "'0.1'", "'0.2'", Some("'0.10000001'")),
+    ("float8", "0.1::float8 + 0.2", "9", Some("0.3")),
+    ("float8", "'0'", "9", Some("'-0'")),
+    ("inet", "'10.0.0.1'", "'10.0.0.2'", Some("'10.0.0.1/24'")),
+    ("int2", "7", "8", None),
+    ("int4", "7", "8", None),
+    ("int8", "7", "8", None),
+    ("interval", "'1 day'", "'2 days'", Some("'24 hours'")),
+    ("json", r#"'{"a":1}'"#, r#"'{"a":2}'"#, Some(r#"'{"a": 1}'"#)),
+    ("jsonb", r#"'{"a":1}'"#, r#"'{"a":2}'"#, Some(r#"'{"a":1.0}'"#)),
+    ("jsonpath", "'$.a'", "'$.b'", None),
+    ("line", "'{1,2,3}'", "'{1,2,4}'", None),
+    ("lseg", "'[(0,0),(1,1)]'", "'[(0,0),(1,2)]'", None),
+    ("macaddr", "'08:00:2b:01:02:03'", "'08:00:2b:01:02:04'", None),
+    ("macaddr8", "'08:00:2b:01:02:03:04:05'", "'08:00:2b:01:02:03:04:06'", None),
+    ("money", "1.5", "2", None),
+    ("name", "'a'", "'b'", None),
+    ("numeric", "1.5", "2", Some("1.50")),
+    ("numeric(6,2)", "1.5", "2", None),
+    ("oid", "7", "8", None),
+    ("path", "'((0,0),(1,1))'", "'((0,0),(1,2))'", Some("'[(0,0),(1,1)]'")),
+    ("pg_lsn", "'0/10'", "'0/11'", None),
+    ("pg_snapshot", "'10:20:10,14'", "'10:20:10,15'", None),
+    ("point", "'(1,2)'", "'(1,3)'", Some("'(1.0000001,2)'")),
+    ("polygon", "'((0,0),(1,1),(2,0))'", "'((0,0),(1,1),(3,0))'", None),
+    ("refcursor", "'a'", "'b'", None),
+    ("regclass", "'pg_catalog.pg_class'", "'pg_catalog.pg_type'", None),
+    ("regcollation", "'pg_catalog.\"C\"'", "'pg_catalog.\"POSIX\"'", None),
+    ("regconfig", "'pg_catalog.simple'", "'pg_catalog.english'", None),
+    ("regdictionary", "'pg_catalog.simple'", "'pg_catalog.english_stem'", None),
+    ("regnamespace", "'pg_catalog'", "'public'", None),
+    ("regoper", "'pg_catalog.||/'", "'pg_catalog.|/'", None),
+    ("regoperator", "'pg_catalog.+(int4,int4)'", "'pg_catalog.-(int4,int4)'", None),
+    ("regproc", "'pg_catalog.now'", "'pg_catalog.version'", None),
+    ("regprocedure", "'pg_catalog.now()'", "'pg_catalog.version()'", None),
+    ("regrole", "'pg_monitor'", "'pg_read_all_data'", None),
+    ("regtype", "'int4'", "'int8'", None),
+    ("text", "'abc'", "'abd'", Some("'abc '")),
+    ("tid", "'(0,1)'", "'(0,2)'", None),
+    ("time", "'10:00'", "'11:00'", None),
+    ("timestamp", "'2026-01-02 10:00'", "'2026-01-03 10:00'", None),
+    ("timestamptz", "'2026-01-02 10:00+01'", "'2026-01-03 10:00+01'", None),
+    ("timetz", "'10:00+01'", "'11:00+01'", Some("'09:00+00'")),
+    ("tsquery", "'a & b'", "'a & c'", None),
+    ("tsvector", "'a b'", "'a c'", None),
+    ("txid_snapshot", "'10:20:10,14'", "'10:20:10,15'", None),
+    ("uuid", "'6ccd780c-baba-1026-9564-5b8c656024db'", "'6ccd780c-baba-1026-9564-5b8c656024dc'", None),
+    ("varbit", "'101'", "'111'", Some("'1010'")),
+    ("varchar(20)", "''", "'x'", None),
+    ("xid", "'1'", "'2'", None),
+    ("xid8", "'1'", "'2'", None),
+    ("xml", "'<a/>'", "'<b/>'", Some("'<a></a>'")),
+    ("datemultirange", "'{[2026-01-01,2026-01-03)}'", "'{[2026-01-01,2026-01-04)}'", None),
+    ("int4multirange", "'{[1,3)}'", "'{[1,4)}'", None),
+    ("int8multirange", "'{[1,3)}'", "'{[1,4)}'", None),
+    ("nummultirange", "'{[1,3)}'", "'{[1,4)}'", Some("'{[1.0,3)}'")),
+    ("tsmultirange", "'{[2026-01-01 00:00,)}'", "'{[2026-01-02 00:00,)}'", None),
+    ("tstzmultirange", "'{[2026-01-01 00:00+00,)}'", "'{[2026-01-02 00:00+00,)}'", None),
+    ("daterange", "'[2026-01-01,2026-01-03)'", "'[2026-01-01,2026-01-04)'", None),
+    ("int4range", "'[1,5)'", "'[1,6)'", None),
+    ("int8range", "'[1,5)'", "'[1,6)'", None),
+    ("numrange", "'[1,5)'", "'[1,6)'", Some("'[1.0,5)'")),
+    ("tsrange", "'[2026-01-01 00:00,)'", "'[2026-01-02 00:00,)'", None),
+    ("tstzrange", "'[2026-01-01 00:00+00,)'", "'[2026-01-02 00:00+00,)'", None),
+    // Not in the list of the server's types: arrays, and types of the user's.
+    ("int4[]", "'{1,2}'", "'{1,3}'", Some("'[0:1]={1,2}'")),
+    ("text[]", "'{a,NULL}'", "'{a,b}'", Some("'{a,\"NULL\"}'")),
+    ("timestamptz[]", "'{2026-01-02 10:00+01}'", "'{2026-01-03 10:00+01}'", None),
+    ("float8[]", "'{0.1}'", "'{0.2}'", None),
+    ("{t}_int", "7", "8", None),
+    ("{t}_text", "'a'", "'b'", None),
+    ("{t}_enum", "'a'", "'b'", None),
+    ("{t}_comp", "'(1,a)'", "'(1,b)'", None),
+    ("{t}_comp", "'(,)'", "'(1,)'", None),
+];
+
+/// Types that no statement gives a value of, so no result shows one that could be edited.
+const NO_INPUT: &[&str] = &[
+    "gtsvector",
+    "pg_brin_bloom_summary",
+    "pg_brin_minmax_multi_summary",
+    "pg_dependencies",
+    "pg_mcv_list",
+    "pg_ndistinct",
+    "pg_node_tree",
+];
+
+/// Whatever the type of a column: a value that nobody changed is overwritten and its row deleted, and one that
+/// was changed since it was read is not, also when it became NULL or was it. Each type the server knows is
+/// tried: one that a new version brings fails the test until it has a sample.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_value_of_any_type_changed_since_it_was_read_is_never_overwritten() {
+    let Some(url) = pg_url("a_value_of_any_type_changed_since_it_was_read_is_never_overwritten") else { return };
+    let t = table("any");
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    let mut side = Conn::open(&url, SessionRole::Query, false).await;
+    // Dropped in this order.
+    let _made: Vec<Guard> = ["TABLE", "TYPE", "TYPE", "DOMAIN", "DOMAIN"]
+        .iter()
+        .zip(["", "_comp", "_enum", "_int", "_text"])
+        .map(|(kind, end)| Guard(url.clone(), format!("DROP {kind} IF EXISTS public.{t}{end}")))
+        .collect();
+    side.ok(&format!("CREATE DOMAIN public.{t}_int AS int")).await;
+    side.ok(&format!("CREATE DOMAIN public.{t}_text AS text")).await;
+    side.ok(&format!("CREATE TYPE public.{t}_enum AS ENUM ('a', 'b')")).await;
+    side.ok(&format!("CREATE TYPE public.{t}_comp AS (a int, b text)")).await;
+    let known = side
+        .rows(
+            "SELECT typname::text FROM pg_type WHERE typnamespace = 'pg_catalog'::regnamespace \
+             AND typtype IN ('b', 'd', 'e', 'm', 'r') AND typcategory <> 'A' AND typrelid = 0",
+        )
+        .await;
+    for ty in known.into_iter().filter_map(|mut r| r.remove(0)) {
+        let sampled = |s: &str| s.trim_matches('"').split('(').next() == Some(ty.as_str());
+        let has = SAMPLES.iter().any(|(s, ..)| sampled(s)) || NO_INPUT.contains(&ty.as_str());
+        assert!(has || ["bit", "bpchar"].contains(&ty.as_str()), "{ty} has no sample");
+    }
+    let mut wrong = Vec::new();
+    for (ty, value, other, alike) in SAMPLES {
+        let ty = &ty.replace("{t}", &format!("public.{t}"));
+        side.ok(&format!("DROP TABLE IF EXISTS public.{t}")).await;
+        side.ok(&format!("CREATE TABLE public.{t} (id int PRIMARY KEY, v {ty})")).await;
+        // What becomes of the value in between, for an update and for a delete.
+        let alike = alike.unwrap_or(other);
+        let cases = [
+            ("same", *value, None),
+            ("other", *value, Some(*other)),
+            ("alike", *value, Some(alike)),
+            ("gone", *value, Some("NULL")),
+            ("come", "NULL", Some(*value)),
+            ("still NULL", "NULL", None),
+        ];
+        for (i, (_, from, _)) in cases.iter().enumerate() {
+            for id in [i, i + 10] {
+                side.ok(&format!("INSERT INTO public.{t} SELECT {id}, CAST({from} AS {ty})")).await;
+            }
+        }
+        let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM public.{t} ORDER BY id")).await;
+        for (i, (_, _, to)) in cases.iter().enumerate() {
+            if let Some(to) = to {
+                side.ok(&format!("UPDATE public.{t} SET v = CAST({to} AS {ty}) WHERE id IN ({i}, {})", i + 10)).await;
+            }
+        }
+        for (i, (what, _, to)) in cases.iter().enumerate() {
+            for delete in [false, true] {
+                let row = if delete { i + cases.len() } else { i };
+                let mut b = EditBatch::new();
+                if delete {
+                    b.delete(&[row], e.orig());
+                } else {
+                    let shown = e.rows[0][1].clone().expect("a value");
+                    let set = if e.rows[row][1].is_none() { text(&shown) } else { Value::Null };
+                    b.set(&[(row, 1)], &set, e.orig());
+                }
+                let plan = e.plan(&mut c, &b, &[]).await;
+                assert!(plan.unchecked.is_empty(), "{ty}: {:?}", plan.unchecked);
+                let step = plan.steps[0].sql.clone();
+                let (_, result) = c.apply(plan.steps, ApplyTx::Commit).await;
+                let want = if to.is_some() { Err(count_failure(0, 0)) } else { Ok(()) };
+                let got = result.map(drop);
+                if got != want {
+                    wrong.push(format!("{ty} {what} delete={delete}: {got:?} by {step}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A setting changed since the read may write a value that nobody changed in another way. Those that the server
+/// reports are set back for the check, and as the user has them after it; for another one datarig says that it
+/// cannot tell, and that the row was changed only when a value differs that no setting touches.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setting_changed_since_the_read_makes_no_value_look_changed() {
+    let Some(url) = pg_url("a_setting_changed_since_the_read_makes_no_value_look_changed") else { return };
+    let t = table("settings");
+    let _g = Guard(url.clone(), format!("DROP TABLE IF EXISTS public.{t}"));
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    c.ok(&format!(
+        "CREATE TABLE public.{t} (id int PRIMARY KEY, r tstzrange, b box, f float8, i interval, a timestamptz[])"
+    ))
+    .await;
+    c.ok(&format!(
+        "INSERT INTO public.{t} SELECT g, '[2026-01-02 03:04+00,)', '(0.1234567890123456,1),(0,0)', 0.1::float8 + 0.2, \
+         '1 day 02:00', '{{2026-01-02 03:04+00}}' FROM generate_series(1, 6) g"
+    ))
+    .await;
+    let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM public.{t} ORDER BY id")).await;
+    let delete = |row: usize| {
+        let mut b = EditBatch::new();
+        b.delete(&[row], e.orig());
+        b
+    };
+    for set in ["SET DateStyle = 'German, DMY'", "SET IntervalStyle = 'iso_8601'", "SET TimeZone = 'Asia/Seoul'"] {
+        c.ok(set).await;
+    }
+    let plan = e.plan(&mut c, &delete(0), &[]).await;
+    c.apply(plan.steps, ApplyTx::Commit).await.1.expect("nobody changed it");
+    // Inside the user's transaction too, whose settings stay as they are, also after it.
+    c.ok("BEGIN").await;
+    let plan = e.plan(&mut c, &delete(1), &[]).await;
+    c.apply(plan.steps, ApplyTx::Commit).await.1.expect("nobody changed it");
+    assert_eq!(c.rows("SHOW TimeZone").await, [[Some("Asia/Seoul".to_string())]]);
+    c.ok("COMMIT").await;
+    for (name, is) in [("TimeZone", "Asia/Seoul"), ("IntervalStyle", "iso_8601"), ("DateStyle", "German, DMY")] {
+        assert_eq!(c.rows(&format!("SHOW {name}")).await, [[Some(is.to_string())]]);
+    }
+    // One that the server does not report.
+    c.ok("SET extra_float_digits = 0").await;
+    let plan = e.plan(&mut c, &delete(2), &[]).await;
+    let settings = vec!["extra_float_digits".to_string()];
+    let failed = c.apply(plan.steps, ApplyTx::Commit).await.1.unwrap_err();
+    assert_eq!(failed, ApplyFailure { step: Some(0), why: ApplyError::Settings { settings } });
+    c.ok(&format!("UPDATE public.{t} SET f = 1 WHERE id = 4")).await;
+    let plan = e.plan(&mut c, &delete(3), &[]).await;
+    assert_eq!(c.apply(plan.steps, ApplyTx::Commit).await.1.unwrap_err(), count_failure(0, 0));
+    c.ok("RESET extra_float_digits").await;
+    let plan = e.plan(&mut c, &delete(4), &[]).await;
+    c.apply(plan.steps, ApplyTx::Commit).await.1.expect("nobody changed it");
+    assert_eq!(
+        c.rows(&format!("SELECT string_agg(id::text, ',' ORDER BY id) FROM public.{t}")).await,
+        [[Some("3,4,6".to_string())]]
+    );
+}
+
+/// A row that no key finds may be gone, and another one there with the same values in what compares exactly: an
+/// edit of any column does not go to that one, nor a delete. The key of a table others inherit from finds no row.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_row_is_never_changed_in_place_of_the_one_read() {
+    let Some(url) = pg_url("another_row_is_never_changed_in_place_of_the_one_read") else { return };
+    let t = table("other");
+    let _g = Guard(url.clone(), format!("DROP TABLE IF EXISTS public.{t} CASCADE"));
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    let mut side = Conn::open(&url, SessionRole::Query, false).await;
+    let plain = format!("CREATE TABLE public.{t} (a int, b int, j json, f float8)");
+    let parts = format!("{plain} PARTITION BY LIST (a); CREATE TABLE public.{t}_1 PARTITION OF public.{t} DEFAULT");
+    let parent = format!(
+        "CREATE TABLE public.{t} (a int PRIMARY KEY, b int, j json, f float8); \
+         CREATE TABLE public.{t}_1 (more text) INHERITS (public.{t})"
+    );
+    for (kind, made, into) in [("plain", &plain, ""), ("partitioned", &parts, ""), ("inherited", &parent, "_1")] {
+        for set in [Some(1), Some(2), None] {
+            for gone in [false, true] {
+                side.ok(&format!("DROP TABLE IF EXISTS public.{t} CASCADE")).await;
+                for one in made.split("; ") {
+                    side.ok(one).await;
+                }
+                side.ok(&format!("INSERT INTO public.{t} VALUES (1, 1, '[1]', 0.1)")).await;
+                let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM public.{t}")).await;
+                assert!(matches!(e.target.identity, edit::Identity::Values { .. }), "{kind}");
+                let mut b = EditBatch::new();
+                match set {
+                    Some(column) => b.set(&[(0, column)], &text("7"), e.orig()),
+                    None => b.delete(&[0], e.orig()),
+                };
+                let plan = e.plan(&mut c, &b, &[]).await;
+                if gone {
+                    side.ok(&format!("DELETE FROM public.{t}")).await;
+                    side.ok(&format!("INSERT INTO public.{t}{into} VALUES (1, 1, '[2]', 0.1)")).await;
+                }
+                let got = c.apply(plan.steps, ApplyTx::Commit).await.1.map(drop);
+                let want = if gone { Err(count_failure(0, 0)) } else { Ok(()) };
+                assert_eq!(got, want, "{kind}, set: {set:?}, gone: {gone}");
+            }
+        }
+    }
+}
+
+/// A text too long for a statement is read again: it is edited and its row deleted, with a key and without one,
+/// and a change of one character is seen.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_too_long_for_a_statement_is_read_again() {
+    let Some(url) = pg_url("a_text_too_long_for_a_statement_is_read_again") else { return };
+    let t = table("long");
+    let _g = Guard(url.clone(), format!("DROP TABLE IF EXISTS public.{t}"));
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    for (key, length) in [("PRIMARY KEY", 300_000), ("", 300_000), ("PRIMARY KEY", 5_000_000)] {
+        for case in 0..4 {
+            let (delete, change) = (case & 1 != 0, case & 2 != 0);
+            c.ok(&format!("DROP TABLE IF EXISTS public.{t}")).await;
+            c.ok(&format!("CREATE TABLE public.{t} (id int {key}, v text, w varchar)")).await;
+            c.ok(&format!("INSERT INTO public.{t} SELECT 1, repeat('x', {length}), repeat('\u{AC00}', 100000)")).await;
+            let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM public.{t}")).await;
+            assert_eq!(e.rows[0][1].as_ref().map(|v| v.len()), Some(length), "read whole");
+            let mut b = EditBatch::new();
+            match delete {
+                true => b.delete(&[0], e.orig()),
+                false => b.set(&[(0, 1)], &text("mine"), e.orig()),
+            };
+            let plan = e.plan(&mut c, &b, &[]).await;
+            assert!(plan.unchecked.is_empty(), "{:?}", plan.unchecked);
+            if change {
+                c.ok(&format!("UPDATE public.{t} SET v = overlay(v placing 'y' from {})", length / 2)).await;
+            }
+            let got = c.apply(plan.steps, ApplyTx::Commit).await.1.map(drop);
+            let want = if change { Err(count_failure(0, 0)) } else { Ok(()) };
+            assert_eq!(got, want, "{key} {length}, delete: {delete}, change: {change}");
+        }
+    }
+}
+
+/// The settings of the read hold for the check alone: a trigger of the Apply writes under those of the user.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_trigger_writes_under_the_settings_of_the_user() {
+    let Some(url) = pg_url("a_trigger_writes_under_the_settings_of_the_user") else { return };
+    let t = table("under");
+    let _g = [("TABLE", ""), ("FUNCTION", "_f()")]
+        .map(|(kind, end)| Guard(url.clone(), format!("DROP {kind} IF EXISTS public.{t}{end}")));
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    c.ok("SET TimeZone = 'UTC'").await;
+    c.ok(&format!("CREATE TABLE public.{t} (id int PRIMARY KEY, r tstzrange, said text)")).await;
+    c.ok(&format!("INSERT INTO public.{t} VALUES (1, '[2026-01-02 03:04+00,)', NULL)")).await;
+    c.ok(&format!(
+        "CREATE FUNCTION public.{t}_f() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN NEW.said := timestamptz '2026-01-02 03:04+00'::text; RETURN NEW; END $$"
+    ))
+    .await;
+    c.ok(&format!("CREATE TRIGGER z BEFORE UPDATE ON public.{t} FOR EACH ROW EXECUTE FUNCTION public.{t}_f()")).await;
+    let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM public.{t}")).await;
+    c.ok("SET TimeZone = 'Asia/Seoul'").await;
+    let mut b = EditBatch::new();
+    b.set(&[(0, 1)], &Value::Null, e.orig());
+    let plan = e.plan(&mut c, &b, &[]).await;
+    c.apply(plan.steps, ApplyTx::Commit).await.1.expect("nobody changed it");
+    let said = c.rows(&format!("SELECT said FROM public.{t}")).await;
+    assert_eq!(said, [[Some("2026-01-02 12:04:00+09".to_string())]]);
+}
+
+/// Values that nobody changed are the same when they are read again: many of them, of the types that datarig
+/// writes itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_unchanged_value_is_refused() {
+    let Some(url) = pg_url("no_unchanged_value_is_refused") else { return };
+    let t = table("same");
+    let _g = Guard(url.clone(), format!("DROP TABLE IF EXISTS public.{t}"));
+    let mut c = Conn::open_paged(&url, SessionRole::Query, false, 5000).await;
+    c.ok(&format!(
+        "CREATE TABLE public.{t} AS SELECT g AS id, random() * 10 ^ (random() * 600 - 300)::int AS f, \
+             (random() * 10 ^ (random() * 60 - 30)::int)::real AS r, (random() * 10 ^ (random() * 20)::int)::numeric AS n, \
+             random() * interval '1000 days' - interval '500 days' AS i, \
+             ARRAY[random(), -random()] AS a, jsonb_build_object('k', random()) AS j, \
+             ARRAY[now() + random() * interval '100 years'] AS z, point(random(), random()) AS p \
+         FROM generate_series(1, 2000) g"
+    ))
+    .await;
+    c.ok(&format!("ALTER TABLE public.{t} ADD PRIMARY KEY (id)")).await;
+    let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM public.{t} ORDER BY id")).await;
+    assert_eq!(e.rows.len(), 2000);
+    let mut b = EditBatch::new();
+    b.delete(&(0..2000).collect::<Vec<_>>(), e.orig());
+    let plan = e.plan(&mut c, &b, &[]).await;
+    c.apply_within(plan.steps, ApplyTx::Commit, 120).await.1.expect("nobody changed them");
+    assert_eq!(c.rows(&format!("SELECT count(*) FROM public.{t}")).await, [[Some("0".to_string())]]);
 }

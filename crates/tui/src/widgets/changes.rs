@@ -256,6 +256,16 @@ fn list_rows(app: &App, m: &ChangesModel, w: usize) -> Vec<(usize, Vec<(String, 
                 }
                 continue;
             }
+            ListEntry::Unchecked(i) => {
+                for (j, r) in wrap_words(&m.unchecked[*i], w.saturating_sub(2).max(8)).into_iter().enumerate() {
+                    let lead = if j == 0 { "! " } else { "  " };
+                    rows.push((
+                        k,
+                        vec![(lead.to_string(), base(th.warning).add_modifier(Modifier::BOLD)), (r, base(th.warning))],
+                    ));
+                }
+                continue;
+            }
             ListEntry::Row(_, p) => {
                 rows.push((
                     k,
@@ -413,7 +423,7 @@ pub(crate) fn draw_changes(app: &mut App, area: Rect, buf: &mut Buffer) {
             m.entries.iter().position(|e| match e {
                 ListEntry::Line(j) => m.list.get(*j).is_some_and(|l| l.at == at),
                 ListEntry::Row(a, _) => *a == at,
-                ListEntry::Problem(_) => false,
+                ListEntry::Problem(_) | ListEntry::Unchecked(_) => false,
             })
         });
         let first = head

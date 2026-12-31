@@ -41,6 +41,7 @@ fn scol(name: &str, not_null: bool) -> StructureColumn {
         money: None,
         unpadded: false,
         inherited_default: None,
+        reads: Default::default(),
     }
 }
 

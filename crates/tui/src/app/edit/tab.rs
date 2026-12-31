@@ -71,6 +71,7 @@ fn entry_at(m: &ChangesModel, k: usize) -> Option<(RowAt, Option<usize>)> {
         ListEntry::Problem(i) => m.problems.get(*i)?.at,
         ListEntry::Line(i) => m.list.get(*i).map(|l| (l.at, l.col)),
         ListEntry::Row(at, _) => Some((*at, None)),
+        ListEntry::Unchecked(_) => None,
     }
 }
 

@@ -475,6 +475,7 @@ fn column(type_name: &str, page: u32, collation: &str) -> TableColumn {
             money: None,
             unpadded: false,
             inherited_default: None,
+            reads: Default::default(),
         },
         kind: ValueKind::Text,
         exact: Exactness::Exact,

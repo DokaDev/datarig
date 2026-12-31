@@ -17,10 +17,10 @@
 //! and nothing runs.
 
 use super::batch::{Counts, Draft, EditBatch, RowEdit};
-use super::sql::{EditSql, Exactness, Scope, Value};
+use super::sql::{EditSql, Exactness, Inexact, Scope, Value};
 use super::target::{ColumnReason, Duplicates, EditTarget, Identity, TableColumn, TableRef, Write};
-use crate::driver::StorageClass;
 use crate::driver::structure::TriggerEvent;
+use crate::driver::{Cell, StorageClass, TextStyle};
 use crate::engine::Why;
 use crate::sql::dialect::Language;
 use crate::sql::lexer::{Tok, Token, lex_in};
@@ -55,6 +55,8 @@ impl Where {
 pub enum Expect {
     /// A check: this many rows returned.
     Rows(u64),
+    /// A check that reads values again: this many rows returned, each with these values.
+    Same(Box<Same>),
     /// A write: this many rows changed (matched).
     Affected(u64),
     /// A read of the table that returns no row ([`EditSql::columns`]): it lists exactly these
@@ -77,6 +79,7 @@ impl Expect {
     pub fn count(&self) -> u64 {
         match self {
             Expect::Rows(n) | Expect::Affected(n) => *n,
+            Expect::Same(s) => s.rows,
             Expect::Columns(_) | Expect::Zone(_) | Expect::Triggers => 0,
         }
     }
@@ -94,6 +97,20 @@ impl Expect {
         let Expect::Columns(want) = self else { return false };
         sorted(want) == sorted(got)
     }
+}
+
+/// What a check that reads values again must return ([`Expect::Same`]). The driver makes the cells of its answer
+/// as it makes those of a result, so a value that nobody changed is the same, whatever its type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Same {
+    pub rows: u64,
+    /// The columns read, as the table names them.
+    pub columns: Vec<String>,
+    /// The value of each as the result read it.
+    pub cells: Vec<Cell>,
+    /// The settings that the result's dates and intervals were written in, where the server writes them
+    /// ([`Facts::text_in`]): the values are read again in the same.
+    pub text_in: Option<TextStyle>,
 }
 
 /// What a statement is for.
@@ -124,6 +141,64 @@ pub struct Step {
 pub struct Plan {
     pub steps: Vec<Step>,
     pub counts: Counts,
+    /// The columns (of the result) with a value that is overwritten or deleted without a look whether it was
+    /// changed since it was read, and why: said before anything is applied.
+    pub unchecked: BTreeSet<(usize, Unchecked)>,
+}
+
+/// Why a value is not compared with the one that was read. Whatever is not compared has one of these: a column
+/// is never left out without a word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Unchecked {
+    /// Its column gives another value at each read ([`Inexact::Anew`]).
+    Anew,
+    /// The server shows a mask in its place ([`Inexact::Masked`]).
+    Masked,
+    /// It was not read whole ([`Facts::whole`]).
+    NotWhole,
+    /// It is too long for a statement.
+    Long,
+    /// It is that long that only parts of it are compared ([`EditSql::in_part`]).
+    Parts,
+    /// The format does not compare values of its type.
+    Kind,
+}
+
+/// How a value of a row is compared with the one that was read.
+enum Compared {
+    /// By a condition of the write itself.
+    Exactly,
+    /// By these conditions, in the check alone.
+    By(Vec<String>),
+    /// The check reads it again.
+    Again,
+    /// Not at all.
+    Not(Unchecked),
+}
+
+/// How value `v` of column `c` is compared: the one place that decides it.
+fn compared(
+    f: &dyn EditSql,
+    c: &TableColumn,
+    v: Option<&str>,
+    whole: bool,
+    by_class: impl FnOnce() -> Vec<String>,
+) -> Compared {
+    match c.exact {
+        Exactness::Inexact(Inexact::Anew) => return Compared::Not(Unchecked::Anew),
+        Exactness::Inexact(Inexact::Masked) => return Compared::Not(Unchecked::Masked),
+        Exactness::Exact if whole => return Compared::Exactly,
+        _ => {}
+    }
+    if v.is_none() && !f.reads_again() {
+        return Compared::By(vec![f.is_null(c)]);
+    }
+    let by_class = by_class();
+    match by_class.is_empty() {
+        false => Compared::By(by_class),
+        true if f.reads_again() => Compared::Again,
+        true => Compared::Not(if whole { Unchecked::Kind } else { Unchecked::NotWhole }),
+    }
 }
 
 /// Which of several rows the same in every column a change is for.
@@ -143,6 +218,8 @@ pub struct Facts<'a> {
     /// The storage class of the value as read of cell (row, column), shown as given, where the driver says it
     /// (SQLite): with it a value is compared that its text alone does not tell.
     pub class: &'a dyn Fn(usize, usize, &str) -> Option<StorageClass>,
+    /// The settings the server wrote the result's dates and intervals in, where it is known.
+    pub text_in: Option<&'a TextStyle>,
     /// For rows found by their values: how many rows of the table matched, as counted
     /// ([`count_statements`]).
     pub matches: &'a BTreeMap<usize, u64>,
@@ -171,6 +248,9 @@ pub enum PlanError {
     NotCounted { row: usize },
     /// No row of the table matches the row any more: it changed or was deleted.
     Gone { row: usize },
+    /// The row is found by its values, and that of `column` is not compared, for `why`: another row may have
+    /// taken its place that differs in it alone.
+    Doubt { row: usize, column: usize, why: Unchecked },
     /// The row matches several rows that may differ in what the result does not show.
     Ambiguous { row: usize, matches: u64 },
     /// The row matches several rows the same in every column the user may see; the table may
@@ -207,6 +287,10 @@ struct Located {
     /// without these: the Apply holds what it checked, and a change that a trigger of its own made to the row
     /// meanwhile is none of others.
     checks: Vec<Where>,
+    /// The columns whose values the first check reads again.
+    again: Vec<usize>,
+    /// What none of them compares.
+    unchecked: BTreeSet<(usize, Unchecked)>,
 }
 
 /// The most bytes of conditions that a check takes more of.
@@ -216,10 +300,20 @@ const CHECK: usize = 64 * 1024;
 /// go with it.
 const MOST: usize = crate::sql::risk::MAX_BYTES - 4 * 1024;
 
+/// Whether a key finds the row read as `orig`. Not one that is NULL in a column: a primary key may be (SQLite's),
+/// in any number of rows. Without a key a row is only what its values say.
+fn by_key(t: &EditTarget, orig: &[Cell]) -> bool {
+    match &t.identity {
+        Identity::Key { columns, .. } => columns.iter().all(|&c| orig.get(c).is_some_and(Option::is_some)),
+        Identity::Values { .. } => false,
+    }
+}
+
 /// The condition that finds row `row` (`e` its changes): the values of its identity as read,
 /// and, so that a change made elsewhere since is not overwritten, each changed column's (an
-/// update's) or every column's (a delete's) that compares exactly and was read whole, or that
-/// the format compares by its storage class ([`EditSql::eq_class`]).
+/// update's) or every column's (a delete's, and any change of a row that no key finds: it may be
+/// another row) that compares exactly and was read whole, or that the format compares by its
+/// storage class ([`EditSql::eq_class`]). What is not compared is named ([`compared`]).
 fn locate(
     t: &EditTarget,
     row: usize,
@@ -231,11 +325,13 @@ fn locate(
     let identity: &[usize] = match &t.identity {
         Identity::Key { columns, .. } | Identity::Values { columns, .. } => columns,
     };
-    let checked: Vec<usize> = if e.delete { t.table_columns() } else { e.set.keys().copied().collect() };
     // Every value as read is known: a missing one is not NULL.
     if e.orig.len() != t.columns.len() {
         return Err(internal("a row without its values as read"));
     }
+    let keyed = by_key(t, &e.orig);
+    let every = e.delete || !keyed;
+    let checked: Vec<usize> = if every { t.table_columns() } else { e.set.keys().copied().collect() };
     let mut key = Vec::new();
     for &c in identity {
         if !whole(row, c) {
@@ -243,27 +339,38 @@ fn locate(
         }
         let column = t.columns.get(c).and_then(Option::as_ref);
         let column = column.ok_or_else(|| internal("a condition on a computed column"))?;
-        key.push(f.eq_exact(column, e.orig[c].as_deref()));
+        if matches!(t.identity, Identity::Key { .. }) {
+            key.push(f.eq_exact(column, e.orig[c].as_deref()));
+        }
     }
     // What does not fit is not written out: a long value would be, for nothing.
     let too_long = |v: Option<&str>| v.is_some_and(|v| v.len() > MOST);
     let mut long = false;
     let (mut exact, mut same) = (Vec::new(), Vec::new());
-    for c in checked.into_iter().filter(|c| !identity.contains(c)) {
+    let (mut again, mut unchecked) = (Vec::new(), BTreeSet::new());
+    let of_key = |c: &usize| matches!(&t.identity, Identity::Key { columns, .. } if columns.contains(c));
+    for c in checked.into_iter().filter(|c| !of_key(c)) {
         let Some(col) = t.columns.get(c).and_then(Option::as_ref) else { continue };
         let v = e.orig[c].as_deref();
-        let by_class = || f.eq_class(col, v, v.and_then(|v| class(row, c, v)));
-        match col.exact == Exactness::Exact && whole(row, c) {
-            // One that finds the row by its values has them all already.
-            true if matches!(t.identity, Identity::Values { .. }) => {}
-            true => {
+        let of = v.and_then(|v| class(row, c, v));
+        let by_class = || f.eq_class(col, v, of);
+        let in_part = || v.zip(of).is_some_and(|(v, of)| f.in_part(v, of));
+        match compared(f, col, v, whole(row, c), by_class) {
+            Compared::Exactly => {
                 let by_class = by_class();
-                let left = too_long(v) && !by_class.is_empty();
+                let left = too_long(v) && (!by_class.is_empty() || f.reads_again());
                 long |= left;
-                exact.push((if left { String::new() } else { f.eq_exact(col, v) }, by_class));
+                let in_part = !by_class.is_empty() && in_part();
+                exact.push((c, if left { String::new() } else { f.eq_exact(col, v) }, by_class, in_part));
             }
-            // None: not compared, so it can be changed elsewhere unseen. The guide says which are.
-            false => same.extend(by_class()),
+            Compared::Again => again.push(c),
+            Compared::By(conditions) => {
+                same.extend(conditions.into_iter().map(|one| (c, one)));
+                unchecked.extend(in_part().then_some((c, Unchecked::Parts)));
+            }
+            Compared::Not(why) => {
+                unchecked.insert((c, why));
+            }
         }
     }
     let size = |of: &[String]| of.iter().map(|c| c.len() + " AND ".len()).sum::<usize>();
@@ -271,22 +378,46 @@ fn locate(
     let set = |(c, v): (&usize, &Value)| t.columns.get(*c).and_then(Option::as_ref).map_or(0, |c| f.value(c, v).len());
     let set = e.set.iter().map(set).sum::<usize>();
     // They stay in the write as long as that is no longer than what can be sent: whole, whatever is in them.
-    let fits = !long && exact.iter().map(|(one, _)| one.len()).sum::<usize>() + size(&key) + set <= MOST;
-    for (one, by_class) in exact {
-        // Too long for one statement: each in pieces, where the format has them.
-        if fits || by_class.is_empty() { find.push(one) } else { same.extend(by_class) }
+    let fits = !long && exact.iter().map(|(_, one, ..)| one.len()).sum::<usize>() + size(&key) + set <= MOST;
+    let first = exact.first().map(|(c, ..)| *c);
+    let mut room = CHECK;
+    for (c, one, by_class, in_part) in exact {
+        // Too long for one statement: each in pieces, where the format has them. What finds a row without a key
+        // stays as far as there is room.
+        match () {
+            _ if fits => find.push(one),
+            _ if !keyed && !one.is_empty() && one.len() <= room => {
+                room -= one.len();
+                find.push(one);
+            }
+            _ if !by_class.is_empty() => {
+                same.extend(by_class.into_iter().map(|one| (c, one)));
+                unchecked.extend(in_part.then_some((c, Unchecked::Parts)));
+            }
+            _ if f.reads_again() => again.push(c),
+            _ => find.push(one),
+        }
     }
+    if let Some(column) = first.filter(|_| find.is_empty()) {
+        return Err(PlanError::Doubt { row, column, why: Unchecked::Long });
+    }
+    // What each check has: the key, or without one all that finds the row.
+    let base = if keyed { key } else { find.clone() };
     let (mut checks, mut now) = (Vec::new(), find.clone());
-    // One that does not even fit beside the key is left out: the key is that long.
-    for one in same.into_iter().filter(|one| size(&key) + one.len() <= MOST) {
+    for (c, one) in same {
+        // It does not even fit beside the key: the key is that long.
+        if size(&base) + one.len() > MOST {
+            unchecked.insert((c, Unchecked::Long));
+            continue;
+        }
         if size(&now) + one.len() > CHECK {
-            checks.push(std::mem::replace(&mut now, key.clone()));
+            checks.push(std::mem::replace(&mut now, base.clone()));
         }
         now.push(one);
     }
     checks.push(now);
     let all = |parts| Where::all(parts).ok_or_else(|| internal("an empty condition"));
-    Ok(Located { find: all(find)?, checks: checks.into_iter().map(all).collect::<Result<_, _>>()? })
+    Ok(Located { find: all(find)?, checks: checks.into_iter().map(all).collect::<Result<_, _>>()?, again, unchecked })
 }
 
 fn internal(what: &str) -> PlanError {
@@ -382,14 +513,28 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
         return Err(PlanError::NotShown { origin: Origin::New(id), column });
     }
     let (mut checks, mut deletes, mut updates, mut inserts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let mut columns = None;
+    let (mut columns, mut unchecked) = (None, BTreeSet::new());
     for (row, e) in b.rows() {
         let origin = Origin::Row(row);
-        let (Located { find: w, checks: all }, n, scope) = row_checks(t, row, e, f, facts)?;
-        for w in &all {
-            let check = f.check(&t.table, w);
+        let (Located { find: w, checks: all, again, unchecked: not }, n, scope) = row_checks(t, row, e, f, facts)?;
+        unchecked.extend(not);
+        for (i, w) in all.iter().enumerate() {
+            let read: Vec<(usize, &TableColumn)> =
+                again.iter().filter(|_| i == 0).filter_map(|&c| Some((c, t.columns.get(c)?.as_ref()?))).collect();
+            let (check, expect) = if read.is_empty() {
+                (f.check(&t.table, w), Expect::Rows(n))
+            } else {
+                let columns: Vec<&TableColumn> = read.iter().map(|(_, c)| *c).collect();
+                let same = Same {
+                    rows: n,
+                    columns: columns.iter().map(|c| c.column.name.clone()).collect(),
+                    cells: read.iter().map(|(c, _)| e.orig[*c].clone()).collect(),
+                    text_in: facts.text_in.cloned(),
+                };
+                (f.check_reading(&t.table, w, &columns), Expect::Same(Box::new(same)))
+            };
             verify(f, &t.table, &check, Kind::Check(w))?;
-            checks.push(Step { sql: check.into(), expect: Expect::Rows(n), origin, one: false });
+            checks.push(Step { sql: check.into(), expect, origin, one: false });
         }
         // Several rows matched: the user chose one or all of rows the same in every column
         // ([`row_checks`]). Once for the Apply, after the checks (whose locks keep the table as
@@ -435,7 +580,7 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
         verify(f, &t.table, sql, Kind::Zone)?;
         steps.insert(0, Step { sql: sql.into(), expect: Expect::Zone(zone.into()), origin, one: false });
     }
-    Ok(Plan { steps, counts: b.counts() })
+    Ok(Plan { steps, counts: b.counts(), unchecked })
 }
 
 /// The first change of `b` that finds, compares or sets a value which stands for a moment and is shown in the
@@ -544,7 +689,11 @@ fn row_checks(
             },
         },
     };
-    Ok((w, n, scope))
+    // A value computed anew at each read follows from the row's others: it leaves no doubt.
+    match w.unchecked.iter().find(|(_, why)| *why != Unchecked::Anew) {
+        Some(&(column, why)) if !by_key(t, &e.orig) => Err(PlanError::Doubt { row, column, why }),
+        _ => Ok((w, n, scope)),
+    }
 }
 
 /// The `DELETE` or `UPDATE` of changed row `row`, as the format writes it (not yet read back).

@@ -25,6 +25,7 @@ fn scol(name: &str, ty: &str, collation: Option<&str>) -> StructureColumn {
         money: None,
         unpadded: false,
         inherited_default: None,
+        reads: Default::default(),
     }
 }
 
@@ -114,6 +115,13 @@ fn orig(r: usize) -> Vec<Cell> {
     vec![Some(r.to_string()), Some("Ab".into()), Some("new".into()), Some("0x0aff".into()), None, Some("1.5".into())]
 }
 
+/// [`orig`] with nothing in the columns that do not compare exactly: a row found by its values is changed only then.
+fn known(r: usize) -> Vec<Cell> {
+    let mut o = orig(r);
+    o[5] = None;
+    o
+}
+
 fn run(f: &MySql, t: &EditTarget, b: &EditBatch, matches: &[(usize, u64)], choices: &[(usize, Choice)]) -> Vec<String> {
     let matches: BTreeMap<usize, u64> = matches.iter().copied().collect();
     let choices: BTreeMap<usize, Choice> = choices.iter().copied().collect();
@@ -128,6 +136,7 @@ fn run(f: &MySql, t: &EditTarget, b: &EditBatch, matches: &[(usize, u64)], choic
             matches: &matches,
             choices: &choices,
             invalid: &BTreeSet::new(),
+            text_in: None,
             invalid_for: b.revision(),
             zone: None,
         },
@@ -178,8 +187,8 @@ fn a_delete_inserts_and_one_of_several_rows() {
     let mut t = target(Identity::Values { columns: vec![0, 1, 2, 3, 4], duplicates: Duplicates::Choose });
     t.choice_on(crate::engine::Fact::Known(()), crate::driver::EditFormat::MySql(MySqlEdit { nowait: true }));
     let mut b = EditBatch::new();
-    b.delete(&[2], orig);
-    b.set(&[(3, 1)], &text("z"), orig);
+    b.delete(&[2], known);
+    b.set(&[(3, 1)], &text("z"), known);
     b.add(3, None, vec![Value::Default; 6]);
     b.add(3, None, vec![text("7"), text("q"), text("old"), text("0x00"), Value::Null, Value::Default]);
     let steps = run(&MY, &t, &b, &[(2, 3), (3, 2)], &[(2, Choice::One), (3, Choice::All)]);
@@ -195,7 +204,8 @@ fn a_delete_inserts_and_one_of_several_rows() {
                 .to_string(),
         ]
     );
-    assert!(steps[0].ends_with(&format!("WHERE {} FOR UPDATE NOWAIT", values(2))));
+    // The check has what does not compare exactly too, NULL here.
+    assert!(steps[0].ends_with(&format!("WHERE {} AND `w` <=> NULL FOR UPDATE NOWAIT", values(2))));
 }
 
 #[test]
@@ -227,7 +237,7 @@ fn a_table_named_nextval_is_edited_as_any_other() {
     let mut t = target(Identity::Key { primary: true, columns: vec![0] });
     t.table = crate::edit::TableRef { schema: "shop".into(), name: "nextval".into() };
     let mut b = EditBatch::new();
-    b.set(&[(4, 1)], &text("x"), orig);
+    b.set(&[(4, 1)], &text("x"), known);
     let steps = run(&MY, &t, &b, &[], &[]);
     assert!(steps[0].starts_with("SELECT 1 FROM `shop`.`nextval` WHERE "), "{steps:?}");
     assert!(steps[1].starts_with("UPDATE `shop`.`nextval` SET "), "{steps:?}");
@@ -254,6 +264,7 @@ fn writer_statements(f: &dyn EditSql) -> String {
             matches: &matches,
             choices: &choices,
             invalid: &BTreeSet::new(),
+            text_in: None,
             invalid_for: b.revision(),
             zone: None,
         };
@@ -275,8 +286,8 @@ fn writer_statements(f: &dyn EditSql) -> String {
     let mut values = target(Identity::Values { columns: vec![0, 1, 2, 3, 4], duplicates: Duplicates::Choose });
     values.choice_on(crate::engine::Fact::Known(()), f.edit_format());
     let mut b = EditBatch::new();
-    b.delete(&[2], orig);
-    b.set(&[(3, 1)], &text("z"), orig);
+    b.delete(&[2], known);
+    b.set(&[(3, 1)], &text("z"), known);
     for s in plan_of(&values, &b, &[(2, 3), (3, 2)], &[(2, Choice::One), (3, Choice::All)]) {
         let _ = writeln!(out, "values: {s}");
     }

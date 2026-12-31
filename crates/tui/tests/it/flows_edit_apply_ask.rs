@@ -866,7 +866,7 @@ fn the_question_and_the_applied_view_on_screen() {
         let mut h = two_asked(Lang::En);
         assert_screen!(format!("edit_ask_apply_en_{w}x{hh}"), Lang::En, h.draw(w, hh));
         let (mut h, _) = two_applied(h);
-        h.command("changes");
+        h.keys(" dp");
         h.app.transient = None;
         assert_screen!(format!("edit_ask_applied_en_{w}x{hh}"), Lang::En, h.draw(w, hh));
     }
@@ -874,4 +874,44 @@ fn the_question_and_the_applied_view_on_screen() {
         let mut h = two_asked(lang);
         assert_screen!("edit_ask_apply_ko_120x40", lang, h.draw(120, 40));
     }
+}
+
+/// A column whose newer value the Apply would delete unseen is said before it: how many in each form of the
+/// question, so that no width cuts it, and which and why in the Changes tab.
+#[test]
+fn what_an_apply_does_not_check_is_said_at_every_width() {
+    use datarig_core::driver::structure::Reads;
+    for (lang, count, named_as) in [
+        (Lang::En, "Not checked: 1 column", "Not checked for a newer value: nickname (the server shows a mask)"),
+        (Lang::Ko, "검사 안 함: 컬럼 1개", "새 값이 있는지 검사하지 않음: nickname (서버가 가려서 보여 줌)"),
+    ] {
+        let mut st = named();
+        st.columns.iter_mut().find(|c| c.name == "nickname").expect("nickname").reads = Reads::Masked;
+        let mut h = resolved(Harness::connected(lang), st);
+        h.keys("D");
+        h.keys(" da");
+        h.app.transient = None;
+        assert!(asked(&h).is_some_and(|q| q.starts_with(count)), "{:?}", asked(&h));
+        for w in [80, 100, 160, 240] {
+            assert!(h.status(w, 24).contains(count), "{w}: {}", h.status(w, 24));
+        }
+        let (_, steps, _) = {
+            h.key(KeyCode::Char('y'));
+            applies(&mut h).expect("y sends the Apply")
+        };
+        assert!(steps.iter().all(|s| !s.sql.contains("nickname")), "never in a condition: {steps:?}");
+        let mut st = named();
+        st.columns.iter_mut().find(|c| c.name == "nickname").expect("nickname").reads = Reads::Masked;
+        let mut h = resolved(Harness::connected(lang), st);
+        h.keys("D");
+        h.keys(" dp");
+        assert!(h.screen(160, 45).contains(named_as), "{}", h.screen(160, 45));
+    }
+    // An edit of another column says nothing: the masked one is not touched.
+    let mut st = named();
+    st.columns.iter_mut().find(|c| c.name == "nickname").expect("nickname").reads = Reads::Masked;
+    let mut h = resolved(Harness::connected(Lang::En), st);
+    type_cell(&mut h, "z@x");
+    h.keys(" da");
+    assert!(asked(&h).is_some_and(|q| q.starts_with("Apply 1 change")), "{:?}", asked(&h));
 }

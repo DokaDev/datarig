@@ -18,6 +18,7 @@ fn scol(name: &str, ty: &str) -> StructureColumn {
         money: None,
         unpadded: false,
         inherited_default: None,
+        reads: Default::default(),
     }
 }
 
@@ -78,6 +79,13 @@ fn orig(r: usize) -> Vec<Cell> {
     ]
 }
 
+/// [`orig`] with nothing in the columns that do not compare exactly: a row found by its values is changed only then.
+fn known(r: usize) -> Vec<Cell> {
+    let mut o = orig(r);
+    (o[2], o[4], o[5]) = (None, None, None);
+    o
+}
+
 fn text(s: &str) -> Value {
     Value::Text(s.into())
 }
@@ -89,7 +97,8 @@ fn facts<'a>(
     choices: &'a BTreeMap<usize, Choice>,
     invalid: &'a BTreeSet<(crate::edit::Origin, usize)>,
 ) -> Facts<'a> {
-    Facts { class: &|_, _, _| None, whole, matches, choices, invalid, invalid_for: b.revision(), zone: None }
+    let invalid_for = b.revision();
+    Facts { class: &|_, _, _| None, whole, matches, choices, invalid, text_in: None, invalid_for, zone: None }
 }
 
 fn run(
@@ -128,8 +137,8 @@ fn writer_statements() -> String {
     let mut values = target(Identity::Values { columns: vec![0, 1, 3], duplicates: Duplicates::Choose });
     values.choice_on(crate::engine::Fact::Known(()), Sqlite.edit_format());
     let mut b = EditBatch::new();
-    b.delete(&[2], orig);
-    b.set(&[(3, 1)], &text("z"), orig);
+    b.delete(&[2], known);
+    b.set(&[(3, 1)], &text("z"), known);
     for s in run(&values, &b, &[(2, 1), (3, 2)], &[(3, Choice::All)]).unwrap() {
         let _ = writeln!(out, "values: {s}");
     }
@@ -167,7 +176,7 @@ fn one_of_several_identical_rows_is_not_written() {
     let mut t = target(Identity::Values { columns: vec![0, 1, 3], duplicates: Duplicates::Choose });
     t.choice_on(crate::engine::Fact::Known(()), Sqlite.edit_format());
     let mut b = EditBatch::new();
-    b.set(&[(3, 1)], &text("z"), orig);
+    b.set(&[(3, 1)], &text("z"), known);
     assert_eq!(run(&t, &b, &[(3, 2)], &[(3, Choice::One)]), Err(PlanError::NoOneOfK { row: 3 }));
     let all = run(&t, &b, &[(3, 2)], &[(3, Choice::All)]).unwrap();
     assert_eq!(all[1], r#"SELECT * FROM "main"."items" WHERE 0"#, "the table's columns, before the write");
@@ -177,7 +186,7 @@ fn one_of_several_identical_rows_is_not_written() {
 /// A row found by its values is counted first, with a plain read on the allowlist of a count.
 #[test]
 fn the_counts_of_rows_found_by_values_are_plain_reads() {
-    let t = target(Identity::Values { columns: vec![1, 3], duplicates: Duplicates::Choose });
+    let t = target(Identity::Values { columns: vec![0, 1, 3], duplicates: Duplicates::Choose });
     let mut b = EditBatch::new();
     b.set(&[(0, 4)], &text("1"), orig);
     let whole = |_: usize, _: usize| true;
@@ -186,7 +195,7 @@ fn the_counts_of_rows_found_by_values_are_plain_reads() {
         counts,
         [(
             0,
-            r#"SELECT count(*) FROM "main"."items" WHERE "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY"#
+            r#"SELECT count(*) FROM "main"."items" WHERE "id" = 0 AND "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY"#
                 .to_string()
         )]
     );
@@ -231,5 +240,33 @@ fn a_default_is_written_as_the_library_reads_it() {
         ("5 /* c */", "(5 /* c */)"),
     ] {
         assert_eq!(default(e), sql, "{e}");
+    }
+}
+
+/// Of which values a part is left out is said just where the pieces do not cover them.
+#[test]
+fn a_value_compared_in_part_says_so() {
+    let covered = |len, most| pieces(len, most).map(|(_, n)| n).sum::<usize>() >= len;
+    for n in [PIECE / 4, PIECE / 2] {
+        assert!(covered(MOST * n, n) && !covered(MOST * n + 1, n), "{n}");
+    }
+    let blob = |bytes: usize, end: &str| format!("0x{}{end}", "61".repeat(bytes - end.len() / 2));
+    let (chars, bytes) = (MOST * (PIECE / 4), MOST * (PIECE / 2));
+    for (v, class, part) in [
+        ("1".into(), StorageClass::Integer, false),
+        ("1.5".into(), StorageClass::Real, false),
+        ("a\0b".into(), StorageClass::Text, false),
+        ("a".repeat(chars), StorageClass::Text, false),
+        ("\u{AC00}".repeat(chars), StorageClass::Text, false),
+        ("a".repeat(chars + 1), StorageClass::Text, true),
+        (format!("{}\0", "a".repeat(PIECE)), StorageClass::Text, true),
+        (blob(bytes, ""), StorageClass::Blob, false),
+        (blob(bytes + 1, ""), StorageClass::Blob, true),
+        (blob(bytes, "FF"), StorageClass::TextNotUtf8, false),
+        (blob(bytes + 1, "FF"), StorageClass::TextNotUtf8, true),
+        (blob(9, "EDA080"), StorageClass::TextNotUtf8, false),
+        (blob(PIECE, "EDA080"), StorageClass::TextNotUtf8, true),
+    ] {
+        assert_eq!(Sqlite.in_part(&v, class), part, "{class:?} {} {}", v.len(), &v[..1]);
     }
 }

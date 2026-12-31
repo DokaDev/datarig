@@ -148,6 +148,12 @@ pub(super) async fn apply(
         answer(Err(fail(None, DbError::NotSupported)));
         return Ok(());
     }
+    // Never written for this engine ([`EditSql::reads_again`](datarig_core::edit::EditSql::reads_again)): its rows
+    // alone would be counted, and a changed value taken for the one read.
+    if steps.iter().any(|s| matches!(s.expect, Expect::Same(_))) {
+        answer(Err(fail(None, DbError::NotSupported)));
+        return Ok(());
+    }
     if steps.is_empty() {
         answer(Ok(Vec::new()));
         return Ok(());

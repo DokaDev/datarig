@@ -18,6 +18,7 @@ fn scol(name: &str, ty: &str) -> StructureColumn {
         money: None,
         unpadded: false,
         inherited_default: None,
+        reads: Default::default(),
     }
 }
 
@@ -112,6 +113,7 @@ fn run(t: &EditTarget, b: &EditBatch, matches: &[(usize, u64)], choices: &[(usiz
             matches: &matches,
             choices: &choices,
             invalid: &BTreeSet::new(),
+            text_in: None,
             invalid_for: b.revision(),
             zone: None,
         },
@@ -209,6 +211,7 @@ fn an_identity_column_of_an_existing_row_is_never_set() {
             matches: &none,
             choices: &BTreeMap::new(),
             invalid: &BTreeSet::new(),
+            text_in: None,
             invalid_for: b.revision(),
             zone: None,
         },

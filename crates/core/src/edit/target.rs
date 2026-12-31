@@ -337,7 +337,7 @@ impl EditSource {
                 let Some(src) = src else { return Ok(None) };
                 let column = s.column(&src.name).ok_or(ReadOnly::TableChanged)?.clone();
                 let info = ColumnInfo { kind: src.kind, result_type: &src.result_type, column: &column };
-                let exact = f.exactness(&info);
+                let exact = info.exactness(f);
                 Ok(Some(TableColumn { exact, kind: src.kind, repeated: src.repeated, column }))
             })
             .collect::<Result<Vec<Option<TableColumn>>, ReadOnly>>()?;

@@ -159,6 +159,7 @@ fn steps_classed(
         matches: &matches,
         choices: &choices,
         invalid: &invalid,
+        text_in: None,
         invalid_for: b.revision(),
         zone: None,
     };
@@ -225,6 +226,7 @@ async fn a_key_whose_kinds_are_shown_alike_finds_no_row() {
             matches: &matches,
             choices: &BTreeMap::new(),
             invalid: &BTreeSet::new(),
+            text_in: None,
             invalid_for: b.revision(),
             zone: None,
         };
@@ -321,6 +323,7 @@ async fn a_value_shown_as_another_kinds_never_finds_a_row() {
         matches: &none,
         choices: &BTreeMap::new(),
         invalid: &BTreeSet::new(),
+        text_in: None,
         invalid_for: b.revision(),
         zone: None,
     };
@@ -562,6 +565,50 @@ async fn a_row_without_a_key_changed_since_it_was_read_is_not_overwritten() {
     }
 }
 
+/// A row that is found by its values may be gone, and another one there with the same values in what compares
+/// exactly: an edit of any column does not go to that one, nor a delete. A primary key that is NULL finds no row
+/// either: it may be NULL in many.
+#[tokio::test]
+async fn another_row_is_never_changed_in_place_of_the_one_read() {
+    let dir = Scratch::new("edit-other");
+    let path = dir.db(
+        "f.db",
+        "CREATE TABLE plain(a TEXT, n INTEGER, r REAL, x); CREATE TABLE keyed(a TEXT PRIMARY KEY, n INTEGER, r REAL, x);",
+    );
+    let file = rusqlite::Connection::open(&path).unwrap();
+    let mut r = Read::open(&profile(&path), false).await;
+    for (table, a) in [("plain", "'p'"), ("plain", "NULL"), ("keyed", "NULL")] {
+        for (mine, other) in [("1.5, 'x'", "2.5, 'x'"), ("1.5, 1", "1.5, '1'"), ("1.5, X'61'", "1.5, 'a'")] {
+            for set in [Some(1), Some(2), None] {
+                for gone in [true, false] {
+                    file.execute_batch(&format!("DELETE FROM {table}; INSERT INTO {table} VALUES ({a}, 1, {mine})"))
+                        .unwrap();
+                    let (t, rows) = r.target(table, &format!("SELECT * FROM {table}")).await.unwrap();
+                    let (columns, _, classes) = r.classed(&format!("SELECT * FROM {table}")).await;
+                    let mut b = EditBatch::new();
+                    match set {
+                        Some(c) => b.set(&[(0, c)], &text("7"), |i| rows[i].clone()),
+                        None => b.delete(&[0], |i| rows[i].clone()),
+                    };
+                    let steps = steps_classed(&t, &b, &columns, &[(0, 1)], &|r, c, v| Some(classes.of(r, c, v)));
+                    if gone {
+                        file.execute_batch(&format!(
+                            "DELETE FROM {table}; INSERT INTO {table} VALUES ({a}, 1, {other})"
+                        ))
+                        .unwrap();
+                    }
+                    let got = r.apply(steps).await;
+                    let what = format!("{table} {a}: {mine} then {other}, set: {set:?}, gone: {gone}");
+                    match gone {
+                        true => assert_eq!(got.unwrap_err().why, ApplyError::Count { got: 0 }, "{what}"),
+                        false => assert!(got.is_ok(), "{what}: {got:?}"),
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A long text that fits into a statement is compared whole, also after a NUL, and once more as it is written:
 /// a trigger of the Apply's own that changed it meanwhile stops the Apply.
 #[tokio::test]
@@ -630,7 +677,7 @@ async fn a_row_of_very_many_columns_is_changed_and_deleted() {
 }
 
 /// Many texts that are too long together for one statement: the row can be changed and deleted, and a change of
-/// one of them is seen.
+/// one of them is seen, with a key and without one.
 #[tokio::test]
 async fn a_row_of_many_long_texts_is_changed_and_deleted() {
     for (columns, value) in [
@@ -639,30 +686,32 @@ async fn a_row_of_many_long_texts_is_changed_and_deleted() {
         (100, "replace(hex(zeroblob(1500)), '0', 'a')"),
         (3, "replace(hex(zeroblob(30000)), '0', 'a')"),
     ] {
-        let dir = Scratch::new("edit-many");
-        let names: Vec<String> = (0..columns).map(|i| format!("c{i}")).collect();
-        let list = names.join(", ");
-        let types = names.iter().map(|n| format!("{n} TEXT")).collect::<Vec<_>>().join(", ");
-        let path = dir.db("f.db", &format!("CREATE TABLE v(id INTEGER PRIMARY KEY, {types});"));
-        let file = rusqlite::Connection::open(&path).unwrap();
-        let mut r = Read::open(&profile(&path), false).await;
-        for (delete, change) in [(false, false), (false, true), (true, false), (true, true)] {
-            let values = vec![value; columns].join(", ");
-            file.execute_batch(&format!("DELETE FROM v; INSERT INTO v(id, {list}) VALUES (1, {values})")).unwrap();
-            let (t, rows) = r.target("v", "SELECT * FROM v").await.unwrap();
-            let (meta, _, classes) = r.classed("SELECT * FROM v").await;
-            let mut b = EditBatch::new();
-            let all: Vec<(usize, usize)> = (1..=columns).map(|c| (0, c)).collect();
-            match delete {
-                true => b.delete(&[0], |i| rows[i].clone()),
-                false => b.set(&all, &text("mine"), |i| rows[i].clone()),
-            };
-            let steps = steps_classed(&t, &b, &meta, &[], &|r, c, v| Some(classes.of(r, c, v)));
-            if change {
-                file.execute(&format!("UPDATE v SET c{} = c0 || 'x'", columns - 1), []).unwrap();
+        for key in ["PRIMARY KEY", ""] {
+            let dir = Scratch::new("edit-many");
+            let names: Vec<String> = (0..columns).map(|i| format!("c{i}")).collect();
+            let list = names.join(", ");
+            let types = names.iter().map(|n| format!("{n} TEXT")).collect::<Vec<_>>().join(", ");
+            let path = dir.db("f.db", &format!("CREATE TABLE v(id INTEGER {key}, {types});"));
+            let file = rusqlite::Connection::open(&path).unwrap();
+            let mut r = Read::open(&profile(&path), false).await;
+            for (delete, change) in [(false, false), (false, true), (true, false), (true, true)] {
+                let values = vec![value; columns].join(", ");
+                file.execute_batch(&format!("DELETE FROM v; INSERT INTO v(id, {list}) VALUES (1, {values})")).unwrap();
+                let (t, rows) = r.target("v", "SELECT * FROM v").await.unwrap();
+                let (meta, _, classes) = r.classed("SELECT * FROM v").await;
+                let mut b = EditBatch::new();
+                let all: Vec<(usize, usize)> = (1..=columns).map(|c| (0, c)).collect();
+                match delete {
+                    true => b.delete(&[0], |i| rows[i].clone()),
+                    false => b.set(&all, &text("mine"), |i| rows[i].clone()),
+                };
+                let steps = steps_classed(&t, &b, &meta, &[(0, 1)], &|r, c, v| Some(classes.of(r, c, v)));
+                if change {
+                    file.execute(&format!("UPDATE v SET c{} = c0 || 'x'", columns - 1), []).unwrap();
+                }
+                let got = r.apply(steps).await;
+                assert_eq!(got.is_ok(), !change, "{columns} of {value}, {key} delete: {delete}: {got:?}");
             }
-            let got = r.apply(steps).await;
-            assert_eq!(got.is_ok(), !change, "{columns} of {value}, delete: {delete}: {got:?}");
         }
     }
 }

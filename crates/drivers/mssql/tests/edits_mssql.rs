@@ -250,6 +250,15 @@ const FIXTURE: &[&str] = &[
          v int NULL)",
     "CREATE TABLE zz_edit.zz_twin (id int NOT NULL CONSTRAINT zz_twin_pk PRIMARY KEY, n int NULL)",
     "INSERT INTO zz_edit.zz_twin VALUES (1, 1)",
+    "CREATE TABLE zz_edit.zz_anew (\
+         id int NOT NULL CONSTRAINT zz_anew_pk PRIMARY KEY, name nvarchar(20) NULL, twice AS (id * 2), \
+         seen AS (GETDATE()), tag AS (NEWID()), age AS (CAST(DATEDIFF(s, '2026-01-01', GETDATE()) AS float)))",
+    "INSERT INTO zz_edit.zz_anew (id, name) VALUES (1, N'a'), (2, N'b')",
+    "CREATE TABLE zz_edit.zz_masked (\
+         id int NOT NULL CONSTRAINT zz_masked_pk PRIMARY KEY, \
+         name nvarchar(20) MASKED WITH (FUNCTION = 'default()') NULL, \
+         n int MASKED WITH (FUNCTION = 'random(1, 100000)') NULL, plain nvarchar(20) NULL)",
+    "INSERT INTO zz_edit.zz_masked VALUES (1, N'real', 5, N'a'), (2, N'real', 5, N'b')",
 ];
 
 /// Drops what the tests make, when there.
@@ -258,7 +267,7 @@ const DROP: &str = "IF OBJECT_ID(N'zz_edit.zz_hist', N'U') IS NOT NULL \
      DROP VIEW IF EXISTS zz_edit.zz_view; \
      DROP TABLE IF EXISTS zz_edit.zz_keyed, zz_edit.zz_unique, zz_edit.zz_nullable, zz_edit.zz_loose, zz_edit.zz_twins, \
          zz_edit.zz_audited, zz_edit.zz_log, zz_edit.zz_hist, zz_edit.zz_hist_history, zz_edit.zz_pages, \
-         zz_edit.zz_sized, zz_edit.zz_dated, zz_edit.zz_coded, zz_edit.zz_coded_key, zz_edit.zz_server_pages, zz_edit.zz_twin, zz_edit.zz_moment, zz_edit.zz_moments, \
+         zz_edit.zz_sized, zz_edit.zz_dated, zz_edit.zz_coded, zz_edit.zz_coded_key, zz_edit.zz_server_pages, zz_edit.zz_twin, zz_edit.zz_moment, zz_edit.zz_moments, zz_edit.zz_anew, zz_edit.zz_masked, \
          zz_edit.zz_tpl_keyed, zz_edit.zz_tpl_loose; \
      DROP TYPE IF EXISTS zz_edit.zz_code; \
      DROP TYPE IF EXISTS zz_edit.zz_short; \
@@ -280,6 +289,13 @@ impl Edits {
         for sql in FIXTURE {
             q.run(sql).await;
         }
+        drop(q);
+        Self::on(url).await
+    }
+
+    /// On what is there already.
+    async fn on(url: &str) -> Self {
+        let q = Query::open(url).await;
         let (meta, mut meta_rx) = open(url, SessionRole::Meta).await;
         let catalog = loop {
             if let DbEvent::Keys(keys) = next(&mut meta_rx).await {
@@ -324,10 +340,29 @@ impl Edits {
             matches: &matches,
             choices: &choices,
             invalid: &invalid,
+            text_in: None,
             invalid_for: b.revision(),
             zone: None,
         };
         edit::plan(t, b, &edit::Mssql, &facts).map(|p| p.steps)
+    }
+
+    /// The names of the columns that the plan of `b` leaves unchecked.
+    fn unchecked(&self, t: &EditTarget, b: &EditBatch) -> Vec<(String, edit::Unchecked)> {
+        let none = BTreeMap::new();
+        let facts = Facts {
+            class: &|_, _, _| None,
+            whole: &|_, _| true,
+            matches: &none,
+            choices: &BTreeMap::new(),
+            invalid: &BTreeSet::new(),
+            text_in: None,
+            invalid_for: b.revision(),
+            zone: None,
+        };
+        let plan = edit::plan(t, b, &edit::Mssql, &facts).expect("a plan");
+        let name = |c: usize| t.columns[c].as_ref().expect("a column of the table").column.name.clone();
+        plan.unchecked.into_iter().map(|(c, why)| (name(c), why)).collect()
     }
 }
 
@@ -1247,6 +1282,84 @@ async fn a_row_with_a_date_is_found_again_under_other_settings() {
                 }
             }
         }
+    })
+    .await;
+}
+
+/// A computed column that is another value at each read says nothing of a change: a row with one is deleted,
+/// and the column named as not checked. One computed from what is stored is compared.
+#[tokio::test]
+async fn a_row_whose_computed_column_changes_by_itself_is_deleted() {
+    with_fixture("a_row_whose_computed_column_changes_by_itself_is_deleted", async |e, url| {
+        let (t, rows) = e.target("zz_anew", "SELECT * FROM zz_edit.zz_anew ORDER BY id").await.unwrap();
+        let mut b = EditBatch::new();
+        b.delete(&[0], |r| rows[r].clone());
+        use edit::Unchecked::Anew;
+        let named = ["seen", "tag", "age"].map(|n| (n.to_string(), Anew));
+        assert_eq!(e.unchecked(&t, &b), named);
+        let steps = e.steps(&t, &b).await.unwrap();
+        assert!(steps[0].sql.contains("[twice]") && !steps[0].sql.contains("[seen]"), "{}", steps[0].sql);
+        e.q.apply(steps).await.expect("nobody changed the row");
+        assert_eq!(e.q.count("SELECT COUNT(*) FROM zz_edit.zz_anew").await, 1);
+        // Changed elsewhere in a column that is stored: refused as before.
+        let mut b = EditBatch::new();
+        b.delete(&[1], |r| rows[r].clone());
+        let steps = e.steps(&t, &b).await.unwrap();
+        Query::open(url).await.run("UPDATE zz_edit.zz_anew SET name = N'elsewhere' WHERE id = 2").await;
+        let failed = e.q.apply(steps).await.unwrap_err();
+        assert_eq!(failed, ApplyFailure { step: Some(0), why: ApplyError::Count { got: 0 } });
+    })
+    .await;
+}
+
+/// A masked column shows a user without `UNMASK` something else than what is stored: it is never compared, and
+/// named. A user who sees the values has them compared.
+#[tokio::test]
+async fn a_mask_is_never_compared_with_what_is_stored() {
+    let Some(admin) = std::env::var("DATARIG_TEST_MSSQL_ADMIN_URL").ok().filter(|v| !v.is_empty()) else {
+        let _ = writeln!(std::io::stderr(), "SKIPPED: DATARIG_TEST_MSSQL_ADMIN_URL is unset");
+        return;
+    };
+    const DROP_LOGIN: &str = "DECLARE @n int = 0; \
+         WHILE @n < 50 AND EXISTS (SELECT 1 FROM sys.dm_exec_sessions WHERE login_name = N'zz_blind') \
+         BEGIN WAITFOR DELAY '00:00:00.100'; SET @n += 1 END; \
+         IF EXISTS (SELECT 1 FROM shop.sys.database_principals WHERE name = N'zz_blind') \
+             EXEC (N'USE shop; DROP USER zz_blind'); \
+         IF SUSER_ID(N'zz_blind') IS NOT NULL DROP LOGIN zz_blind";
+    with_fixture("a_mask_is_never_compared_with_what_is_stored", async |e, url| {
+        let sql = "SELECT * FROM zz_edit.zz_masked ORDER BY id";
+        let (t, rows) = e.target("zz_masked", sql).await.unwrap();
+        assert_eq!(rows[0][1].as_deref(), Some("real"), "the owner sees it");
+        let mut b = EditBatch::new();
+        b.delete(&[0], |r| rows[r].clone());
+        assert_eq!(e.unchecked(&t, &b), []);
+        let mut a = Query::open(&admin).await;
+        a.run(DROP_LOGIN).await;
+        a.run(
+            "CREATE LOGIN zz_blind WITH PASSWORD = N'Zz-blind-pw-1', DEFAULT_DATABASE = shop, CHECK_POLICY = OFF; \
+             EXEC (N'USE shop; CREATE USER zz_blind FOR LOGIN zz_blind; \
+                 GRANT SELECT, UPDATE, DELETE ON zz_edit.zz_masked TO zz_blind')",
+        )
+        .await;
+        let (scheme, rest) = url.split_once("://").unwrap();
+        let limited = format!("{scheme}://zz_blind:Zz-blind-pw-1@{}", rest.rsplit_once('@').unwrap().1);
+        let done = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(async {
+            let mut blind = Edits::on(&limited).await;
+            let (t, rows) = blind.target("zz_masked", sql).await.unwrap();
+            assert_eq!(rows[0][1].as_deref(), Some("xxxx"), "a mask");
+            let mut b = EditBatch::new();
+            b.delete(&[0], |r| rows[r].clone());
+            b.set(&[(1, 1)], &text("new"), |r| rows[r].clone());
+            use edit::Unchecked::Masked;
+            assert_eq!(blind.unchecked(&t, &b), ["name", "n"].map(|n| (n.to_string(), Masked)));
+            let steps = blind.steps(&t, &b).await.unwrap();
+            blind.q.apply(steps).await.expect("nobody changed the rows");
+        }))
+        .await;
+        a.run(DROP_LOGIN).await;
+        done.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        let left = e.q.rows("SELECT id, name FROM zz_edit.zz_masked").await.1;
+        assert_eq!(left, [[Some("2".to_string()), Some("new".to_string())]]);
     })
     .await;
 }

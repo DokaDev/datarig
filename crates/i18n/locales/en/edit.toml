@@ -118,6 +118,7 @@
 "edit.preview.columns" = "Table columns (rows that look the same)"
 "edit.preview.expect_zone" = "expect {zone}"
 "edit.preview.expect_columns" = { one = "expect {count} column", other = "expect {count} columns" }
+"edit.preview.part_read" = "As read:"
 "edit.preview.part_columns" = "columns"
 "edit.preview.triggers" = "Table triggers (a trigger made since the table was read undoes it all)"
 "edit.preview.not_text" = { one = "(not UTF-8 text: {count} byte)", other = "(not UTF-8 text: {count} bytes)" }
@@ -129,6 +130,7 @@
 "edit.preview.count_failed" = "Couldn't count the matching rows: {error}"
 "edit.preview.no_default" = "{column} is NOT NULL and has no default; give it a value"
 "edit.preview.gone" = "matches no row of the table now: it was changed or deleted. Re-run the query."
+"edit.preview.doubt" = "may be another row by now: no key finds it here, and {column} can't be compared with what was read. Add the table's key to the SELECT, or change it with a statement of your own"
 "edit.preview.ambiguous" = { one = "matches {count} row; add the key to the SELECT to edit it", other = "matches {count} rows; add the key to the SELECT to edit it" }
 "edit.preview.not_whole" = "{column} is not shown whole, so the row can't be found again"
 "edit.preview.invalid" = "{column} holds a value its column does not take; fix it or revert it"
@@ -175,6 +177,7 @@
 "edit.applied_session" = "The session ended before a commit of its transaction was confirmed; re-run the query to see the table"
 "edit.applied_unknown" = "The transaction ended without the app knowing how; re-run the query to see the table"
 "edit.applied_savepoint" = "A savepoint statement ran; re-run the query to see the table"
+"edit.failed.settings" = "{row} · a value looks other than it was read, but it may only be written in another way: {settings} changed in this session. Nothing was applied. Re-run the query"
 "edit.failed.changed" = "{row} · was changed or deleted since it was read. Nothing was applied. Re-run the query to see the current values."
 "edit.failed.count" = { one = "{row} · now matches {count} row, not {expected}. Nothing was applied.", other = "{row} · now matches {count} rows, not {expected}. Nothing was applied." }
 "edit.failed.columns" = "{row} · on this session the table's columns differ from those read (more: {more}; missing: {missing}), so rows that look the same may differ. Nothing was applied."
@@ -208,6 +211,12 @@
 "changes.other_pending" = { one = "{result} also has {count} pending", other = "{result} also has {count} pending" }
 "changes.row_not_loaded" = "That row is not in the grid any more; run the query again to see it"
 "changes.copy_not_final" = { one = "Not copied: the SQL is not final yet: {count} problem", other = "Not copied: the SQL is not final yet: {count} problems" }
+"changes.unchecked_anew" = "Not checked for a newer value: {columns} (computed again at each read)"
+"changes.unchecked_kind" = "Not checked for a newer value: {columns} (values of this type are not compared)"
+"changes.unchecked_long" = "Not checked for a newer value: {columns} (too long)"
+"changes.unchecked_parts" = "Checked for a newer value in parts only: {columns} (too long)"
+"changes.unchecked_masked" = "Not checked for a newer value: {columns} (the server shows a mask)"
+"changes.unchecked_not_whole" = "Not checked for a newer value: {columns} (not read whole)"
 "changes.copy_counting" = "Not copied: the SQL is not final yet: the rows are still being counted"
 
 # Asking for an Apply
@@ -217,6 +226,7 @@
 "edit.ask.apply_mid" = { one = "Apply {count} change ({summary})?", other = "Apply {count} changes ({summary})?" }
 "edit.ask.apply_short_tx" = { one = "Apply {count} change, {tx}? y/n", other = "Apply {count} changes, {tx}? y/n" }
 "edit.ask.apply_short_deletes_tx" = { one = "Apply {count} change ({deletes}), {tx}? y/n", other = "Apply {count} changes ({deletes}), {tx}? y/n" }
+"edit.ask.unchecked" = { one = "Not checked: {count} column", other = "Not checked: {count} columns" }
 "edit.ask.tx_opens" = "nothing committed"
 "edit.ask.tx_inside" = "in the open transaction"
 "edit.ask.keys" = "y apply · any other key cancels"

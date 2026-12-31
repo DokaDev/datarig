@@ -230,6 +230,19 @@ impl EditSql for Sqlite {
         same().unwrap_or_default()
     }
 
+    /// Of a long value: more than [`MOST`] pieces, text after a NUL, and text that is not UTF-8 and may be stored
+    /// as one of several, of which the length alone is compared.
+    fn in_part(&self, v: &str, class: StorageClass) -> bool {
+        let bytes = || v.len() / 2 - 1 > MOST * (PIECE / 2);
+        v.len() > PIECE
+            && match class {
+                StorageClass::Integer | StorageClass::Real => false,
+                StorageClass::Blob => bytes(),
+                StorageClass::Text => v.contains('\0') || v.chars().count() > MOST * (PIECE / 4),
+                StorageClass::TextNotUtf8 => bytes() || stored(v).is_none_or(|all| all.len() > 1),
+            }
+    }
+
     fn count(&self, t: &TableRef, w: &Where) -> String {
         format!("SELECT count(*) FROM {} WHERE {}", self.table(t), w.as_str())
     }

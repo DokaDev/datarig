@@ -28,6 +28,7 @@ fn col(name: &str, type_name: &str, fill: ColumnFill) -> StructureColumn {
         money: None,
         unpadded: false,
         inherited_default: None,
+        reads: Default::default(),
     }
 }
 

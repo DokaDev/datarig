@@ -30,7 +30,7 @@
 
 use datarig_core::driver::DbError;
 use datarig_core::driver::structure::{
-    CheckConstraint, Collation, ColumnFill, FkAction, ForeignKey, Index, KeyConstraint, RelationKind, Rule,
+    CheckConstraint, Collation, ColumnFill, FkAction, ForeignKey, Index, KeyConstraint, Reads, RelationKind, Rule,
     StructureColumn, TableStructure, Trigger, TriggerEvent, TriggerTiming,
 };
 use serde::Deserialize;
@@ -403,6 +403,8 @@ pub(crate) fn model(raw: Raw) -> Result<TableStructure, DbError> {
                 type_name: c.type_name,
                 unpadded: false,
                 inherited_default,
+                // An expression of a generated column has to give the same for the same row.
+                reads: Reads::Stored,
             }
         })
         .collect();

@@ -514,6 +514,34 @@ fn a_row_gone_ambiguous_or_not_counted_is_said_and_nothing_can_be_applied() {
     }
 }
 
+/// One row matches, but a column of it cannot be compared: it may be another row by now, so nothing is applied,
+/// though the edit is of another column.
+#[test]
+fn a_row_that_may_be_another_one_is_refused_with_the_column() {
+    use datarig_core::driver::structure::Reads;
+    for (lang, want) in [
+        (Lang::En, "row 1 \u{B7} may be another row by now: no key finds it here, and nickname can't be compared"),
+        (
+            Lang::Ko,
+            "1행 \u{B7} 지금은 다른 행일 수 있습니다. 키로 찾는 행이 아니고, nickname 열은 읽은 값과 비교할 수 없습니다.",
+        ),
+    ] {
+        let mut st = keyless(false);
+        st.columns.iter_mut().find(|c| c.name == "nickname").expect("nickname").reads = Reads::Masked;
+        let sql = "SELECT id, email, nickname FROM shop.users";
+        let mut h = resolved(connected(lang), sql, users_columns(), users_rows(), st);
+        type_cell(&mut h, "z@x");
+        h.command("apply");
+        let asked = counts(&mut h);
+        h.db(DbEvent::Counted { id: asked[0].0, result: Ok(1), snapshot: false });
+        match &blocked(&mut h)[..] {
+            [text] => assert!(text.starts_with(want), "{text}"),
+            other => panic!("{other:?}"),
+        }
+        assert!(h.sent().is_empty(), "nothing is sent");
+    }
+}
+
 /// The changes hold every row's problem, each with its row; the Apply shows them all.
 #[test]
 fn every_rows_problem_is_in_the_changes_with_its_row_and_the_apply_shows_them() {
@@ -2374,6 +2402,7 @@ fn mysql_people(lang: Lang, rows: Vec<Vec<Option<String>>>) -> Harness {
         money: None,
         unpadded: false,
         inherited_default: None,
+        reads: Default::default(),
     };
     let mut st = TableStructure::new(datarig_core::driver::structure::RelationKind::Table);
     st.columns =

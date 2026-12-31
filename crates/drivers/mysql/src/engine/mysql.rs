@@ -64,6 +64,11 @@ impl Family for MySql {
         (String::new(), format!("{OWN_READ_HINTS} "))
     }
 
+    /// The server refuses such an expression.
+    fn virtual_may_vary(&self) -> bool {
+        false
+    }
+
     /// The optimizer hints after its `SELECT` (on the outermost `SELECT`: one in a derived table
     /// is ignored); the lock wait is the shortest the server takes, whatever the session's.
     fn bounded_select(
