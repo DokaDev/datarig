@@ -132,10 +132,12 @@ fn the_plan_screens_in_korean() {
     remember_english("plan_tree_analyze_en_160x45", h.draw(160, 45).backend().buffer());
     h.key(KeyCode::Enter);
     remember_english("plan_detail_en_160x45", h.draw(160, 45).backend().buffer());
-    let mut h = shown_in(Lang::Ko, 18, "parallel.analyze.json");
-    check_localized("plan_tree_analyze_ko_160x45", Lang::Ko, h.draw(160, 45).backend().buffer());
-    h.key(KeyCode::Enter);
-    check_localized("plan_detail_ko_160x45", Lang::Ko, h.draw(160, 45).backend().buffer());
+    for (lang, tag) in [(Lang::Ko, "ko"), (Lang::Ja, "ja")] {
+        let mut h = shown_in(lang, 18, "parallel.analyze.json");
+        check_localized(&format!("plan_tree_analyze_{tag}_160x45"), lang, h.draw(160, 45).backend().buffer());
+        h.key(KeyCode::Enter);
+        check_localized(&format!("plan_detail_{tag}_160x45"), lang, h.draw(160, 45).backend().buffer());
+    }
 }
 
 #[test]

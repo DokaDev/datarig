@@ -340,7 +340,7 @@ fn plus_p_reads_the_clipboard_only_then() {
 /// terminal's own paste, in each language.
 #[test]
 fn plus_p_over_ssh_points_at_the_terminals_paste() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut h = Harness::connected(lang);
         h.app.tab_mut().editor = Editor::new("one");
         let clip = FakeClipboard::attach(&mut h, false, &[("SSH_TTY", "/dev/pts/1")]);
@@ -348,10 +348,10 @@ fn plus_p_over_ssh_points_at_the_terminals_paste() {
         h.keys("\"+p");
         assert_eq!((h.app.tab().editor.text().as_str(), clip.read_count()), ("one", 0));
         let want = match lang {
-            Lang::Ko => ko(datarig_i18n::Label::EditorClipboardNoRead).to_string(),
-            _ => "The clipboard cannot be read through the terminal (OSC 52 only writes to it): paste with the \
-                  terminal's own paste key instead (Cmd+V on macOS, Ctrl+Shift+V in most Linux terminals)"
+            Lang::En => "The clipboard cannot be read through the terminal (OSC 52 only writes to it): paste with the \
+                         terminal's own paste key instead (Cmd+V on macOS, Ctrl+Shift+V in most Linux terminals)"
                 .to_string(),
+            _ => datarig_i18n::I18n::new(lang).label(datarig_i18n::Label::EditorClipboardNoRead).to_string(),
         };
         assert_eq!(notice(&mut h).as_deref(), Some(want.as_str()));
         h.keys("i");
@@ -471,7 +471,7 @@ fn search_prompt_highlight_and_noh() {
 /// each language; the cursor stays.
 #[test]
 fn search_notices_in_each_language() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut h = Harness::connected(lang);
         h.app.tab_mut().editor = Editor::new("one (two)\nthree");
         h.keys("w/");
@@ -592,7 +592,7 @@ fn marks_and_comments_reach_the_editor() {
 /// language; the cursor stays.
 #[test]
 fn mark_notices_in_each_language() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut h = Harness::connected(lang);
         h.app.tab_mut().editor = Editor::new("one\ntwo");
         h.keys("j'z");
@@ -655,7 +655,7 @@ fn ex_commands_through_the_command_line() {
 /// substitutions on more than two.
 #[test]
 fn ex_notices_in_each_language() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut h = Harness::connected(lang);
         h.app.tab_mut().editor = Editor::new("a a a\nb");
         let i18n = datarig_i18n::I18n::new(lang);

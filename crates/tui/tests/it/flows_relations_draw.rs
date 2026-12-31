@@ -1963,3 +1963,37 @@ fn snapshots_of_a_hovered_card() {
         assert_screen!(format!("relations_hover_card_en_{w}x{ht}"), Lang::En, h.draw(w, ht));
     }
 }
+
+#[test]
+fn relations_screens_in_japanese() {
+    let open_in = |lang: Lang| {
+        let mut h = Harness::connected(lang);
+        h.db(DbEvent::Catalog(Ok(shop_types())));
+        h.db(DbEvent::Keys(Ok(shop().done())));
+        h.command("relations shop.orders");
+        h.sent();
+        h.app.prefs.animations = Animations::Off;
+        hide_explorer(&mut h);
+        h
+    };
+    let mut en = open_in(Lang::En);
+    let mut ja = open_in(Lang::Ja);
+    for (w, ht) in [(120, 40), (80, 24)] {
+        remember_english(&format!("relations_canvas_en_{w}x{ht}"), en.draw(w, ht).backend().buffer());
+        check_localized(&format!("relations_canvas_ja_{w}x{ht}"), Lang::Ja, ja.draw(w, ht).backend().buffer());
+    }
+    en.keys("hi");
+    ja.keys("hi");
+    for (w, ht) in [(120, 40), (80, 24)] {
+        remember_english(&format!("relations_detail_en_{w}x{ht}"), en.draw(w, ht).backend().buffer());
+        check_localized(&format!("relations_detail_ja_{w}x{ht}"), Lang::Ja, ja.draw(w, ht).backend().buffer());
+    }
+    en.key(KeyCode::Esc);
+    ja.key(KeyCode::Esc);
+    en.keys("I");
+    ja.keys("I");
+    for (w, ht) in [(120, 40), (80, 24)] {
+        remember_english(&format!("relations_notes_en_{w}x{ht}"), en.draw(w, ht).backend().buffer());
+        check_localized(&format!("relations_notes_ja_{w}x{ht}"), Lang::Ja, ja.draw(w, ht).backend().buffer());
+    }
+}

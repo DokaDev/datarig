@@ -183,7 +183,7 @@
 "import.were_skipped" = "{count} 行をスキップしました: キー ({columns}) がすでに存在していました。他の列は比較も変更もしていません。"
 "import.stopped" = "{file} から {table} へのインポートを停止しました: 1 行も残していません · {elapsed}"
 "import.failed" = "{file} から {table} へのインポートに失敗しました: 1 行も残していません · {elapsed}"
-"import.unknown" = "{file} から {table} へのインポート: コミットされたか不明 · {elapsed}"
+"import.unknown" = "コミットされたか不明 · {file} → {table} · {elapsed}"
 "import.not_in_file" = "{file} から {table} へのインポート: コミットされましたが指定パスのファイルには書き込まれていません · {elapsed}"
 "import.read_again" = "このテーブルを開いているタブは古い表示のままです: r で再読み込みしてください。"
 "import.nothing_kept" = "1 行も残していません: {table} は元のままです。"

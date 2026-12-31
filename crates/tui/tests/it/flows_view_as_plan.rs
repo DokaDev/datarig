@@ -380,14 +380,16 @@ fn the_text_plan_screens_in_korean() {
     remember_english("text_plan_hint_en_100x30", h.draw(W, H).backend().buffer());
     h.keys("P");
     remember_english("text_plan_analyze_confirm_en_100x30", h.draw(W, H).backend().buffer());
-    let mut h = Harness::connected(Lang::Ko);
-    ran(&mut h, "EXPLAIN ANALYZE SELECT * FROM t;", |id| text_page(id, TEXT_PLAN));
-    let screen = h.screen(W, H);
-    let hint = ko_msg(&Msg::PlanAsPlanHint { key: "P".into() });
-    assert!(screen.contains(&hint), "{hint}:\n{screen}");
-    check_localized("text_plan_hint_ko_100x30", Lang::Ko, h.draw(W, H).backend().buffer());
-    h.keys("P");
-    check_localized("text_plan_analyze_confirm_ko_100x30", Lang::Ko, h.draw(W, H).backend().buffer());
+    for (lang, tag) in [(Lang::Ko, "ko"), (Lang::Ja, "ja")] {
+        let mut h = Harness::connected(lang);
+        ran(&mut h, "EXPLAIN ANALYZE SELECT * FROM t;", |id| text_page(id, TEXT_PLAN));
+        let screen = h.screen(W, H);
+        let hint = datarig_i18n::I18n::new(lang).msg(&Msg::PlanAsPlanHint { key: "P".into() }).to_string();
+        assert!(screen.contains(&hint), "{lang:?}: {hint}:\n{screen}");
+        check_localized(&format!("text_plan_hint_{tag}_100x30"), lang, h.draw(W, H).backend().buffer());
+        h.keys("P");
+        check_localized(&format!("text_plan_analyze_confirm_{tag}_100x30"), lang, h.draw(W, H).backend().buffer());
+    }
 }
 
 #[test]

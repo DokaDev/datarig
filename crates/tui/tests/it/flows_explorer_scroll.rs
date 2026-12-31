@@ -467,7 +467,7 @@ fn the_wheel_goes_back_up_over_the_end_of_a_long_list() {
 
 #[test]
 fn pinned_parents_screens() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for (w, hh) in [(120, 40), (80, 24)] {
             let mut h = Harness::connected(lang);
             h.app.icons = IconsSetting::Off;
@@ -475,7 +475,11 @@ fn pinned_parents_screens() {
             open_shop(&mut h);
             h.draw(w, hh);
             wheel(&mut h, w, hh, MouseEventKind::ScrollDown, 6);
-            let tag = if lang == Lang::En { "en" } else { "ko" };
+            let tag = match lang {
+                Lang::En => "en",
+                Lang::Ko => "ko",
+                Lang::Ja => "ja",
+            };
             assert_screen!(format!("explorer_pinned_{tag}_{w}x{hh}"), lang, h.draw(w, hh));
         }
     }

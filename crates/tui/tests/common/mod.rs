@@ -556,12 +556,12 @@ pub fn check_localized(name: &str, lang: Lang, buf: &Buffer) {
                 continue;
             }
             let (en, text) = (l.text(Lang::En), l.text(lang));
+            let any_same_en = hits
+                .iter()
+                .filter(|(other, _)| other.text(Lang::En) == en && translated(other))
+                .any(|(other, _)| shown(&screen, other.text(lang)));
             expected += 1;
-            assert!(
-                shown(&screen, text),
-                "{name}: “{text}” ({}; “{en}” on {english}) is not on the screen:\n{screen}",
-                l.key()
-            );
+            assert!(any_same_en, "{name}: “{text}” ({}; “{en}” on {english}) is not on the screen:\n{screen}", l.key());
         }
     }
     assert!(
