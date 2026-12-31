@@ -365,6 +365,75 @@ async fn the_next_statement_after_a_lost_tunnel_connects_again() {
     assert_eq!(run_log, ["SELECT 40 + 2"], "only the new statement ran");
 }
 
+/// The explorer's session is gone and the last tab is closed: the tunnel closes with it. A statement in the next tab
+/// opens the tunnel again, and is answered.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_statement_after_the_last_session_opens_the_tunnel_again() {
+    let Some(b) = bastion("a_statement_after_the_last_session_opens_the_tunnel_again") else { return };
+    let cutter = Cutter::start((b.host.clone(), b.port)).await;
+    let home = scratch("last-home");
+    let data = scratch("last-data");
+    let profile = ConnectionConfig {
+        name: "behind-bastion".into(),
+        host: "postgres".into(),
+        port: 5432,
+        ssh: Some(SshSettings {
+            enabled: true,
+            host: "127.0.0.1".into(),
+            port: cutter.port,
+            user: "tunnel".into(),
+            auth: SshAuth::Key,
+            key_file: Some(b.fixture.join("id_rsa.pem").display().to_string()),
+            keepalive: Some(1),
+            ..SshSettings::default()
+        }),
+        ..ConnectionConfig::test_db()
+    };
+    let store = Arc::new(MemoryStore::new());
+    store.set(&profile.id.account(), "datarig").unwrap();
+    let id = profile.id;
+    let cfg = Config { connections: vec![profile], ..Config::default() };
+    let mut app = App::new(&cfg, None, Lang::En);
+    app.set_secret_store(store as Arc<dyn SecretStore>);
+    let state = scratch("last-state");
+    app.set_paths(Paths { data: Some(data.to_path_buf()), state: Some(state.to_path_buf()) });
+    // What's new would open over the screen at launch.
+    app.whats_new_paused = true;
+    let h = home.to_path_buf();
+    app.set_env_lookup(Arc::new(move |k: &str| (k == "HOME").then(|| h.display().to_string())));
+    app.set_tunnels(Arc::new(SshTunnels));
+    let (tx, mut rx) = unbounded_channel();
+    app.start(tx, Startup::Normal);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 20, |a| a.overlays.confirm().is_some_and(|c| c.action == ConfirmAction::TrustHostKey))
+        .await;
+    seen(&mut app).await;
+    key(&mut app, KeyCode::Char('y'));
+    pump(&mut app, &mut rx, 20, |a| a.conns.is_connected(id) && !a.tabs.is_empty()).await;
+    let run = |app: &mut App, sql: &str| {
+        app.tab_mut().editor = datarig_tui::widgets::editor::Editor::new(sql);
+        app.execute_current();
+    };
+    let answered = |a: &App, want: &str| {
+        a.tab().exec.running.is_none()
+            && matches!(&a.tab().results, datarig_tui::app::Results::Rows(rs)
+                if matches!(rs.cell(0, 0), datarig_tui::widgets::grid::CellRef::Here(Some(v)) if v == want))
+    };
+    run(&mut app, "SELECT 1");
+    pump(&mut app, &mut rx, 20, |a| answered(a, "1")).await;
+    let (target, generation) = (datarig_tui::app::EventTarget::Meta(id), app.conns.get(id).expect("open").generation);
+    let ev = datarig_core::driver::DbEvent::Lost { error: "terminated".into() };
+    app.on_app_event(AppEvent::Db { target, generation, ev });
+    assert!(app.conns.get(id).is_some_and(|c| c.tunnel.is_some()), "the tab works through it");
+    app.dispatch(datarig_tui::app::action::Action::CloseTab);
+    app.on_tick(Instant::now());
+    assert!(app.conns.get(id).is_some_and(|c| c.tunnel.is_none()), "closed with the last session");
+    app.dispatch(datarig_tui::app::action::Action::NewTab);
+    run(&mut app, "SELECT 40 + 2");
+    pump(&mut app, &mut rx, 30, |a| answered(a, "42")).await;
+    assert!(app.conns.get(id).is_some_and(|c| c.tunnel.is_some()));
+}
+
 /// Two profiles that name the same tunnel preset reach the database behind the bastion through
 /// ONE SSH connection: the proxy in front of the bastion sees one TCP connection for both (and
 /// one host key question was asked). Its loss ends both, each saying why.

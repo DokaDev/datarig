@@ -75,6 +75,14 @@ impl App {
 
     /// A driver event of the session `target` names (its generation already checked).
     pub(in crate::app) fn on_target_event(&mut self, target: EventTarget, ev: DbEvent) {
+        let lost = matches!(ev, DbEvent::Lost { .. }).then(|| self.profile_of_target(target)).flatten();
+        self.target_event(target, ev);
+        if let Some(p) = lost {
+            self.keep_tunnel(p);
+        }
+    }
+
+    fn target_event(&mut self, target: EventTarget, ev: DbEvent) {
         // An answer is a use of the session (a lost one is not).
         if !matches!(ev, DbEvent::Lost { .. }) {
             match target {

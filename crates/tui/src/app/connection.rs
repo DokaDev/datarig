@@ -39,6 +39,7 @@ impl App {
         c.connected = false;
         c.opened = false;
         c.goes_on = None;
+        c.tunnel_kept = false;
         c.connecting = None;
         c.cache_off_said = false;
         c.prompted = false;
@@ -255,9 +256,16 @@ impl App {
             || self.conns.get(id).is_some_and(|c| c.tunnel.is_some())
     }
 
-    /// A tab, an import or an export of profile `id` has a session, or waits for one.
-    fn has_sessions(&self, id: ProfileId) -> bool {
-        self.tabs.iter().any(|t| t.profile == Some(id) && t.exec.session.is_some())
+    /// Something of profile `id` has a session, or waits for one: a tab, a server monitor, a cell's peek, the explorer
+    /// in another database, an import or an export.
+    pub(super) fn has_sessions(&self, id: ProfileId) -> bool {
+        let has = |t: &Tab| {
+            t.exec.session.is_some()
+                || t.doc.monitor.as_ref().is_some_and(|m| m.session.is_some())
+                || t.peek.as_deref().is_some_and(|p| p.own_generation().is_some())
+        };
+        self.tabs.iter().any(|t| t.profile == Some(id) && has(t))
+            || self.conns.auxes().any(|a| a.profile == id && a.session.is_some())
             || self.import_on(id)
             || self.tables_exporting_on(id)
     }
@@ -283,18 +291,37 @@ impl App {
     pub(super) fn close_tunnel_for_attempt(&mut self, id: ProfileId) {
         if !self.works_on(id) {
             self.close_tunnel(id);
-        } else if let Some(c) = self.conns.get_mut(id) {
-            c.tunnel_left = true;
         }
     }
 
-    /// A tunnel that an attempt left open for others closes as the last of them ends, however it does.
+    /// The server ended a session of profile `id`. When it was the last one, and nobody has tried to connect again, the
+    /// tunnel stays for that: a restart of the database costs no new SSH login, or one-time code. It closes for being
+    /// idle, and with a disconnect.
+    pub(super) fn keep_tunnel(&mut self, id: ProfileId) {
+        let last = !self.has_sessions(id);
+        if let Some(c) = self.conns.get_mut(id) {
+            c.tunnel_kept = last && c.opened && c.meta.is_none();
+        }
+    }
+
+    /// Else a tunnel closes with the last session through it, and not before: a tab that is closed, a session that was
+    /// idle, an attempt that ended without a connection. It stays for an attempt that is on its way, and while the
+    /// password is asked for that the server refused.
     pub(super) fn sweep_tunnels(&mut self) {
-        let left = |c: &super::conn::ProfileConn| c.tunnel_left && !c.connected && c.connecting.is_none();
-        let left: Vec<ProfileId> = self.conns.iter().filter(|(_, c)| left(c)).map(|(id, _)| id).collect();
-        for id in left.into_iter().filter(|id| !self.has_sessions(*id)).collect::<Vec<_>>() {
-            self.conns.entry(id).tunnel_left = false;
-            self.close_tunnel(id);
+        let done = |c: &super::conn::ProfileConn| {
+            let waits = c.connected || c.meta.is_some() || c.connecting.is_some() || c.tunnel_wait.is_some();
+            c.tunnel.is_some() && !c.tunnel_kept && !waits
+        };
+        let done: Vec<ProfileId> = self.conns.iter().filter(|(_, c)| done(c)).map(|(id, _)| id).collect();
+        for id in done {
+            if !self.has_sessions(id) && !self.asks_password(id) {
+                self.close_tunnel(id);
+                // Nothing opens through it any more: the next run connects anew, by SSH first.
+                let c = self.conns.entry(id);
+                if c.idle_closed.is_none() {
+                    c.connects_with(None);
+                }
+            }
         }
     }
 
@@ -555,8 +582,8 @@ impl App {
         let Some(name) = self.profile(id).map(|p| p.name.clone()) else { return };
         let c = self.conns.entry(id);
         c.connected = true;
-        c.tunnel_left = false;
         c.opened = true;
+        c.tunnel_kept = false;
         c.error = None;
         c.connecting = None;
         if std::mem::take(&mut c.expand_on_connect) {

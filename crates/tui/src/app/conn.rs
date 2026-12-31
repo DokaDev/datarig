@@ -297,8 +297,8 @@ pub struct ProfileConn {
     pub cache_off_said: bool,
     /// The profile's open SSH tunnel.
     pub tunnel: Option<super::tunnel::ProfileTunnel>,
-    /// An attempt ended, and its tunnel stays only for what else works through it ([`App::sweep_tunnels`]).
-    pub(super) tunnel_left: bool,
+    /// The server ended the last session through the tunnel, which stays for the next connect ([`App::keep_tunnel`]).
+    pub(super) tunnel_kept: bool,
     /// The profile with its database password, waiting for the tunnel to open.
     pub tunnel_wait: Option<ConnectionConfig>,
     /// Why its tunnel ended, while the profile is not connected again.
@@ -385,7 +385,7 @@ impl ProfileConn {
             open_dbs: BTreeSet::new(),
             cache_off_said: false,
             tunnel: None,
-            tunnel_left: false,
+            tunnel_kept: false,
             tunnel_wait: None,
             tunnel_lost: None,
             language: None,
@@ -414,9 +414,9 @@ impl ProfileConn {
 
     /// A run without a session of its own connects first, and opens none by the settings of the last connect:
     /// there was none, it was closed for being idle, or it did not open. A connect that looks at the config
-    /// file may still ask what to open with.
+    /// file may still ask what to open with, and one that waits for its tunnel has nothing to open through.
     pub(super) fn connects_first(&self) -> bool {
-        self.resolved().is_none() || self.idle_closed.is_some() || self.looking.is_some()
+        self.resolved().is_none() || self.idle_closed.is_some() || self.looking.is_some() || self.tunnel_wait.is_some()
     }
 
     /// What the connect goes by, its password too: of the attempt that is on its way or that connected. The one

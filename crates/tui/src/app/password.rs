@@ -466,6 +466,12 @@ impl App {
         }
     }
 
+    /// The password of profile `id` is asked for to connect it, or waits to be.
+    pub(super) fn asks_password(&self, id: ProfileId) -> bool {
+        self.prompt_queue.iter().any(|(of, _)| *of == id)
+            || self.overlays.prompt().is_some_and(|p| p.id == id && matches!(p.purpose, PromptPurpose::Connect))
+    }
+
     /// The first password prompt waiting its turn, once nothing stands in its way: it opens by
     /// itself.
     pub(super) fn next_db_prompt(&mut self) {

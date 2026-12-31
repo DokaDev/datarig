@@ -170,6 +170,7 @@ impl App {
         self.changes_count_tick(now);
         self.tx_idle_tick(now);
         self.idle_tick(now);
+        self.sweep_tunnels();
         // A timer may move what the status bar asks about (an idle transaction rolled back).
         self.sweep_status_ask();
         self.autosave_tick(now);
