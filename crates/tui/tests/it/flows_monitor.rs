@@ -3916,6 +3916,11 @@ fn sql_server_screens_80x24_and_120x40() {
 
 #[test]
 fn monitor_screens_in_japanese() {
+    let rows_with_aborted = || {
+        let mut r = rows();
+        r.push(session(3908, "carol", SessionState::IdleInTxAborted, 120.0, "SELECT 1/0"));
+        r
+    };
     let open_in = |lang: Lang| {
         let mut h = Harness::connected(lang);
         h.driver.monitor.store(true, Ordering::SeqCst);
@@ -3924,14 +3929,21 @@ fn monitor_screens_in_japanese() {
         h.monitor_db(DbEvent::Connected);
         h.monitor_db(DbEvent::Monitor(Ok(pg_format())));
         let first = ticks(&mut h)[0].0;
-        h.monitor_db(DbEvent::MonitorSnapshot { request: first, result: Ok(snapshot(0.0, 1000, rows(), true)) });
+        h.monitor_db(DbEvent::MonitorSnapshot {
+            request: first,
+            result: Ok(snapshot(0.0, 1000, rows_with_aborted(), true)),
+        });
         h.advance(Duration::from_secs(2));
         let second = ticks(&mut h)[0].0;
-        h.monitor_db(DbEvent::MonitorSnapshot { request: second, result: Ok(snapshot(2.0, 1824, rows(), false)) });
+        h.monitor_db(DbEvent::MonitorSnapshot {
+            request: second,
+            result: Ok(snapshot(2.0, 1824, rows_with_aborted(), false)),
+        });
         h
     };
     let mut en = open_in(Lang::En);
     let mut ja = open_in(Lang::Ja);
+    let ja_i18n = datarig_i18n::I18n::new(Lang::Ja);
     for (keys, name) in [
         ("", "overview"),
         ("2", "sessions"),
@@ -3959,7 +3971,18 @@ fn monitor_screens_in_japanese() {
         }
         for (w, ht) in [(120, 40), (80, 24)] {
             remember_english(&format!("monitor_{name}_en_{w}x{ht}"), en.draw(w, ht).backend().buffer());
-            check_localized(&format!("monitor_{name}_ja_{w}x{ht}"), Lang::Ja, ja.draw(w, ht).backend().buffer());
+            let drawn = ja.draw(w, ht);
+            check_localized(&format!("monitor_{name}_ja_{w}x{ht}"), Lang::Ja, drawn.backend().buffer());
+            if name == "sessions" && w == 120 {
+                let wide = ja.draw(160, 45);
+                let text = buffer_text(wide.backend().buffer());
+                for label in
+                    [datarig_i18n::Label::MonitorStateIdleInTx, datarig_i18n::Label::MonitorStateIdleInTxAborted]
+                {
+                    let want = ja_i18n.label(label).to_string();
+                    assert!(text.contains(&want), "wide sessions state column must show {want:?} whole:\n{text}");
+                }
+            }
         }
     }
 }
