@@ -347,13 +347,20 @@ fn the_menu_offers_the_texts_in_two_submenus() {
     assert!(!scopes(&h));
 }
 
-/// The words after a template was put in, in Korean.
+/// The words after a template was put in, in Korean and Japanese.
 #[test]
 fn the_texts_are_worded_in_korean() {
-    let (mut h, _) = orders(Lang::Ko);
-    h.keys("su");
-    let i18n = datarig_i18n::I18n::new(Lang::Ko);
-    let want = i18n.msg(&Msg::ExplorerTemplatePut { statement: "UPDATE".into(), table: "orders".into() }).to_string();
-    let start: String = want.chars().take(12).collect();
-    assert!(h.screen(120, 40).replace(' ', "").contains(&start.replace(' ', "")), "{want}\n{}", h.screen(120, 40));
+    for lang in [Lang::Ko, Lang::Ja] {
+        let (mut h, _) = orders(lang);
+        h.keys("su");
+        let i18n = datarig_i18n::I18n::new(lang);
+        let want =
+            i18n.msg(&Msg::ExplorerTemplatePut { statement: "UPDATE".into(), table: "orders".into() }).to_string();
+        let start: String = want.chars().take(12).collect();
+        assert!(
+            h.screen(120, 40).replace(' ', "").contains(&start.replace(' ', "")),
+            "{lang:?}: {want}\n{}",
+            h.screen(120, 40)
+        );
+    }
 }

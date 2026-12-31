@@ -32,7 +32,7 @@ fn main_layout_160x45_en() {
 
 #[test]
 fn main_layout_80x24() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut h = with_edge_results(lang);
         assert_screen!(format!("main_layout_{}_80x24", lang_tag(lang)), lang, h.draw(80, 24));
     }
@@ -284,7 +284,7 @@ fn autocomplete_popup_alias_columns() {
 
 #[test]
 fn autocomplete_schema_then_tables() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         autocomplete_schema_then_tables_in(lang);
     }
 }
@@ -308,7 +308,7 @@ fn autocomplete_schema_then_tables_in(lang: Lang) {
 /// came with the table's structure), in a small terminal and a large one.
 #[test]
 fn autocomplete_enum_values() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         autocomplete_enum_values_in(lang);
     }
 }
@@ -711,7 +711,7 @@ fn explorer_states(lang: Lang, icons: bool) -> Harness {
 
 #[test]
 fn explorer_folders_states_and_icons() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for (w, hh) in SIZES {
             let mut h = explorer_states(lang, false);
             assert_screen!(format!("explorer_states_{}_{w}x{hh}", lang_tag(lang)), lang, h.draw(w, hh));
@@ -1057,7 +1057,7 @@ fn launched(lang: Lang, cfg: &datarig_core::config::Config) -> Harness {
 
 #[test]
 fn explorer_at_launch_en_ko_sizes() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for (w, hh) in SIZES {
             let mut h = launched(lang, &sample_config(Some("分析-replica")));
             let t = h.draw(w, hh);
@@ -1108,7 +1108,7 @@ fn welcome_panel_en_ko() {
 
 #[test]
 fn explorer_connect_error_on_the_node() {
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         let mut h = launched(lang, &sample_config(None));
         h.key(KeyCode::Enter);
         h.db(DbEvent::ConnectFailed { error: refused(), auth: false });
@@ -2501,5 +2501,37 @@ fn check_localized_skips_subsumed_short_label_but_keeps_standalone_one() {
 
         let loc_with_standalone = Buffer::with_lines([long_loc.as_str(), short_loc.as_str()]);
         common::check_localized(&format!("standalone_short_{tag}"), lang, &loc_with_standalone);
+    }
+}
+
+/// When two catalog labels share the exact same English text with different contextual
+/// translations (such as `setting.cursor_shape.off` and `setting.background.terminal`),
+/// `check_localized` accepts whichever translation is on the screen and still fails if neither is.
+#[test]
+fn check_localized_accepts_either_translation_for_shared_english_label() {
+    use datarig_i18n::{I18n, Label};
+    use ratatui::buffer::Buffer;
+
+    let en = I18n::new(Lang::En);
+    let shared_en = en.label(Label::SettingCursorShapeOff).to_string();
+    assert_eq!(shared_en, en.label(Label::SettingBackgroundTerminal).to_string());
+    let en_buf = Buffer::with_lines([shared_en.as_str()]);
+    common::remember_english("shared_en_label_en", &en_buf);
+
+    for lang in [Lang::Ko, Lang::Ja] {
+        let i18n = I18n::new(lang);
+        let first = i18n.label(Label::SettingCursorShapeOff).to_string();
+        let second = i18n.label(Label::SettingBackgroundTerminal).to_string();
+        let unrelated = i18n.label(Label::ChartUnsuitableNoRows).to_string();
+        assert_ne!(first, second);
+        let tag = lang_tag(lang);
+
+        common::check_localized(&format!("shared_en_label_{tag}"), lang, &Buffer::with_lines([first.as_str()]));
+        common::check_localized(&format!("shared_en_label_{tag}"), lang, &Buffer::with_lines([second.as_str()]));
+
+        let neither = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            common::check_localized(&format!("shared_en_label_{tag}"), lang, &Buffer::with_lines([unrelated.as_str()]));
+        }));
+        assert!(neither.is_err(), "{lang:?}: screen missing every translation of a shared English label must fail");
     }
 }

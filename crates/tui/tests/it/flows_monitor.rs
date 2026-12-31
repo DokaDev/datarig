@@ -3913,3 +3913,53 @@ fn sql_server_screens_80x24_and_120x40() {
         insta::assert_snapshot!(format!("monitor_{name}_mssql_120x40"), h.screen(120, 40));
     }
 }
+
+#[test]
+fn monitor_screens_in_japanese() {
+    let open_in = |lang: Lang| {
+        let mut h = Harness::connected(lang);
+        h.driver.monitor.store(true, Ordering::SeqCst);
+        h.sent();
+        h.command("monitor");
+        h.monitor_db(DbEvent::Connected);
+        h.monitor_db(DbEvent::Monitor(Ok(pg_format())));
+        let first = ticks(&mut h)[0].0;
+        h.monitor_db(DbEvent::MonitorSnapshot { request: first, result: Ok(snapshot(0.0, 1000, rows(), true)) });
+        h.advance(Duration::from_secs(2));
+        let second = ticks(&mut h)[0].0;
+        h.monitor_db(DbEvent::MonitorSnapshot { request: second, result: Ok(snapshot(2.0, 1824, rows(), false)) });
+        h
+    };
+    let mut en = open_in(Lang::En);
+    let mut ja = open_in(Lang::Ja);
+    for (keys, name) in [
+        ("", "overview"),
+        ("2", "sessions"),
+        ("j\n", "details"),
+        ("\x1b3", "locks"),
+        ("4", "replication"),
+        ("i", "server"),
+    ] {
+        for ch in keys.chars() {
+            match ch {
+                '\n' => {
+                    en.key(KeyCode::Enter);
+                    ja.key(KeyCode::Enter);
+                }
+                '\x1b' => {
+                    en.key(KeyCode::Esc);
+                    ja.key(KeyCode::Esc);
+                }
+                c => {
+                    let s = c.to_string();
+                    en.keys(&s);
+                    ja.keys(&s);
+                }
+            }
+        }
+        for (w, ht) in [(120, 40), (80, 24)] {
+            remember_english(&format!("monitor_{name}_en_{w}x{ht}"), en.draw(w, ht).backend().buffer());
+            check_localized(&format!("monitor_{name}_ja_{w}x{ht}"), Lang::Ja, ja.draw(w, ht).backend().buffer());
+        }
+    }
+}

@@ -53,8 +53,10 @@ fn the_hint_line_offers_the_peek_first_and_names_its_table() {
     // `id`: no key of its own, but `order_items` and `shipments` reference the order.
     h.keys("h");
     assert_eq!(first_hint(&h), ("K".into(), "peek at 2 tables".into()));
-    h.app.i18n.set_lang(Lang::Ko);
-    assert_eq!(first_hint(&h).1, h.app.i18n.msg(&datarig_i18n::Msg::HintPeekAtTables { count: 2 }).to_string());
+    for lang in [Lang::Ko, Lang::Ja] {
+        h.app.i18n.set_lang(lang);
+        assert_eq!(first_hint(&h).1, h.app.i18n.msg(&datarig_i18n::Msg::HintPeekAtTables { count: 2 }).to_string());
+    }
     let h = orders(None, 1);
     assert_eq!(peek_hint(&h), None, "NULL references nothing");
     // While a search is on, its own keys come first.
