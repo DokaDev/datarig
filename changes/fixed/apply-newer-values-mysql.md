@@ -7,3 +7,6 @@
   the changes are applied.
 - MySQL, MariaDB: a cell with a very long text can be edited, and its row deleted. Before, datarig said that it can't
   apply the change.
+- **Worth checking.** MySQL, MariaDB: the time zone is also checked when a table without a key has a virtual column
+  computed from a `TIMESTAMP` and the query shows only that column. Before, another row could be changed or deleted if
+  the session's time zone was changed after the query ran.

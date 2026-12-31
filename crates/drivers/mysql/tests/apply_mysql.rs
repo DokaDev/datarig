@@ -1172,7 +1172,9 @@ async fn a_row_whose_virtual_column_changes_by_itself_is_deleted() {
     let plan = e.plan(&mut c, &b, &[]).await;
     use edit::Unchecked::Anew;
     assert_eq!(plan.unchecked.iter().copied().collect::<Vec<_>>(), [(3, Anew), (4, Anew)]);
-    assert!(plan.steps[0].sql.contains("`twice`"), "{}", plan.steps[0].sql);
+    // After the time zone, on which such a column may depend.
+    assert!(matches!(plan.steps[0].expect, Expect::Zone(_)), "{}", plan.steps[0].sql);
+    assert!(plan.steps[1].sql.contains("`twice`"), "{}", plan.steps[1].sql);
     c.apply(plan.steps, ApplyTx::Commit).await.expect("nobody changed the row");
     assert_eq!(cells(&c.rows(&format!("SELECT id FROM {}", t.q())).await), [[Some("2")]]);
 }
@@ -1321,6 +1323,45 @@ async fn another_row_is_never_changed_in_place_of_the_one_read() {
     side.disconnect().await.unwrap();
 }
 
+/// A column computed from a `TIMESTAMP` at each read is shown in the session's time zone as well, whatever its type,
+/// and the result need not show the `TIMESTAMP`: a row found by it is changed only in the zone it was read in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_found_by_a_column_computed_from_a_timestamp_is_changed_only_in_its_time_zone() {
+    let name = "a_row_found_by_a_column_computed_from_a_timestamp_is_changed_only_in_its_time_zone";
+    let Some(url) = url(name) else { return };
+    for (i, ty) in ["DATETIME", "VARCHAR(40)", "DATE", "BIGINT"].into_iter().enumerate() {
+        let of = match ty {
+            "BIGINT" => "HOUR(s)",
+            _ => "s",
+        };
+        let ddl = format!("CREATE TABLE {{t}} (s TIMESTAMP NOT NULL, d {ty} AS ({of}) VIRTUAL, x INT)");
+        let t = Table::make(&url, &format!("computed{i}"), &[&ddl]).await;
+        for delete in [true, false] {
+            let mut c = Conn::open(&url, SessionRole::Query, false).await;
+            c.ok("SET time_zone = '+00:00'").await;
+            c.ok(&format!("DELETE FROM {}", t.q())).await;
+            // Nine hours on, the second looks as the first did.
+            let rows = "('2026-01-02 20:00:00', 1), ('2026-01-01 11:00:00', 1), ('2026-01-02 11:00:00', 1)";
+            c.ok(&format!("INSERT INTO {} (s, x) VALUES {rows}", t.q())).await;
+            let e = Editing::new(&url, &mut c, &t, &format!("SELECT d, x FROM {} ORDER BY s DESC", t.q())).await;
+            let mut b = EditBatch::new();
+            match delete {
+                true => b.delete(&[0], e.orig()),
+                false => b.set(&[(0, 1)], &text("2"), e.orig()),
+            };
+            c.ok("SET time_zone = '+09:00'").await;
+            // Whether another row fits or none does: nothing is written.
+            if let Ok(plan) = e.try_plan(&mut c, &b, &[]).await {
+                let got = c.apply(plan.steps, ApplyTx::Commit).await.unwrap_err();
+                let want = ApplyFailure { step: Some(0), why: ApplyError::Zone { got: "+09:00".into() } };
+                assert_eq!(got, want, "{ty}, delete: {delete}");
+            }
+            let left = c.rows(&format!("SELECT COUNT(*), SUM(x) FROM {}", t.q())).await;
+            assert_eq!(cells(&left), [[Some("3"), Some("3")]], "{ty}, delete: {delete}");
+        }
+    }
+}
+
 /// Rows that no key finds, many of them the same, and random changes of them, each of just one: as many rows are
 /// changed as were asked for, each by the changes made to it, or none is. A text is short, long, or too long for a
 /// statement, and may differ in its last character alone.
@@ -1346,19 +1387,19 @@ async fn each_change_of_one_of_equal_rows_goes_to_a_row_of_its_own() {
         // What the table has to hold after it: each row with its own changes.
         let mut want = e.rows.clone();
         let mut b = EditBatch::new();
-        for row in 0..e.rows.len() {
+        for (row, want) in want.iter_mut().enumerate() {
             match random(4) {
                 0 => {}
                 1 => {
                     b.delete(&[row], e.orig());
-                    want[row].clear();
+                    want.clear();
                 }
                 n => {
                     for _ in 0..n - 1 {
                         let column = random(3);
                         let new = (100 * round + 10 * row + column + 1000).to_string();
                         b.set(&[(row, column)], &text(&new), e.orig());
-                        want[row][column] = Some(new);
+                        want[column] = Some(new);
                     }
                 }
             }

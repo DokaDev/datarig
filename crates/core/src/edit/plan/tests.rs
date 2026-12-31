@@ -958,6 +958,10 @@ fn the_time_zone_is_read_first_where_a_moment_takes_part() {
     keyed_by.columns[0].as_mut().unwrap().kind = ValueKind::TimestampTz;
     let mut other = keyed();
     other.columns[1].as_mut().unwrap().kind = ValueKind::TimestampTz;
+    // Computed at each read, perhaps from a moment that the result does not show; not one that is stored.
+    let [mut computed, mut stored] = [keyed(), keyed()];
+    computed.columns[1].as_mut().unwrap().column.fill = ColumnFill::Virtual("ts".into());
+    stored.columns[1].as_mut().unwrap().column.fill = ColumnFill::Stored("ts".into());
     let edit = |c: usize| {
         let mut b = EditBatch::new();
         b.set(&[(4, c)], &text("2"), orig);
@@ -979,6 +983,9 @@ fn the_time_zone_is_read_first_where_a_moment_takes_part() {
         (&other, edit(1), true),
         (&other, edit(2), false),
         (&other, delete(), true),
+        (&computed, delete(), true),
+        (&computed, edit(2), false),
+        (&stored, delete(), false),
         (&other, add(text("a")), true),
         (&other, add(Value::Null), false),
     ];

@@ -643,10 +643,14 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
 }
 
 /// The first change of `b` that finds, compares or sets a value which stands for a moment and is shown in the
-/// session's time zone.
+/// session's time zone. A column computed at each read may come from one, or from a number by the time zone
+/// (`FROM_UNIXTIME`), whatever its own type, and the result need not show that one.
 fn zoned(t: &EditTarget, b: &EditBatch) -> Option<Origin> {
     let zoned = |c: usize| {
-        t.columns.get(c).and_then(Option::as_ref).is_some_and(|c| c.kind == crate::driver::ValueKind::TimestampTz)
+        t.columns.get(c).and_then(Option::as_ref).is_some_and(|c| {
+            let computed = matches!(c.column.fill, crate::driver::structure::ColumnFill::Virtual(_));
+            c.kind == crate::driver::ValueKind::TimestampTz || computed
+        })
     };
     let (Identity::Key { columns: found, .. } | Identity::Values { columns: found, .. }) = &t.identity;
     let row = |e: &RowEdit| {
