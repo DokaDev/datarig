@@ -2,7 +2,7 @@
 //! export dialog, and its progress view (at the end, its summary): a line per table with its
 //! state, the counts, the rows and the time, the folder, then Hide and Stop (Close).
 
-use crate::app::export::{CheckLine, TableRun, TableState, TablesJob, clock};
+use crate::app::export::{CheckLine, TableCounts, TableRun, TableState, TablesJob, clock};
 use crate::app::export_form::ExportField;
 use crate::app::overlay::OverlayKind;
 use crate::app::{App, Level};
@@ -182,12 +182,12 @@ fn line_name(r: &TableRun) -> String {
 /// what was exported, failed and not, the rows, the bytes and the time.
 fn head(app: &App, j: &TablesJob, now: std::time::Instant) -> String {
     let i18n = &app.i18n;
-    let (done, failed, skipped) = j.counts();
+    let TableCounts { done, failed, stopped, skipped } = j.counts();
     let elapsed = clock(j.ended.unwrap_or(now).saturating_duration_since(j.started));
     let rows = i18n.msg(&Msg::ExportTablesHeadRows { count: j.rows() }).to_string();
     if j.ended.is_none() {
         let mut s = i18n
-            .msg(&Msg::ExportTablesHeadRunning { count: done + failed, total: j.tables.len().to_string() })
+            .msg(&Msg::ExportTablesHeadRunning { count: done + failed + stopped, total: j.tables.len().to_string() })
             .to_string();
         s.push_str(&format!(" · {rows} · {elapsed}"));
         if failed > 0 {
@@ -198,6 +198,9 @@ fn head(app: &App, j: &TablesJob, now: std::time::Instant) -> String {
     let mut parts = vec![i18n.msg(&Msg::ExportTablesHeadExported { count: done }).to_string()];
     if failed > 0 {
         parts.push(i18n.msg(&Msg::ExportTablesHeadFailed { count: failed }).to_string());
+    }
+    if stopped > 0 {
+        parts.push(i18n.msg(&Msg::ExportTablesHeadStopped { count: stopped }).to_string());
     }
     if skipped > 0 {
         parts.push(i18n.msg(&Msg::ExportTablesHeadSkipped { count: skipped }).to_string());

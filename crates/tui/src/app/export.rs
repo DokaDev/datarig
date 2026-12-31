@@ -60,7 +60,8 @@ mod explorer;
 mod tables;
 pub use explorer::{CheckLine, Checklist, Parts, READ_AHEAD, TablesForm, TablesProgress, clock};
 pub use tables::{
-    TableRun, TableState, TablesConfirm, TablesEvent, TablesJob, TablesRefused, TablesRequest, TablesTarget,
+    TableCounts, TableRun, TableState, TablesConfirm, TablesEvent, TablesJob, TablesRefused, TablesRequest,
+    TablesTarget,
 };
 
 /// Rows the driver sends in one batch, and rows read from a result's store at a time.
@@ -1705,6 +1706,8 @@ impl App {
         if self.tabs.get(tab).is_some() {
             self.tab_status(tab, notice.clone());
         } else {
+            // No Messages of a tab keep it.
+            self.notices.push(notice.clone());
             self.show_status(notice.clone());
         }
         if self.tab().id == tab || self.tabs.get(tab).is_none() {

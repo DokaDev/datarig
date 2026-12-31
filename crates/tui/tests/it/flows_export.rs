@@ -861,6 +861,37 @@ fn a_writer_that_fails_sends_no_cancel_to_the_server() {
 }
 
 #[test]
+fn a_disconnect_during_an_export_says_both() {
+    for delete in [false, true] {
+        let dir = scratch(if delete { "delete-says" } else { "disconnect-says" });
+        let mut h = Harness::connected(Lang::En);
+        first_page(&mut h, 10, true);
+        h.sent();
+        h.command(&format!("export {}", dir.join("x.csv").display()));
+        let (_, _, _, sink) = wait_export(&mut h);
+        if delete {
+            h.key(KeyCode::BackTab);
+            h.goto("local-pg");
+            h.keys("d");
+        } else {
+            h.keys(" cx");
+        }
+        h.keys("y");
+        let want = if delete { "Deleted local-pg" } else { "Disconnected from local-pg" };
+        assert!(h.status(160, 45).contains(want), "{}", h.status(160, 45));
+        // The writer's own late word changes nothing.
+        h.app.pump_exports(Duration::from_millis(300));
+        assert!(h.status(160, 45).contains(want), "{}", h.status(160, 45));
+        // Where the rows are stays in the Messages: of the tab, or of the app when the tab went.
+        let kept = |n: &&datarig_tui::app::Notice| n.render(&h.app.i18n).to_string().contains("x.csv.partial");
+        let of_tab = h.app.tab().exec.run.notes.iter().filter(kept).count();
+        let of_app = h.app.notices.iter().filter(kept).count();
+        assert_eq!((of_tab, of_app), if delete { (0, 1) } else { (1, 0) }, "delete {delete}");
+        drop(sink);
+    }
+}
+
+#[test]
 fn a_cancelled_export_whose_session_closes_says_cancelled_at_once() {
     let dir = scratch("cancel-closed");
     let mut h = Harness::connected(Lang::En);

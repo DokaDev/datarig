@@ -359,7 +359,11 @@ fn a_cancel_stops_the_table_being_written_and_the_rest() {
     let partial = dir.join("out").join("b.csv.partial");
     assert!(matches!(&s[1], TableState::Cancelled { rows: 4, partial: Some(p) } if *p == partial), "{s:?}");
     assert_eq!(s[2], TableState::NotRun);
-    assert_eq!(h.app.tables_export().unwrap().counts(), (1, 1, 1));
+    let c = h.app.tables_export().unwrap().counts();
+    assert_eq!((c.done, c.failed, c.stopped, c.skipped), (1, 0, 1, 1), "stopped, not failed");
+    let said = "Export stopped at b: 1 table exported, 0 failed, 1 not exported";
+    assert_eq!(status_text(&h), said);
+    assert!(h.app.tables_status_shown(), "a click there shows it");
     assert!(!h.app.stop_tables_export(), "nothing runs any more");
 }
 
@@ -458,4 +462,47 @@ fn quit_disconnect_and_delete_count_the_job() {
     let s = states(&h);
     assert!(matches!(s[0], TableState::Cancelled { rows: 0, partial: None }), "{s:?}");
     assert_eq!(s[1], TableState::NotRun);
+    // Both are said: the disconnect in the status bar, how the export ended in the Messages.
+    assert!(h.status(160, 45).contains("Disconnected from local-pg"), "{}", h.status(160, 45));
+    let kept = "Export stopped at a: 0 tables exported, 0 failed, 1 not exported";
+    assert!(h.app.notices.iter().any(|n| *n.render(&h.app.i18n) == *kept), "{:?}", h.app.notices);
+}
+
+/// Closed while a table is written: how far it got is not said any more, neither from before the
+/// close nor by what its writer still sends.
+#[test]
+fn a_closed_connection_leaves_no_progress_in_the_status_bar() {
+    // Also deleted with a tab of another connection shown, which stays.
+    for (delete, elsewhere) in [(false, false), (true, false), (true, true)] {
+        let dir = scratch(&format!("progress-{delete}-{elsewhere}"));
+        let mut cfg = test_db_config();
+        let other = datarig_core::profile::ConnectionConfig { name: "other".into(), ..Default::default() };
+        cfg.connections.push(other);
+        let mut h = Harness::connected_with(&cfg, Lang::En);
+        if elsewhere {
+            let (tab, other) = (h.app.tab().id, h.app.profiles[1].id);
+            h.app.tabs.bind(tab, Some(other));
+        }
+        h.app.start_tables_export(request(&h, &dir, &["a", "b"])).unwrap();
+        answer_structure(&mut h, "a", true);
+        answer_peek(&mut h, Ok(()));
+        let (_, _, _, sink) = export_sent(&mut h);
+        let feeder = feed(sink, 5);
+        pump_until(&mut h, "the rows", |h| matches!(states(h)[0], TableState::Running { rows: 6, .. }));
+        assert_eq!(status_text(&h), "Exporting 1/2 a · 6 rows");
+        // More rows that the writer has not told of yet.
+        let sink = feeder.join().unwrap();
+        sink.blocking_send(ExportBatch::Rows(rows(6, 3))).unwrap();
+        h.explore("local-pg");
+        h.keys(if delete { "d" } else { " cx" });
+        assert_eq!(h.overlay_kind(), Some(OverlayKind::Confirm), "asks first");
+        h.keys("y");
+        pump_until(&mut h, "the end", ended);
+        drop(sink);
+        let s = states(&h);
+        assert!(matches!(s[0], TableState::Cancelled { rows: 6..=9, partial: Some(_) }), "{s:?}");
+        let said = status_text(&h);
+        assert!(!said.contains("Exporting"), "delete: {delete}, elsewhere: {elsewhere}: {said}");
+        assert_eq!(said.contains("Disconnected from local-pg"), !delete, "{said}");
+    }
 }
