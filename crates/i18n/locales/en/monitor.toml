@@ -352,7 +352,7 @@
 "monitor.act.why.only_grant" = "needs {grants}, for the sessions of its own login too"
 "monitor.act.why.superuser" = "a superuser's session: only a superuser may signal it"
 "monitor.act.why.system_user" = "the session's account holds SYSTEM_USER: only an account with it may stop it"
-"monitor.act.why.grant_or_system_user" = "needs {grants} for another account's session, or SYSTEM_USER when that account holds it"
+"monitor.act.why.grant_or_system_user" = "needs {grants} for another account's session, and also SYSTEM_USER when that account holds it"
 "monitor.act.why.service" = "a session of the provider's own service"
 "monitor.act.why.procedure" = "this account may not run {procedure}"
 "monitor.act.why.rds_long_user" = "the provider's kill procedures on this version fail for user names longer than 16 characters"

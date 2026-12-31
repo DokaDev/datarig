@@ -1190,7 +1190,8 @@ async fn a_read_only_profile_sends_no_action() {
 
 /// An account without `CONNECTION_ADMIN` is refused another account's session and told the
 /// privilege (a self-managed server has no procedure to fall back on); one with it is refused
-/// a session holding `SYSTEM_USER`; an account may stop its own sessions without either.
+/// a session holding `SYSTEM_USER`, and so is one with `SYSTEM_USER` alone: it takes both. An account may stop its
+/// own sessions without either.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refusal_names_what_would_allow_it() {
     let Some((url, admin_url)) = urls("a_refusal_names_what_would_allow_it") else { return };
@@ -1243,9 +1244,6 @@ async fn a_refusal_names_what_would_allow_it() {
         privileged.act(ActionKind::Cancel, &root_target).await,
         ActionOutcome::NotSent(NotSent::Refused(Denied::GrantOrSystemUser(&["CONNECTION_ADMIN"])))
     );
-    admin.query_drop(format!("KILL QUERY {root_id}")).await.expect("kill");
-    root_sleep.await.expect("the sleep ends");
-
     // The account's own session: no privilege needed.
     let mut own = Conn::open(&as_user(&url, &plain, &password), SessionRole::Query, &format!("{tag}o")).await;
     let own_sleep = own.send("SELECT SLEEP(60)");
@@ -1256,6 +1254,21 @@ async fn a_refusal_names_what_would_allow_it() {
         ActionOutcome::Acknowledged { via: Via::Standard }
     );
     assert!(own.answer(own_sleep).await.is_err());
+
+    // SYSTEM_USER alone does not do either, and with both it does (a session keeps the privileges it started with).
+    for user in [&plain, &admin_user] {
+        admin.query_drop(format!("GRANT SYSTEM_USER ON *.* TO '{user}'@'%'")).await.expect("grant");
+    }
+    for (user, allowed) in [(&plain, false), (&admin_user, true)] {
+        let (mut both, my) = Conn::monitor(&as_user(&url, user, &password), &format!("{tag}{allowed}")).await;
+        let root_target = target_of(&my, &both.sleeping(root_id).await);
+        let want = match allowed {
+            true => ActionOutcome::Acknowledged { via: Via::Standard },
+            false => ActionOutcome::NotSent(NotSent::Refused(Denied::GrantOrSystemUser(&["CONNECTION_ADMIN"]))),
+        };
+        assert_eq!(both.act(ActionKind::Cancel, &root_target).await, want, "CONNECTION_ADMIN too: {allowed}");
+    }
+    root_sleep.await.expect("the sleep ends");
     drop((monitor, privileged, own));
 }
 

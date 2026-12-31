@@ -2506,6 +2506,11 @@ fn refusals_and_failures_are_said_and_not_followed_up() {
             ActionOutcome::NotSent(NotSent::Refused(Denied::Grant(&["pg_signal_backend"]))),
             "Refused by the server: needs one of pg_signal_backend (or the session's own role)",
         ),
+        (
+            ActionOutcome::NotSent(NotSent::Refused(Denied::GrantOrSystemUser(&["CONNECTION_ADMIN"]))),
+            "Refused by the server: needs CONNECTION_ADMIN for another account's session, and also SYSTEM_USER when \
+             that account holds it",
+        ),
         (ActionOutcome::Failed(DbError::Server("boom".into())), "Not sent: "),
         (
             ActionOutcome::NotSent(NotSent::Unidentified),

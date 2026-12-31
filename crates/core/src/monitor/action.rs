@@ -467,8 +467,8 @@ pub enum Denied {
     /// MySQL: the target holds `SYSTEM_USER`, which only an account with it may stop.
     SystemUserTarget,
     /// MySQL `KILL` refused (1095): the account lacks one of these grants for another
-    /// account's session, or the target's account holds `SYSTEM_USER` and this one does not
-    /// (the server answers both alike).
+    /// account's session, or the target's account holds `SYSTEM_USER`, which it needs as well then, and
+    /// this one does not (the server answers both alike).
     GrantOrSystemUser(&'static [&'static str]),
     /// The session is the provider's own (its account is one of the route's service users).
     ServiceSession,

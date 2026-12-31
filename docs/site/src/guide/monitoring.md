@@ -343,8 +343,8 @@ On managed services:
 
 The provider is read from the server: on PostgreSQL Amazon RDS, Aurora, Google Cloud SQL,
 AlloyDB and Azure are recognised, on MySQL Amazon RDS and Aurora. Another managed MySQL service
-is treated as a self-managed server: plain `KILL`, and a refusal names `CONNECTION_ADMIN` (or
-`SYSTEM_USER`, when the session's account holds it).
+is treated as a self-managed server: plain `KILL`, and a refusal names `CONNECTION_ADMIN` (and
+`SYSTEM_USER` as well, when the session's account holds it).
 
 When the server refuses to signal a session of the provider's own service accounts
 (`rdsadmin`, `cloudsqladmin` and `azuresu` on PostgreSQL, `rdsadmin` and `azure_superuser` on
