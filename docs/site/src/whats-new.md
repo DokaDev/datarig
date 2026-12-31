@@ -13,7 +13,7 @@ What changed in each release, newest first. For 0.36.0 and earlier, see the rele
 
 datarig then closed the sessions of the tabs as well. The server rolled back what was not committed, and queries, exports and imports on that connection stopped. What the server rolled back cannot be brought back, so if this may have happened to you, look whether your last changes are in the database.
 
-Now connecting again leaves those sessions alone, also when it fails or is cancelled. A disconnect or reconnect that you ask for still closes them, and it asks first when a transaction is open or something runs. SQL Server was not affected. The details are in [#1368](https://github.com/DokaDev/datarig/issues/1368).
+Now connecting again leaves those sessions alone, also when it fails or is cancelled. A disconnect or reconnect that you ask for still closes them, and it asks first when a transaction is open or something runs. With `idle_disconnect` set, sessions that nothing used for that long are closed without a question, and an open transaction is rolled back, as before. SQL Server was not affected. The details are in [#1368](https://github.com/DokaDev/datarig/issues/1368).
 
 **Japanese needs a reader.** Every text has a Japanese translation now. Thank you, @Ogunaru, for this work. Japanese cannot be chosen yet: first a native speaker has to read the warnings and the questions before something is changed or deleted. If you would like to do that, please write in [#1266](https://github.com/DokaDev/datarig/issues/1266).
 
@@ -25,8 +25,9 @@ Now connecting again leaves those sessions alone, also when it fails or is cance
 - When the server ended only the explorer's session of a connection, connecting it again (`Enter` or expanding it in
   the explorer, a new console, the server monitor, `→` in quick connect) closed the sessions of its tabs too, and the
   server rolled back their open transactions without a word. Now they stay, also when the reconnect fails or is
-  cancelled, and so do an import and an export that run. A disconnect or reconnect that you ask for still closes them, and it asks first when a
-  transaction is open or something runs.
+  cancelled, and so do an import and an export that run. A disconnect or reconnect that you ask for still closes them,
+  and it asks first when a transaction is open or something runs. With `idle_disconnect` set, sessions that nothing
+  used for that long are closed without a question, and an open transaction is rolled back, as before.
 
 ## 0.68.1 (2026-12-31)
 
