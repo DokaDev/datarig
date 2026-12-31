@@ -298,6 +298,9 @@ type ClassOf<'a> = &'a dyn Fn(usize, usize, &str) -> Option<StorageClass>;
 struct Located {
     /// The condition of its write: the row's identity, and the values compared exactly.
     find: Where,
+    /// `find` has every value that compares exactly. Where all do (as for a choice, [`super::Duplicates::Choose`]),
+    /// the rows it finds are the same in all of them, and one that a write of the Apply changed is no longer found.
+    exact: bool,
     /// The conditions of its checks, all of which have to hold: the write's with what is compared by its class
     /// ([`EditSql::eq_class`]), and further ones for what does not fit into one statement. The write goes
     /// without these: the Apply holds what it checked, and a change that a trigger of its own made to the row
@@ -400,6 +403,7 @@ fn locate(
     let fits = !long && exact.iter().map(|(_, one, ..)| one.len()).sum::<usize>() + size(&key) + set <= MOST;
     let first = exact.first().map(|(c, ..)| *c);
     let mut room = CHECK;
+    let values = exact.len();
     for (c, one, by_class, in_part) in exact {
         // Too long for one statement: each in pieces, where the format has them. What finds a row without a key
         // stays as far as there is room.
@@ -417,6 +421,7 @@ fn locate(
             _ => find.push(one),
         }
     }
+    let exact = find.len() == key.len() + values;
     if let Some(column) = first.filter(|_| find.is_empty()) {
         return Err(PlanError::Doubt { row, column, why: Unchecked::Long });
     }
@@ -436,7 +441,8 @@ fn locate(
     }
     checks.push(now);
     let all = |parts| Where::all(parts).ok_or_else(|| internal("an empty condition"));
-    Ok(Located { find: all(find)?, checks: checks.into_iter().map(all).collect::<Result<_, _>>()?, again, unchecked })
+    let checks = checks.into_iter().map(all).collect::<Result<_, _>>()?;
+    Ok(Located { find: all(find)?, exact, checks, again, unchecked })
 }
 
 fn internal(what: &str) -> PlanError {
@@ -552,7 +558,7 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
     let twins = twins(t, b);
     for (row, e) in b.rows() {
         let origin = Origin::Row(row);
-        let (Located { find: w, checks: all, again, unchecked: not }, n, scope) =
+        let (Located { find: w, checks: all, again, unchecked: not, .. }, n, scope) =
             row_checks(t, row, e, f, facts, &twins)?;
         unchecked.extend(not);
         for (i, w) in all.iter().enumerate() {
@@ -711,6 +717,9 @@ fn row_checks(
             Some(1) => (1, Scope::All),
             Some(k) => match (duplicates, facts.choices.get(&row)) {
                 (Duplicates::Refuse, _) => return Err(PlanError::Ambiguous { row, matches: k }),
+                // They may differ in a value that the count does not have, and the write of one of them could take a
+                // row that another write of the Apply changed in it.
+                _ if !w.exact => return Err(PlanError::Ambiguous { row, matches: k }),
                 (Duplicates::Unseen, _) => return Err(PlanError::Unseen { row, matches: k }),
                 (Duplicates::Withheld, _) => {
                     let why = t.withheld.clone().unwrap_or(Why::NotChecked);

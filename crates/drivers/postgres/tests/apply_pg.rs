@@ -1160,6 +1160,71 @@ async fn two_changes_never_go_to_one_row() {
     c.apply(plan.steps, ApplyTx::Commit).await.1.expect("nobody changed it");
 }
 
+/// Rows that no key finds, many of them the same, and random changes of them, each of just one: as many rows are
+/// changed as were asked for, each by the changes made to it, or none is. A text is short, long, or too long for a
+/// statement, and may differ in its last character alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_change_of_one_of_equal_rows_goes_to_a_row_of_its_own() {
+    let Some(url) = pg_url("each_change_of_one_of_equal_rows_goes_to_a_row_of_its_own") else { return };
+    let t = table("each");
+    let _g = Guard(url.clone(), format!("DROP TABLE IF EXISTS public.{t}"));
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    let mut seed: u64 = 1326;
+    let mut random = |n: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize % n
+    };
+    let (mut applied, mut refused) = (0, 0);
+    for round in 0..60 {
+        let length = [5, 150_000, 300_000][round % 3];
+        c.ok(&format!("DROP TABLE IF EXISTS public.{t}")).await;
+        c.ok(&format!("CREATE TABLE public.{t} (a int, u text, w text)")).await;
+        for _ in 0..2 + random(4) {
+            let (a, end) = (random(2), random(3).min(1));
+            c.ok(&format!("INSERT INTO public.{t} VALUES ({a}, repeat('m', {length}) || '{end}', 'w')")).await;
+        }
+        let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM public.{t}")).await;
+        // What the table has to hold after it: each row with its own changes.
+        let mut want = e.rows.clone();
+        let mut b = EditBatch::new();
+        for (row, want) in want.iter_mut().enumerate() {
+            match random(4) {
+                0 => {}
+                1 => {
+                    b.delete(&[row], e.orig());
+                    want.clear();
+                }
+                n => {
+                    for _ in 0..n - 1 {
+                        let column = random(3);
+                        let new = (100 * round + 10 * row + column + 1000).to_string();
+                        b.set(&[(row, column)], &text(&new), e.orig());
+                        want[column] = Some(new);
+                    }
+                }
+            }
+        }
+        let choices: Vec<(usize, Choice)> = (0..e.rows.len()).map(|r| (r, Choice::One)).collect();
+        match e.try_plan(&mut c, &b, &choices).await {
+            Ok(plan) => {
+                c.apply(plan.steps, ApplyTx::Commit).await.1.unwrap_or_else(|f| panic!("round {round}: {f:?}"));
+                applied += 1;
+            }
+            Err(PlanError::Ambiguous { .. }) if length == 300_000 => {
+                want = e.rows.clone();
+                refused += 1;
+            }
+            Err(e) => panic!("round {round}: {e:?}"),
+        }
+        let mut left = c.rows(&format!("SELECT * FROM public.{t}")).await;
+        want.retain(|r| !r.is_empty());
+        want.sort();
+        left.sort();
+        assert!(left == want, "round {round}, {length}: {:?}", b.counts());
+    }
+    assert!(applied > 40 && refused > 5, "{applied} applied, {refused} refused");
+}
+
 /// A text too long for a statement is read again: it is edited and its row deleted, with a key and without one,
 /// and a change of one character is seen.
 #[tokio::test(flavor = "multi_thread")]

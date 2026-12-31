@@ -843,6 +843,13 @@ changed. Nothing is applied then. Run the query again.
 - A name such as a `regclass` is shown without its schema when `search_path` has it. If you changed
   `search_path` after the query ran, a value that became the same name in another schema is not noticed.
 
+On MySQL and MariaDB a `TIMESTAMP` is shown in the session's time zone. When such a value finds the
+row, is compared, set or added, the Apply first reads the session's time zone. If it is another one than
+when the rows were read, nothing is applied, as the same time would be another moment: run the query
+again. A connection that was opened again starts with its own time zone. A query with a `SET_VAR` hint may
+show its values in another time zone than the session's, so a row of its result is not found by a
+`TIMESTAMP` or by text.
+
 #### Rows without a key
 
 A row that no key finds is only what its values say. If somebody deleted the row you read, another
@@ -850,7 +857,9 @@ one with the same values may be there, and a change must not go to that one. So 
 checks every column of the result, also when you change just one of them, and applies nothing when:
 
 - no row has these values any more, or several rows have them (unless they are the same in every
-  column and you choose between them, see [the Apply dialog](#the-apply-dialog));
+  column and you choose between them, see [the Apply dialog](#the-apply-dialog)). There is no choice
+  when a row holds a text or bytes too long to be sent with the statement (about 250 KB for all of its
+  values together);
 - you changed more rows that look the same than there are now: two changes would go to one row;
 - a column cannot be compared: "may be another row by now". On MySQL, MariaDB and SQL Server that is
   every row with a value in a column that does not compare exactly, such as a floating-point number. On
@@ -858,13 +867,6 @@ checks every column of the result, also when you change just one of them, and ap
 
 Add the table's key to the `SELECT`, or write the `UPDATE` or `DELETE` yourself. A column that the
 result does not show cannot be checked: select every column to be sure that it is the row you mean.
-
-On MySQL and MariaDB a `TIMESTAMP` is shown in the session's time zone. When such a value finds the
-row, is compared, set or added, the Apply first reads the session's time zone. If it is another one than
-when the rows were read, nothing is applied, as the same time would be another moment: run the query
-again. A connection that was opened again starts with its own time zone. A query with a `SET_VAR` hint may
-show its values in another time zone than the session's, so a row of its result is not found by a
-`TIMESTAMP` or by text.
 
 ### While it runs
 

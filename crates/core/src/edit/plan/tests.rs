@@ -1165,6 +1165,7 @@ fn a_value_read_again_in_part_is_named() {
                 invalid: &BTreeSet::new(),
                 text_in: None,
                 invalid_for: b.revision(),
+                zone: None,
             };
             let got = plan(&t, &b, &crate::edit::sql::Postgres, &facts);
             if !whole && !key {
@@ -1205,4 +1206,48 @@ fn no_more_rows_are_changed_than_look_the_same() {
     let mut d = EditBatch::new();
     d.set(&[(1, 1), (2, 1)], &text("x"), |r| vec![Some("1".into()), Some(format!("n{r}")), None, None]);
     assert!(plan_with(&t, &d, &ALL, &[(1, 1), (2, 1)], &[]).is_ok());
+}
+
+/// One or all of the rows the same in every column is a choice only while the writes themselves have every value. Of
+/// two rows with a text too long for them, each changed as one of both, the second write could take the row that the
+/// first one changed; and the count does not tell rows apart that differ in that text alone.
+#[test]
+fn rows_with_a_value_that_no_write_has_are_no_choice() {
+    let f = &crate::edit::sql::Postgres;
+    let t = by_values(Duplicates::Choose);
+    for (length, offered) in [(10, true), (150_000, true), (300_000, false), (5_000_000, false)] {
+        let twin = |_: usize| vec![Some("1".into()), Some("m".repeat(length)), None, None];
+        let mut b = EditBatch::new();
+        b.set(&[(1, 1)], &text("x"), twin);
+        b.set(&[(2, 0)], &text("7"), twin);
+        let matches = |n| BTreeMap::from([(1, n), (2, n)]);
+        let with = |n: u64, choices: &[(usize, Choice)]| {
+            let (matches, choices) = (matches(n), choices.iter().copied().collect());
+            let facts = Facts {
+                class: &|_, _, _| None,
+                whole: &all_whole,
+                matches: &matches,
+                choices: &choices,
+                invalid: &BTreeSet::new(),
+                text_in: None,
+                invalid_for: b.revision(),
+                zone: None,
+            };
+            let problems = plan_problems(&t, &b, f, &facts);
+            let got = plan(&t, &b, f, &facts);
+            assert_eq!(got.as_ref().err(), problems.first(), "{length}");
+            got
+        };
+        let several = |ask| Err(if offered { ask } else { PlanError::Ambiguous { row: 1, matches: 2 } });
+        assert_eq!(with(2, &[]), several(PlanError::Choose { row: 1, matches: 2 }), "{length}");
+        for choice in [Choice::One, Choice::All] {
+            let got = with(2, &[(1, choice), (2, choice)]);
+            match offered {
+                true => assert!(got.is_ok(), "{length} {choice:?}: {got:?}"),
+                false => assert_eq!(got, Err(PlanError::Ambiguous { row: 1, matches: 2 }), "{length} {choice:?}"),
+            }
+        }
+        // One row alone is found, and only one of its changes goes to it.
+        assert_eq!(with(1, &[]), Err(PlanError::Gone { row: 2 }), "{length}");
+    }
 }
