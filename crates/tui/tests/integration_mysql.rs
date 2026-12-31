@@ -193,9 +193,11 @@ impl Drop for Made {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             rt.block_on(async {
                 let mut c = side(&admin).await;
+                // The server's own limit is a year: a table that a session still holds would keep the test for ever.
+                let _ = c.query_drop("SET SESSION lock_wait_timeout = 60").await;
                 for s in undo {
                     if let Err(e) = c.query_drop(s.as_str()).await {
-                        let _ = writeln!(std::io::stderr(), "warning: {s}: {e}");
+                        let _ = writeln!(std::io::stderr(), "warning: {s}: {e}; held by {:?}", holders(&mut c).await);
                     }
                 }
                 let _ = c.disconnect().await;
@@ -206,6 +208,16 @@ impl Drop for Made {
             let _ = writeln!(std::io::stderr(), "warning: {what}: the cleanup connection failed");
         }
     }
+}
+
+/// The sessions that hold or wait for a table or a schema of the tests now, and what they run (MySQL's
+/// `performance_schema`).
+async fn holders(c: &mut mysql_async::Conn) -> Vec<String> {
+    let sql = "SELECT CONCAT_WS(' ', t.processlist_id, t.processlist_command, t.processlist_state, m.lock_type, \
+                                m.lock_status, m.object_schema, m.object_name, LEFT(t.processlist_info, 80)) \
+               FROM performance_schema.metadata_locks m JOIN performance_schema.threads t ON t.thread_id = m.owner_thread_id \
+               WHERE m.object_schema LIKE 'zz%' AND t.processlist_id <> CONNECTION_ID()";
+    c.query(sql).await.unwrap_or_default()
 }
 
 async fn side(url: &str) -> mysql_async::Conn {

@@ -58,7 +58,16 @@ pub struct Going {
 }
 
 /// The longest a test waits for the session: an import that never ends fails it.
-const MOST: Duration = Duration::from_secs(60);
+pub(super) const MOST: Duration = Duration::from_secs(60);
+
+/// The longest a test takes with all its imports, many times what it needs: one that waits for something that never
+/// comes fails, and the lines it printed say how far it came.
+const LONGEST: Duration = Duration::from_secs(600);
+
+pub(super) async fn ends<T>(what: &str, all: impl Future<Output = T>) -> T {
+    let ended = tokio::time::timeout(LONGEST, all).await;
+    ended.unwrap_or_else(|_| panic!("{what} does not end; it was at the table and the step printed last"))
+}
 
 impl Going {
     pub async fn send(&self, s: &Statement) {
@@ -193,6 +202,7 @@ impl Imports<'_> {
 
     /// A new table `name` of a key `n` and a text `v`, with the row 0.
     pub async fn new_table(&self, name: &str) {
+        println!("table {name}");
         let t = self.named(name);
         self.sql(&format!("CREATE TABLE {t} (n int NOT NULL PRIMARY KEY, v varchar(40))")).await;
         self.sql(&format!("INSERT INTO {t} (n, v) VALUES (0, 'before')")).await;
@@ -521,6 +531,10 @@ pub(super) fn through(cfg: &ConnectionConfig) -> (String, impl Fn(u16) -> Connec
 /// What every engine does the same, in tables whose names start with `prefix`: the caller drops
 /// them.
 pub async fn all_or_none(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
+    ends("an import of every row or none", every_row_or_none(im, w, prefix)).await
+}
+
+async fn every_row_or_none(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
     let name = |what: &str| format!("{prefix}{what}");
     let file = rows(ROWS);
 
@@ -1221,7 +1235,9 @@ async fn undecided(im: &Imports<'_>, prefix: &str) {
         if left {
             going.gives_up();
             going.conn.session.close();
+            let start = Instant::now();
             while proxy.session_open() {
+                assert!(start.elapsed() < MOST, "{t}: the connection is still open");
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         }
@@ -1230,7 +1246,12 @@ async fn undecided(im: &Imports<'_>, prefix: &str) {
         let ask =
             async |sql: &Option<String>| im.sql(sql.as_deref().expect("a query")).await.remove(0).remove(0).unwrap();
         for (sql, how) in &asked {
-            let now = tokio::time::timeout(Duration::from_secs(1), ask(sql)).await;
+            // Only one that waits for the commit has no answer: a slow server is given time for the others.
+            let most = match how {
+                Decided::Waits | Decided::WaitsOnly => Duration::from_secs(1),
+                _ => MOST,
+            };
+            let now = tokio::time::timeout(most, ask(sql)).await;
             match how {
                 Decided::Status => assert_eq!(now.as_deref(), Ok("in progress")),
                 Decided::Session => assert_eq!(now.as_deref(), Ok("1")),

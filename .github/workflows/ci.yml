@@ -33,6 +33,8 @@ defaults:
   run:
     shell: bash
 
+# Each job has a limit, well above the longest it took: without one, a test that waits for ever holds the run for
+# six hours.
 jobs:
   # Whether a pull request changes more than prose (.github/scripts/code-changed.sh): one that
   # changes only README.md, CONTRIBUTING.md, docs/ or changelog fragments skips the builds,
@@ -46,6 +48,7 @@ jobs:
   changes:
     name: what changed
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     outputs:
       code: ${{ steps.files.outputs.code }}
     steps:
@@ -63,6 +66,7 @@ jobs:
   fmt:
     name: rustfmt
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - run: cargo fmt --all --check
@@ -79,6 +83,7 @@ jobs:
   docs:
     name: docs site
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       # The tools' archives, kept between runs (fetch.sh): most runs download nothing.
@@ -118,6 +123,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         if: needs.changes.outputs.code == 'true'
@@ -137,6 +143,7 @@ jobs:
     name: each crate on its own
     needs: changes
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         if: needs.changes.outputs.code == 'true'
@@ -168,6 +175,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
     env:
       RUN: ${{ needs.changes.outputs.code == 'true' && 'all' || (matrix.os == 'ubuntu-latest' && 'docs' || 'none') }}
     steps:
@@ -206,6 +214,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     env:
       OLD: v0.65.1
     steps:
@@ -245,6 +254,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     # Every host port a container publishes here (the services, the SSH bastion and the TLS
     # servers) lies below the runner's ephemeral ports (32768-60999): a port inside that range
     # can be held by an outgoing connection, such as one of those pulling the next image, and
@@ -425,6 +435,7 @@ jobs:
     name: integration (MariaDB ${{ matrix.version }})
     needs: changes
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -500,6 +511,7 @@ jobs:
     name: integration (SQL Server ${{ matrix.version }})
     needs: changes
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -566,6 +578,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     # Host ports below the runner's ephemeral ports, and images pinned by digest, as in
     # `integration`.
     services:
@@ -631,6 +644,7 @@ jobs:
   deny:
     name: cargo deny
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       # The release binary (check-tools.sh), kept between runs under a key of its own (the
@@ -651,6 +665,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       # Built once per version and kept between runs: most runs neither download nor build it.
@@ -673,6 +688,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       # Built once per version and kept between runs: most runs neither download nor build it.
@@ -695,6 +711,7 @@ jobs:
   actionlint:
     name: actionlint
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       # The release binary (check-tools.sh), kept between runs under a key of its own (the
