@@ -138,7 +138,15 @@ fn whole_columns_say_when_the_server_has_more_and_korean_reads_from_the_catalog(
     let mut h = amounts(Lang::Ja, false);
     h.keys("lvj");
     let line = summary(&mut h);
-    assert!(line.contains("2 行 × 1 列 · 合計 12.75 · 平均 6.375"), "{line}");
+    let i18n = datarig_i18n::I18n::new(Lang::Ja);
+    let want = format!(
+        "{} \u{d7} {} \u{b7} {} \u{b7} {}",
+        i18n.msg(&datarig_i18n::Msg::GridSummaryRows { count: 2 }),
+        i18n.msg(&datarig_i18n::Msg::GridSummaryCols { count: 1 }),
+        i18n.msg(&datarig_i18n::Msg::GridSummarySum { value: "12.75".into() }),
+        i18n.msg(&datarig_i18n::Msg::GridSummaryAvg { value: "6.375".into() }),
+    );
+    assert!(line.contains(&want), "{line}");
 }
 
 /// A key straight to the app: the answers of the jobs it starts stay out until pumped.

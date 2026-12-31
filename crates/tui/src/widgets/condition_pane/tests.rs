@@ -48,3 +48,19 @@ fn a_pane_named_by_its_border_starts_with_its_conditions_in_short_words() {
     assert_eq!(out.picker_at, Some((4, 2)));
     assert_eq!(out.rows_scroll, 0);
 }
+
+#[test]
+fn every_operator_name_fits_the_operator_box_in_each_language() {
+    let room = usize::from(OP_BOX.saturating_sub(3));
+    for lang in [datarig_i18n::Lang::En, datarig_i18n::Lang::Ko, datarig_i18n::Lang::Ja] {
+        let app = App::new(&datarig_core::config::Config::default(), None, lang);
+        for op in Op::ALL {
+            let name = op_label(&app, op);
+            assert!(
+                width(&name) <= room,
+                "{lang:?} {op:?}: “{name}” takes {} cells, operator box fits {room}",
+                width(&name)
+            );
+        }
+    }
+}
