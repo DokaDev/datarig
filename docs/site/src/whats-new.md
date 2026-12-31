@@ -3,7 +3,34 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.68.2 (2027-01-01)
+
+**Reconnecting could lose uncommitted changes without a word, in 0.68.1 and every earlier version. Please update.** It needs three things:
+
+- a connection to PostgreSQL, MySQL or MariaDB with something open in a tab: a transaction that is not committed, a running query, an export or an import;
+- only the explorer's own session had ended, for example closed by a firewall because it was idle. The status bar then says "Connection to ... lost" while the tab goes on;
+- you did something that connects the explorer again: `Enter` on the connection, expanding it, opening a console from it, the server monitor, `:ddl`, `:relations`, or `:use` in another tab.
+
+datarig then closed the sessions of the tabs as well. The server rolled back what was not committed, and queries, exports and imports on that connection stopped. What the server rolled back cannot be brought back, so if this may have happened to you, look whether your last changes are in the database.
+
+Now those sessions stay, also when the reconnect fails or is cancelled. Only your own disconnect closes them, and it asks first when a transaction is open or something runs. SQL Server was not affected. The details are in [#1368](https://github.com/DokaDev/datarig/issues/1368).
+
+**Japanese needs a reader.** Every text has a Japanese translation now. Thank you, @Ogunaru, for this work. Japanese cannot be chosen yet: first a native speaker has to read the warnings and the questions before something is changed or deleted. If you would like to do that, please write in [#1266](https://github.com/DokaDev/datarig/issues/1266).
+
+### Fixed
+
+- Server monitor on MySQL: when the server refuses to end or cancel another account's session, the reason says that
+  `SYSTEM_USER` is needed as well as `CONNECTION_ADMIN` when that account holds it. Before, it read as if
+  `SYSTEM_USER` alone would do.
+- When the server ended only the explorer's session of a connection, connecting it again (`Enter` or expanding it in
+  the explorer, a new console, the server monitor) closed the sessions of its tabs too, and the server rolled back
+  their open transactions without a word. Now they stay, also when the reconnect fails or is cancelled, and so do an
+  import and an export that run. Only your own disconnect closes them, and it asks first when a transaction is open or
+  something runs.
+
 ## 0.68.1 (2026-12-31)
+
+**Please update to 0.68.2.** In this version and every earlier one, reconnecting could lose uncommitted changes without a word on PostgreSQL, MySQL and MariaDB. The 0.68.2 section says when.
 
 **MySQL and MariaDB: check your data if you changed the time zone between a query and an Apply.** datarig could then change or delete another row than the one in the grid. It concerns you only if all of this is true:
 
