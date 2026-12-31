@@ -66,6 +66,7 @@ fn left(dir: &Path, how: Attempt) -> Harness {
     }
     let id = h.app.tabs.iter().next().unwrap().exec.query_id;
     h.tab_db(0, DbEvent::Failed { id, error: "no".into(), cancelled: false });
+    h.tab_db(0, DbEvent::Block(true));
     h.tab_db(0, DbEvent::TxOpen(true));
     h.meta_db(NAME, DbEvent::Databases(Ok(vec!["datarig".into(), "postgres".into()])));
     h.tab_db(2, DbEvent::Lost { error: gone() });
@@ -135,6 +136,150 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
+/// `command` ends what is there: it asks first, as a transaction is open, and with `y` every session is closed.
+fn ends(h: &mut Harness, command: &str) -> Result<(), String> {
+    h.explore(NAME);
+    let there = h.roles().len();
+    h.command(command);
+    let screen = h.screen(160, 45);
+    if h.overlay_kind() != Some(OverlayKind::Confirm) || !screen.contains("transaction") {
+        return Err(format!("no question about the transaction\n{screen}"));
+    }
+    if h.session_closed(1) || h.session_closed(2) {
+        return Err("closed before the answer".into());
+    }
+    h.seen();
+    h.keys("y");
+    if command == "app.quit" {
+        // It waits for the statement that it cancels.
+        assert!(h.session_cancelled(2));
+        let id = h.app.tabs.iter().nth(1).unwrap().exec.query_id;
+        h.tab_db(1, DbEvent::Failed { id, error: "cancelled".into(), cancelled: true });
+    }
+    let left: Vec<usize> = (0..there).filter(|i| !h.session_closed(*i)).collect();
+    if !left.is_empty() {
+        return Err(format!("sessions {left:?} are still open"));
+    }
+    Ok(())
+}
+
+/// [`left`], and the attempt to connect it again ended as `how` says.
+fn after(dir: &Path, how: Attempt) -> Harness {
+    let mut h = left(dir, how);
+    if how == Attempt::FileChanged {
+        let path = dir.join("config.toml");
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace("host = \"db\"", "host = \"other\"")).unwrap();
+    }
+    h.explore(NAME);
+    h.key(KeyCode::Enter);
+    match how {
+        Attempt::Connects => answer(&mut h, || DbEvent::Connected),
+        Attempt::Fails => answer(&mut h, || DbEvent::ConnectFailed { error: gone(), auth: false }),
+        Attempt::Cancelled => h.key(KeyCode::Esc),
+        Attempt::Refused => {
+            answer(&mut h, refused);
+            assert_eq!(h.overlay_kind(), Some(OverlayKind::Password));
+            h.seen();
+            h.key(KeyCode::Esc);
+        }
+        Attempt::NoPassword | Attempt::FileChanged => {}
+    }
+    assert_eq!(h.overlay_kind(), None, "{how:?}: {}", h.screen(120, 40));
+    assert!(!h.session_closed(1) && !h.session_closed(2), "{how:?}");
+    h
+}
+
+/// The file is as it was again: nothing is saved over a change of others.
+fn as_it_was(dir: &Path) {
+    let path = dir.join("config.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replace("host = \"other\"", "host = \"db\"")).unwrap();
+}
+
+const HOWS: [Attempt; 6] = [
+    Attempt::Connects,
+    Attempt::Fails,
+    Attempt::Refused,
+    Attempt::Cancelled,
+    Attempt::NoPassword,
+    Attempt::FileChanged,
+];
+
+/// However the attempt ended: whatever of the user's ends the sessions asks about the transaction, and leaves none.
+#[test]
+fn what_the_user_ends_is_asked_about_and_closed() {
+    let mut wrong = Vec::new();
+    for how in HOWS {
+        for command in
+            ["conn.disconnect", "conn.disconnect_current", "conn.reconnect_current", "explorer.delete", "app.quit"]
+        {
+            let dir = scratch(&format!("ends{how:?}{command}"));
+            let mut h = after(&dir, how);
+            if how == Attempt::FileChanged && command == "explorer.delete" {
+                as_it_was(&dir);
+            }
+            match ends(&mut h, command) {
+                Ok(()) => assert_eq!(h.app.quit, command == "app.quit", "{how:?}, {command}"),
+                Err(e) => wrong.push(format!("{how:?}, {command}: {e}")),
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        // A tab closes its own, and the other's stays.
+        let dir = scratch(&format!("closes{how:?}"));
+        let mut h = after(&dir, how);
+        h.app.tabs.activate(0);
+        h.command("tab.close");
+        assert_eq!(h.overlay_kind(), Some(OverlayKind::Confirm), "{how:?}: {}", h.screen(120, 40));
+        h.seen();
+        h.keys("y");
+        assert!(h.session_closed(1) && !h.session_closed(2), "{how:?}: {}", h.screen(120, 40));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    assert!(wrong.is_empty(), "{} are wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The connection gets another server in its form: a tab whose session is there does not stay on the old one.
+#[test]
+fn another_server_in_the_form_leaves_no_tab_on_the_old_one() {
+    for how in HOWS {
+        let dir = scratch(&format!("form{how:?}"));
+        let mut h = after(&dir, how);
+        // Nothing runs or is open in them, else the form refuses.
+        let id = h.app.tabs.iter().nth(1).unwrap().exec.query_id;
+        h.tab_db(1, DbEvent::Failed { id, error: "no".into(), cancelled: false });
+        h.tab_db(0, DbEvent::Block(false));
+        h.tab_db(0, DbEvent::TxOpen(false));
+        if how == Attempt::FileChanged {
+            as_it_was(&dir);
+        }
+        h.explore(NAME);
+        h.command("conn.edit");
+        h.app.overlays.form_mut().unwrap().host = datarig_tui::widgets::text_input::TextInput::new("elsewhere");
+        h.ctrl('s');
+        assert!(h.app.profiles[0].host == "elsewhere", "{how:?}: {}", h.screen(160, 45));
+        assert!(h.session_closed(1) && h.session_closed(2), "{how:?}: a tab is still on the old server");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Its menus offer the disconnect as long as there is something to close.
+#[test]
+fn the_menus_offer_the_disconnect() {
+    for how in HOWS {
+        let dir = scratch(&format!("menu{how:?}"));
+        let mut h = after(&dir, how);
+        for command in ["explorer.context_menu", "tab.menu"] {
+            h.explore(NAME);
+            h.command(command);
+            let screen = h.screen(160, 60);
+            assert!(screen.contains("Disconnect"), "{how:?}, {command}: {screen}");
+            h.key(KeyCode::Esc);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 #[test]
 fn no_way_to_connect_again_closes_a_session_that_is_there() {
     use Attempt::{Cancelled, Connects, Fails, FileChanged, NoPassword, Refused};
@@ -179,6 +324,8 @@ fn no_way_to_connect_again_closes_a_session_that_is_there() {
                     }
                 }
                 assert_eq!(h.overlay_kind(), None, "{way}: {}", h.screen(120, 40));
+                let state = h.app.conns.state(h.app.profiles[0].id);
+                assert_ne!(state, NodeState::Disconnected, "{way}, {how:?}: it looks as if nothing were open");
                 let (tx, runs) = (h.app.tabs.iter().next().unwrap(), h.app.tabs.iter().nth(1).unwrap());
                 let stays = tx.exec.session.is_some()
                     && tx.exec.tx_open
@@ -192,10 +339,14 @@ fn no_way_to_connect_again_closes_a_session_that_is_there() {
             if how == Connects && !h.app.conns.is_connected(h.app.profiles[0].id) {
                 comes_back.push(way);
             }
+            // Then the user disconnects: it asks, and closes all of them, whatever the explorer shows.
+            if let Err(e) = ends(&mut h, "conn.disconnect") {
+                wrong.push(format!("{way}, {how:?}, then a disconnect: {e}"));
+            }
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
-    assert!(wrong.is_empty(), "{} close it:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(wrong.is_empty(), "{} are wrong:\n{}", wrong.len(), wrong.join("\n"));
     // These go to a tab, or ask the server by themselves.
     assert_eq!(comes_back, ["refresh in the explorer", ":conn", "a new console", "quick connect", "a test"]);
 }

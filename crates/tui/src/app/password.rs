@@ -497,10 +497,12 @@ impl App {
             c.console = None;
             c.expand_on_connect = false;
             c.connecting = None;
-            c.error = None;
             self.drop_pending(p.id);
+            self.close_tunnel_for_attempt(p.id);
             self.save_on_connect = self.save_on_connect.take().filter(|(id, _)| *id != p.id);
-            self.status = Some(Notice::new(Msg::ConnCancelled { name: p.profile.clone() }, Level::Warning));
+            let m = Notice::new(Msg::ConnCancelled { name: p.profile.clone() }, Level::Warning);
+            self.back_to_not_connected(p.id, m.clone());
+            self.status = Some(m);
         }
         self.next_prompt();
     }
