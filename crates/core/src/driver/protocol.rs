@@ -2050,7 +2050,8 @@ pub enum DbEvent {
     Connected,
     /// The next result of run `id` (its first `Page` or `StepRows`) is read while code of the
     /// server's runs (a procedure, a prepared statement, an executable comment), which may change
-    /// the session's values without saying: what they were is not known ([`ReadIn::Unknown`]).
+    /// the session's values without saying, or by a statement that sets some for itself alone (MySQL's
+    /// `SET_VAR` hint): what they were is not known ([`ReadIn::Unknown`]).
     ValuesNotKnown {
         id: u64,
     },
