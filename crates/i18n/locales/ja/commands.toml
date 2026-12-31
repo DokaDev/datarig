@@ -80,6 +80,8 @@
 "set.reason.session_name" = "{setting}: datarig はセッションを識別するために名前を付けます"
 "set.reason.paging" = "{setting}: datarig が結果のページングに使用します"
 "set.reason.reports" = "{setting}: datarig はサーバーの報告値を読み取ります"
+"set.reason.row_counts" = "{setting}: 変更のたびに件数が結果行として返されるため、datarig が編集を適用できなくなります"
+"set.reason.whole_program" = "{setting}: SQLite がプログラム全体で保持する設定のため、この datarig のすべての SQLite 接続に適用されます"
 "set.mode_dependent" = "別の sql_mode では異なる設定として解釈されます (バックスラッシュまたは引用符)"
 "set.backslash" = "バックスラッシュまたは U& 文字列が含まれており、standard_conforming_strings の設定によってサーバーの解釈が変わり得るため、起動時 SQL には使用できません"
 "set.idle_value" = "ここでの wait_timeout には 1 以上の整数秒を指定してください (datarig のアイドルタイマーもこれに従い、サーバーはトランザクション内でも計測します)"
