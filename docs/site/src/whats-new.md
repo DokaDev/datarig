@@ -3,6 +3,46 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.68.1 (2026-12-31)
+
+**MySQL and MariaDB: check your data if you changed the time zone between a query and an Apply.** datarig could then change or delete another row than the one in the grid. It concerns you only if all of this is true:
+
+- a `TIMESTAMP` finds the row: it is in the primary key, or the table has no key;
+- the session's time zone was changed after the rows were read, for example with `SET time_zone`, or the query had a `SET_VAR` hint for `time_zone` (MySQL);
+- another row is at the moment that the same text then means.
+
+If you never change the time zone in a session or by such a hint, you are not concerned. Now datarig reads the time zone before it writes, and applies nothing when it is another one. One rare case is not covered yet, see Fixed.
+
+**Japanese goes on.** Thank you, @Ogunaru, for the texts of the results, the tables and the charts. Japanese cannot be chosen yet.
+
+### Changed
+
+- MySQL and MariaDB: when a query has a `SET_VAR` hint, whatever it sets, datarig takes the settings that its values
+  were read in as not known. Cells with text or a `TIMESTAMP` of such a result can't be edited or copied as SQL, and a
+  row that is found by a text or a `TIMESTAMP` can't be changed or deleted. Run the query without the hint to edit it.
+
+### Fixed
+
+- **Worth checking.** On MySQL and MariaDB, applying an edit could change or delete another row than the one in the
+  grid. This could happen when a `TIMESTAMP` finds the row, as (part of) the primary key or in a table without a key,
+  and the session's time zone was changed after the query ran, for example with `SET time_zone`, or on MySQL if the
+  query itself had a hint such as `SET_VAR(time_zone='+09:00')`. The same text then stands for another moment. Now
+  nothing is applied in that case, and datarig says why.
+- Not covered yet: a table without a key that has a `DATETIME` column computed from a `TIMESTAMP`, when the query shows
+  the computed column and leaves the `TIMESTAMP` out. If the time zone was changed after the query ran, another row can
+  still be changed or deleted. Select the `TIMESTAMP` as well, or run the query again before you edit.
+- Export: when you disconnect or delete a connection during an export, the status bar says that it is
+  disconnected or deleted. Before, only the end of the export was said. Where its rows are stays in Messages.
+- Export of several tables: the table that was being written when you stopped the export is counted as stopped,
+  not as failed.
+- In a narrow Result tab, the title shows the whole range of rows where it can. The paging status is shortened
+  first. Thank you, @Isaac-Atkinson.
+
+### Security
+
+- A password written right after an option that datarig does not have, such as `--passwordPW`, is no longer repeated in
+  the terminal, nor is an address that is written as an option.
+
 ## 0.68.0 (2026-12-31)
 
 **The server monitor works on SQL Server.** Press `M` on a connection to see the server's load, what each session runs and waits for, and who waits for whom, with the table and index they wait for. `X` ends a session, only if it is still the one shown. It needs SQL Server 2017 or later and a login with `VIEW SERVER PERFORMANCE STATE` (`VIEW SERVER STATE` before SQL Server 2022). Replication and Azure SQL Database are not read yet. See [Server monitor](https://dokadev.github.io/datarig/guide/monitoring.html#sql-server).
