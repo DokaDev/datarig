@@ -2465,3 +2465,41 @@ fn shown_accepts_wrapped_japanese_and_rejects_cut_off_sentences() {
      │  更内容がすべて失われます。続行しますか?  │";
     assert!(!common::shown(stacked_boxes, sentence));
 }
+
+/// `check_localized` skips a shorter English catalog label when every occurrence on the English
+/// screen sits strictly inside a longer matched catalog label, and still requires it when it also
+/// stands alone on the screen.
+#[test]
+fn check_localized_skips_subsumed_short_label_but_keeps_standalone_one() {
+    use datarig_i18n::{I18n, Label};
+    use ratatui::buffer::Buffer;
+
+    let en = I18n::new(Lang::En);
+    let long_en = en.label(Label::ChartUnsuitableNoRows).to_string();
+    let short_en = en.label(Label::TableFilterByValueOffNoRows).to_string();
+
+    for lang in [Lang::Ko, Lang::Ja] {
+        let i18n = I18n::new(lang);
+        let long_loc = i18n.label(Label::ChartUnsuitableNoRows).to_string();
+        let short_loc = i18n.label(Label::TableFilterByValueOffNoRows).to_string();
+        let tag = lang_tag(lang);
+
+        // Only the longer label appears on the English screen: the shorter substring label is skipped.
+        let en_only_long = Buffer::with_lines([long_en.as_str()]);
+        let loc_only_long = Buffer::with_lines([long_loc.as_str()]);
+        common::remember_english("subsumed_short_en", &en_only_long);
+        common::check_localized(&format!("subsumed_short_{tag}"), lang, &loc_only_long);
+
+        // The shorter label also stands alone on the English screen: missing it must fail,
+        // and rendering both must pass.
+        let en_with_standalone = Buffer::with_lines([long_en.as_str(), short_en.as_str()]);
+        common::remember_english("standalone_short_en", &en_with_standalone);
+        let missing = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            common::check_localized(&format!("standalone_short_{tag}"), lang, &loc_only_long);
+        }));
+        assert!(missing.is_err(), "{lang:?}: standalone short label must still be required");
+
+        let loc_with_standalone = Buffer::with_lines([long_loc.as_str(), short_loc.as_str()]);
+        common::check_localized(&format!("standalone_short_{tag}"), lang, &loc_with_standalone);
+    }
+}
