@@ -329,6 +329,7 @@ pub(super) async fn apply(
             Ok(ran) if matches!(&step.expect, Expect::Zone(read) if ran.columns != [read.as_str()]) => {
                 let got = ran.columns.into_iter().next().unwrap_or_default();
                 failed = Some((ApplyFailure { step: Some(i), why: ApplyError::Zone { got } }, None));
+                break;
             }
             Ok(_) if !differ.is_empty() => {
                 let read = match &step.expect {

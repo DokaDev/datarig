@@ -835,18 +835,22 @@ fn a_mysql_float_is_said_to_be_checked_in_part() {
     }
 }
 
-/// A `TIMESTAMP` is shown in the session's time zone. Once that is another one the same text is another instant, so it
-/// is not compared as if it were the same: said to be not fully checked.
+/// A text that is not compared exactly is read again. Once the session writes text in another character set, the same
+/// text may be another value (`?` for what the set does not have): said to be not fully checked, whatever its type.
 #[test]
-fn a_mysql_timestamp_read_in_another_time_zone_is_said_to_be_checked_in_part() {
-    for (now, said) in [("+09:00", true), ("SYSTEM", false)] {
-        let mut h = mysql_products_priced(Lang::En, "timestamp", ValueKind::TimestampTz);
-        h.keys("D");
-        let values = SessionValues { time_zone: now.into(), charset: "utf8mb4".into() };
-        h.db(DbEvent::SessionValues(values));
-        h.command("apply");
-        let question = h.app.status_ask_line().and_then(|(forms, _)| forms.first().cloned()).expect("asked");
-        assert_eq!(question.starts_with("Not fully checked: 1 column"), said, "{now}: {question}");
+fn a_mysql_text_read_again_in_another_character_set_is_said_to_be_checked_in_part() {
+    let kinds = [("json", ValueKind::Json), ("enum", ValueKind::Text), ("inet6", ValueKind::Other)];
+    for (ty, kind) in kinds {
+        for (now, said) in [("latin1", true), ("utf8mb3", true), ("utf8mb4", false)] {
+            let mut h = mysql_products_priced(Lang::En, ty, kind);
+            h.keys("D");
+            h.db(DbEvent::SessionValues(SessionValues { time_zone: "SYSTEM".into(), charset: now.into() }));
+            h.command("apply");
+            let question = h.app.status_ask_line().and_then(|(forms, _)| forms.first().cloned()).expect("asked");
+            assert_eq!(question.starts_with("Not fully checked"), said, "{ty} {now}: {question}");
+            let named = h.app.shown_changes().expect("a model").unchecked.iter().any(|l| l.contains("price"));
+            assert_eq!(named, said, "{ty} {now}");
+        }
     }
 }
 

@@ -1276,8 +1276,10 @@ async fn a_value_of_any_type_changed_since_it_was_read_is_never_overwritten() {
                 }
                 let plan = e.plan(&mut c, &b, &[]).await;
                 assert!(plan.unchecked.is_empty(), "{ty}: {:?}", plan.unchecked);
+                // After the time zone, where that is read.
+                let check = plan.steps.iter().position(|s| !matches!(s.expect, Expect::Zone(_)));
                 let got = c.apply(plan.steps, ApplyTx::Commit).await.map(drop);
-                let changed = ApplyFailure { step: Some(0), why: ApplyError::Count { got: 0 } };
+                let changed = ApplyFailure { step: check, why: ApplyError::Count { got: 0 } };
                 let want = if to.is_some() { Err(changed) } else { Ok(()) };
                 if got != want {
                     wrong.push(format!("{ty} {what} delete={delete}: {got:?}"));
@@ -1319,6 +1321,69 @@ async fn another_row_is_never_changed_in_place_of_the_one_read() {
     side.disconnect().await.unwrap();
 }
 
+/// Rows that no key finds, many of them the same, and random changes of them, each of just one: as many rows are
+/// changed as were asked for, each by the changes made to it, or none is. A text is short, long, or too long for a
+/// statement, and may differ in its last character alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_change_of_one_of_equal_rows_goes_to_a_row_of_its_own() {
+    let Some(url) = url("each_change_of_one_of_equal_rows_goes_to_a_row_of_its_own") else { return };
+    let t = Table::make(&url, "each", &["CREATE TABLE {t} (a INT, u LONGTEXT, w VARCHAR(20))"]).await;
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    let mut seed: u64 = 1326;
+    let mut random = |n: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize % n
+    };
+    let (mut applied, mut refused) = (0, 0);
+    for round in 0..60 {
+        let length = [5, 150_000, 300_000][round % 3];
+        c.ok(&format!("DELETE FROM {}", t.q())).await;
+        for _ in 0..2 + random(4) {
+            let (a, end) = (random(2), random(3).min(1));
+            c.ok(&format!("INSERT INTO {} VALUES ({a}, CONCAT(REPEAT('m', {length}), '{end}'), 'w')", t.q())).await;
+        }
+        let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {}", t.q())).await;
+        // What the table has to hold after it: each row with its own changes.
+        let mut want = e.rows.clone();
+        let mut b = EditBatch::new();
+        for row in 0..e.rows.len() {
+            match random(4) {
+                0 => {}
+                1 => {
+                    b.delete(&[row], e.orig());
+                    want[row].clear();
+                }
+                n => {
+                    for _ in 0..n - 1 {
+                        let column = random(3);
+                        let new = (100 * round + 10 * row + column + 1000).to_string();
+                        b.set(&[(row, column)], &text(&new), e.orig());
+                        want[row][column] = Some(new);
+                    }
+                }
+            }
+        }
+        let choices: Vec<(usize, Choice)> = (0..e.rows.len()).map(|r| (r, Choice::One)).collect();
+        match e.try_plan(&mut c, &b, &choices).await {
+            Ok(plan) => {
+                c.apply(plan.steps, ApplyTx::Commit).await.unwrap_or_else(|f| panic!("round {round}: {f:?}"));
+                applied += 1;
+            }
+            Err(PlanError::Ambiguous { .. }) if length > 5 => {
+                want = e.rows.clone();
+                refused += 1;
+            }
+            Err(e) => panic!("round {round}: {e:?}"),
+        }
+        let mut left = c.rows(&format!("SELECT * FROM {}", t.q())).await;
+        want.retain(|r| !r.is_empty());
+        want.sort();
+        left.sort();
+        assert!(left == want, "round {round}, {length}: {:?}", b.counts());
+    }
+    assert!(applied > 20 && refused > 5, "{applied} applied, {refused} refused");
+}
+
 /// A text that the session writes in another character set than it was read in looks other though nobody changed
 /// it: that is said, and not that it was changed. A value that no such setting touches is told as changed.
 #[tokio::test(flavor = "multi_thread")]
@@ -1346,7 +1411,7 @@ async fn a_character_set_changed_since_the_read_is_said() {
 }
 
 /// A `TIMESTAMP` that is read again in another time zone than it was read in looks other though nobody changed it:
-/// that is said. In the same one a change is seen.
+/// the time zone is read first, and nothing after it. In the same one a change is seen.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_time_zone_changed_since_the_read_is_said() {
     let Some(url) = url("a_time_zone_changed_since_the_read_is_said") else { return };
@@ -1362,12 +1427,11 @@ async fn a_time_zone_changed_since_the_read_is_said() {
     let steps = e.plan(&mut c, &b, &[]).await.steps;
     c.ok("SET time_zone = '+09:00'").await;
     let got = c.apply(steps.clone(), ApplyTx::Commit).await.unwrap_err();
-    let settings = vec!["time_zone".to_string()];
-    assert_eq!(got, ApplyFailure { step: Some(0), why: ApplyError::Settings { settings } });
+    assert_eq!(got, ApplyFailure { step: Some(0), why: ApplyError::Zone { got: "+09:00".into() } });
     c.ok("SET time_zone = '+00:00'").await;
     c.ok(&format!("UPDATE {} SET ts = '2026-01-02 03:04:06'", t.q())).await;
     let got = c.apply(steps, ApplyTx::Commit).await.unwrap_err();
-    assert_eq!(got, ApplyFailure { step: Some(0), why: ApplyError::Count { got: 0 } });
+    assert_eq!(got, ApplyFailure { step: Some(1), why: ApplyError::Count { got: 0 } });
 }
 
 /// A text too long for a statement is read again: it is edited and its row deleted, with a key and without one, and
