@@ -551,7 +551,7 @@ impl App {
     /// The password source of profile `id` failed: nothing was sent to the server. The
     /// profile's node and the status bar say which source failed and why.
     pub(super) fn source_failed(&mut self, id: ProfileId, e: SourceError) {
-        self.close_profile_sessions(id);
+        self.clear_for_attempt(id);
         let m = Notice::new(self.source_error(&e), Level::Error);
         self.attempt_failed(id, m.clone());
         self.status = Some(m);

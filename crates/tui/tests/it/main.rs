@@ -85,6 +85,7 @@ mod flows_key_picker;
 mod flows_keychain;
 mod flows_keychain_offer;
 mod flows_layout;
+mod flows_living_sessions;
 mod flows_lost_run;
 mod flows_manual_commit;
 mod flows_mariadb_analyze;

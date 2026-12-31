@@ -460,6 +460,46 @@ fn the_next_statement_after_a_lost_tunnel_connects_again() {
     assert!(status.contains("the transaction that was open is gone"), "{status}");
 }
 
+/// The explorer's session is lost, and a tab works on through the tunnel: a connect takes the tunnel that is open, and
+/// leaves it open when it fails, is refused or is cancelled (#1368).
+#[test]
+fn a_reconnect_leaves_the_tunnel_under_an_open_tab() {
+    let (mut h, id) = harness();
+    let generation = connect(&mut h, id);
+    let fake = Arc::new(FakeTunnel::default());
+    tunnel(&mut h, id, generation, TunnelEvent::Opened(fake.clone()));
+    h.db(DbEvent::Connected);
+    h.app.focus = datarig_tui::app::Focus::Editor;
+    h.keys("i");
+    h.type_text("select 1");
+    h.ctrl('e');
+    h.tab_db(0, DbEvent::Connected);
+    h.meta_db("local-pg", DbEvent::Lost { error: "terminated".into() });
+    let asked = h.app.tunnel_requests.len();
+    for how in ["fails", "cancelled", "refused", "connects"] {
+        h.explore("local-pg");
+        h.key(KeyCode::Enter);
+        assert_eq!(h.app.conns.state(id), NodeState::Connecting, "{how}");
+        match how {
+            "fails" => h.meta_db("local-pg", DbEvent::ConnectFailed { error: "no".into(), auth: false }),
+            "refused" => {
+                h.meta_db(
+                    "local-pg",
+                    DbEvent::ConnectFailed { error: "password authentication failed".into(), auth: true },
+                );
+                h.seen();
+                h.key(KeyCode::Esc);
+            }
+            "cancelled" => h.key(KeyCode::Esc),
+            _ => h.meta_db("local-pg", DbEvent::Connected),
+        }
+        assert!(!fake.closed.load(Ordering::SeqCst), "{how}: the tunnel is closed");
+        assert!(!h.session_closed(1), "{how}: the tab is closed");
+    }
+    assert_eq!(h.app.tunnel_requests.len(), asked, "no second tunnel");
+    assert!(h.app.conns.is_connected(id));
+}
+
 /// A tunnel reused by a later attempt (a newer generation) is still watched: its loss is
 /// said on the node, not dropped as stale.
 #[test]

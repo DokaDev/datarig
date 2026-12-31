@@ -306,6 +306,57 @@ fn a_stop_is_asked_about_and_leaves_no_row() {
     s.until("the check", |h| h.app.import().unwrap().ready());
 }
 
+/// The explorer's session is lost under an import that runs. However the connection is connected again, and however that
+/// ends, the import goes on with its session, and every row goes in (#1368).
+#[test]
+fn a_reconnect_leaves_an_import_that_runs_alone() {
+    type Way = (&'static str, fn(&mut Harness));
+    let ways: [Way; 5] = [
+        ("Enter", |h| h.key(KeyCode::Enter)),
+        ("l", |h| h.keys("l")),
+        ("o", |h| h.keys("o")),
+        (":ddl", |h| h.command("ddl shop.users")),
+        ("a monitor", |h| h.command("monitor")),
+    ];
+    for (way, go) in ways {
+        let mut s = shop(Lang::En, "reconnect");
+        s.h.driver.monitor.store(true, std::sync::atomic::Ordering::SeqCst);
+        s.columns(table(), "users.csv", USERS);
+        s.check();
+        let (id, _, rows) = s.start();
+        let session = s.h.roles().len() - 1;
+        // Out of sight: it goes on.
+        s.h.key(KeyCode::Esc);
+        assert!(s.h.app.importing() && s.h.overlay_kind().is_none());
+        let lost = || DbEvent::Lost { error: DbError::Closed };
+        s.h.meta_db("local-pg", lost());
+        for how in ["fails", "refused", "cancelled", "connects"] {
+            s.h.explore("local-pg");
+            go(&mut s.h);
+            match how {
+                "fails" => s.h.meta_db("local-pg", DbEvent::ConnectFailed { error: DbError::Closed, auth: false }),
+                "refused" => {
+                    let error = "password authentication failed".into();
+                    s.h.meta_db("local-pg", DbEvent::ConnectFailed { error, auth: true });
+                    s.h.seen();
+                    s.h.key(KeyCode::Esc);
+                }
+                "cancelled" => {
+                    s.h.explore("local-pg");
+                    s.h.key(KeyCode::Esc);
+                }
+                _ => s.h.meta_db("local-pg", DbEvent::Connected),
+            }
+            assert!(s.h.app.importing(), "{way}, {how}: {}", s.screen());
+            assert!(!s.h.session_closed(session), "{way}, {how}: its session is closed");
+        }
+        assert_eq!(taken(&rows).1, Some(3), "{way}");
+        commits(&mut s, id, &rows);
+        s.db(DbEvent::Imported { id, result: Ok(3) });
+        assert!(matches!(s.h.app.import().unwrap().ended.as_ref().unwrap().report, Report::Done { rows: 3 }), "{way}");
+    }
+}
+
 /// Every row was handed over, and the server still puts them in: it can be stopped until the session says
 /// that the commit is next.
 #[test]

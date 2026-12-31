@@ -29,7 +29,7 @@ impl App {
         // or the secrets file is read again (a short-lived token).
         let known = self.conns.get(id).filter(|c| c.idle_closed.is_some()).and_then(|c| c.resolved.as_ref());
         let known = known.map(|r| r.password.clone());
-        self.close_profile_sessions(id);
+        self.clear_for_attempt(id);
         self.opened_again(id);
         self.conns.next_generation(id);
         self.notices.clear();
@@ -49,7 +49,7 @@ impl App {
         }
         // Something about it is not known here: nothing is asked, run or sent.
         if let Some(m) = self.closed_notice(&conn) {
-            self.close_tunnel(id);
+            self.close_tunnel_for_attempt(id);
             self.attempt_failed(id, m.clone());
             self.status = Some(m);
             return;
@@ -67,7 +67,7 @@ impl App {
         if let Err(e) = self.route_of(&conn) {
             let m = self.route_error_notice(&conn.name, &e);
             // A tunnel it still held (its preset deleted or renamed since) is let go.
-            self.close_tunnel(id);
+            self.close_tunnel_for_attempt(id);
             self.attempt_failed(id, m.clone());
             self.status = Some(m);
             return;
@@ -164,14 +164,18 @@ impl App {
             }),
             Err(e) => {
                 let m = self.route_error_notice(&conn.name, &e);
-                self.close_tunnel(conn.id);
+                self.close_tunnel_for_attempt(conn.id);
                 return self.attempt_failed(conn.id, m);
             }
         };
         // Through its SSH tunnel: opened first (or the open one, when its settings are the
         // same; a preset's shared one when another profile opened it); the attempt goes on once
         // it is open.
+        // One that others work through is taken as it is.
+        let through = |c: &super::conn::ProfileConn| c.tunnel.as_ref().is_some_and(|t| t.handle.is_open());
+        let in_use = self.works_on(conn.id) && self.conns.get(conn.id).is_some_and(through);
         if let Some((settings, preset)) = route
+            && !in_use
             && !self.tunnel_ready(conn.id, &settings, preset)
         {
             let started = self.now();
@@ -230,6 +234,38 @@ impl App {
             return Err(self.route_error_notice(&cfg.name, &e));
         }
         Ok(())
+    }
+
+    /// Something works on a session of profile `id` that the server let in, though the explorer's may be gone.
+    pub(super) fn works_on(&self, id: ProfileId) -> bool {
+        let ready = |t: &Tab| t.exec.session.is_some() && t.exec.state == SessionState::Ready;
+        self.tabs.iter().any(|t| t.profile == Some(id) && ready(t))
+            || self.importing() && self.import_on(id)
+            || self.tables_exporting_on(id)
+    }
+
+    /// An attempt to connect profile `id` begins, or ends without a connection: what was there before it goes. The one
+    /// rule for every attempt, however it was asked for and however it ends: while something works on the profile, that
+    /// is only the explorer's own session. The others stay, with what they have open and the tunnel under them. The
+    /// user's own disconnect closes them ([`App::disconnect`]), which asks.
+    pub(super) fn clear_for_attempt(&mut self, id: ProfileId) {
+        if !self.works_on(id) {
+            return self.close_profile_sessions(id);
+        }
+        if let Some(c) = self.conns.get_mut(id) {
+            if let Some(s) = c.meta.take() {
+                s.close();
+            }
+            c.facts = None;
+        }
+        self.conns.close_aux(Some(id));
+    }
+
+    /// [`Self::clear_for_attempt`], for the tunnel.
+    pub(super) fn close_tunnel_for_attempt(&mut self, id: ProfileId) {
+        if !self.works_on(id) {
+            self.close_tunnel(id);
+        }
     }
 
     /// Reopen the metadata session of profile `id` after it was lost (a new generation; the
@@ -595,7 +631,12 @@ impl App {
         self.monitor_profile_failed(id, &text);
         self.ddl_stop(id, None, super::tabs::DdlState::Failed(text), true);
         self.drop_pending(id);
+        let stays = self.works_on(id);
         let c = self.conns.entry(id);
+        // The explorer's session that did not open beside others is none: the next use opens another.
+        if let Some(s) = c.meta.take_if(|_| stays) {
+            s.close();
+        }
         c.connecting = None;
         c.connected = false;
         c.facts = None;
@@ -608,6 +649,7 @@ impl App {
             // runs; one still marked running (its session never opened) ends here the same way.
             if let Some(t) = self.tabs.get_mut(t)
                 && t.exec.running.is_some()
+                && t.exec.state != SessionState::Ready
             {
                 t.session_closed();
             }
@@ -619,10 +661,10 @@ impl App {
     /// generation). `why` is what its node says.
     pub(super) fn abort_connect(&mut self, id: ProfileId, why: Notice) {
         if self.conns.get(id).is_some_and(|c| c.connecting.is_some()) {
-            self.close_profile_sessions(id);
+            self.clear_for_attempt(id);
             self.conns.next_generation(id);
             // Its tunnel, and what the tunnel asked, go with the attempt.
-            self.close_tunnel(id);
+            self.close_tunnel_for_attempt(id);
             self.drop_tunnel_asks(id);
             if let Some(c) = self.conns.get_mut(id) {
                 c.tunnel_wait = None;
