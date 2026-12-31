@@ -1281,6 +1281,9 @@ pub enum ApplyError {
     /// A read of the table's columns ([`Expect::Columns`](crate::edit::Expect::Columns)) listed
     /// others than it must: `got`, as the server named them (none when it named none).
     Columns { got: Vec<String> },
+    /// The session's time zone is `got` ([`Expect::Zone`](crate::edit::Expect::Zone)), another one than the rows were
+    /// read in; empty when it was not said.
+    Zone { got: String },
     /// It failed, or was not sent (a cancel is [`DbError::Cancelled`]).
     Db(DbError),
 }

@@ -129,6 +129,7 @@ fn run(f: &MySql, t: &EditTarget, b: &EditBatch, matches: &[(usize, u64)], choic
             choices: &choices,
             invalid: &BTreeSet::new(),
             invalid_for: b.revision(),
+            zone: None,
         },
     );
     p.unwrap_or_else(|e| panic!("{e:?}")).steps.into_iter().map(|s| s.sql.to_string()).collect()
@@ -254,6 +255,7 @@ fn writer_statements(f: &dyn EditSql) -> String {
             choices: &choices,
             invalid: &BTreeSet::new(),
             invalid_for: b.revision(),
+            zone: None,
         };
         plan(t, b, f, &facts).unwrap_or_else(|e| panic!("{e:?}")).steps.into_iter().map(|s| s.sql).collect::<Vec<_>>()
     };

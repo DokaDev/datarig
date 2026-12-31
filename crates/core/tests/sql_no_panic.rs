@@ -622,6 +622,7 @@ fn plan_edits(src: &str, f: &dyn EditSql) -> Option<Plan> {
         choices: &BTreeMap::new(),
         invalid: &BTreeSet::new(),
         invalid_for: b.revision(),
+        zone: None,
     };
     let _ = plan_problems(&target, &b, f, &facts);
     plan(&target, &b, f, &facts).ok()

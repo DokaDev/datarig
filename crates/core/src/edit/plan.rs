@@ -1,7 +1,8 @@
 //! A result's pending changes as the statements that apply them, each with the count it must
 //! give, fixed before anything runs: what the preview shows is what is sent.
 //!
-//! In order: a check of every existing row the changes touch (it locks the row and counts the
+//! In order, where a value that the changes compare or set is shown in the session's time zone: a
+//! read of that zone ([`Expect::Zone`]), as the same text is another moment in another one; a check of every existing row the changes touch (it locks the row and counts the
 //! rows its condition matches, before anything is written), then, when a change is for one or
 //! all of several rows the same in every column, a read of the table's columns as the session
 //! that applies it has them ([`Expect::Columns`]), then the deletes, the updates and the inserts.
@@ -63,6 +64,9 @@ pub enum Expect {
     /// of the same name, another server behind a proxy): one or all of them stands only when
     /// that session's table has these columns and no other.
     Columns(Vec<String>),
+    /// A read of the session's time zone ([`EditSql::zone`]): it must be this one, which the rows were read in. In
+    /// another one the text of a value stands for another moment, and a condition finds another row.
+    Zone(String),
     /// A read of the table's triggers ([`EditSql::triggers`]): it must return no row. One it
     /// returns is a trigger made after the table's structure was read: the Apply is undone.
     Triggers,
@@ -73,7 +77,7 @@ impl Expect {
     pub fn count(&self) -> u64 {
         match self {
             Expect::Rows(n) | Expect::Affected(n) => *n,
-            Expect::Columns(_) | Expect::Triggers => 0,
+            Expect::Columns(_) | Expect::Zone(_) | Expect::Triggers => 0,
         }
     }
 
@@ -150,6 +154,8 @@ pub struct Facts<'a> {
     /// The batch revision ([`EditBatch::revision`]) `invalid` was found for: for any other, it is
     /// not known which cells are invalid, and nothing is planned.
     pub invalid_for: u64,
+    /// The time zone of the session that the rows were read in, where the server shows values in it.
+    pub zone: Option<&'a str>,
 }
 
 /// Why the changes cannot be applied as they are.
@@ -424,7 +430,32 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
         let last = steps.last().map(|s| s.origin);
         steps.extend(last.and_then(triggers));
     }
+    // First of all, in the Apply's transaction: behind a proxy it is the session that the others run on.
+    if let (Some(origin), Some(sql), Some(zone)) = (zoned(t, b), f.zone(), facts.zone) {
+        verify(f, &t.table, sql, Kind::Zone)?;
+        steps.insert(0, Step { sql: sql.into(), expect: Expect::Zone(zone.into()), origin, one: false });
+    }
     Ok(Plan { steps, counts: b.counts() })
+}
+
+/// The first change of `b` that finds, compares or sets a value which stands for a moment and is shown in the
+/// session's time zone.
+fn zoned(t: &EditTarget, b: &EditBatch) -> Option<Origin> {
+    let zoned = |c: usize| {
+        t.columns.get(c).and_then(Option::as_ref).is_some_and(|c| c.kind == crate::driver::ValueKind::TimestampTz)
+    };
+    let (Identity::Key { columns: found, .. } | Identity::Values { columns: found, .. }) = &t.identity;
+    let row = |e: &RowEdit| {
+        let read = |c: usize| zoned(c) && e.orig.get(c).is_none_or(Option::is_some);
+        let set = |(c, v): (&usize, &Value)| zoned(*c) && matches!(v, Value::Text(_));
+        found.iter().any(|&c| read(c))
+            || e.set.iter().any(set)
+            || e.set.keys().any(|&c| read(c))
+            || e.delete && (0..t.columns.len()).any(read)
+    };
+    let new = |d: &Draft| d.cells.iter().enumerate().any(|(c, v)| zoned(c) && matches!(v, Value::Text(_)));
+    let changed = b.rows().find(|(_, e)| row(e)).map(|(r, _)| Origin::Row(r));
+    changed.or_else(|| b.drafts().iter().find(|d| new(d)).map(|d| Origin::New(d.id)))
 }
 
 /// The columns `SELECT *` lists of target `t`'s table as its structure has them: each table
@@ -568,6 +599,8 @@ enum Kind<'a> {
     Columns,
     /// A read of the table's triggers.
     Triggers,
+    /// A read of the session's time zone.
+    Zone,
     Update(&'a Where, Scope),
     Delete(&'a Where, Scope),
     Insert,
@@ -602,7 +635,7 @@ fn verify(f: &dyn EditSql, t: &TableRef, sql: &str, kind: Kind) -> Result<(), Pl
                 || sql == format!("SHOW COLUMNS FROM {}", f.table(t));
             every && r.class == Class::Read && !r.writes
         }
-        Kind::Triggers => first == "SELECT" && r.class == Class::Read && !r.writes,
+        Kind::Triggers | Kind::Zone => first == "SELECT" && r.class == Class::Read && !r.writes,
         Kind::Update(w, scope) => {
             let head = format!("UPDATE {} SET ", f.table(t));
             // What it sets: values only, from no other table.

@@ -63,11 +63,12 @@ pub(super) struct Ran {
     /// The warnings (and notes) the server reported with its answer.
     pub(super) warnings: u16,
     /// The names of the columns it returned, as the session reads them; none for a write. For a
-    /// read of the table's columns ([`Expect::Columns`]: `SHOW COLUMNS`), the columns it lists.
+    /// read of the table's columns ([`Expect::Columns`]: `SHOW COLUMNS`), the columns it lists; for one of the
+    /// session's time zone ([`Expect::Zone`]), that.
     columns: Vec<String>,
 }
 
-/// Run one step. `listing`: a read of the table's columns (`SHOW COLUMNS`, which lists
+/// Run one step. `listing`: a read of the session's time zone, or of the table's columns (`SHOW COLUMNS`, which lists
 /// `INVISIBLE` columns and a session's temporary table, where `SELECT *` leaves the first
 /// out): its rows name the columns (the first field of each), and it returns no row of data.
 pub(super) async fn run_step(conn: &mut Conn, sql: &str, listing: bool) -> Result<Ran, mysql_async::Error> {
@@ -218,7 +219,7 @@ pub(super) async fn apply(
             break;
         }
         env.busy.store(true, Ordering::SeqCst);
-        let listing = matches!(step.expect, Expect::Columns(_));
+        let listing = matches!(step.expect, Expect::Columns(_) | Expect::Zone(_));
         let ran = match link.guard(Some(env.killer), run_step(conn, &step.sql, listing)).await {
             Ok(ran) => ran,
             // A kill that did not take cut the connection: the step ends cancelled all the same,
@@ -257,6 +258,12 @@ pub(super) async fn apply(
             }
             Ok(ran) if ran.count != step.expect.count() => {
                 failed = Some((ApplyFailure { step: Some(i), why: ApplyError::Count { got: ran.count } }, None));
+                break;
+            }
+            // The same text is another moment there.
+            Ok(ran) if matches!(&step.expect, Expect::Zone(read) if ran.columns != [read.as_str()]) => {
+                let got = ran.columns.into_iter().next().unwrap_or_default();
+                failed = Some((ApplyFailure { step: Some(i), why: ApplyError::Zone { got } }, None));
                 break;
             }
             // The table there has other columns than the rows were found the same in.

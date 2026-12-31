@@ -187,6 +187,11 @@ impl<F: Family> EditSql for F {
         None
     }
 
+    /// A `TIMESTAMP` is shown and read in it. Its own `LIMIT` outranks the session's `sql_select_limit`.
+    fn zone(&self) -> Option<&'static str> {
+        Some("SELECT @@SESSION.time_zone LIMIT 1")
+    }
+
     fn table(&self, t: &TableRef) -> String {
         let d = self.dialect();
         format!("{}.{}", d.force_quote_ident(&t.schema), d.force_quote_ident(&t.name))

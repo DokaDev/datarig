@@ -119,6 +119,13 @@ pub trait EditSql {
     /// refuse them.
     fn triggers(&self, t: &TableRef) -> Option<String>;
 
+    /// A read of the time zone of the session that runs it, one row of one text, for a server that shows and reads a
+    /// value that is a moment in it without saying so ([`Expect::Zone`](super::Expect::Zone)). `None`: none is, or
+    /// the text has its offset.
+    fn zone(&self) -> Option<&'static str> {
+        None
+    }
+
     /// The format it writes ([`format`] gives it back for it).
     fn edit_format(&self) -> crate::driver::EditFormat;
 

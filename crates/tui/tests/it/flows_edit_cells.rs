@@ -789,6 +789,41 @@ fn mysql_users(zone: &str, charset: &str) -> Harness {
     mysql_users_with(zone, charset, ("timestamp", ValueKind::TimestampTz, "2024-10-27 02:30:00"))
 }
 
+/// The time zone that the rows were read in goes with the Apply, whatever the session's is by then, is shown with the
+/// statements, and the reason is said when the server has another one.
+#[test]
+fn a_mysql_timestamp_is_applied_only_in_the_time_zone_it_was_read_in() {
+    use datarig_core::driver::{ApplyError, ApplyFailure, SessionValues};
+    use datarig_core::edit::Expect;
+    let mut h = mysql_users("+00:00", "utf8mb4");
+    h.db(DbEvent::SessionValues(SessionValues { time_zone: "+09:00".into(), charset: "utf8mb4".into() }));
+    let mut st = users_structure();
+    st.columns[2].default = Some("''".into());
+    st.columns[3].type_name = "timestamp".into();
+    h.keys("D");
+    structure(&mut h, Ok(st));
+    if edits(&h).batch.is_empty() {
+        h.keys("D");
+    }
+    h.app.transient = None;
+    let shown = format!("{:?}", h.app.shown_changes().expect("a model").sql);
+    assert!(shown.contains("@@SESSION.time_zone") && shown.contains("expect +00:00"), "{shown}");
+    h.command("apply");
+    h.key(KeyCode::Char('y'));
+    let sent = h.sent().into_iter().find_map(|c| match c {
+        DbCommand::ApplyEdits { id, steps, .. } => Some((id, steps)),
+        _ => None,
+    });
+    let Some((id, steps)) = sent else { panic!("no Apply: {}", h.screen(160, 45)) };
+    assert_eq!(steps[0].expect, Expect::Zone("+00:00".into()), "{steps:?}");
+    let why = ApplyError::Zone { got: "+09:00".into() };
+    h.db(DbEvent::Applied { id, result: Err(ApplyFailure { step: Some(0), why }) });
+    let screen = h.screen(240, 45);
+    let said = "The session's time zone is +09:00, but these rows were read in +00:00";
+    assert!(screen.contains(said), "{screen}");
+    assert!(!edits(&h).batch.is_empty(), "the change stays pending");
+}
+
 /// As [`mysql_users`], the nickname of type `nickname` (its name, kind and the row's value).
 fn mysql_users_with(zone: &str, charset: &str, nickname: (&str, ValueKind, &str)) -> Harness {
     let rows = vec![vec![s("1"), s("a@x"), s(nickname.2)]];

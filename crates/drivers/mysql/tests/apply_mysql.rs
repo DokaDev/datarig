@@ -258,6 +258,8 @@ struct Editing {
     target: EditTarget,
     rows: Vec<Vec<Cell>>,
     format: Box<dyn edit::EditSql>,
+    /// The time zone the session read them in.
+    zone: Option<String>,
 }
 
 impl Editing {
@@ -272,7 +274,8 @@ impl Editing {
         // session and this one found their server to be.
         let Fact::Known(rules) = c.dialect.engine().spec().edit else { panic!("the engine takes edits") };
         target.choice_on(rules.duplicates_choice(structure_by.as_deref(), c.facts.as_deref(), f), f);
-        Editing { target, rows, format }
+        let zone = c.rows("SELECT @@SESSION.time_zone").await[0][0].clone();
+        Editing { target, rows, format, zone }
     }
 
     fn orig(&self) -> impl Fn(usize) -> Vec<Cell> + '_ {
@@ -305,6 +308,7 @@ impl Editing {
                 choices: &choices,
                 invalid: &BTreeSet::new(),
                 invalid_for: b.revision(),
+                zone: self.zone.as_deref(),
             },
         )
     }
@@ -1074,4 +1078,72 @@ async fn an_edit_outside_ascii_is_not_sent_in_a_foreign_client_charset() {
     let done = c.apply(steps, ApplyTx::Commit).await.expect("applied in utf8mb4");
     assert_eq!(counts(&done), [1, 1]);
     assert_eq!(cells(&c.rows(&select).await), [vec![Some("1"), Some("b")]]);
+}
+
+/// The same text is another moment in another time zone: a row that was read in one is not looked for in another,
+/// where another row may fit. The session's own zone is read in the Apply, so one that was opened again is as another.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_with_a_timestamp_is_changed_only_in_the_time_zone_it_was_read_in() {
+    let Some(url) = url("a_row_with_a_timestamp_is_changed_only_in_the_time_zone_it_was_read_in") else { return };
+    let other = ApplyError::Zone { got: "+09:00".into() };
+    for key in ["PRIMARY KEY", ""] {
+        for delete in [true, false] {
+            let ddl = format!("CREATE TABLE {{t}} (ts TIMESTAMP NOT NULL {key}, v INT)");
+            let t = Table::make(&url, "moment", &[&ddl]).await;
+            let mut c = Conn::open(&url, SessionRole::Query, false).await;
+            c.ok("SET time_zone = '+00:00'").await;
+            c.ok(&format!("INSERT INTO {} VALUES ('2026-01-02 10:00:00', 1), ('2026-01-02 01:00:00', 1)", t.q())).await;
+            let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {} ORDER BY ts DESC", t.q())).await;
+            let mut b = EditBatch::new();
+            match delete {
+                true => b.delete(&[0], e.orig()),
+                false => b.set(&[(0, 1)], &text("2"), e.orig()),
+            };
+            // As the app: counted (a table without a key) and planned after the zone is another one.
+            c.ok("SET time_zone = '+09:00'").await;
+            let steps = e.plan(&mut c, &b, &[]).await.steps;
+            let what = format!("{key} delete: {delete}");
+            let failed = ApplyFailure { step: Some(0), why: other.clone() };
+            assert_eq!(c.apply(steps.clone(), ApplyTx::Commit).await.unwrap_err(), failed, "{what}");
+            let all = format!("SELECT COUNT(*), SUM(v) FROM {}", t.q());
+            assert_eq!(cells(&c.rows(&all).await), [[Some("2"), Some("2")]], "{what}: nothing is changed");
+            // In a transaction of the user's too, which stays as it was.
+            c.ok("START TRANSACTION").await;
+            assert_eq!(c.apply(steps.clone(), ApplyTx::Commit).await.unwrap_err(), failed, "{what}");
+            c.ok("ROLLBACK").await;
+            // Another session, with the zone it starts in.
+            let mut again = Conn::open(&url, SessionRole::Query, false).await;
+            let why = again.apply(steps.clone(), ApplyTx::Commit).await.unwrap_err().why;
+            assert!(matches!(why, ApplyError::Zone { .. }), "{what}: {why:?}");
+            again.ok("SET time_zone = '+00:00'").await;
+            again.apply(steps, ApplyTx::Commit).await.expect("the zone it was read in");
+            let rest = format!("SELECT ts FROM {} WHERE v = 1", t.q());
+            assert_eq!(cells(&again.rows(&rest).await), [[Some("2026-01-02 01:00:00")]], "{what}: the row meant");
+        }
+    }
+}
+
+/// A change that has nothing to do with a moment does not ask for the time zone, and one that sets or adds one does.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_time_zone_is_asked_for_where_a_timestamp_takes_part() {
+    let Some(url) = url("the_time_zone_is_asked_for_where_a_timestamp_takes_part") else { return };
+    let ddl = "CREATE TABLE {t} (id INT PRIMARY KEY, v INT, ts TIMESTAMP NULL)";
+    let t = Table::make(&url, "zoneasked", &[ddl, "INSERT INTO {t} VALUES (1, 1, NULL), (2, 1, NULL)"]).await;
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {} ORDER BY id", t.q())).await;
+    c.ok("SET time_zone = '+05:30'").await;
+    let mut b = EditBatch::new();
+    b.set(&[(0, 1)], &text("2"), e.orig());
+    b.delete(&[1], e.orig());
+    let steps = e.plan(&mut c, &b, &[]).await.steps;
+    c.apply(steps, ApplyTx::Commit).await.expect("no moment in it");
+    let mut set = EditBatch::new();
+    set.set(&[(0, 2)], &text("2026-01-02 10:00:00"), e.orig());
+    let mut add = EditBatch::new();
+    add.add(1, None, vec![text("3"), Value::Null, text("2026-01-02 10:00:00")]);
+    for b in [set, add] {
+        let steps = e.plan(&mut c, &b, &[]).await.steps;
+        let why = c.apply(steps, ApplyTx::Commit).await.unwrap_err().why;
+        assert_eq!(why, ApplyError::Zone { got: "+05:30".into() });
+    }
 }
