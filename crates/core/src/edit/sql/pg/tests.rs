@@ -113,6 +113,7 @@ fn run(t: &EditTarget, b: &EditBatch, matches: &[(usize, u64)], choices: &[(usiz
             choices: &choices,
             invalid: &BTreeSet::new(),
             invalid_for: b.revision(),
+            zone: None,
         },
     );
     p.unwrap_or_else(|e| panic!("{e:?}")).steps.into_iter().map(|s| s.sql.to_string()).collect()
@@ -209,6 +210,7 @@ fn an_identity_column_of_an_existing_row_is_never_set() {
             choices: &BTreeMap::new(),
             invalid: &BTreeSet::new(),
             invalid_for: b.revision(),
+            zone: None,
         },
     );
     assert!(matches!(got, Err(PlanError::Column { .. })), "{got:?}");

@@ -334,6 +334,14 @@ impl App {
                 };
                 Msg::EditFailedColumns { row, more: list(more), missing: list(missing) }
             }
+            (ApplyError::Zone { got }, _) => {
+                let read = match step.map(|s| &s.expect) {
+                    Some(Expect::Zone(read)) => read.as_str(),
+                    _ => "",
+                };
+                let shown = |z: &str| if z.is_empty() { "?".into() } else { crate::text::escape_controls(z) };
+                Msg::EditFailedZone { now: shown(got), read: shown(read) }
+            }
             (ApplyError::Db(DbError::LockBusy(_)), Some(row)) => Msg::EditFailedLocked { row },
             (ApplyError::Db(e @ (DbError::ReadWriteRefused | DbError::NotSupported)), _) => {
                 Msg::EditFailedPlain { error: self.db_error_text(e) }

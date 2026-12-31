@@ -244,6 +244,10 @@ const FIXTURE: &[&str] = &[
     "CREATE TABLE zz_edit.zz_tpl_keyed (\
          id int NOT NULL CONSTRAINT zz_tpl_keyed_pk PRIMARY KEY, name nvarchar(20) NULL, n decimal(10, 2) NULL)",
     "CREATE TABLE zz_edit.zz_tpl_loose (id int NULL, name nvarchar(20) NULL, n decimal(10, 2) NULL)",
+    "CREATE TABLE zz_edit.zz_moment (d datetime NOT NULL, s smalldatetime NOT NULL, a date NOT NULL, t time NOT NULL, \
+         d2 datetime2 NOT NULL, v int NULL, CONSTRAINT zz_moment_pk PRIMARY KEY (d, s, a, t, d2))",
+    "CREATE TABLE zz_edit.zz_moments (d datetime NULL, s smalldatetime NULL, a date NULL, t time NULL, d2 datetime2 NULL, \
+         v int NULL)",
     "CREATE TABLE zz_edit.zz_twin (id int NOT NULL CONSTRAINT zz_twin_pk PRIMARY KEY, n int NULL)",
     "INSERT INTO zz_edit.zz_twin VALUES (1, 1)",
 ];
@@ -254,7 +258,7 @@ const DROP: &str = "IF OBJECT_ID(N'zz_edit.zz_hist', N'U') IS NOT NULL \
      DROP VIEW IF EXISTS zz_edit.zz_view; \
      DROP TABLE IF EXISTS zz_edit.zz_keyed, zz_edit.zz_unique, zz_edit.zz_nullable, zz_edit.zz_loose, zz_edit.zz_twins, \
          zz_edit.zz_audited, zz_edit.zz_log, zz_edit.zz_hist, zz_edit.zz_hist_history, zz_edit.zz_pages, \
-         zz_edit.zz_sized, zz_edit.zz_dated, zz_edit.zz_coded, zz_edit.zz_coded_key, zz_edit.zz_server_pages, zz_edit.zz_twin, \
+         zz_edit.zz_sized, zz_edit.zz_dated, zz_edit.zz_coded, zz_edit.zz_coded_key, zz_edit.zz_server_pages, zz_edit.zz_twin, zz_edit.zz_moment, zz_edit.zz_moments, \
          zz_edit.zz_tpl_keyed, zz_edit.zz_tpl_loose; \
      DROP TYPE IF EXISTS zz_edit.zz_code; \
      DROP TYPE IF EXISTS zz_edit.zz_short; \
@@ -321,6 +325,7 @@ impl Edits {
             choices: &choices,
             invalid: &invalid,
             invalid_for: b.revision(),
+            zone: None,
         };
         edit::plan(t, b, &edit::Mssql, &facts).map(|p| p.steps)
     }
@@ -1203,6 +1208,44 @@ async fn templates_change_no_row_until_they_are_filled_in() {
             let structure = e.structure(name).await;
             let run = async |sql: String| e.q.try_run(&sql).await.map(|(_, rows)| rows);
             template_live::change_no_row_until_filled_in(D, "zz_edit", name, &structure, run).await;
+        }
+    })
+    .await;
+}
+
+/// A date and time is written in a form that is read the same under every setting: a row found by one is that row
+/// after `DATEFORMAT` or the language was changed.
+#[tokio::test]
+async fn a_row_with_a_date_is_found_again_under_other_settings() {
+    with_fixture("a_row_with_a_date_is_found_again_under_other_settings", async |e, _| {
+        for table in ["zz_moment", "zz_moments"] {
+            for delete in [true, false] {
+                for (read, now) in [
+                    ("SET DATEFORMAT mdy", "SET DATEFORMAT dmy"),
+                    ("SET LANGUAGE us_english", "SET LANGUAGE British"),
+                    ("SET DATEFORMAT ydm", "SET LANGUAGE us_english"),
+                ] {
+                    let row = |d: &str| {
+                        format!("('{d}T10:00:00', '{d}T10:00:00', '{d}T00:00:00', '10:00', '{d}T10:00:00', 1)")
+                    };
+                    let both = format!("{}, {}", row("2026-01-02"), row("2026-02-01"));
+                    e.q.run(&format!("DELETE FROM zz_edit.{table}; INSERT INTO zz_edit.{table} VALUES {both}")).await;
+                    e.q.run(read).await;
+                    let (t, rows) =
+                        e.target(table, &format!("SELECT * FROM zz_edit.{table} ORDER BY d")).await.unwrap();
+                    let mut b = EditBatch::new();
+                    match delete {
+                        true => b.delete(&[0], |r| rows[r].clone()),
+                        false => b.set(&[(0, 5)], &text("2"), |r| rows[r].clone()),
+                    };
+                    e.q.run(now).await;
+                    let steps = e.steps(&t, &b).await.unwrap();
+                    e.q.apply(steps).await.expect("the row that was read");
+                    let left = format!("SELECT CAST(MONTH(d) AS nvarchar(9)) FROM zz_edit.{table} WHERE v = 1");
+                    assert_eq!(e.q.one(&left).await.as_deref(), Some("2"), "{table} {delete} {read} {now}");
+                    assert_eq!(e.q.count(&format!("SELECT COUNT(*) FROM zz_edit.{table} WHERE v = 1")).await, 1);
+                }
+            }
         }
     })
     .await;

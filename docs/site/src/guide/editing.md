@@ -799,6 +799,13 @@ over 524,288 characters, it compares the length and 64 pieces spread over the va
 them that keeps the length is not noticed. Of a text over 32 KiB with a NUL character in it, it may
 compare only what is before the first one.
 
+On MySQL and MariaDB a `TIMESTAMP` is shown in the session's time zone. When such a value finds the
+row, is compared, set or added, the Apply first reads the session's time zone. If it is another one than
+when the rows were read, nothing is applied, as the same time would be another moment: run the query
+again. A connection that was opened again starts with its own time zone. A query with a `SET_VAR` hint may
+show its values in another time zone than the session's, so a row of its result is not found by a
+`TIMESTAMP` or by text.
+
 ### While it runs
 
 `y` sends every statement on the tab's own session. While it runs the strip (in the grid view) says `applying…`,

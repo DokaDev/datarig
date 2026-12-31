@@ -240,6 +240,14 @@ fn not_whole(d: Dialect, rs: &ResultSet, zone: Option<&str>) -> BTreeSet<(usize,
     out
 }
 
+/// The time zone of the session that `rs` was read in, where its driver says it.
+fn zone_read(rs: &ResultSet) -> Option<&str> {
+    match &rs.read_in {
+        ReadIn::Values(v) => Some(&v.time_zone),
+        ReadIn::Unknown | ReadIn::Changed => None,
+    }
+}
+
 /// `v` as a line of the changes says it: a text quoted and cut as the preview's values are.
 fn literal(v: &Value) -> String {
     match v {
@@ -517,6 +525,7 @@ impl App {
             choices: &checks.choices,
             invalid: &invalid.set,
             invalid_for: invalid.revision,
+            zone: zone_read(rs),
         };
         let planned = planned(target, batch, &*f, checks, &facts);
         let words = |e: &PlanError| self.plan_error_text(rs, &checks.matches, &invalid, e);
@@ -594,6 +603,13 @@ impl App {
                     let names: Vec<String> = names.iter().map(|n| crate::text::sanitize_cell(n)).collect();
                     let label = i18n.label(Label::EditPreviewPartColumns);
                     sql.push(PreviewLine::Values(format!("{label} {}", names.join(", "))));
+                    continue;
+                }
+                Expect::Zone(zone) => {
+                    sql.push(PreviewLine::Head(i18n.label(Label::EditPreviewZone).to_string()));
+                    let zone = crate::text::sanitize_cell(zone).to_string();
+                    let expect = i18n.msg(&Msg::EditPreviewExpectZone { zone }).to_string();
+                    sql.push(PreviewLine::Step { sql: s.sql.clone(), expect, risky: false });
                     continue;
                 }
                 // None may be found; it may come after the writes (new rows only).

@@ -160,6 +160,7 @@ fn steps_classed(
         choices: &choices,
         invalid: &invalid,
         invalid_for: b.revision(),
+        zone: None,
     };
     edit::plan(t, b, &edit::Sqlite, &facts).unwrap_or_else(|e| panic!("{e:?}")).steps
 }
@@ -225,6 +226,7 @@ async fn a_key_whose_kinds_are_shown_alike_finds_no_row() {
             choices: &BTreeMap::new(),
             invalid: &BTreeSet::new(),
             invalid_for: b.revision(),
+            zone: None,
         };
         let planned = edit::plan(&t, &b, &edit::Sqlite, &facts);
         assert!(matches!(planned, Err(edit::PlanError::Ambiguous { row: 0, matches: 2 })), "{table}: {planned:?}");
@@ -320,6 +322,7 @@ async fn a_value_shown_as_another_kinds_never_finds_a_row() {
         choices: &BTreeMap::new(),
         invalid: &BTreeSet::new(),
         invalid_for: b.revision(),
+        zone: None,
     };
     assert!(matches!(edit::plan(&t, &b, &edit::Sqlite, &facts), Err(edit::PlanError::NotWhole { row: 0, column: 0 })));
     // As the copy rules judge the value.

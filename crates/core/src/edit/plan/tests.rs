@@ -92,6 +92,7 @@ fn plan_with(
             choices: &choices,
             invalid: &BTreeSet::new(),
             invalid_for: b.revision(),
+            zone: None,
         },
     )
 }
@@ -137,6 +138,7 @@ fn an_inexact_or_cut_value_is_left_out_of_the_lost_update_check_but_not_out_of_t
             choices: &BTreeMap::new(),
             invalid: &BTreeSet::new(),
             invalid_for: b.revision(),
+            zone: None,
         },
     )
     .unwrap();
@@ -153,6 +155,7 @@ fn an_inexact_or_cut_value_is_left_out_of_the_lost_update_check_but_not_out_of_t
             choices: &BTreeMap::new(),
             invalid: &BTreeSet::new(),
             invalid_for: b.revision(),
+            zone: None,
         },
     );
     assert_eq!(err, Err(PlanError::NotWhole { row: 5, column: 0 }));
@@ -647,6 +650,7 @@ fn problems_with(
             choices: &choices,
             invalid: &BTreeSet::new(),
             invalid_for: b.revision(),
+            zone: None,
         },
     )
 }
@@ -746,6 +750,7 @@ fn a_batch_the_plan_takes_has_no_problem_and_one_it_refuses_has_its_error_first(
         choices: &BTreeMap::new(),
         invalid: &BTreeSet::new(),
         invalid_for: cut.revision(),
+        zone: None,
     };
     let not_whole = PlanError::NotWhole { row: 5, column: 0 };
     assert_eq!(plan(&keyed(), &cut, &ALL, &facts).err(), Some(not_whole.clone()));
@@ -767,6 +772,7 @@ fn a_cell_known_invalid_stops_the_plan_before_any_statement() {
             choices: &none_chosen(),
             invalid,
             invalid_for: b.revision(),
+            zone: None,
         };
         (plan(&keyed(), &b, &ALL, &facts), plan_problems(&keyed(), &b, &ALL, &facts))
     };
@@ -801,6 +807,7 @@ fn invalid_cells_found_for_another_revision_stop_the_plan() {
         choices: &none_chosen(),
         invalid: &invalid,
         invalid_for: found_for,
+        zone: None,
     };
     let p = plan(&keyed(), &b, &ALL, &facts);
     assert!(matches!(p, Err(PlanError::Internal(_))), "{p:?}");
@@ -860,6 +867,7 @@ fn no_plan_sends_an_invalid_value() {
             choices: &none_chosen(),
             invalid: &invalid,
             invalid_for: b.revision(),
+            zone: None,
         };
         let p = plan(&keyed(), &b, &ALL, &facts);
         if touched {
@@ -922,5 +930,56 @@ fn what_follows_a_head_is_what_a_search_finds() {
         let rest: String = (0..2).map(|_| pick()).collect();
         let head = " FROM t WHERE ";
         assert_eq!(follows(&sql, head, &rest), sql.contains(&format!("{head}{rest}")), "{sql:?} {rest:?}");
+    }
+}
+
+/// The session's time zone is read first where a value shown in it finds a row, is compared, set or added; not for
+/// anything else, nor where the format has no such values.
+#[test]
+fn the_time_zone_is_read_first_where_a_moment_takes_part() {
+    let mut keyed_by = keyed();
+    keyed_by.columns[0].as_mut().unwrap().kind = ValueKind::TimestampTz;
+    let mut other = keyed();
+    other.columns[1].as_mut().unwrap().kind = ValueKind::TimestampTz;
+    let edit = |c: usize| {
+        let mut b = EditBatch::new();
+        b.set(&[(4, c)], &text("2"), orig);
+        b
+    };
+    let delete = || {
+        let mut b = EditBatch::new();
+        b.delete(&[4], orig);
+        b
+    };
+    let add = |name: Value| {
+        let mut b = EditBatch::new();
+        b.add(0, None, vec![Value::Default, name, Value::Null, Value::Default]);
+        b
+    };
+    let cases = [
+        (&keyed_by, edit(1), true),
+        (&keyed_by, delete(), true),
+        (&other, edit(1), true),
+        (&other, edit(2), false),
+        (&other, delete(), true),
+        (&other, add(text("a")), true),
+        (&other, add(Value::Null), false),
+    ];
+    for (i, (t, b, asked)) in cases.iter().enumerate() {
+        for (f, has) in [(&crate::edit::sql::MariaDb as &dyn EditSql, true), (&ALL, false)] {
+            let facts = Facts {
+                class: &|_, _, _| None,
+                whole: &all_whole,
+                matches: &BTreeMap::new(),
+                choices: &BTreeMap::new(),
+                invalid: &BTreeSet::new(),
+                invalid_for: b.revision(),
+                zone: Some("+09:00"),
+            };
+            let p = plan(t, b, f, &facts).unwrap();
+            let first = p.steps[0].expect == Expect::Zone("+09:00".into());
+            assert_eq!(first, *asked && has, "{i}: {:?}", p.steps);
+            assert_eq!(p.steps.iter().filter(|s| matches!(s.expect, Expect::Zone(_))).count(), usize::from(first));
+        }
     }
 }

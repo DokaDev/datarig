@@ -7155,6 +7155,17 @@ async fn what_server_code_changes_in_the_session_is_followed() {
     };
     let evs = q.run(13, &[&format!("CALL shop.{tz}()")]).await;
     assert!(not_known(&evs, 13), "{evs:?}");
+    // So is that of a statement which sets variables for itself: the session's own stay, and nothing is reported.
+    let hint = "/*+ MAX_EXECUTION_TIME(9000) set_var (time_zone='+09:00') */ 1";
+    for (id, sql) in [(14, format!("SELECT {hint}")), (15, format!("(SELECT {hint})"))] {
+        let evs = q.run(id, &[&sql]).await;
+        assert!(not_known(&evs, id), "{sql}: {evs:?}");
+        let evs = q.run(id, &[&sql, "SELECT 1"]).await;
+        let said = evs.iter().filter(|e| matches!(e, DbEvent::ValuesNotKnown { .. })).count();
+        assert_eq!(said, 1, "of that result alone: {evs:?}");
+    }
+    let evs = q.run(18, &["SELECT /*+ MAX_EXECUTION_TIME(9000) */ 1 /* SET_VAR */"]).await;
+    assert!(!not_known(&evs, 18), "{evs:?}");
     for (id, sql) in [(20, format!("/*! CALL shop.{tz}() */")), (30, "EXECUTE zz_it_s".to_string())] {
         q.ok(id, "SET time_zone = '+00:00'").await;
         q.ok(id + 1, &format!("PREPARE zz_it_s FROM 'CALL shop.{tz}()'")).await;

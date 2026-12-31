@@ -122,7 +122,7 @@ async fn run_step(conn: &mut Conn, io: &Io, step: &Step) -> Result<(u64, Vec<Str
         }
     }
     match (&step.expect, stream.take_counts().as_slice()) {
-        (Expect::Rows(_) | Expect::Columns(_) | Expect::Triggers, _) => Ok((rows, names)),
+        (Expect::Rows(_) | Expect::Columns(_) | Expect::Zone(_) | Expect::Triggers, _) => Ok((rows, names)),
         (Expect::Affected(_), [n]) => Ok((*n, Vec::new())),
         (Expect::Affected(_), counts) => Err(Stop::Counts(counts.to_vec())),
     }

@@ -263,6 +263,9 @@ struct State {
     /// what that code changes in the session (`SET time_zone`, `SET NAMES`, `SET sql_mode`) the
     /// server does not report, so the session asks once it ended ([`after`]).
     routine: bool,
+    /// The statement running now sets variables for itself alone ([`sets_for_itself`]): its values may be read in
+    /// others than the session's.
+    hinted: bool,
     /// A read-only session sent a statement of the user's text (or a read of the app's made from
     /// it) and has not held its mode since ([`hold_mode`]): it does so before anything else runs
     /// on it.
@@ -553,6 +556,7 @@ pub(crate) async fn query_loop(
         values,
         isolation,
         routine: false,
+        hinted: false,
         unheld: false,
         sets_next: SetsNext::No,
         limit: Limit { current: select_limit, user: None },
@@ -1231,6 +1235,7 @@ async fn statement<'a>(
 ) -> Result<Option<(Reply<'a>, Outcome)>, Halted<'a>> {
     let risk = risk::classify(sql, s.judge());
     s.routine = runs_server_code(sql, s.dialect, risk.runs_code);
+    s.hinted = sets_for_itself(sql, s.dialect);
     // A read-only session runs only what the app's read-only policy lets through (the app
     // refuses the rest first), with the functions the environment allowed when it connected:
     // the server's read-only stops writes, not a procedure or an executable comment that turns
@@ -1429,7 +1434,7 @@ async fn statement<'a>(
             // A statement before the last: every row, page by page, as its own result.
             let metas: Vec<ColumnMeta> = columns.iter().map(column_meta).collect();
             let mut first = true;
-            if s.routine {
+            if s.routine || s.hinted {
                 let _ = env.events.send(DbEvent::ValuesNotKnown { id: reply.id });
             }
             loop {
@@ -1543,7 +1548,7 @@ async fn statement<'a>(
                 // Held: the statement runs on while the app reads it (or its last row is still
                 // to come).
                 let metas: Vec<ColumnMeta> = columns.iter().map(column_meta).collect();
-                if s.routine {
+                if s.routine || s.hinted {
                     let _ = env.events.send(DbEvent::ValuesNotKnown { id: reply.id });
                 }
                 // The transaction opened for it is open while the app reads the result (said
@@ -1644,7 +1649,7 @@ async fn statement<'a>(
             if more {
                 let _ = env.events.send(DbEvent::Released { id: reply.id });
             }
-            if code_ran {
+            if code_ran || s.hinted {
                 let _ = env.events.send(DbEvent::ValuesNotKnown { id: reply.id });
             }
             reply.page(columns.iter().map(column_meta).collect(), page, more, elapsed);
@@ -3411,6 +3416,16 @@ fn runs_server_code(sql: &str, d: Dialect, runs_code: bool) -> bool {
         || d.foreign_charset()
         || words(sql, d).first().is_some_and(|w| w == "EXECUTE")
         || lex_in(sql, d).iter().any(|t| t.kind == Tok::ExecComment)
+}
+
+/// Whether `sql` has an optimizer hint that sets variables while it runs (`/*+ SET_VAR(time_zone='+09:00') */`): the
+/// session's stay as they are, and the server says nothing.
+fn sets_for_itself(sql: &str, d: Dialect) -> bool {
+    let sets = |t: &Token| {
+        let text = t.text(sql);
+        t.kind == Tok::BlockComment && text.starts_with("/*+") && text.to_ascii_uppercase().contains("SET_VAR")
+    };
+    lex_in(sql, d).iter().any(sets)
 }
 
 /// A statement that may have run code of the server's was stopped before the session could ask

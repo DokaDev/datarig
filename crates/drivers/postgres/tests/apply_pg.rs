@@ -239,6 +239,7 @@ impl Editing {
                 choices: &choices,
                 invalid: &BTreeSet::new(),
                 invalid_for: b.revision(),
+                zone: None,
             },
         )
         .expect("a plan")
@@ -781,5 +782,49 @@ async fn templates_change_no_row_until_they_are_filled_in() {
             _ => Ok(Vec::new()),
         };
         template_live::change_no_row_until_filled_in(Dialect::Postgres, "public", &name, &structure, run).await;
+    }
+}
+
+/// A date and time is written with its offset, and read the same under every setting: a row found by one is that row
+/// after the session's time zone and date style were changed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_with_a_moment_is_found_again_under_other_settings() {
+    let Some(url) = pg_url("a_row_with_a_moment_is_found_again_under_other_settings") else { return };
+    let t = table("moment");
+    let _g = Guard(url.clone(), format!("DROP TABLE IF EXISTS public.{t}"));
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    for key in ["PRIMARY KEY (z, s, d)", "CHECK (true)"] {
+        for delete in [true, false] {
+            for (read, now) in [("SQL, MDY", "SQL, DMY"), ("ISO, MDY", "German, DMY"), ("Postgres, DMY", "ISO, YMD")] {
+                c.ok(&format!("DROP TABLE IF EXISTS public.{t}")).await;
+                c.ok(&format!("CREATE TABLE public.{t} (z timestamptz, s timestamp, d date, t time, v int, {key})"))
+                    .await;
+                c.ok("SET TimeZone = 'UTC'").await;
+                // The second is what the first looks like nine hours on, the third with day and month exchanged.
+                c.ok(&format!(
+                    "INSERT INTO public.{t} VALUES \
+                     ('2026-01-02 10:00+00', '2026-01-02 10:00', '2026-01-02', '10:00', 1), \
+                     ('2026-01-02 01:00+00', '2026-01-02 10:00', '2026-01-02', '10:00', 1), \
+                     ('2026-02-01 10:00+00', '2026-02-01 10:00', '2026-02-01', '10:00', 1)"
+                ))
+                .await;
+                c.ok(&format!("SET DateStyle = '{read}'")).await;
+                let first = format!("SELECT * FROM public.{t} ORDER BY (z <> '2026-01-02T10:00:00+00'), z");
+                let e = Editing::new(&url, &mut c, &t, &first).await;
+                let mut b = EditBatch::new();
+                match delete {
+                    true => b.delete(&[0], e.orig()),
+                    false => b.set(&[(0, 4)], &text("2"), e.orig()),
+                };
+                c.ok("SET TimeZone = 'Asia/Seoul'").await;
+                c.ok(&format!("SET DateStyle = '{now}'")).await;
+                let plan = e.plan(&mut c, &b, &[]).await;
+                c.apply(plan.steps, ApplyTx::Commit).await.1.expect("the row that was read");
+                let left = format!("SELECT count(*) FROM public.{t} WHERE v = 1 AND z <> '2026-01-02T10:00:00+00'");
+                assert_eq!(c.rows(&left).await, [[Some("2".to_string())]], "{key} {delete} {read} {now}");
+                let gone = format!("SELECT count(*) FROM public.{t} WHERE v = 1");
+                assert_eq!(c.rows(&gone).await, [[Some("2".to_string())]], "{key} {delete} {read} {now}");
+            }
+        }
     }
 }

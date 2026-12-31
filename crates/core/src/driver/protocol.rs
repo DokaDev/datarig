@@ -1281,6 +1281,9 @@ pub enum ApplyError {
     /// A read of the table's columns ([`Expect::Columns`](crate::edit::Expect::Columns)) listed
     /// others than it must: `got`, as the server named them (none when it named none).
     Columns { got: Vec<String> },
+    /// The session's time zone is `got` ([`Expect::Zone`](crate::edit::Expect::Zone)), another one than the rows were
+    /// read in; empty when it was not said.
+    Zone { got: String },
     /// It failed, or was not sent (a cancel is [`DbError::Cancelled`]).
     Db(DbError),
 }
@@ -2047,7 +2050,8 @@ pub enum DbEvent {
     Connected,
     /// The next result of run `id` (its first `Page` or `StepRows`) is read while code of the
     /// server's runs (a procedure, a prepared statement, an executable comment), which may change
-    /// the session's values without saying: what they were is not known ([`ReadIn::Unknown`]).
+    /// the session's values without saying, or by a statement that sets some for itself alone (MySQL's
+    /// `SET_VAR` hint): what they were is not known ([`ReadIn::Unknown`]).
     ValuesNotKnown {
         id: u64,
     },
