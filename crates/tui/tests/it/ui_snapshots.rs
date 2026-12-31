@@ -1867,7 +1867,7 @@ fn inspector_cell_and_row_en_ko_sizes() {
 #[test]
 fn grid_copy_menu_and_range_en_ko_sizes() {
     use ratatui::crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-    for lang in [Lang::En, Lang::Ko] {
+    for lang in [Lang::En, Lang::Ko, Lang::Ja] {
         for (w, hh) in SIZES {
             let mut h = with_edge_results(lang);
             h.key(KeyCode::Tab);

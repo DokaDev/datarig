@@ -627,3 +627,25 @@ fn a_file_name_that_only_ends_like_the_made_one_keeps_its_extension() {
     h.key(KeyCode::Right);
     assert_eq!(path_text(&h), format!("~/Downloads/my{name}"));
 }
+
+#[test]
+fn export_dialog_renders_localized_in_japanese() {
+    let home = scratch("ja-dialog");
+    let mut h = Harness::connected(Lang::Ja);
+    let env_home = home.display().to_string();
+    h.app.set_env_lookup(std::sync::Arc::new(move |k: &str| (k == "HOME").then(|| env_home.clone())));
+    first_page(&mut h, 5, true);
+    open(&mut h);
+    for (w, hh) in [(160, 45), (80, 24)] {
+        check_localized(&format!("export_dialog_console_ja_{w}x{hh}"), Lang::Ja, h.draw(w, hh).backend().buffer());
+    }
+    tab_to(&mut h, ExportField::Format);
+    h.key(KeyCode::Enter);
+    for (w, hh) in [(160, 45), (80, 24)] {
+        check_localized(
+            &format!("export_dialog_format_picker_ja_{w}x{hh}"),
+            Lang::Ja,
+            h.draw(w, hh).backend().buffer(),
+        );
+    }
+}

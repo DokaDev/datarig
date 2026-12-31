@@ -529,11 +529,33 @@ pub fn check_localized(name: &str, lang: Lang, buf: &Buffer) {
     };
     let mut expected = 0;
     if let Some(en_screen) = ENGLISH_SCREENS.with(|m| m.borrow().get(&english).cloned()) {
-        for l in Label::ALL.iter().filter(|l| translated(l)) {
-            let (en, text) = (l.text(Lang::En), l.text(lang));
-            if en.split_whitespace().count() < 2 || in_untranslated(en) || !has_words(&en_screen, en) {
+        // Labels of two words or more that appear on the English screen, with their byte spans.
+        // Skip a shorter label when every occurrence on the English screen sits strictly inside a
+        // longer catalog label also on that screen (for example `export.scope.all` "All rows"
+        // inside `import.all_or_none` "All rows go in together, or none do.", or
+        // `table.filter.by_value.off.no_rows` "no rows" inside `chart.unsuitable.no_rows`).
+        let hits: Vec<(&Label, Vec<(usize, usize)>)> = Label::ALL
+            .iter()
+            .filter(|l| l.text(Lang::En).split_whitespace().count() >= 2)
+            .filter_map(|l| {
+                let spans = word_spans(&en_screen, l.text(Lang::En));
+                (!spans.is_empty()).then_some((l, spans))
+            })
+            .collect();
+        for (l, spans) in &hits {
+            if !translated(l) || in_untranslated(l.text(Lang::En)) {
                 continue;
             }
+            let covered = spans.iter().all(|&(a, b)| {
+                hits.iter().any(|(other, o_spans)| {
+                    other.text(Lang::En).len() > l.text(Lang::En).len()
+                        && o_spans.iter().any(|&(oa, ob)| oa <= a && b <= ob)
+                })
+            });
+            if covered {
+                continue;
+            }
+            let (en, text) = (l.text(Lang::En), l.text(lang));
             expected += 1;
             assert!(
                 shown(&screen, text),
@@ -548,13 +570,22 @@ pub fn check_localized(name: &str, lang: Lang, buf: &Buffer) {
     );
 }
 
+/// Byte spans of `text` on `screen` with no letter or digit right before or after it.
+fn word_spans(screen: &str, text: &str) -> Vec<(usize, usize)> {
+    screen
+        .match_indices(text)
+        .filter(|&(i, _)| {
+            let before = screen[..i].chars().next_back();
+            let after = screen[i + text.len()..].chars().next();
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+        })
+        .map(|(i, _)| (i, i + text.len()))
+        .collect()
+}
+
 /// `text` is on `screen` with no letter or digit right before or after it.
 fn has_words(screen: &str, text: &str) -> bool {
-    screen.match_indices(text).any(|(i, _)| {
-        let before = screen[..i].chars().next_back();
-        let after = screen[i + text.len()..].chars().next();
-        !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
-    })
+    !word_spans(screen, text).is_empty()
 }
 
 /// `text` is on `screen`: whole, cut to fit (two characters or more, then `…`; a cut right after

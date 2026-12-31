@@ -186,10 +186,15 @@ fn snap_en(h: &mut Harness, name: &str, home: &Path) {
     }
 }
 
-/// The Korean screens of `name`, checked against the catalog.
-fn check_ko(h: &mut Harness, name: &str) {
+/// The localized screens of `name`, checked against the catalog.
+fn check_lang(h: &mut Harness, lang: Lang, name: &str) {
+    let tag = match lang {
+        Lang::En => "en",
+        Lang::Ko => "ko",
+        Lang::Ja => "ja",
+    };
     for (w, hh) in [(160, 40), (80, 24)] {
-        check_localized(&format!("{name}_ko_{w}x{hh}"), Lang::Ko, h.draw(w, hh).backend().buffer());
+        check_localized(&format!("{name}_{tag}_{w}x{hh}"), lang, h.draw(w, hh).backend().buffer());
     }
 }
 
@@ -320,10 +325,12 @@ fn the_dialog_preselects_leaves_parts_out_and_reads_the_keys_ahead() {
     ] {
         assert!(s.contains(want), "{want}:\n{s}");
     }
-    // In Korean.
-    let (mut k, _) = shop(Lang::Ko, "dialog-ko");
-    open_on(&mut k, "Tables");
-    check_ko(&mut k, "explorer_export_dialog");
+    // In Korean and Japanese.
+    for (lang, tag) in [(Lang::Ko, "dialog-ko"), (Lang::Ja, "dialog-ja")] {
+        let (mut k, _) = shop(lang, tag);
+        open_on(&mut k, "Tables");
+        check_lang(&mut k, lang, "explorer_export_dialog");
+    }
 }
 
 #[test]
@@ -425,10 +432,12 @@ fn the_checklist_ticks_with_keys_and_the_mouse() {
     h.mouse(MouseEventKind::Down(MouseButton::Left), rect.x + 2, rect.y);
     h.key(KeyCode::Enter);
     assert!(!ticked(&h).contains(&"zz_Notes".to_string()));
-    let (mut k, _) = shop(Lang::Ko, "checklist-ko");
-    open_on(&mut k, "Tables");
-    k.key(KeyCode::Enter);
-    check_ko(&mut k, "explorer_export_checklist");
+    for (lang, tag) in [(Lang::Ko, "checklist-ko"), (Lang::Ja, "checklist-ja")] {
+        let (mut k, _) = shop(lang, tag);
+        open_on(&mut k, "Tables");
+        k.key(KeyCode::Enter);
+        check_lang(&mut k, lang, "explorer_export_checklist");
+    }
 }
 
 #[test]
@@ -471,9 +480,11 @@ fn one_table_goes_to_a_file_and_ends_with_its_summary() {
     snap_en(&mut h, "explorer_export_one", &home);
     let s = screen(&mut h, 160, 40, &home);
     assert!(s.contains("Reads shop.zz_orders in chunks by its key"), "{s}");
-    let (mut k, _) = shop(Lang::Ko, "one-ko");
-    open_on(&mut k, "zz_orders");
-    check_ko(&mut k, "explorer_export_one");
+    for (lang, tag) in [(Lang::Ko, "one-ko"), (Lang::Ja, "one-ja")] {
+        let (mut k, _) = shop(lang, tag);
+        open_on(&mut k, "zz_orders");
+        check_lang(&mut k, lang, "explorer_export_one");
+    }
     // Exported to a file of the test's.
     let file = home.join("orders.csv");
     set_path(&mut h, "~/orders.csv");
@@ -610,19 +621,21 @@ fn the_progress_view_hides_shows_again_and_stops() {
     assert_eq!(s[3], TableState::NotRun);
     let screen = h.screen(160, 40);
     assert!(screen.contains("Export of shop stopped"), "{screen}");
-    // Korean: the progress view and the question.
-    let (mut k, _) = shop(Lang::Ko, "progress-ko");
-    open_on(&mut k, "zz_orders");
-    set_path(&mut k, "~/o.csv");
-    export(&mut k);
-    answer_structure(&mut k, "zz_orders", true);
-    // One table (the English screens have four): checked against the catalog alone.
-    check_ko(&mut k, "explorer_export_one_running");
-    k.ctrl('c');
-    check_ko(&mut k, "explorer_export_one_stop");
-    k.seen();
-    k.key(KeyCode::Char('y'));
-    pump_until(&mut k, "the end", ended);
+    // Korean and Japanese: the progress view and the question.
+    for (lang, tag) in [(Lang::Ko, "progress-ko"), (Lang::Ja, "progress-ja")] {
+        let (mut k, _) = shop(lang, tag);
+        open_on(&mut k, "zz_orders");
+        set_path(&mut k, "~/o.csv");
+        export(&mut k);
+        answer_structure(&mut k, "zz_orders", true);
+        // One table (the English screens have four): checked against the catalog alone.
+        check_lang(&mut k, lang, "explorer_export_one_running");
+        k.ctrl('c');
+        check_lang(&mut k, lang, "explorer_export_one_stop");
+        k.seen();
+        k.key(KeyCode::Char('y'));
+        pump_until(&mut k, "the end", ended);
+    }
 }
 
 #[test]
