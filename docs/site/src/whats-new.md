@@ -9,11 +9,11 @@ What changed in each release, newest first. For 0.36.0 and earlier, see the rele
 
 - a connection to PostgreSQL, MySQL or MariaDB with something open in a tab: a transaction that is not committed, a running query, an export or an import;
 - only the explorer's own session had ended, for example closed by a firewall because it was idle. The status bar then says "Connection to ... lost" while the tab goes on;
-- you did something that connects the explorer again: `Enter` on the connection, expanding it, opening a console from it, the server monitor, `:ddl`, `:relations`, or `:use` in another tab.
+- you did something that connects the explorer again: `Enter` on the connection, expanding it, opening a console from it, the server monitor, `:ddl`, `:relations`, `:use` in another tab, or `→` on the connection in quick connect.
 
 datarig then closed the sessions of the tabs as well. The server rolled back what was not committed, and queries, exports and imports on that connection stopped. What the server rolled back cannot be brought back, so if this may have happened to you, look whether your last changes are in the database.
 
-Now those sessions stay, also when the reconnect fails or is cancelled. Only your own disconnect closes them, and it asks first when a transaction is open or something runs. SQL Server was not affected. The details are in [#1368](https://github.com/DokaDev/datarig/issues/1368).
+Now connecting again leaves those sessions alone, also when it fails or is cancelled. A disconnect or reconnect that you ask for still closes them, and it asks first when a transaction is open or something runs. SQL Server was not affected. The details are in [#1368](https://github.com/DokaDev/datarig/issues/1368).
 
 **Japanese needs a reader.** Every text has a Japanese translation now. Thank you, @Ogunaru, for this work. Japanese cannot be chosen yet: first a native speaker has to read the warnings and the questions before something is changed or deleted. If you would like to do that, please write in [#1266](https://github.com/DokaDev/datarig/issues/1266).
 
@@ -23,10 +23,10 @@ Now those sessions stay, also when the reconnect fails or is cancelled. Only you
   `SYSTEM_USER` is needed as well as `CONNECTION_ADMIN` when that account holds it. Before, it read as if
   `SYSTEM_USER` alone would do.
 - When the server ended only the explorer's session of a connection, connecting it again (`Enter` or expanding it in
-  the explorer, a new console, the server monitor) closed the sessions of its tabs too, and the server rolled back
-  their open transactions without a word. Now they stay, also when the reconnect fails or is cancelled, and so do an
-  import and an export that run. Only your own disconnect closes them, and it asks first when a transaction is open or
-  something runs.
+  the explorer, a new console, the server monitor, `→` in quick connect) closed the sessions of its tabs too, and the
+  server rolled back their open transactions without a word. Now they stay, also when the reconnect fails or is
+  cancelled, and so do an import and an export that run. A disconnect or reconnect that you ask for still closes them, and it asks first when a
+  transaction is open or something runs.
 
 ## 0.68.1 (2026-12-31)
 
