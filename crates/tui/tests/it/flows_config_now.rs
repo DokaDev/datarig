@@ -105,6 +105,16 @@ impl Run {
         }
     }
 
+    /// [`Run::pump`] until `sessions` have been opened: one that is opened beside others is not waited for there, and
+    /// the look at the file before it takes its time on a slow machine.
+    async fn pump_until(&mut self, sessions: usize) {
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        self.pump().await;
+        while self.sessions() < sessions && std::time::Instant::now() < end {
+            self.pump().await;
+        }
+    }
+
     /// A connect has begun, and neither a session nor a tunnel nor a question came of it yet.
     fn looks(&mut self) -> bool {
         let went = self.sessions() > 0 || self.tunnels.0.load(Ordering::SeqCst) > 0;
@@ -246,7 +256,7 @@ async fn a_connected_one_opens_no_further_session() {
             "a monitor" => r.h.keys("r"),
             _ => r.h.command("conn.reconnect_current"),
         }
-        r.pump().await;
+        r.pump_until(2).await;
         assert_eq!(r.sessions(), 2, "{door}: {}", r.h.screen(200, 45));
     }
 }
