@@ -29,7 +29,7 @@
 "dsn.err.port" = "無効なポート"
 "dsn.err.encoding" = "無効な % エスケープ"
 "dsn.err.host" = "無効なホスト"
-"dsn.err.unclear" = "曖昧です: @ は %40、/ は %2F、? は %3F、= は %3D と記述"
+"dsn.err.unclear" = "曖昧です: @ は %40、/ は %2F、? は %3F、= は %3D"
 "dsn.err.param" = "未対応のパラメーター “{name}” (sslmode、sslrootcert、sslcert、sslkey のみ可)"
 "dsn.err.param_mysql" = "未対応のパラメーター “{name}” (mysql:// URL はパラメーターを受け付けません)"
 "dsn.err.sslmode" = "不明な sslmode"
