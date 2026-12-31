@@ -279,9 +279,10 @@ impl App {
         };
         forms.push(i18n.msg(&short).to_string());
         // Before each of them, so that no width cuts it: a newer value in these columns is not noticed.
-        let unchecked = m.unchecked_columns().len() as u64;
-        if unchecked > 0 {
-            let said = i18n.msg(&Msg::EditAskUnchecked { count: unchecked }).to_string();
+        let (count, in_part) = m.unchecked_columns();
+        if count > 0 {
+            let said = if in_part { Msg::EditAskUncheckedPart { count } } else { Msg::EditAskUnchecked { count } };
+            let said = i18n.msg(&said).to_string();
             forms.iter_mut().for_each(|f| *f = format!("{said} · {f}"));
         }
         forms

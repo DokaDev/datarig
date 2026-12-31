@@ -2623,6 +2623,39 @@ fn a_pg_type_whose_kind_is_not_known_takes_no_text() {
     }
 }
 
+/// A statement that calls a function may have changed the settings that dates are written in. Then the text of a range
+/// may stand for other dates in a check: said to be not fully checked, unless the session writes dates in a form that
+/// is read the same everywhere.
+#[test]
+fn a_range_read_in_settings_not_known_is_said_to_be_checked_in_part() {
+    for (style, sql, said) in [
+        ("SQL, DMY", "SELECT id, email, nickname FROM shop.users WHERE f(id)", true),
+        ("ISO, MDY", "SELECT id, email, nickname FROM shop.users WHERE f(id)", false),
+        ("SQL, DMY", "SELECT id, email, nickname FROM shop.users", false),
+    ] {
+        let mut h = Harness::connected(Lang::En);
+        h.db(DbEvent::Keys(Ok(shop_keys())));
+        h.db(DbEvent::TextStyle(Some(pg_style(style))));
+        let mut columns = users_columns();
+        columns[2] =
+            ColumnMeta { kind: ValueKind::Other, styled: true, ..meta_from("nickname", "daterange", false, USERS, 4) };
+        answer(&mut h, sql, columns, vec![vec![s("1"), s("a@x"), s("[02/01/2026,05/01/2026)")]]);
+        h.sent();
+        let mut st = users_structure();
+        st.columns[2].default = Some("''::text".into());
+        st.columns[3].type_name = "daterange".into();
+        h.keys("D");
+        structure(&mut h, Ok(st));
+        if edits(&h).batch.is_empty() {
+            h.keys("D");
+        }
+        h.app.transient = None;
+        h.keys(" da");
+        let question = h.app.status_ask_line().and_then(|(forms, _)| forms.first().cloned()).expect("asked");
+        assert_eq!(question.starts_with("Not fully checked: 1 column"), said, "{style} {sql}: {question}");
+    }
+}
+
 /// A check reads a value again in the settings that the page came in. Also when the server runs code of an extension
 /// for a value, so that it does not vouch for them; not once a page came under others.
 #[test]

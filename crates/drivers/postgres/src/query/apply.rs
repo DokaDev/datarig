@@ -92,9 +92,21 @@ async fn undo(client: &Client, link: &mut Link, sql: &str, _hooks: &Hooks<'_>) -
     Ok(false)
 }
 
-/// The formats a result has the columns of a check in, by the columns' names: the same columns of the same table
-/// in every check of an Apply, and the locks of the first keep their types.
-type Formats = BTreeMap<Vec<String>, Vec<i16>>;
+/// What the checks of an Apply that read values again know from the ones before.
+#[derive(Default)]
+struct Reading {
+    /// The formats a result has the columns of a check in, by the columns' names: the same columns of the same
+    /// table in every check, and the locks of the first keep their types.
+    formats: BTreeMap<Vec<String>, Vec<i16>>,
+    /// The session's `extra_float_digits` where the user lowered it so that two numbers may be written alike, once
+    /// it was asked.
+    digits: Option<Option<String>>,
+}
+
+/// `extra_float_digits` where it was changed in the session to less than what writes each number as itself.
+const LOWERED: &str = "SELECT setting FROM pg_catalog.pg_settings \
+     WHERE name OPERATOR(pg_catalog.=) 'extra_float_digits' AND setting IS DISTINCT FROM reset_val \
+     AND setting::pg_catalog.int4 OPERATOR(pg_catalog.<) 1";
 
 /// The settings that decide how the server writes a value of a type it writes itself, and that it does not
 /// report: digits of numbers, bytes, money, the name of a table that another schema hides.
@@ -118,27 +130,45 @@ fn set_style(s: &TextStyle) -> String {
 async fn read_again(
     client: &Client,
     env: &Env<'_>,
-    formats: &mut Formats,
+    reading: &mut Reading,
     sql: &str,
     same: &Same,
 ) -> Result<Option<ApplyError>, tokio_postgres::Error> {
-    let asked = match formats.get(&same.columns) {
+    let asked = match reading.formats.get(&same.columns) {
         Some(f) => f.clone(),
         None => {
             let f = formats_of(&client.prepare_unnamed_wrapped(sql, &[], None).await?);
-            formats.insert(same.columns.clone(), f.clone());
+            reading.formats.insert(same.columns.clone(), f.clone());
             f
         }
     };
     // Only what the server writes itself is written by its settings.
     let now = env.events.style();
     let other = same.text_in.as_ref().filter(|read| asked.contains(&0) && now.as_ref().is_some_and(|now| now != *read));
+    if asked.contains(&0) && reading.digits.is_none() {
+        let rows = client.simple_query(LOWERED).await?;
+        let value = |m: &SimpleQueryMessage| match m {
+            SimpleQueryMessage::Row(r) => r.get(0).map(String::from),
+            _ => None,
+        };
+        reading.digits = Some(rows.iter().find_map(value));
+    }
+    // With all digits a number that was changed looks other. One that was read without them may, too: then it is
+    // said that the setting was changed.
+    let digits = reading.digits.as_ref().and_then(Option::as_ref).filter(|_| asked.contains(&0));
+    let digits_to = |v: &str| format!("SET LOCAL extra_float_digits = {}", DIALECT.quote_literal(v));
+    if digits.is_some() {
+        client.batch_execute(&digits_to("1")).await?;
+    }
     if let Some(read) = other {
         client.batch_execute(&set_style(read)).await?;
     }
     let ran = client.execute_pipelined_in(sql, &asked).await?;
     if let (Some(_), Some(now)) = (other, &now) {
         client.batch_execute(&set_style(now)).await?;
+    }
+    if let Some(v) = digits {
+        client.batch_execute(&digits_to(v)).await?;
     }
     let got = ran.rows.len() as u64;
     if got != same.rows {
@@ -263,7 +293,7 @@ pub(super) async fn apply(
     }
     let mut done = Vec::with_capacity(steps.len());
     let mut failure = None;
-    let mut formats = Formats::new();
+    let mut reading = Reading::default();
     for (i, step) in steps.iter().enumerate() {
         hooks.before_step(i);
         if env.cancel.asked() {
@@ -279,7 +309,7 @@ pub(super) async fn apply(
             break;
         }
         if let Expect::Same(same) = &step.expect {
-            let read = link.guard(Some(env.token), read_again(client, env, &mut formats, &step.sql, same)).await;
+            let read = link.guard(Some(env.token), read_again(client, env, &mut reading, &step.sql, same)).await;
             held.hold().await;
             if cache_off {
                 client.forget_typeinfo_statements();

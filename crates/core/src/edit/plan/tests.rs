@@ -1148,3 +1148,61 @@ fn a_row_whose_key_is_null_is_found_by_its_values() {
         assert!(p.unchecked.is_empty() && !p.steps[0].sql.contains("score"), "{}", p.steps[0].sql);
     }
 }
+
+/// A format that reads values again compares what is shown of one that was not read whole, and says that it is less
+/// than the value. Without a key that is a doubt which row it is.
+#[test]
+fn a_value_read_again_in_part_is_named() {
+    for whole in [true, false] {
+        for (t, key) in [(keyed(), true), (by_values(Duplicates::Refuse), false)] {
+            let mut b = EditBatch::new();
+            b.delete(&[4], orig);
+            let facts = Facts {
+                class: &|_, _, _| None,
+                whole: &|_, c| whole || c != 2,
+                matches: &BTreeMap::from([(4, 1)]),
+                choices: &BTreeMap::new(),
+                invalid: &BTreeSet::new(),
+                text_in: None,
+                invalid_for: b.revision(),
+            };
+            let got = plan(&t, &b, &crate::edit::sql::Postgres, &facts);
+            if !whole && !key {
+                assert_eq!(got, Err(PlanError::Doubt { row: 4, column: 2, why: Unchecked::AsShown }));
+                continue;
+            }
+            let p = got.unwrap();
+            let Expect::Same(same) = &p.steps[0].expect else { panic!("{:?}", p.steps) };
+            assert_eq!(same.columns, ["score"]);
+            let want = if whole { BTreeSet::new() } else { BTreeSet::from([(2, Unchecked::AsShown)]) };
+            assert_eq!(p.unchecked, want, "{whole} {key}");
+        }
+    }
+}
+
+/// Rows that no key finds and that look the same are changed only as many as there are: else two changes would go to
+/// one row. Rows that a key finds, and those that differ in anything, have one each.
+#[test]
+fn no_more_rows_are_changed_than_look_the_same() {
+    let twin = |_: usize| vec![Some("1".into()), Some("n".into()), None, None];
+    let mut b = EditBatch::new();
+    b.set(&[(1, 1)], &text("x"), twin);
+    b.set(&[(2, 2)], &text("2"), twin);
+    b.delete(&[3], twin);
+    let t = by_values(Duplicates::Choose);
+    let one = |n: u64| (1..=3).map(|r| (r, n)).collect::<Vec<(usize, u64)>>();
+    let choices = [(1, Choice::One), (2, Choice::One), (3, Choice::One)];
+    assert_eq!(plan_with(&t, &b, &ALL, &one(1), &[]), Err(PlanError::Gone { row: 2 }));
+    assert_eq!(plan_with(&t, &b, &ALL, &one(2), &choices), Err(PlanError::Gone { row: 3 }));
+    assert!(plan_with(&t, &b, &ALL, &one(3), &choices).is_ok());
+    assert_eq!(problems_with(&t, &b, &ALL, &one(1), &[]), [PlanError::Gone { row: 2 }, PlanError::Gone { row: 3 }]);
+    // A key that is NULL finds no row, and one of each only is expected.
+    let null = |_: usize| vec![None, Some("n".into()), None, None];
+    let mut n = EditBatch::new();
+    n.set(&[(1, 1), (2, 1)], &text("x"), null);
+    assert_eq!(plan_with(&keyed(), &n, &ALL, &[], &[]), Err(PlanError::Ambiguous { row: 2, matches: 2 }));
+    // The same rows with a value that differs.
+    let mut d = EditBatch::new();
+    d.set(&[(1, 1), (2, 1)], &text("x"), |r| vec![Some("1".into()), Some(format!("n{r}")), None, None]);
+    assert!(plan_with(&t, &d, &ALL, &[(1, 1), (2, 1)], &[]).is_ok());
+}

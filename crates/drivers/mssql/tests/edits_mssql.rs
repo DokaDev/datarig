@@ -257,7 +257,8 @@ const FIXTURE: &[&str] = &[
     "CREATE TABLE zz_edit.zz_masked (\
          id int NOT NULL CONSTRAINT zz_masked_pk PRIMARY KEY, \
          name nvarchar(20) MASKED WITH (FUNCTION = 'default()') NULL, \
-         n int MASKED WITH (FUNCTION = 'random(1, 100000)') NULL, plain nvarchar(20) NULL)",
+         n int MASKED WITH (FUNCTION = 'random(1, 100000)') NULL, plain nvarchar(20) NULL, \
+         loud AS (name + N'!'))",
     "INSERT INTO zz_edit.zz_masked VALUES (1, N'real', 5, N'a'), (2, N'real', 5, N'b')",
 ];
 
@@ -1312,8 +1313,8 @@ async fn a_row_whose_computed_column_changes_by_itself_is_deleted() {
     .await;
 }
 
-/// A masked column shows a user without `UNMASK` something else than what is stored: it is never compared, and
-/// named. A user who sees the values has them compared.
+/// A masked column, and one computed from it, show a user without `UNMASK` something else than what is stored: they are
+/// never compared, and named. A user who sees the values has them compared.
 #[tokio::test]
 async fn a_mask_is_never_compared_with_what_is_stored() {
     let Some(admin) = std::env::var("DATARIG_TEST_MSSQL_ADMIN_URL").ok().filter(|v| !v.is_empty()) else {
@@ -1351,7 +1352,7 @@ async fn a_mask_is_never_compared_with_what_is_stored() {
             b.delete(&[0], |r| rows[r].clone());
             b.set(&[(1, 1)], &text("new"), |r| rows[r].clone());
             use edit::Unchecked::Masked;
-            assert_eq!(blind.unchecked(&t, &b), ["name", "n"].map(|n| (n.to_string(), Masked)));
+            assert_eq!(blind.unchecked(&t, &b), ["name", "n", "loud"].map(|n| (n.to_string(), Masked)));
             let steps = blind.steps(&t, &b).await.unwrap();
             blind.q.apply(steps).await.expect("nobody changed the rows");
         }))

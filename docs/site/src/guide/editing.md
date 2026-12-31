@@ -807,12 +807,14 @@ the row was changed.
 | MySQL, MariaDB, SQL Server | Columns that compare exactly (see above), and whether any other column became NULL or was it. **A newer value in one of the others is overwritten.** |
 
 What is not checked is said before the changes are applied: the question begins with "Not checked:
-2 columns", and the Changes tab names the columns with the reason. Besides the types above these are:
+2 columns", or "Not fully checked: 2 columns" if some are checked in part, and the Changes tab names the
+columns with the reason. Besides the types above these are:
 
 - A computed column that is another value at each read, such as one of the current time (SQL Server's
   that are not deterministic, and MariaDB's virtual columns that call a function datarig does not
   know to give the same each time).
-- A masked column of SQL Server, when you may not see its values.
+- A masked column of SQL Server, and a computed column of a table with one, when you may not see its
+  values.
 
 Some changes cannot be seen:
 
@@ -826,6 +828,21 @@ Some changes cannot be seen:
   that you change in the same Apply, the trigger's value may be overwritten, or the Apply may say that
   the row was changed since it was read. Apply such rows one after the other.
 
+#### Settings of a PostgreSQL session
+
+A few types are written by settings of the session, such as `money` or a range of times. If you changed
+one of these settings after the query ran, datarig may say that it cannot tell whether a value was
+changed. Nothing is applied then. Run the query again.
+
+- If the query calls a function, which may change `DateStyle` while it runs, and the session does not
+  write dates in ISO form, a range of dates and the like are checked only as they are shown. The question
+  says "Not fully checked".
+- Numbers in such types are read again with all their digits. If you set `extra_float_digits` to less
+  than 1 in the session, a row whose number has more digits than were shown cannot be applied: set it
+  back and run the query again.
+- A name such as a `regclass` is shown without its schema when `search_path` has it. If you changed
+  `search_path` after the query ran, a value that became the same name in another schema is not noticed.
+
 #### Rows without a key
 
 A row that no key finds is only what its values say. If somebody deleted the row you read, another
@@ -834,16 +851,13 @@ checks every column of the result, also when you change just one of them, and ap
 
 - no row has these values any more, or several rows have them (unless they are the same in every
   column and you choose between them, see [the Apply dialog](#the-apply-dialog));
+- you changed more rows that look the same than there are now: two changes would go to one row;
 - a column cannot be compared: "may be another row by now". On MySQL, MariaDB and SQL Server that is
   every row with a value in a column that does not compare exactly, such as a floating-point number. On
   SQL Server it is also a masked column, and on SQLite a value that is compared in parts only.
 
 Add the table's key to the `SELECT`, or write the `UPDATE` or `DELETE` yourself. A column that the
 result does not show cannot be checked: select every column to be sure that it is the row you mean.
-
-On PostgreSQL a few types are written by settings of the session, such as `money` or a range of times.
-If you changed one of these settings after the query ran, datarig may say that it cannot tell whether a
-value was changed. Nothing is applied then. Run the query again.
 
 On MySQL and MariaDB a `TIMESTAMP` is shown in the session's time zone. When such a value finds the
 row, is compared, set or added, the Apply first reads the session's time zone. If it is another one than

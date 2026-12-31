@@ -214,6 +214,7 @@
 "changes.unchecked_anew" = "Not checked for a newer value: {columns} (computed again at each read)"
 "changes.unchecked_kind" = "Not checked for a newer value: {columns} (values of this type are not compared)"
 "changes.unchecked_long" = "Not checked for a newer value: {columns} (too long)"
+"changes.unchecked_as_shown" = "Checked for a newer value only as shown: {columns} (not shown whole)"
 "changes.unchecked_parts" = "Checked for a newer value in parts only: {columns} (too long)"
 "changes.unchecked_masked" = "Not checked for a newer value: {columns} (the server shows a mask)"
 "changes.unchecked_not_whole" = "Not checked for a newer value: {columns} (not read whole)"
@@ -226,6 +227,7 @@
 "edit.ask.apply_mid" = { one = "Apply {count} change ({summary})?", other = "Apply {count} changes ({summary})?" }
 "edit.ask.apply_short_tx" = { one = "Apply {count} change, {tx}? y/n", other = "Apply {count} changes, {tx}? y/n" }
 "edit.ask.apply_short_deletes_tx" = { one = "Apply {count} change ({deletes}), {tx}? y/n", other = "Apply {count} changes ({deletes}), {tx}? y/n" }
+"edit.ask.unchecked_part" = { one = "Not fully checked: {count} column", other = "Not fully checked: {count} columns" }
 "edit.ask.unchecked" = { one = "Not checked: {count} column", other = "Not checked: {count} columns" }
 "edit.ask.tx_opens" = "nothing committed"
 "edit.ask.tx_inside" = "in the open transaction"

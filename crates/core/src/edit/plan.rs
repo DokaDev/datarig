@@ -156,6 +156,8 @@ pub enum Unchecked {
     Masked,
     /// It was not read whole ([`Facts::whole`]).
     NotWhole,
+    /// It was not read whole; what is shown of it is compared.
+    AsShown,
     /// It is too long for a statement.
     Long,
     /// It is that long that only parts of it are compared ([`EditSql::in_part`]).
@@ -164,14 +166,27 @@ pub enum Unchecked {
     Kind,
 }
 
+impl Unchecked {
+    /// Something of the value is compared, though not all of it.
+    pub fn in_part(self) -> bool {
+        matches!(self, Self::Parts | Self::AsShown)
+    }
+
+    /// Whether it leaves a doubt which row it is that was found by its values. Not a value computed anew at each
+    /// read, which follows from the row's others.
+    fn doubt(self) -> bool {
+        !matches!(self, Self::Anew)
+    }
+}
+
 /// How a value of a row is compared with the one that was read.
 enum Compared {
     /// By a condition of the write itself.
     Exactly,
     /// By these conditions, in the check alone.
     By(Vec<String>),
-    /// The check reads it again.
-    Again,
+    /// The check reads it again; that says less than all of it, for this reason.
+    Again(Option<Unchecked>),
     /// Not at all.
     Not(Unchecked),
 }
@@ -196,7 +211,7 @@ fn compared(
     let by_class = by_class();
     match by_class.is_empty() {
         false => Compared::By(by_class),
-        true if f.reads_again() => Compared::Again,
+        true if f.reads_again() => Compared::Again((!whole).then_some(Unchecked::AsShown)),
         true => Compared::Not(if whole { Unchecked::Kind } else { Unchecked::NotWhole }),
     }
 }
@@ -213,7 +228,8 @@ pub struct Facts<'a> {
     /// Whether the value of cell (row, column) was read whole, so it may go in a condition: not a
     /// value cut short, nor one read in a character set or a time zone that changes it (a MySQL
     /// `TIMESTAMP` shown in a zone with daylight saving is two instants in the hour the clock goes
-    /// back), as the copy as SQL refuses them (`export::NotWhole`).
+    /// back), as the copy as SQL refuses them (`export::NotWhole`), nor one written by settings that are not known
+    /// (a PostgreSQL range of dates), whose text may stand for another value now.
     pub whole: &'a dyn Fn(usize, usize) -> bool,
     /// The storage class of the value as read of cell (row, column), shown as given, where the driver says it
     /// (SQLite): with it a value is compared that its text alone does not tell.
@@ -363,7 +379,10 @@ fn locate(
                 let in_part = !by_class.is_empty() && in_part();
                 exact.push((c, if left { String::new() } else { f.eq_exact(col, v) }, by_class, in_part));
             }
-            Compared::Again => again.push(c),
+            Compared::Again(part) => {
+                again.push(c);
+                unchecked.extend(part.map(|why| (c, why)));
+            }
             Compared::By(conditions) => {
                 same.extend(conditions.into_iter().map(|one| (c, one)));
                 unchecked.extend(in_part().then_some((c, Unchecked::Parts)));
@@ -497,6 +516,22 @@ fn ruled<'a>(t: &'a EditTarget, b: &'a EditBatch) -> impl Iterator<Item = PlanEr
     rows.chain(b.drafts().iter().filter_map(move |d| of(Origin::New(d.id), TriggerEvent::Insert)))
 }
 
+/// The changed rows of `b` that no key finds and that look the same as others changed before them, each with how many
+/// those are: rows found by the same values, of which there must be one for each.
+fn twins(t: &EditTarget, b: &EditBatch) -> BTreeMap<usize, u64> {
+    let columns = t.table_columns();
+    let mut seen: BTreeMap<Vec<&Cell>, u64> = BTreeMap::new();
+    let mut out = BTreeMap::new();
+    for (row, e) in b.rows().filter(|(_, e)| !by_key(t, &e.orig)) {
+        let before = seen.entry(columns.iter().filter_map(|&c| e.orig.get(c)).collect()).or_default();
+        if *before > 0 {
+            out.insert(row, *before);
+        }
+        *before += 1;
+    }
+    out
+}
+
 /// The statements that apply batch `b` to target `t` in format `f`. Nothing is made while a cell
 /// it sets is invalid, nor while the invalid cells are not known for this revision of `b`.
 pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Result<Plan, PlanError> {
@@ -514,9 +549,11 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
     }
     let (mut checks, mut deletes, mut updates, mut inserts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut columns, mut unchecked) = (None, BTreeSet::new());
+    let twins = twins(t, b);
     for (row, e) in b.rows() {
         let origin = Origin::Row(row);
-        let (Located { find: w, checks: all, again, unchecked: not }, n, scope) = row_checks(t, row, e, f, facts)?;
+        let (Located { find: w, checks: all, again, unchecked: not }, n, scope) =
+            row_checks(t, row, e, f, facts, &twins)?;
         unchecked.extend(not);
         for (i, w) in all.iter().enumerate() {
             let read: Vec<(usize, &TableColumn)> =
@@ -638,9 +675,10 @@ pub fn plan_problems(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Fac
                 not_shown(t, b).into_iter().map(|(id, column)| PlanError::NotShown { origin: Origin::New(id), column }),
             ),
     );
+    let twins = twins(t, b);
     for (row, e) in b.rows() {
         // The write is made only to learn whether the format can change one of several rows.
-        let checked = row_checks(t, row, e, f, facts).and_then(|(w, _, scope)| {
+        let checked = row_checks(t, row, e, f, facts, &twins).and_then(|(w, _, scope)| {
             if scope == Scope::One { write_sql(t, row, e, f, &w.find, scope).map(drop) } else { Ok(()) }
         });
         out.extend(checked.err());
@@ -658,6 +696,7 @@ fn row_checks(
     e: &RowEdit,
     f: &dyn EditSql,
     facts: &Facts,
+    twins: &BTreeMap<usize, u64>,
 ) -> Result<(Located, u64, Scope), PlanError> {
     let origin = Origin::Row(row);
     for &c in e.set.keys() {
@@ -689,8 +728,15 @@ fn row_checks(
             },
         },
     };
-    // A value computed anew at each read follows from the row's others: it leaves no doubt.
-    match w.unchecked.iter().find(|(_, why)| *why != Unchecked::Anew) {
+    // More rows changed that look the same than there are: two changes would go to one row. The checks lock as many
+    // as were counted, so none of them goes until all are written.
+    if let Some(&before) = twins.get(&row).filter(|before| **before >= n) {
+        return Err(match &t.identity {
+            Identity::Values { .. } => PlanError::Gone { row },
+            Identity::Key { .. } => PlanError::Ambiguous { row, matches: before + 1 },
+        });
+    }
+    match w.unchecked.iter().find(|(_, why)| why.doubt()) {
         Some(&(column, why)) if !by_key(t, &e.orig) => Err(PlanError::Doubt { row, column, why }),
         _ => Ok((w, n, scope)),
     }

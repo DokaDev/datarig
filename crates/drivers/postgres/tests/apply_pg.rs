@@ -17,7 +17,7 @@ use datarig_core::driver::{
     AppliedStep, ApplyError, ApplyFailure, ApplyTx, Cell, ColumnMeta, ConnectOptions, DbCommand, DbError, DbEvent,
     Driver, EditFormat, KeyCatalog, PagingMode, Session, SessionRole, TextStyle, TxRule, TxStep,
 };
-use datarig_core::edit::{self, Choice, EditBatch, EditTarget, Expect, Facts, Plan, Value};
+use datarig_core::edit::{self, Choice, EditBatch, EditTarget, Expect, Facts, Plan, PlanError, Value};
 use datarig_core::engine::{EngineId, Fact};
 use datarig_core::profile::ConnectionConfig;
 use datarig_core::sql::dialect::Dialect;
@@ -232,6 +232,11 @@ impl Editing {
 
     /// The plan of `b`, its rows found by their values counted on `c` first.
     async fn plan(&self, c: &mut Conn, b: &EditBatch, choices: &[(usize, Choice)]) -> Plan {
+        self.try_plan(c, b, choices).await.expect("a plan")
+    }
+
+    /// [`Editing::plan`], or why there is none.
+    async fn try_plan(&self, c: &mut Conn, b: &EditBatch, choices: &[(usize, Choice)]) -> Result<Plan, PlanError> {
         let whole = |_: usize, _: usize| true;
         let mut matches = BTreeMap::new();
         for (row, sql) in edit::count_statements(&self.target, b, &*self.format, &whole).expect("counts") {
@@ -254,7 +259,6 @@ impl Editing {
                 zone: None,
             },
         )
-        .expect("a plan")
     }
 }
 
@@ -1063,18 +1067,26 @@ async fn a_setting_changed_since_the_read_makes_no_value_look_changed() {
     for (name, is) in [("TimeZone", "Asia/Seoul"), ("IntervalStyle", "iso_8601"), ("DateStyle", "German, DMY")] {
         assert_eq!(c.rows(&format!("SHOW {name}")).await, [[Some(is.to_string())]]);
     }
-    // One that the server does not report.
+    // One that the server does not report: numbers are read again with all digits, so one that was read with fewer
+    // looks other.
     c.ok("SET extra_float_digits = 0").await;
-    let plan = e.plan(&mut c, &delete(2), &[]).await;
+    let few = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM public.{t} ORDER BY id")).await;
+    let mut b = EditBatch::new();
+    b.delete(&[0], few.orig());
+    let plan = few.plan(&mut c, &b, &[]).await;
     let settings = vec!["extra_float_digits".to_string()];
     let failed = c.apply(plan.steps, ApplyTx::Commit).await.1.unwrap_err();
     assert_eq!(failed, ApplyFailure { step: Some(0), why: ApplyError::Settings { settings } });
     c.ok(&format!("UPDATE public.{t} SET f = 1 WHERE id = 4")).await;
     let plan = e.plan(&mut c, &delete(3), &[]).await;
     assert_eq!(c.apply(plan.steps, ApplyTx::Commit).await.1.unwrap_err(), count_failure(0, 0));
-    c.ok("RESET extra_float_digits").await;
+    // Read with all of them it is the same, and a change of the last one is seen.
+    c.ok(&format!("UPDATE public.{t} SET b = '(0.1234567890123457,1),(0,0)' WHERE id = 6")).await;
+    let plan = e.plan(&mut c, &delete(5), &[]).await;
+    assert!(c.apply(plan.steps, ApplyTx::Commit).await.1.is_err());
     let plan = e.plan(&mut c, &delete(4), &[]).await;
     c.apply(plan.steps, ApplyTx::Commit).await.1.expect("nobody changed it");
+    assert_eq!(c.rows("SHOW extra_float_digits").await, [[Some("0".to_string())]]);
     assert_eq!(
         c.rows(&format!("SELECT string_agg(id::text, ',' ORDER BY id) FROM public.{t}")).await,
         [[Some("3,4,6".to_string())]]
@@ -1122,6 +1134,30 @@ async fn another_row_is_never_changed_in_place_of_the_one_read() {
             }
         }
     }
+}
+
+/// Two rows that no key finds and that are the same: each of them is changed, but when one is gone the two changes do
+/// not go to the one that is left.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_changes_never_go_to_one_row() {
+    let Some(url) = pg_url("two_changes_never_go_to_one_row") else { return };
+    let t = table("twins");
+    let _g = Guard(url.clone(), format!("DROP TABLE IF EXISTS public.{t}"));
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    c.ok(&format!("CREATE TABLE public.{t} (a int, j json, f float8)")).await;
+    c.ok(&format!("INSERT INTO public.{t} VALUES (1, '[1]', 0.5), (1, '[1]', 0.5)")).await;
+    let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM public.{t}")).await;
+    let mut b = EditBatch::new();
+    b.set(&[(0, 1)], &Value::Null, e.orig());
+    b.set(&[(1, 2)], &Value::Null, e.orig());
+    // Gone before the rows are counted.
+    c.ok(&format!("DELETE FROM public.{t} WHERE ctid = '(0,2)'")).await;
+    assert_eq!(e.try_plan(&mut c, &b, &[]).await.map(drop), Err(PlanError::Gone { row: 1 }));
+    // One of them alone is changed.
+    let mut b = EditBatch::new();
+    b.set(&[(0, 1)], &Value::Null, e.orig());
+    let plan = e.plan(&mut c, &b, &[]).await;
+    c.apply(plan.steps, ApplyTx::Commit).await.1.expect("nobody changed it");
 }
 
 /// A text too long for a statement is read again: it is edited and its row deleted, with a key and without one,

@@ -185,12 +185,12 @@ pub struct ChangesModel {
 }
 
 impl ChangesModel {
-    /// The columns the Apply overwrites or deletes values of without a look whether they are newer.
-    pub(super) fn unchecked_columns(&self) -> BTreeSet<usize> {
-        match &self.planned {
-            Planned::Ready(plan) => plan.unchecked.iter().map(|(c, _)| *c).collect(),
-            _ => BTreeSet::new(),
-        }
+    /// How many columns the Apply overwrites or deletes values of without a look whether all of them are newer, and
+    /// whether some of those are looked at in part.
+    pub(super) fn unchecked_columns(&self) -> (u64, bool) {
+        let Planned::Ready(plan) = &self.planned else { return (0, false) };
+        let columns: BTreeSet<usize> = plan.unchecked.iter().map(|(c, _)| *c).collect();
+        (columns.len() as u64, plan.unchecked.iter().any(|(_, why)| why.in_part()))
     }
 }
 
@@ -241,14 +241,22 @@ impl ModelCache {
     }
 }
 
-/// The cells (row, column) of `rs`'s changed rows whose value as read is not shown whole.
-fn not_whole(d: Dialect, rs: &ResultSet, zone: Option<&str>) -> BTreeSet<(usize, usize)> {
+/// The cells (row, column) of `rs`'s changed rows whose value as read is not shown whole; `now`: the settings the
+/// session writes dates in. Where those that `rs` was read in are not known, the same text may be another date now,
+/// but for text that every session reads the same.
+fn not_whole(
+    d: Dialect,
+    rs: &ResultSet,
+    zone: Option<&str>,
+    now: Option<&datarig_core::driver::TextStyle>,
+) -> BTreeSet<(usize, usize)> {
     let mut out = BTreeSet::new();
+    let unsure = rs.text_came_in.is_none() && !now.is_some_and(|now| now.reads_anywhere());
     for (row, e) in rs.edit.batch.rows() {
         for (c, v) in e.orig.iter().enumerate() {
             if let Some(v) = v
                 && c < rs.columns.len()
-                && !shown_whole(d, rs, c, v, zone)
+                && (unsure && rs.columns[c].meta.styled || !shown_whole(d, rs, c, v, zone))
             {
                 out.insert((row, c));
             }
@@ -479,7 +487,7 @@ impl App {
     /// not shown whole.
     pub(super) fn cells_not_whole(&self, t: &Tab, rs: &ResultSet) -> BTreeSet<(usize, usize)> {
         let zone = self.tab_keys(t).catalog().and_then(|k| k.server_zone());
-        not_whole(self.tab_dialect(t.id), rs, zone)
+        not_whole(self.tab_dialect(t.id), rs, zone, t.exec.text.as_ref())
     }
 
     fn make_changes(
@@ -550,7 +558,7 @@ impl App {
                 why_not,
             };
         }
-        let not_whole = not_whole(self.tab_dialect(t.id), rs, zone);
+        let not_whole = not_whole(self.tab_dialect(t.id), rs, zone, t.exec.text.as_ref());
         let whole = |r: usize, c: usize| !not_whole.contains(&(r, c));
         let class = |r: usize, c: usize, v: &str| rs.class_read(r, c, v);
         // What was counted for other changes is not theirs.
@@ -640,6 +648,7 @@ impl App {
                 edit::Unchecked::NotWhole => Msg::ChangesUncheckedNotWhole { columns },
                 edit::Unchecked::Long => Msg::ChangesUncheckedLong { columns },
                 edit::Unchecked::Parts => Msg::ChangesUncheckedParts { columns },
+                edit::Unchecked::AsShown => Msg::ChangesUncheckedAsShown { columns },
                 edit::Unchecked::Kind => Msg::ChangesUncheckedKind { columns },
             })
         };
