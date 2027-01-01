@@ -129,6 +129,13 @@ impl App {
             self.key_state.clear();
             return self.edit_preview_push(format, bound);
         }
+        self.apply_opens = None;
+        if self.apply_without_session() {
+            self.overlays.close(OverlayKind::Commands);
+            self.overlays.close(OverlayKind::WhichKey);
+            self.key_state.clear();
+            return;
+        }
         let Some((_, format, bound)) = self.edit_gate() else { return };
         let t = self.tab();
         let Some(rs) = rows_of(t) else { return };
@@ -298,6 +305,10 @@ impl App {
         if count > 0 {
             let said = if in_part { Msg::EditAskUncheckedPart { count } } else { Msg::EditAskUnchecked { count } };
             let said = i18n.msg(&said).to_string();
+            forms.iter_mut().for_each(|f| *f = format!("{said} · {f}"));
+        }
+        if rs.edit.moved() {
+            let said = i18n.label(Label::EditAskOtherSession).to_string();
             forms.iter_mut().for_each(|f| *f = format!("{said} · {f}"));
         }
         forms

@@ -29,6 +29,7 @@ use datarig_core::export::keyset::LOCK_WAIT_SECS;
 use datarig_core::sql::risk::Class;
 use datarig_core::sql::risk::sqlite::{classify, repeatable};
 use rusqlite::types::ValueRef;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 /// The rows `sql` (the app's `SELECT COUNT(*) FROM (…)` of a statement on the allowlist,
@@ -100,6 +101,22 @@ pub(crate) fn peek(s: &mut Served<'_>, sql: &str, max_rows: usize) -> Result<Pee
     }
     let (rows, classes) = split(kept);
     Ok(PeekedRows { columns, rows, more, classes: Some(classes) })
+}
+
+/// The facts that `ask` reads of where the session stands, and which file it has open.
+pub(crate) fn facts(s: &Served<'_>, ask: &str) -> Result<BTreeMap<String, Option<String>>, DbError> {
+    let mut stmt = busy::prepare(s.conn, ask).map_err(db_error)?;
+    let text = |v: ValueRef<'_>| match v {
+        ValueRef::Null => None,
+        ValueRef::Integer(n) => Some(n.to_string()),
+        ValueRef::Real(n) => Some(n.to_string()),
+        ValueRef::Text(t) | ValueRef::Blob(t) => Some(String::from_utf8_lossy(t).into_owned()),
+    };
+    let fact = |row: &rusqlite::Row<'_>| Ok((row.get::<_, String>(0)?, text(row.get_ref(1)?)));
+    let facts = stmt.query_map([], fact).and_then(Iterator::collect::<Result<BTreeMap<_, _>, _>>);
+    let mut facts = facts.map_err(db_error)?;
+    facts.insert("file".into(), Some(s.hold.file()));
+    Ok(facts)
 }
 
 /// Whether `v` is shown as a value of another kind is shown too: bytes (`0x…`, also text that

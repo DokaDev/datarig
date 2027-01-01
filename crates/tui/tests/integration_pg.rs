@@ -5034,3 +5034,29 @@ async fn an_import_asks_for_a_key_as_its_index_does() {
     im.sql(&format!("CREATE TRIGGER g BEFORE INSERT ON {s}.o FOR EACH ROW EXECUTE FUNCTION {s}.f()")).await;
     assert_eq!(im.asked_keys("o", &[0, 1]).await, ["Trigger"]);
 }
+
+/// A change that waits while the connection is lost goes out on the next session, unless the table is another one by
+/// then. Makes table `public.it_overcut<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_waits_is_applied_after_the_connection_was_lost() {
+    let Some(url) = pg_url("a_change_that_waits_is_applied_after_the_connection_was_lost") else { return };
+    let tag = format!("overcut{}", std::process::id());
+    let table = format!("public.it_{tag}");
+    let _guard = pg_clean::TableGuard::new(&url, &[&table]);
+    pg_clean::run_fresh(&url, &format!("CREATE TABLE {table} (id int PRIMARY KEY, v text)")).unwrap();
+    pg_clean::run_fresh(&url, &format!("INSERT INTO {table} VALUES (1, 'a')")).unwrap();
+    for (alter, to, says) in [(false, "b", "Applied 1 change"), (true, "c", "the table's definition is another one")] {
+        let line = import_live::run::Proxy::to(lost_live::address(&url)).await;
+        let (mut app, mut rx) = safety_app(&lost_live::through(&url, &line), &tag, None).await;
+        let select = format!("SELECT id, v FROM {table}");
+        let meanwhile = async || {
+            if alter {
+                pg_clean::run_fresh(&url, &format!("ALTER TABLE {table} ADD COLUMN w int")).unwrap();
+            }
+        };
+        let said = lost_live::an_edit_over_a_cut(&mut app, &mut rx, &line, (&select, to), meanwhile).await;
+        assert!(said.contains(says), "{said}");
+        let now = Observer::open(&url).await.column(&format!("SELECT v FROM {table}")).await;
+        assert_eq!(now, ["b"], "{said}");
+    }
+}

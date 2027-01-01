@@ -143,6 +143,18 @@ impl Conn {
     }
 
     /// Send `plan`'s steps; the events up to its answer, and the answer.
+    /// Where the session stands for changes to `t`.
+    async fn place(&mut self, t: &EditTarget) -> Result<edit::Place, DbError> {
+        self.id += 1;
+        let id = self.id;
+        let asks = edit::place_of(t, &*edit::format(EditFormat::Postgres));
+        self.session.send(DbCommand::LoadPlace { id, asks });
+        match self.wait(|e| matches!(e, DbEvent::Placed { id: i, .. } if *i == id), 10).await {
+            DbEvent::Placed { result, .. } => result,
+            _ => unreachable!(),
+        }
+    }
+
     async fn apply(
         &mut self,
         steps: Vec<edit::Step>,
@@ -1548,4 +1560,140 @@ async fn the_writes_of_a_table_with_a_trigger_wait_for_each_other() {
         assert_eq!(c.rows(&format!("SELECT last_value FROM public.{name}_s")).await[0][0].as_deref(), Some("2"));
         assert_eq!(c.rows(&format!("SELECT count(*) FROM public.{name}")).await[0][0].as_deref(), Some("5"));
     }
+}
+
+/// What an Apply on another session than the one that read the rows comes to.
+#[derive(Debug, PartialEq, Eq)]
+enum Comes {
+    Applied,
+    /// This fact is another one.
+    Other(&'static str),
+    Hidden(edit::Hidden),
+    NoTable,
+}
+
+impl Comes {
+    fn of(result: Result<Vec<AppliedStep>, ApplyFailure>, names: &[&'static str]) -> Comes {
+        match result {
+            Ok(_) => Comes::Applied,
+            Err(ApplyFailure { step: Some(0), why: ApplyError::Moved(why) }) => match why {
+                edit::Moved::NoTable => Comes::NoTable,
+                edit::Moved::Hidden(h) => Comes::Hidden(h),
+                edit::Moved::Other { name, was, now } => {
+                    let known = names.iter().find(|n| **n == name);
+                    Comes::Other(known.unwrap_or_else(|| panic!("{name}: {was:?}, {now:?}")))
+                }
+            },
+            Err(failed) => panic!("{failed:?}"),
+        }
+    }
+}
+
+/// Changes go out on another session only where it stands as the one did that read the rows: the same settings, user
+/// and table, with nothing in the table that may use a setting which can't be listed. In its own transaction, in the
+/// user's and while a result is held open the first one tells where it stands, and nothing of theirs ends.
+#[tokio::test]
+async fn another_session_applies_changes_only_where_it_stands_the_same() {
+    use Comes::{Applied, Hidden, Other};
+    use edit::Hidden::{Default, RowSecurity, Trigger};
+    let Some(url) = pg_url("another_session_applies_changes_only_where_it_stands_the_same") else { return };
+    let plain = "CREATE TABLE {t} (id int PRIMARY KEY, v text)";
+    let child = "; CREATE TABLE {t}_c (id int PRIMARY KEY, p int REFERENCES {t} ON DELETE CASCADE)";
+    let trigger = "; CREATE FUNCTION {t}_f() RETURNS trigger LANGUAGE plpgsql AS 'begin return null;end'; \
+                   CREATE TRIGGER g AFTER DELETE ON";
+    let fires = "FOR EACH ROW EXECUTE FUNCTION {t}_f()";
+    // The table, what comes before the changes on the other session, and what it comes to.
+    let cases: Vec<(String, &str, Comes)> = vec![
+        (plain.into(), "", Applied),
+        (plain.into(), "SET TimeZone = 'Asia/Seoul'", Other("TimeZone")),
+        (plain.into(), "SET DateStyle = 'SQL, DMY'", Other("DateStyle")),
+        (plain.into(), "SET client_encoding = 'LATIN1'", Other("client_encoding")),
+        (plain.into(), "SET search_path = pg_catalog", Other("search_path")),
+        (plain.into(), "SET statement_timeout = 60000", Applied),
+        (plain.into(), "ALTER TABLE {t} ADD COLUMN w int", Other("columns")),
+        (plain.into(), "ALTER TABLE {t} ALTER COLUMN v SET DEFAULT 'x'", Other("columns")),
+        (plain.into(), "ALTER TABLE {t} ADD CHECK (id > 0)", Other("constraints")),
+        (
+            plain.into(),
+            "DROP TABLE {t}; CREATE TABLE {t} (id int PRIMARY KEY, v text); INSERT INTO {t} VALUES (1, 'v')",
+            Other("table"),
+        ),
+        (plain.into(), "DROP TABLE {t}", Comes::NoTable),
+        (format!("{plain}{child}"), "", Applied),
+        (format!("{plain}{trigger} {{t}} {fires}"), "", Hidden(Trigger)),
+        (format!("{plain}{child}{trigger} {{t}}_c {fires}"), "", Hidden(Trigger)),
+        (format!("{plain}; ALTER TABLE {{t}} ENABLE ROW LEVEL SECURITY"), "", Hidden(RowSecurity)),
+        (
+            "CREATE TABLE {t} (id int PRIMARY KEY, v text DEFAULT current_setting('app.who', true))".into(),
+            "",
+            Hidden(Default),
+        ),
+        (
+            "CREATE TABLE {t} (id int PRIMARY KEY, v text DEFAULT lower('X'), at timestamptz DEFAULT now())".into(),
+            "",
+            Applied,
+        ),
+    ];
+    for (i, (table_sql, before, comes)) in cases.into_iter().enumerate() {
+        let name = table(&format!("place{i}"));
+        let named = |sql: &str| sql.replace("{t}", &name);
+        // The table first, as its trigger uses the function.
+        let _function = Guard(url.clone(), format!("DROP FUNCTION IF EXISTS {name}_f()"));
+        let _table = Guard(url.clone(), format!("DROP TABLE IF EXISTS {name}_c, {name}"));
+        let mut made = Conn::open(&url, SessionRole::Query, false).await;
+        for sql in named(&table_sql).split("; ").filter(|s| !s.is_empty()) {
+            made.ok(sql).await;
+        }
+        made.ok(&format!("INSERT INTO {name} (id) VALUES (1), (2)")).await;
+        let mut c = Conn::open(&url, SessionRole::Query, false).await;
+        let select = format!("SELECT * FROM {name} ORDER BY id");
+        let e = Editing::new(&url, &mut c, &name, &select).await;
+        let place = c.place(&e.target).await.expect("a place");
+        // The same from inside a transaction, which stays as it is.
+        c.ok("BEGIN").await;
+        c.ok(&format!("UPDATE {name} SET id = 3 WHERE id = 2")).await;
+        assert_eq!(c.place(&e.target).await.as_ref(), Ok(&place), "{i}");
+        assert_eq!(c.rows(&format!("SELECT count(*) FROM {name} WHERE id = 3")).await[0][0].as_deref(), Some("1"));
+        c.ok("ROLLBACK").await;
+        c.session.close();
+
+        let mut other = Conn::open(&url, SessionRole::Query, false).await;
+        for sql in named(before).split("; ").filter(|s| !s.is_empty()) {
+            other.ok(sql).await;
+        }
+        let mut b = EditBatch::new();
+        b.delete(&[0], e.orig());
+        let steps = e.plan(&mut other, &b, &[]).await.steps;
+        let all = [vec![std::sync::Arc::new(place).step(steps[0].origin)], steps].concat();
+        let (_, result) = other.apply(all, ApplyTx::Commit).await;
+        let names = ["TimeZone", "DateStyle", "client_encoding", "search_path", "columns", "constraints", "table"];
+        let came = Comes::of(result, &names);
+        assert_eq!(came, comes, "{table_sql}, {before}");
+        if comes != Comes::NoTable {
+            let left = other.rows(&format!("SELECT count(*) FROM public.{name} WHERE id = 1")).await;
+            assert_eq!(left[0][0].as_deref(), Some(if comes == Applied { "0" } else { "1" }), "{table_sql}, {before}");
+        }
+    }
+}
+
+/// While a result is held open the session tells where it stands, and the result goes on.
+#[tokio::test]
+async fn a_held_result_goes_on_after_the_session_told_where_it_stands() {
+    let Some(url) = pg_url("a_held_result_goes_on_after_the_session_told_where_it_stands") else { return };
+    let name = table("held_place");
+    let _guard = Guard(url.clone(), format!("DROP TABLE IF EXISTS {name}"));
+    let mut c = Conn::open_paged(&url, SessionRole::Query, false, 10).await;
+    c.ok(&format!("CREATE TABLE {name} (id int PRIMARY KEY)")).await;
+    c.ok(&format!("INSERT INTO {name} SELECT generate_series(1, 30)")).await;
+    let e = Editing::new(&url, &mut c, &name, &format!("SELECT * FROM {name} ORDER BY id LIMIT 5")).await;
+    c.id += 1;
+    let id = c.id;
+    let statements = vec![format!("SELECT * FROM {name} ORDER BY id")];
+    c.session.send(DbCommand::Execute { id, statements, paging: PagingMode::Hold, tx: TxRule::Auto, max_rows: None });
+    c.wait(|e| matches!(e, DbEvent::Page { more: true, .. }), 10).await;
+    let place = c.place(&e.target).await.expect("a place");
+    assert!(place.facts["table"].is_some(), "{place:?}");
+    c.session.send(DbCommand::FetchMore { id });
+    let DbEvent::Page { rows, .. } = c.wait(|e| matches!(e, DbEvent::Page { .. }), 10).await else { unreachable!() };
+    assert_eq!(rows.first().and_then(|r| r[0].as_deref()), Some("11"));
 }

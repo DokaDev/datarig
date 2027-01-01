@@ -103,6 +103,18 @@ impl Read {
         Ok((t, rows))
     }
 
+    /// Where the session stands for changes to `t`.
+    async fn place(&mut self, t: &EditTarget) -> Result<edit::Place, DbError> {
+        let id = self.id();
+        self.session.send(DbCommand::LoadPlace { id, asks: edit::place_of(t, &edit::Sqlite) });
+        loop {
+            if let DbEvent::Placed { id: got, result } = next(&mut self.rx).await {
+                assert_eq!(got, id);
+                return result;
+            }
+        }
+    }
+
     async fn apply(&mut self, steps: Vec<Step>) -> Result<Vec<AppliedStep>, ApplyFailure> {
         let id = self.id();
         self.session.send(DbCommand::ApplyEdits { id, steps, tx: ApplyTx::Commit });
@@ -915,5 +927,86 @@ async fn templates_change_no_row_until_they_are_filled_in() {
             }
         };
         template_live::change_no_row_until_filled_in(D, "main", name, &structure, run).await;
+    }
+}
+
+/// What an Apply on another session than the one that read the rows comes to.
+#[derive(Debug, PartialEq, Eq)]
+enum Comes {
+    Applied,
+    /// This fact is another one.
+    Other(&'static str),
+    Hidden(edit::Hidden),
+    NoTable,
+}
+
+impl Comes {
+    fn of(result: Result<Vec<AppliedStep>, ApplyFailure>, names: &[&'static str]) -> Comes {
+        match result {
+            Ok(_) => Comes::Applied,
+            Err(ApplyFailure { step: Some(0), why: ApplyError::Moved(why) }) => match why {
+                edit::Moved::NoTable => Comes::NoTable,
+                edit::Moved::Hidden(h) => Comes::Hidden(h),
+                edit::Moved::Other { name, was, now } => {
+                    let known = names.iter().find(|n| **n == name);
+                    Comes::Other(known.unwrap_or_else(|| panic!("{name}: {was:?}, {now:?}")))
+                }
+            },
+            Err(failed) => panic!("{failed:?}"),
+        }
+    }
+}
+
+/// Changes go out on another session only where it stands as the one did that read the rows: in the same file, not in
+/// one that took its place, with the same table and settings. A temporary trigger is gone with its session.
+#[tokio::test]
+async fn another_session_applies_changes_only_where_it_stands_the_same() {
+    use Comes::{Applied, Other};
+    let trigger = "CREATE TEMP TRIGGER g AFTER DELETE ON main.items BEGIN SELECT 1; END";
+    // What the first session runs, what the other one runs, and what it comes to.
+    let cases = [
+        ("", "", Applied),
+        ("", "PRAGMA foreign_keys = OFF", Other("foreign_keys")),
+        ("", "PRAGMA recursive_triggers = ON", Other("recursive_triggers")),
+        ("", "PRAGMA cache_size = 100", Applied),
+        ("", "ALTER TABLE items ADD COLUMN w", Other("table")),
+        ("", "CREATE INDEX i ON items (name)", Other("definition")),
+        ("", "DROP TABLE items", Comes::NoTable),
+        (trigger, "", Other("temporary triggers")),
+        (trigger, trigger, Applied),
+        ("", "another file", Other("file")),
+    ];
+    for (first, before, comes) in cases {
+        let dir = Scratch::new("edit-place");
+        let path = dir.db("f.db", SHOP);
+        let cfg = profile(&path);
+        let mut e = Read::open(&cfg, false).await;
+        if !first.is_empty() {
+            e.run(first).await;
+        }
+        let select = "SELECT * FROM items ORDER BY id";
+        let (columns, rows) = e.rows(select).await;
+        let (t, _) = e.target("items", select).await.unwrap();
+        let mut b = EditBatch::new();
+        b.delete(&[0], |r| rows[r].clone());
+        let steps = steps(&t, &b, &columns, &[]);
+        let place = e.place(&t).await.expect("a place");
+        drop(e);
+        if before == "another file" {
+            let copy = path.with_extension("copy");
+            std::fs::copy(&path, &copy).unwrap();
+            std::fs::rename(&copy, &path).unwrap();
+        }
+        let mut e = Read::open(&cfg, false).await;
+        if !before.is_empty() && before != "another file" {
+            e.run(before).await;
+        }
+        let all = [vec![std::sync::Arc::new(place).step(steps[0].origin)], steps].concat();
+        let names = ["foreign_keys", "recursive_triggers", "table", "definition", "temporary triggers", "file"];
+        assert_eq!(Comes::of(e.apply(all).await, &names), comes, "{first}, {before}");
+        if comes != Comes::NoTable {
+            let left = one(&path, "SELECT CAST(count(*) AS TEXT) FROM items WHERE id = 1");
+            assert_eq!(left, if comes == Applied { "0" } else { "1" }, "{first}, {before}");
+        }
     }
 }

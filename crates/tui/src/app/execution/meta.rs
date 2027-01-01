@@ -487,6 +487,7 @@ impl App {
             | DbEvent::Peeked { .. }
             | DbEvent::Estimated { .. }
             | DbEvent::RepeatChecked { .. }
+            | DbEvent::Placed { .. }
             | DbEvent::Started { .. }
             | DbEvent::StepRows { .. }
             | DbEvent::SetRows { .. }

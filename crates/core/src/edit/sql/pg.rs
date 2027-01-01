@@ -92,6 +92,45 @@ impl Postgres {
     }
 }
 
+/// [`EditSql::place`], `{name}` the table as a text and `{server}` what tells the server from others.
+const PLACE: &str = "\
+WITH RECURSIVE t AS (\
+SELECT c.oid, c.relpersistence, c.relrowsecurity FROM pg_catalog.pg_class c \
+WHERE c.oid = pg_catalog.to_regclass({name})\
+), reach(id) AS (\
+SELECT t.oid FROM t UNION \
+SELECT k.conrelid FROM reach JOIN pg_catalog.pg_constraint k ON k.confrelid = reach.id AND k.contype = 'f' \
+AND (k.confdeltype IN ('c', 'n', 'd') OR k.confupdtype IN ('c', 'n', 'd'))\
+), defaults AS (\
+SELECT f.oid, f.adnum, pg_catalog.pg_get_expr(f.adbin, f.adrelid) AS text \
+FROM t JOIN pg_catalog.pg_attrdef f ON f.adrelid = t.oid\
+) \
+SELECT 'server' AS name, {server} AS value \
+UNION ALL SELECT 'standby', pg_catalog.pg_is_in_recovery()::text \
+UNION ALL SELECT 'database', (SELECT d.oid::text FROM pg_catalog.pg_database d \
+WHERE d.datname = pg_catalog.current_database()) \
+UNION ALL SELECT 'table', (SELECT t.oid::text FROM t) \
+UNION ALL SELECT 'columns', (SELECT pg_catalog.md5(pg_catalog.string_agg(pg_catalog.concat_ws('|', a.attnum, \
+a.attname, a.atttypid, a.atttypmod, a.attnotnull, a.attcollation, pg_catalog.to_jsonb(a) ->> 'attidentity', \
+pg_catalog.to_jsonb(a) ->> 'attgenerated', f.text), ',' ORDER BY a.attnum)) \
+FROM t JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum > 0 AND NOT a.attisdropped \
+LEFT JOIN defaults f ON f.adnum = a.attnum) \
+UNION ALL SELECT 'constraints', (SELECT pg_catalog.md5(pg_catalog.string_agg(pg_catalog.concat(k.conname, ' ', \
+pg_catalog.pg_get_constraintdef(k.oid)), ',' ORDER BY k.conname)) \
+FROM t JOIN pg_catalog.pg_constraint k ON k.conrelid = t.oid) \
+UNION ALL SELECT 'current_user', current_user::text \
+UNION ALL SELECT 'session_user', session_user::text \
+UNION ALL SELECT s.name::text, s.setting::text FROM pg_catalog.pg_settings s WHERE pg_catalog.lower(s.name) IN \
+('bytea_output', 'client_encoding', 'datestyle', 'extra_float_digits', 'intervalstyle', 'lc_monetary', \
+'row_security', 'search_path', 'session_replication_role', 'standard_conforming_strings', 'timezone', 'xmloption') \
+UNION ALL SELECT '?temporary', NULL FROM t WHERE t.relpersistence = 't' \
+UNION ALL SELECT '?row_security', NULL FROM t WHERE t.relrowsecurity \
+UNION ALL SELECT '?trigger', NULL WHERE {alone} OR EXISTS (SELECT 1 FROM reach \
+JOIN pg_catalog.pg_trigger g ON g.tgrelid = reach.id AND NOT g.tgisinternal) \
+UNION ALL SELECT '?default', NULL WHERE EXISTS (SELECT 1 FROM defaults f WHERE f.text LIKE '%current_setting%' \
+OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid = 'pg_catalog.pg_attrdef'::pg_catalog.regclass \
+AND d.objid = f.oid AND d.refclassid = 'pg_catalog.pg_proc'::pg_catalog.regclass))";
+
 impl EditSql for Postgres {
     fn offers(&self) -> &'static [Offer] {
         &[Offer::Primary, Offer::Unique, Offer::Values]
@@ -128,6 +167,20 @@ impl EditSql for Postgres {
     /// No: a write's count is its own rows.
     fn refuses_triggers(&self) -> bool {
         false
+    }
+
+    /// With the system's identifier, which a copy made by replication has too (but it is a standby), or for who may
+    /// not read it with the server's address. The user's own settings (`app.user`) can't be listed: a table with a
+    /// trigger, row level security or a default that may use one is told apart.
+    fn place(&self, t: &TableRef, alone: bool) -> Vec<String> {
+        let name = D.quote_literal(&self.table(t));
+        let servers = [
+            "(SELECT s.system_identifier::text FROM pg_catalog.pg_control_system() s)",
+            "pg_catalog.concat(pg_catalog.inet_server_addr(), ' ', pg_catalog.inet_server_port())",
+        ];
+        let alone = if alone { "true" } else { "false" };
+        let of = |server: &str| PLACE.replace("{server}", server).replace("{name}", &name).replace("{alone}", alone);
+        servers.map(of).into()
     }
 
     fn triggers(&self, _: &TableRef) -> Option<String> {

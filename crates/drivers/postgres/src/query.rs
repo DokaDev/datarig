@@ -844,6 +844,10 @@ fn cancelled_check(id: u64) -> DbEvent {
     DbEvent::RepeatChecked { id, result: Err(DbError::Cancelled) }
 }
 
+fn cancelled_place(id: u64) -> DbEvent {
+    DbEvent::Placed { id, result: Err(DbError::Cancelled) }
+}
+
 /// A run stopped by the session ([`Stop`]), with its reply when it was not answered yet: the
 /// run's caller answers it as the stop requires (nothing for a closed session, the failure for
 /// a lost connection).
@@ -997,6 +1001,14 @@ async fn command(
                 return None;
             }
             Err(closed) => unanswered(env.events, closed, cancelled_check(id)),
+        },
+        // Answered once; a session the UI closed meanwhile answers nothing.
+        Next::Command(DbCommand::LoadPlace { id, asks }) => match place::place(&*client, link, env, tx, &asks).await {
+            Ok(result) => {
+                let _ = env.events.send(DbEvent::Placed { id, result });
+                return None;
+            }
+            Err(closed) => unanswered(env.events, closed, cancelled_place(id)),
         },
         // Answered once, after its last batch; a session the UI closed meanwhile answers
         // nothing.
@@ -2781,6 +2793,20 @@ async fn portal<'a>(
                 };
                 let _ = env.events.send(DbEvent::RepeatChecked { id: cid, result });
             }
+            // So is where the session stands.
+            Next::Command(DbCommand::LoadPlace { id: cid, asks }) => {
+                if env.cancel.begin() {
+                    let _ = env.events.send(cancelled_place(cid));
+                    continue;
+                }
+                let result = match place::place_in(&txn, link, env, &asks, tx.block).await {
+                    Ok(result) => result,
+                    Err(closed) => {
+                        return Err(Halted { stop: unanswered(env.events, closed, cancelled_place(cid)), reply: None });
+                    }
+                };
+                let _ = env.events.send(DbEvent::Placed { id: cid, result });
+            }
             // Answered from what is known (nothing is sent in the portal's transaction): the
             // result goes on paging.
             Next::Command(DbCommand::ServerSession { request }) => {
@@ -3626,6 +3652,7 @@ mod export;
 mod group;
 mod import;
 mod peek;
+mod place;
 mod style;
 
 #[cfg(test)]

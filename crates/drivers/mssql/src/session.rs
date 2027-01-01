@@ -916,6 +916,7 @@ async fn answer(s: &mut Served, role: SessionRole, home: &str, cmd: DbCommand) -
             s.io.send(DbEvent::RepeatChecked { id, result });
             Next::Wait
         }
+        (SessionRole::Query, DbCommand::LoadPlace { id, asks }) => own::place(s, id, &asks).await,
         (SessionRole::Query, DbCommand::Export { id, sql, guard, sink, batch }) => {
             own::export(s, id, &sql, guard, sink, batch).await
         }

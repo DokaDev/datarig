@@ -22,6 +22,7 @@
 mod batch;
 pub(crate) mod input;
 pub mod paste;
+pub mod place;
 mod plan;
 mod shown;
 mod sql;
@@ -33,6 +34,7 @@ pub use input::{
     BitsForm, BytesForm, CheckedBy, Invalid, Scalar, as_number, check_input, check_new, checked_by, is_flag,
     listed_labels, same_value, unsure_numbers,
 };
+pub use place::{Hidden, Moved, Place, place_of};
 pub use plan::{
     Choice, Deletes, Expect, Facts, Joins, Origin, Plan, PlanError, Same, Step, Unchecked, Where, WrittenIn,
     count_statements, no_default, not_shown, plan, plan_problems,

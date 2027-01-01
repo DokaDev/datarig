@@ -145,6 +145,14 @@ pub trait EditSql {
         None
     }
 
+    /// Statements that ask the session for its place ([`super::Place`]) for changes to `t`, each alone, the one that
+    /// says most first: rows of a name and a text. `alone`: as [`super::EditTarget::alone`]. Among the facts is the
+    /// table, without a value where its name reaches none; each that may use something of the session that is not
+    /// among them is there as well ([`super::Hidden`]). None for a format that can't ask.
+    fn place(&self, _t: &TableRef, _alone: bool) -> Vec<String> {
+        Vec::new()
+    }
+
     /// The format it writes ([`format`] gives it back for it).
     fn edit_format(&self) -> crate::driver::EditFormat;
 

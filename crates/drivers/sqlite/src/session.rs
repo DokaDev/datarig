@@ -31,6 +31,7 @@ use datarig_core::driver::{
     CancelMark, Canceller, ConnectOptions, DbCommand, DbError, DbEvent, ServerEnd, SessionRole, SessionStatement,
     TxRule,
 };
+use datarig_core::edit::Place;
 use datarig_core::engine::{OpenVerdict, ReadOnlyProof};
 use datarig_core::fault::Fault;
 use datarig_core::held::Hold;
@@ -590,6 +591,14 @@ fn answer(s: &mut Served<'_>, role: SessionRole, cmd: DbCommand) -> Next {
         (SessionRole::Query, DbCommand::PrepareImport { id, table }) => import::prepare(s, id, &table),
         (SessionRole::Query, DbCommand::AskKeys { id, plan, questions }) => import::ask_keys(s, id, &plan, &questions),
         (SessionRole::Query, DbCommand::Import { id, plan, rows }) => import::import(s, id, &plan, &rows),
+        (SessionRole::Query, DbCommand::LoadPlace { id, asks }) => {
+            let ask = asks.first().ok_or(DbError::NotSupported);
+            let result = ask.and_then(|a| own::facts(s, a).map(|facts| Place::new(a.clone(), facts)));
+            let failed = result.is_err();
+            s.send(DbEvent::Placed { id, result });
+            s.tx_after(id, failed);
+            Next::Wait
+        }
         (SessionRole::Query, DbCommand::CheckRepeat { id, sql }) => {
             let result = datarig_core::sql::risk::sqlite::repeatable(&sql).map_err(DbError::NotRepeatable);
             s.send(DbEvent::RepeatChecked { id, result });

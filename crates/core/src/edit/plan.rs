@@ -69,6 +69,9 @@ pub enum Expect {
     /// A read of the session's time zone ([`EditSql::zone`]): it must be this one, which the rows were read in. In
     /// another one the text of a value stands for another moment, and a condition finds another row.
     Zone(String),
+    /// A read of where the session stands ([`EditSql::place`]): it must be this place, in which the rows were read
+    /// on another session.
+    Place(Arc<super::Place>),
     /// A read of the table's triggers ([`EditSql::triggers`]): it must return no row. One it
     /// returns is a trigger made after the table's structure was read: the Apply is undone.
     Triggers,
@@ -80,7 +83,7 @@ impl Expect {
         match self {
             Expect::Rows(n) | Expect::Affected(n) => *n,
             Expect::Same(s) => s.rows,
-            Expect::Columns(_) | Expect::Zone(_) | Expect::Triggers => 0,
+            Expect::Columns(_) | Expect::Zone(_) | Expect::Place(_) | Expect::Triggers => 0,
         }
     }
 

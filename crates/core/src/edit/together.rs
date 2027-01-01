@@ -27,7 +27,7 @@ fn kind(s: &Step) -> Kind {
     match &s.expect {
         Expect::Rows(_) | Expect::Same(_) => Kind::Check,
         Expect::Affected(_) if !s.alone => Kind::Write,
-        Expect::Affected(_) | Expect::Columns(_) | Expect::Zone(_) | Expect::Triggers => Kind::Alone,
+        Expect::Affected(_) | Expect::Columns(_) | Expect::Zone(_) | Expect::Place(_) | Expect::Triggers => Kind::Alone,
     }
 }
 

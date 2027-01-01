@@ -143,6 +143,28 @@ impl EditSql for Sqlite {
         false
     }
 
+    /// A trigger reads nothing of a session but the tables it is made on, and a temporary one is gone with its session:
+    /// it is among the table's definition. Which file it is, its driver says.
+    fn place(&self, t: &TableRef, _alone: bool) -> Vec<String> {
+        let (schema, name) = (D.force_quote_ident(&t.schema), D.quote_literal(&t.name));
+        let of = format!("lower(tbl_name) = lower({name})");
+        let all = "group_concat(type || ' ' || name || ' ' || ifnull(sql, ''), ';')";
+        let in_order = "ORDER BY type, name";
+        let mut text = format!(
+            "SELECT 'table' AS name, (SELECT sql FROM {schema}.sqlite_master WHERE type = 'table' AND {of}) AS value \
+             UNION ALL SELECT 'definition', (SELECT {all} FROM (SELECT * FROM {schema}.sqlite_master WHERE {of} {in_order})) \
+             UNION ALL SELECT 'temporary triggers', \
+             (SELECT {all} FROM (SELECT * FROM temp.sqlite_master WHERE type = 'trigger' AND {of} {in_order}))"
+        );
+        for setting in ["foreign_keys", "ignore_check_constraints", "recursive_triggers", "legacy_alter_table"] {
+            text.push_str(&format!(" UNION ALL SELECT '{setting}', (SELECT {setting} FROM pragma_{setting})"));
+        }
+        if t.schema.eq_ignore_ascii_case("temp") {
+            text.push_str(" UNION ALL SELECT '?temporary', NULL");
+        }
+        vec![text]
+    }
+
     fn triggers(&self, _: &TableRef) -> Option<String> {
         None
     }

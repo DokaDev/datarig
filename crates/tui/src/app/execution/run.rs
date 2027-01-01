@@ -88,6 +88,13 @@ impl App {
             }
             _ => false,
         };
+        // Nor a setting for changes that wait for another session: their Apply compares it with what it was.
+        let moved = matches!(&t.results, Results::Rows(rs) if rs.edit.moved());
+        let sets = |s: &String| {
+            datarig_core::sql::risk::Classifier::session_set(datarig_core::sql::dialect::Language::Sql(read_in), s)
+                .is_ok()
+        };
+        let advised = advised || (moved && !statements.is_empty() && statements.iter().all(sets));
         if !advised && self.ask_leave(crate::app::edit::Leave::Run(id)) {
             self.pending_leave = Some((id, statements, read_in));
             return;
@@ -381,7 +388,7 @@ impl App {
 
     /// Open tab `id`'s query session with its profile's password (the first run, or the next
     /// one after the connection was lost). A lost metadata session reopens too.
-    fn open_query_session(&mut self, id: TabId) -> bool {
+    pub(in crate::app) fn open_query_session(&mut self, id: TabId) -> bool {
         let Some(pid) = self.tabs.get(id).and_then(|t| t.profile) else { return false };
         let Some(c) = self.conns.get(pid).filter(|c| !c.connects_first()) else { return false };
         let Some(cfg) = c.resolved().cloned() else { return false };
