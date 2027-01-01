@@ -173,9 +173,10 @@ async fn made(admin: &Session, rx: &mut UnboundedReceiver<DbEvent>, name: &str) 
 }
 
 /// How many committed rows `name` holds, as `admin` sees them without waiting (`READPAST`
-/// skips the rows another transaction holds).
+/// skips the rows another transaction holds). Under `READ COMMITTED` the server now and then counts a row without
+/// asking for its lock, also one that is held, so it is read under a level that always asks.
 async fn committed(admin: &Session, rx: &mut UnboundedReceiver<DbEvent>, name: &str) -> String {
-    value(&auto(admin, rx, 901, &[&format!("SELECT COUNT(*) FROM {name} WITH (READPAST)")]).await)
+    value(&auto(admin, rx, 901, &[&format!("SELECT COUNT(*) FROM {name} WITH (READPAST, REPEATABLEREAD)")]).await)
 }
 
 /// `@@TRANCOUNT` of `session`.
@@ -400,9 +401,10 @@ async fn a_cancel_says_how_the_open_transaction_ended() {
     let t = table("cancel_says");
     made(&admin, &mut arx, &t).await;
     let wait = "WAITFOR DELAY '00:00:20'";
-    // The server does not come to what follows more rows than are read.
-    let (many, few) = ("SELECT TOP 20000 a.* FROM sys.all_columns a", "SELECT TOP 5 a.* FROM sys.all_columns a");
-    let cases = [
+    let few = "SELECT TOP 5 a.* FROM sys.all_columns a";
+    // 160 MB, more than any buffer on the way holds: the server does not come to what follows them.
+    let many = "SELECT TOP 20000 REPLICATE(CAST('x' AS varchar(max)), 8000) AS x FROM sys.all_columns a, sys.objects o";
+    let mut cases = vec![
         ("ON", wait.to_string(), Some("RolledBack"), 0),
         ("OFF", wait.to_string(), None, 0),
         ("ON", format!("COMMIT TRANSACTION; {wait}"), Some("Committed"), 1),
@@ -413,6 +415,13 @@ async fn a_cancel_says_how_the_open_transaction_ended() {
         ("ON", format!("{few}; COMMIT TRANSACTION; BEGIN TRANSACTION; {wait}"), Some("Committed"), 1),
         ("ON", format!("{many}; COMMIT TRANSACTION; BEGIN TRANSACTION; {wait}"), Some("RolledBack"), 0),
     ];
+    // Rows that the buffers may hold or not, which differs between systems: whether the server came to the commit is
+    // seen by the row that is kept.
+    let either = cases.len();
+    for n in [500, 2_000, 4_000, 8_000, 20_000] {
+        let sql = format!("SELECT TOP {n} a.* FROM sys.all_columns a; COMMIT TRANSACTION; BEGIN TRANSACTION; {wait}");
+        cases.push(("ON", sql, Some("RolledBack"), 0));
+    }
     for (i, (abort, sql, how, kept)) in cases.iter().enumerate() {
         let (session, mut rx) = open(&env.url).await;
         auto(&admin, &mut arx, 800, &[&format!("DELETE FROM {t}")]).await;
@@ -423,6 +432,11 @@ async fn a_cancel_says_how_the_open_transaction_ended() {
         session.cancel();
         let mut events = answer(&mut rx, 3).await;
         events.extend(idle(&session, &mut rx).await);
+        let left = committed(&admin, &mut arx, &t).await;
+        let (how, kept) = match i >= either && left == "1" {
+            true => (&Some("Committed"), &1),
+            false => (how, kept),
+        };
         let after: Vec<String> = said(&events).into_iter().filter(|s| s != "answer").collect();
         let want = match how {
             Some(how) => vec!["failed Cancelled".to_string(), format!("closed {how}"), "block false".to_string()],
@@ -430,7 +444,7 @@ async fn a_cancel_says_how_the_open_transaction_ended() {
         };
         assert_eq!(after, want, "{abort} {sql}");
         assert_eq!(trancount(&session, &mut rx).await, if how.is_some() { "0" } else { "1" }, "{abort} {sql}");
-        assert_eq!(committed(&admin, &mut arx, &t).await, kept.to_string(), "{abort} {sql}");
+        assert_eq!(left, kept.to_string(), "{abort} {sql}");
         session.close();
     }
     admin.close();
