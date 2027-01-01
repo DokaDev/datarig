@@ -563,9 +563,17 @@ async fn the_monitors_own_session_and_the_servers_are_never_ended() {
         let own = s.sessions.unwrap().rows.into_iter().find(|r| r.monitor).unwrap();
         let mut target = ActionTarget { key: own.key, user: None, thread: own.thread, stamp: None };
         assert_eq!(m.act(END, &target).await, ActionOutcome::NotSent(NotSent::OwnConnection));
-        // Session 1 is the server's own: the batch sees that before it would send anything.
-        target.key.id = 1;
-        assert_eq!(m.act(END, &target).await, stale(Stale::SessionReplaced));
+        // The server's own sessions, below 51: the batch sees that before it would send anything. Some of them end and
+        // start again all the time, so one may be missing at that moment.
+        let mut there = 0;
+        for id in 1..=20 {
+            target.key.id = id;
+            match m.act(END, &target).await {
+                ActionOutcome::NotSent(NotSent::Stale(Stale::SessionReplaced)) => there += 1,
+                other => assert_eq!(other, stale(Stale::SessionGone), "session {id}"),
+            }
+        }
+        assert!(there > 0, "none of the server's own sessions was seen");
         target.key.id = 32_000;
         assert_eq!(m.act(END, &target).await, stale(Stale::SessionGone));
         m.tick(TICK).await.expect("the monitor still reads");
