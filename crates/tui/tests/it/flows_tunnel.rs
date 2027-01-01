@@ -5,6 +5,7 @@
 use crate::common;
 
 use common::*;
+use datarig_core::config::Config;
 use datarig_core::driver::{DbEvent, SessionRole};
 use datarig_core::profile::ProfileId;
 use datarig_core::profile::ssh::{SshAuth, SshSettings};
@@ -71,7 +72,12 @@ fn tunnel_settings() -> SshSettings {
 
 /// The sample profiles, `local-pg` through a tunnel; connecting headless with the fake driver.
 fn harness() -> (Harness, ProfileId) {
+    harness_with(|_| {})
+}
+
+fn harness_with(change: impl FnOnce(&mut Config)) -> (Harness, ProfileId) {
     let mut cfg = sample_config(None);
+    change(&mut cfg);
     cfg.connections[0].ssh = Some(tunnel_settings());
     let mut h = Harness::launched(&cfg, Lang::En, Arc::new(MemoryStore::new()), Startup::Normal).with_fake_driver();
     h.app.set_tunnels(Arc::new(Recorded));
@@ -501,12 +507,13 @@ fn a_reconnect_leaves_the_tunnel_under_an_open_tab() {
     assert!(h.app.conns.is_connected(id));
 }
 
-/// The explorer's session behind a tunnel is gone, a tab works through it, and a reconnect ended as `end` says. However
-/// the tab's session ends then, neither it nor the tunnel is left, but where the explorer uses the tunnel again.
+/// The explorer's session behind a tunnel is gone, a tab works through it, and a reconnect ended as `end` says, or there
+/// was none. However the tab's session ends then, neither it nor the tunnel is left, but where the explorer uses the
+/// tunnel again, and where the server ended it: that costs no new login at the bastion.
 #[test]
 fn no_tunnel_is_left_after_the_last_session_through_it() {
     let mut wrong = Vec::new();
-    for end in ["fails", "cancelled", "refused", "connects"] {
+    for end in ["not tried", "fails", "cancelled", "refused", "no password", "connects"] {
         for then in [
             "conn.disconnect",
             "conn.disconnect_current",
@@ -514,8 +521,11 @@ fn no_tunnel_is_left_after_the_last_session_through_it() {
             "explorer.delete",
             "tab.close",
             "the server closes it",
+            "the server closes it, idle",
+            "the server closes it, conn.disconnect",
+            "idle",
         ] {
-            let (mut h, id) = harness();
+            let (mut h, id) = harness_with(|cfg| cfg.prefs.idle_disconnect = Some(Duration::from_secs(300)));
             let generation = connect(&mut h, id);
             let fake = Arc::new(FakeTunnel::default());
             tunnel(&mut h, id, generation, TunnelEvent::Opened(fake.clone()));
@@ -529,9 +539,16 @@ fn no_tunnel_is_left_after_the_last_session_through_it() {
             let run = h.app.tab().exec.query_id;
             h.tab_db(0, DbEvent::Failed { id: run, error: "no".into(), cancelled: false });
             h.meta_db("local-pg", DbEvent::Lost { error: "terminated".into() });
+            if end == "no password" {
+                h.app.profiles[0].password_source = Some(datarig_core::secret::SourceKind::Command);
+                h.app.profiles[0].password_command = Some("/usr/bin/false".into());
+            }
             h.explore("local-pg");
-            h.key(KeyCode::Enter);
+            if end != "not tried" {
+                h.key(KeyCode::Enter);
+            }
             match end {
+                "not tried" | "no password" => {}
                 "fails" => h.meta_db("local-pg", DbEvent::ConnectFailed { error: "no".into(), auth: false }),
                 "refused" => {
                     let error = "password authentication failed".into();
@@ -545,23 +562,78 @@ fn no_tunnel_is_left_after_the_last_session_through_it() {
             assert!(!fake.closed.load(Ordering::SeqCst) && !h.session_closed(1), "{end}");
             h.explore("local-pg");
             match then {
-                "the server closes it" => h.tab_db(0, DbEvent::Lost { error: "idle".into() }),
+                "the server closes it" => h.tab_db(0, DbEvent::Lost { error: "terminated".into() }),
+                "the server closes it, idle" => {
+                    h.tab_db(0, DbEvent::Lost { error: "terminated".into() });
+                    h.advance(Duration::from_secs(300));
+                }
+                "the server closes it, conn.disconnect" => {
+                    h.tab_db(0, DbEvent::Lost { error: "terminated".into() });
+                    h.command("conn.disconnect");
+                }
+                "idle" => h.advance(Duration::from_secs(300)),
                 command => h.command(command),
             }
             if h.overlay_kind().is_some() {
                 h.seen();
                 h.keys("y");
             }
-            let used = end == "connects" && ["tab.close", "the server closes it"].contains(&then);
+            // The server ended the last one and nobody tried again: it stays for that.
+            let used = end == "connects" && ["tab.close", "the server closes it"].contains(&then)
+                || end == "not tried" && then == "the server closes it";
             if fake.closed.load(Ordering::SeqCst) == used {
                 wrong.push(format!("{end}, then {then}: the tunnel is {}", if used { "closed" } else { "left" }));
             }
-            if then != "the server closes it" && !h.session_closed(1) {
+            if !then.starts_with("the server closes it") && !h.session_closed(1) {
                 wrong.push(format!("{end}, then {then}: the session is left"));
+            }
+            // A run after that never goes through the tunnel that is closed: the profile connects again, by SSH first.
+            if then == "explorer.delete" || !fake.closed.load(Ordering::SeqCst) {
+                continue;
+            }
+            let sessions = h.roles().len();
+            h.explore("local-pg");
+            h.command("tab.new");
+            h.app.focus = datarig_tui::app::Focus::Editor;
+            h.keys("i");
+            h.type_text("select 2");
+            h.ctrl('e');
+            let (again, opened) = (h.app.conns.attempt().is_some(), h.roles().len() - sessions);
+            // Without its password it does not get that far.
+            if !again && end != "no password" || opened > 0 {
+                wrong.push(format!("{end}, then {then}, a run: {opened} sessions, connects again: {again}"));
             }
         }
     }
     assert!(wrong.is_empty(), "{} are wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// A server monitor works through the tunnel as well: it stays as the last tab is closed, and goes with the monitor's.
+#[test]
+fn a_monitor_that_reads_keeps_the_tunnel() {
+    let (mut h, id) = harness();
+    h.driver.monitor.store(true, Ordering::SeqCst);
+    let generation = connect(&mut h, id);
+    let fake = Arc::new(FakeTunnel::default());
+    tunnel(&mut h, id, generation, TunnelEvent::Opened(fake.clone()));
+    h.db(DbEvent::Connected);
+    h.app.focus = datarig_tui::app::Focus::Editor;
+    h.app.run(vec!["select 1".into()]);
+    h.tab_db(0, DbEvent::Connected);
+    let run = h.app.tab().exec.query_id;
+    h.tab_db(0, DbEvent::Failed { id: run, error: "no".into(), cancelled: false });
+    h.command("monitor");
+    h.monitor_db(DbEvent::Connected);
+    h.meta_db("local-pg", DbEvent::Lost { error: "terminated".into() });
+    h.explore("local-pg");
+    h.key(KeyCode::Enter);
+    h.meta_db("local-pg", DbEvent::ConnectFailed { error: "no".into(), auth: false });
+    h.app.tabs.activate(0);
+    h.command("tab.close");
+    assert!(h.session_closed(1), "{}", h.screen(160, 45));
+    assert!(!h.session_closed(2) && !fake.closed.load(Ordering::SeqCst), "{}", h.screen(160, 45));
+    h.command("tab.close");
+    assert!(h.session_closed(2) && fake.closed.load(Ordering::SeqCst), "{}", h.screen(160, 45));
 }
 
 /// Without a tab beside it, the tunnel that was kept for the password goes with the prompt.

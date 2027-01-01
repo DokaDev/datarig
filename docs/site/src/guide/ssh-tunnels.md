@@ -85,6 +85,8 @@ auth = "agent"
   one host key question and one secret prompt for every profile waiting. It closes when the
   last of them disconnects. When it is lost, every profile on it says so and connects again on
   its next use.
+- A tunnel closes with the last session through it. When the database server ended that one, it stays for the
+  next connect, until `idle_disconnect` closes it or you disconnect.
 - A preset's secret is kept once, under the preset's own account, which a rename keeps.
   Deleting a preset asks first, lists the profiles that use it and removes its saved secret.
 - A preset changed while profiles are connected through it: they keep their connection until

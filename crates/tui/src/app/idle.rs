@@ -196,13 +196,15 @@ impl App {
             .collect()
     }
 
-    /// The profiles whose sessions may close for being idle: connected, nothing of theirs
+    /// The profiles whose sessions may close for being idle: some are open (not only the explorer's), or their
+    /// tunnel waits for the next connect, nothing of theirs
     /// running or waiting, a limit (the profile's, or a longer one of its tabs with a session
     /// open: [`App::tab_idle_limit`]); with it and when they were last used.
     fn idle_profiles(&self) -> Vec<(ProfileId, Duration, Used)> {
         self.conns
             .iter()
-            .filter(|(_, c)| c.connected && c.connecting.is_none() && c.pending.is_empty())
+            .filter(|(id, c)| c.connected || c.tunnel_kept || self.has_sessions(*id))
+            .filter(|(_, c)| c.connecting.is_none() && c.pending.is_empty())
             .filter(|(id, _)| !self.tabs.iter().any(|t| t.profile == Some(*id) && self.tab_busy(t.id)))
             .filter(|(id, _)| !self.tables_exporting_on(*id) && !self.import_on(*id))
             .filter_map(|(id, c)| {
