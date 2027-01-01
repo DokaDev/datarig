@@ -10,8 +10,10 @@
 //! there are. Several checks, and several deletes found by the primary key, go as one statement where
 //! they can ([`in_one`], [`as_one`]). That one only makes it faster: when it does not do all that the
 //! single ones must (a row that does not match, a lock, an error, a warning), what it did is undone
-//! and the single ones say what there is to say. Deletes of a table that keeps its changes past a
-//! rollback, or that has a trigger, are never made one.
+//! and the single ones say what there is to say. After an error all begins anew in a transaction of
+//! its own, as the server may have ended the one there was (a deadlock). Deletes of a table that
+//! keeps its changes past a rollback, or that has a trigger, are never made one: that is asked once
+//! the checks hold the table, so that it stays as it is.
 //!
 //! Inside the user's transaction (or one opened for manual commit) the steps run under the
 //! driver's savepoint [`SAVEPOINT`]: released when every step stood, rolled back to otherwise,
@@ -49,6 +51,26 @@ const LOGGING: &str = "SELECT @@SESSION.binlog_format, @@GLOBAL.log_bin, @@SESSI
 /// Whether the server counts notes in a statement's warnings. Its own `LIMIT` outranks the
 /// session's `sql_select_limit`, which could return no row.
 const NOTES: &str = "SELECT @@SESSION.sql_notes LIMIT 1";
+
+/// How many seconds a statement of the session waits for a lock.
+const LOCK_WAIT: &str = "SELECT @@SESSION.innodb_lock_wait_timeout LIMIT 1";
+
+/// Whether `e` is the server's error `code` (1205: it gave up waiting for a lock).
+fn is_error(e: &mysql_async::Error, code: u16) -> bool {
+    matches!(e, mysql_async::Error::Server(e) if e.code == code)
+}
+
+/// Sets the session's lock wait back to `waits`, where the Apply changed it.
+async fn wait_as_before(
+    conn: &mut Conn,
+    link: &mut Link,
+    waits: Option<u64>,
+) -> Result<Result<(), mysql_async::Error>, Closed> {
+    match waits {
+        Some(n) => own(conn, link, &format!("SET SESSION innodb_lock_wait_timeout = {n}")).await,
+        None => Ok(Ok(())),
+    }
+}
 
 /// Where the steps run.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -306,12 +328,13 @@ pub(super) async fn apply(
         s.tracked.select_limit = None;
         s.limit.current = None;
     }
-    // Whether checks, and whether deletes, go as one statement.
+    // Whether checks go as one statement, and whether deletes do: not known before the table is held. In the user's
+    // transaction the server may tell of triggers and engines what it told at its start: they never do there.
     let mut checks = true;
-    let mut deletes = match groups.iter().find(|g| g.len() > 1 && steps[g.start].joins.is_some()) {
-        Some(g) => super::not_undone(conn, link, env, s, &steps[g.start].sql).await?.is_some_and(|t| t.is_empty()),
-        None => false,
-    };
+    let old = crate::engine::Greeting::of(env.facts).family().catalogue_as_at_the_start();
+    let mut deletes = (old && mode == Mode::Savepoint).then_some(false);
+    // The session's lock wait, while the single deletes wait only shortly.
+    let mut waits: Option<u64> = None;
     let start = if mode == Mode::Savepoint { format!("SAVEPOINT {SAVEPOINT}") } else { START.to_string() };
     let mut single = BTreeSet::new();
     let (mut done, mut failed);
@@ -325,8 +348,13 @@ pub(super) async fn apply(
         let mut wrong = None;
         'steps: for group in groups.iter().cloned() {
             let write = matches!(steps[group.start].expect, Expect::Affected(_));
-            let goes = if write { deletes && !single.contains(&group.start) } else { checks };
-            let one = as_one(&steps[group.clone()]).filter(|_| goes);
+            let goes = !single.contains(&group.start) && (if write { deletes != Some(false) } else { checks });
+            let mut one = as_one(&steps[group.clone()]).filter(|_| goes);
+            if write && one.is_some() && deletes.is_none() {
+                let kept = super::not_undone(conn, link, env, s, &steps[group.start].sql).await?;
+                deletes = Some(kept.is_some_and(|t| t.is_empty()));
+                one = one.filter(|_| deletes == Some(true));
+            }
             if let Some(sql) = one.filter(|_| !env.asked.asked() && !link.tainted()) {
                 env.busy.store(true, Ordering::SeqCst);
                 let ran = match link.guard(Some(env.killer), run_as_one(conn, &sql, &steps[group.clone()])).await {
@@ -348,20 +376,23 @@ pub(super) async fn apply(
                         failed = Some((fail(Some(group.start), why), Some(e)));
                         break;
                     }
-                    // What it deleted is undone first, and so is all before it.
-                    ran if write => {
-                        let why = match ran {
-                            Err(e) => ApplyError::Db(failure(&e).0),
-                            Ok(_) => ApplyError::Count { got: 0 },
+                    // The single checks say which row it is.
+                    Ok(None) if !write => {}
+                    // What was deleted is undone first, and so is all before it. After an error the transaction may
+                    // be gone, so a check begins anew too. Which row it was is not known yet.
+                    ran => {
+                        let (why, waited) = match ran {
+                            Err(e) => {
+                                // A temporary table can't be read twice in a statement: nor in the next one.
+                                checks &= !is_error(&e, 1137);
+                                (failure(&e).0, is_error(&e, 1205))
+                            }
+                            Ok(_) => (DbError::NoResult, false),
                         };
-                        wrong = Some(group.start);
-                        failed = Some((ApplyFailure { step: Some(group.start), why }, None));
+                        wrong = Some((group.start, waited));
+                        failed = Some((fail(None, why), None));
                         break;
                     }
-                    // The single checks say which row it is. A server that refuses this one (a temporary table can't be
-                    // read twice in a statement) refuses the next one too.
-                    Err(_) => checks = false,
-                    Ok(None) => {}
                 }
             }
             for i in group {
@@ -481,12 +512,33 @@ pub(super) async fn apply(
                 // Gone back to it: what the steps did is undone, whether the release works or not.
                 let _ = own(conn, link, &format!("RELEASE SAVEPOINT {SAVEPOINT}")).await?;
             }
-            if let Some(group) = wrong.filter(|_| undone == Undone::Ran && !env.asked.asked() && !link.tainted()) {
+            let cancelled = wrong.is_some() && env.asked.asked();
+            if let Some((group, waited)) = wrong.filter(|_| undone == Undone::Ran && !cancelled && !link.tainted()) {
                 // All again, only these one by one. After a few of them, every one.
                 single.insert(group);
-                deletes = single.len() < 3;
+                if single.len() >= 3 {
+                    (checks, deletes) = (false, Some(false));
+                }
+                // The single one that waits for the same lock is only to name its row.
+                if waited && waits.is_none() {
+                    match link.guard(None, conn.query_first::<u64, _>(LOCK_WAIT)).await? {
+                        Ok(Some(n)) if n > 1 => {
+                            if let Err(e) = own(conn, link, "SET SESSION innodb_lock_wait_timeout = 1").await? {
+                                return lost_or(e, answer);
+                            }
+                            waits = Some(n);
+                        }
+                        Err(e) if e.is_fatal() => return lost_or(e, answer),
+                        _ => {}
+                    }
+                }
                 continue 'again;
             }
+            if let Err(e) = wait_as_before(conn, link, waits).await? {
+                answer(Err(undone.said(failure)));
+                return Err(Stop::Lost(my_error(&e)));
+            }
+            let failure = if cancelled { fail(None, DbError::Cancelled) } else { failure };
             answer(Err(undone.said(failure)));
             if undone == Undone::Unsure {
                 return Err(not_undone(link));
@@ -501,6 +553,11 @@ pub(super) async fn apply(
             return Ok(());
         }
         break;
+    }
+    // Before the commit, so that a session that can't be set back applies nothing.
+    if let Err(e) = wait_as_before(conn, link, waits).await? {
+        answer(Err(fail(None, my_error(&e))));
+        return Err(Stop::Lost(my_error(&e)));
     }
     match mode {
         Mode::Savepoint => {

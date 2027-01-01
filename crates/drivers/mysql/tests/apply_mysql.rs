@@ -1793,3 +1793,170 @@ async fn deletes_that_are_not_undone_whole_go_one_by_one() {
         assert_eq!(real, Some(if what == "temporary" { 60 } else { 0 }), "{what}");
     }
 }
+
+/// A deadlock among the checks that go together ends the transaction on the server. What comes after it must not run
+/// outside of one: when the last write then fails, nothing of the others is kept. With a transaction of the Apply's
+/// own, and in the user's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deadlock_among_the_checks_leaves_no_write_outside_a_transaction() {
+    let Some(url) = url("a_deadlock_among_the_checks_leaves_no_write_outside_a_transaction") else { return };
+    for own in [true, false] {
+        let t = Table::make(&url, "deadlock", &["CREATE TABLE {t} (id INT PRIMARY KEY, v VARCHAR(9))"]).await;
+        fill(&url, &t, 300, "'v'").await;
+        let step = |sql: String, expect| edit::Step {
+            sql: sql.into(),
+            expect,
+            origin: edit::Origin::Row(0),
+            one: false,
+            alone: false,
+            joins: None,
+        };
+        // Without NOWAIT, so that they wait as on a server that has none.
+        let mut steps: Vec<edit::Step> = (1..=150)
+            .map(|i| step(format!("SELECT 1 FROM {} WHERE id = {i} FOR UPDATE", t.q()), Expect::Rows(1)))
+            .collect();
+        for i in [1, 2, 3] {
+            steps.push(step(format!("UPDATE {} SET v = 'new' WHERE id = {i}", t.q()), Expect::Affected(1)));
+        }
+        steps.push(step(format!("UPDATE {} SET v = 'new' WHERE id = 4000", t.q()), Expect::Affected(1)));
+        // The other session changed more rows, so the server gives up the Apply's transaction.
+        let mut other = side(&url).await;
+        other.query_drop("START TRANSACTION").await.unwrap();
+        other.query_drop(format!("UPDATE {} SET v = 'other' WHERE id > 140", t.q())).await.unwrap();
+        let mut c = Conn::open(&url, SessionRole::Query, false).await;
+        if !own {
+            c.ok("START TRANSACTION").await;
+            c.ok(&format!("INSERT INTO {} VALUES (-1, 'mine')", t.q())).await;
+        }
+        c.id += 1;
+        let id = c.id;
+        c.session.send(DbCommand::ApplyEdits { id, steps, tx: ApplyTx::Commit });
+        // The first hundred are checked, and the second waits.
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        other.query_drop(format!("UPDATE {} SET v = 'other' WHERE id = 1", t.q())).await.expect("not the victim");
+        other.query_drop("ROLLBACK").await.unwrap();
+        let DbEvent::Applied { result, .. } =
+            c.wait(|e| matches!(e, DbEvent::Applied { id: i, .. } if *i == id), 30).await
+        else {
+            unreachable!()
+        };
+        let failed = result.expect_err("the last write finds no row");
+        let left = side(&url)
+            .await
+            .query_first::<(u64, u64), _>(format!("SELECT COUNT(*), CAST(SUM(v = 'new') AS UNSIGNED) FROM {}", t.q()))
+            .await
+            .unwrap();
+        assert_eq!(left, Some((300, 0)), "own {own}: {failed:?}");
+    }
+}
+
+/// `n` rows, and a table whose one row keeps row `kept` from being deleted.
+async fn kept_row(url: &str, name: &str, n: usize, kept: usize) -> (Table, Table) {
+    let t = Table::make(url, name, &["CREATE TABLE {t} (id INT PRIMARY KEY, v VARCHAR(9))"]).await;
+    fill(url, &t, n, "'v'").await;
+    let ddl = format!("CREATE TABLE {{t}} (id INT PRIMARY KEY, p INT, FOREIGN KEY (p) REFERENCES {} (id))", t.q());
+    let child =
+        Table::make(url, &format!("{name}_child"), &[&ddl, &format!("INSERT INTO {{t}} VALUES (1, {kept})")]).await;
+    // In the order that they are dropped the other way round.
+    (t, child)
+}
+
+/// A cancel at any moment, also while deletes that failed are undone: what is said is that it was cancelled, or the
+/// row that it is, never another one. Nothing is kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_while_deletes_are_undone_names_no_other_row() {
+    let Some(url) = url("a_cancel_while_deletes_are_undone_names_no_other_row") else { return };
+    let (_far, there) = Far::to(&url).await;
+    let (t, _child) = kept_row(&url, "undone", 300, 250).await;
+    let mut c = Conn::open(&there, SessionRole::Query, false).await;
+    let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {} ORDER BY id", t.q())).await;
+    let mut b = EditBatch::new();
+    b.delete(&(0..300).collect::<Vec<_>>(), e.orig());
+    let steps = e.plan(&mut c, &b, &[]).await.steps;
+    let (mut cancelled, mut named) = (0, 0);
+    // The deletes fail after some ten round trips of 40 ms.
+    for at in (200..1_000).step_by(20) {
+        c.id += 1;
+        let id = c.id;
+        c.session.send(DbCommand::ApplyEdits { id, steps: steps.clone(), tx: ApplyTx::Commit });
+        tokio::time::sleep(Duration::from_millis(at)).await;
+        c.session.cancel();
+        let ev = c.wait(|e| matches!(e, DbEvent::Applied { id: i, .. } if *i == id), 60).await;
+        let DbEvent::Applied { result, .. } = ev else { unreachable!() };
+        match result.expect_err("row 250 stays") {
+            ApplyFailure { why: ApplyError::Db(DbError::Cancelled), .. } => cancelled += 1,
+            f => {
+                assert_eq!(f.step, Some(300 + 249), "at {at} ms: {f:?}");
+                named += 1;
+            }
+        }
+        c.settle(50).await;
+    }
+    assert!(cancelled > 10, "{cancelled} cancelled, {named} named");
+    assert_eq!(c.rows(&format!("SELECT COUNT(*) FROM {}", t.q())).await[0][0].as_deref(), Some("300"));
+}
+
+/// A lock that the deletes wait for is waited for once, not twice, the row is named, and the session waits as long as
+/// before after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lock_is_not_waited_for_twice() {
+    let Some(url) = url("a_lock_is_not_waited_for_twice") else { return };
+    let (t, child) = kept_row(&url, "once", 150, 120).await;
+    let mut other = side(&url).await;
+    other.query_drop("START TRANSACTION").await.unwrap();
+    other.query_drop(format!("DELETE FROM {} WHERE id = 1", child.q())).await.unwrap();
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    c.ok("SET SESSION innodb_lock_wait_timeout = 4").await;
+    let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {} ORDER BY id", t.q())).await;
+    let mut b = EditBatch::new();
+    b.delete(&(0..150).collect::<Vec<_>>(), e.orig());
+    let steps = e.plan(&mut c, &b, &[]).await.steps;
+    let at = Instant::now();
+    let failed = c.apply(steps.clone(), ApplyTx::Commit).await.unwrap_err();
+    assert_eq!(failed.step, Some(150 + 119), "{failed:?}");
+    assert!(at.elapsed() < Duration::from_millis(6_500), "{:?}", at.elapsed());
+    let waits = "SELECT @@SESSION.innodb_lock_wait_timeout";
+    assert_eq!(c.rows(waits).await[0][0].as_deref(), Some("4"));
+    // The other one is done as the single deletes go: all is applied, and the session is as it was.
+    c.id += 1;
+    let id = c.id;
+    c.session.send(DbCommand::ApplyEdits { id, steps, tx: ApplyTx::Commit });
+    tokio::time::sleep(Duration::from_millis(4_300)).await;
+    other.query_drop("COMMIT").await.unwrap();
+    let ev = c.wait(|e| matches!(e, DbEvent::Applied { id: i, .. } if *i == id), 30).await;
+    assert!(matches!(ev, DbEvent::Applied { result: Ok(_), .. }), "{ev:?}");
+    assert_eq!(c.rows(waits).await[0][0].as_deref(), Some("4"));
+}
+
+/// A trigger that was made after the changes were planned is seen: the deletes go one by one. In the user's own
+/// transaction too, which may have begun before it was made.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_trigger_made_after_the_plan_keeps_the_deletes_single() {
+    let Some(url) = url("a_trigger_made_after_the_plan_keeps_the_deletes_single") else { return };
+    let Ok(admin) = std::env::var("DATARIG_TEST_MYSQL_ADMIN_URL") else {
+        let _ = writeln!(std::io::stderr(), "SKIPPED: DATARIG_TEST_MYSQL_ADMIN_URL is unset");
+        return;
+    };
+    let (far, there) = Far::to(&url).await;
+    for own in [true, false] {
+        let t = Table::make(&url, "later", &["CREATE TABLE {t} (id INT PRIMARY KEY, v VARCHAR(9))"]).await;
+        fill(&url, &t, 60, "'v'").await;
+        let old = Table::make(&url, "snapshot", &["CREATE TABLE {t} (id INT PRIMARY KEY)"]).await;
+        let mut c = Conn::open(&there, SessionRole::Query, false).await;
+        let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {} ORDER BY id", t.q())).await;
+        let mut b = EditBatch::new();
+        b.delete(&(0..60).collect::<Vec<_>>(), e.orig());
+        let steps = e.plan(&mut c, &b, &[]).await.steps;
+        assert!(steps[60..].iter().all(|s| !s.alone));
+        if !own {
+            c.ok("START TRANSACTION").await;
+            c.rows(&format!("SELECT COUNT(*) FROM {}", old.q())).await;
+        }
+        let sql = format!("CREATE TRIGGER shop.{}_t AFTER DELETE ON {} FOR EACH ROW SET @zz = OLD.id", t.name, t.q());
+        side(&admin).await.query_drop(sql).await.unwrap();
+        let before = far.waited();
+        c.apply_within(steps, ApplyTx::Commit, 60).await.expect("applied");
+        let waited = far.waited() - before;
+        assert!(waited >= 60, "own {own}: {waited} round trips for 60 deletes");
+    }
+}

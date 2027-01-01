@@ -378,8 +378,8 @@ fn several_deletes_are_one_statement_by_the_primary_key() {
     assert_eq!(
         crate::edit::as_one(&deletes),
         Some(format!(
-            "DELETE `shop`.`items` FROM ({read} {} UNION ALL {read} {}) k STRAIGHT_JOIN `shop`.`items` \
-             FORCE INDEX (PRIMARY) ON `shop`.`items`.`name` = k.`name` AND `shop`.`items`.`id` = k.`id`",
+            "DELETE `shop`.`items` FROM ({read} {} UNION ALL {read} {}) datarig_keys STRAIGHT_JOIN `shop`.`items` \
+             FORCE INDEX (PRIMARY) ON `shop`.`items`.`name` = datarig_keys.`name` AND `shop`.`items`.`id` = datarig_keys.`id`",
             condition(0),
             condition(1)
         ))

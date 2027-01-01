@@ -273,11 +273,11 @@ impl<F: Family> EditSql for F {
     fn deletes(&self, t: &TableRef, key: &[&TableColumn]) -> Option<Deletes> {
         let table = self.table(t);
         let names: Vec<String> = key.iter().map(|c| self.column(&c.column.name)).collect();
-        let same: Vec<String> = names.iter().map(|n| format!("{table}.{n} = k.{n}")).collect();
+        let same: Vec<String> = names.iter().map(|n| format!("{table}.{n} = datarig_keys.{n}")).collect();
         (!names.is_empty()).then(|| Deletes {
             before: format!("DELETE {table} FROM ("),
             each: format!("SELECT {} FROM {table} WHERE ", names.join(", ")),
-            after: format!(") k STRAIGHT_JOIN {table} FORCE INDEX (PRIMARY) ON {}", same.join(" AND ")),
+            after: format!(") datarig_keys STRAIGHT_JOIN {table} FORCE INDEX (PRIMARY) ON {}", same.join(" AND ")),
         })
     }
 
