@@ -86,9 +86,11 @@ impl Checks {
 }
 
 /// Where the plan of a result's changes stands.
-#[derive(Debug)]
-pub(super) enum Planned {
+#[derive(Clone, Debug)]
+pub(crate) enum Planned {
     Counting,
+    /// Its statements are written away from the screen's thread ([`App::write_changes`]).
+    Preparing,
     Failed(String),
     /// New rows' cells left to a default their column lacks (`PlanError::NoDefault`,
     /// `PlanError::NotShown`).
@@ -227,10 +229,136 @@ struct ModelKey {
     null: datarig_core::config::PasteNull,
 }
 
+/// The values of changes, in bytes, from which their statements are written away from the screen's thread: less is
+/// written in a few milliseconds.
+const WRITTEN_AWAY: usize = 256 * 1024;
+
+/// What the statements of changes are made from, beside the changes and their target.
+struct Source {
+    format: EditFormat,
+    asked: bool,
+    failed: Option<String>,
+    matches: BTreeMap<usize, u64>,
+    choices: BTreeMap<usize, Choice>,
+    read: AsRead,
+    /// The columns whose text may be another value now.
+    moved: BTreeSet<usize>,
+    /// The storage classes of the values as read, where the driver said them.
+    classes: Option<datarig_core::results::Classes>,
+    invalid: Arc<super::Invalids>,
+    text_in: Option<edit::WrittenIn>,
+    zone: Option<String>,
+    lang: Lang,
+}
+
+/// The statements of changes, or why there are none.
+#[derive(Clone, Debug)]
+pub struct WrittenEdits {
+    planned: Planned,
+    /// Every reason they cannot be applied (none when they can).
+    problems: Vec<PlanError>,
+    /// The statements as the preview shows them (none without statements).
+    lines: Vec<PreviewLine>,
+}
+
+impl Source {
+    /// Writes the statements of `batch`'s changes to `target`.
+    fn write(&self, target: &EditTarget, batch: &EditBatch) -> WrittenEdits {
+        let not_whole = self.read.not_whole(batch);
+        let whole = |r: usize, c: usize| !not_whole.contains(&(r, c)) && !self.moved.contains(&c);
+        let class = |r: usize, c: usize, v: &str| self.classes.as_ref().map(|k| k.of(r, c, v));
+        let facts = Facts {
+            class: &class,
+            whole: &whole,
+            matches: &self.matches,
+            choices: &self.choices,
+            invalid: &self.invalid.set,
+            text_in: self.text_in.clone(),
+            invalid_for: self.invalid.revision,
+            zone: self.zone.as_deref(),
+        };
+        let f = edit::format(self.format);
+        let planned = self.planned(target, batch, &*f, &facts);
+        let problems = match planned {
+            // WrittenEdits for every row: none has a problem.
+            Planned::Ready(_) => Vec::new(),
+            _ => edit::plan_problems(target, batch, &*f, &facts),
+        };
+        let lines = match &planned {
+            Planned::Ready(plan) => step_lines(&I18n::new(self.lang), &plan.steps, f.language().dialect()),
+            _ => Vec::new(),
+        };
+        WrittenEdits { planned, problems, lines }
+    }
+
+    /// Where the plan of `batch`'s changes to `target` stands, with what was counted.
+    fn planned(&self, target: &EditTarget, batch: &EditBatch, f: &dyn edit::EditSql, facts: &Facts) -> Planned {
+        let missing: Vec<PlanError> = edit::no_default(target, batch)
+            .into_iter()
+            .map(|(id, column)| PlanError::NoDefault { origin: Origin::New(id), column })
+            .chain(
+                edit::not_shown(target, batch)
+                    .into_iter()
+                    .map(|(id, column)| PlanError::NotShown { origin: Origin::New(id), column }),
+            )
+            .collect();
+        if !missing.is_empty() {
+            return Planned::NoDefault(missing);
+        }
+        if let Some(e) = &self.failed {
+            return Planned::Failed(e.clone());
+        }
+        if self.asked {
+            return Planned::Counting;
+        }
+        match edit::plan(target, batch, f, facts) {
+            Ok(plan) => Planned::Ready(plan),
+            Err(e) => Planned::Refused(e),
+        }
+    }
+}
+
+/// Statements with the lines they are shown as, kept while they are sent and after: the same are not read again.
+#[derive(Debug)]
+struct Lines {
+    steps: Vec<Arc<str>>,
+    lang: Lang,
+    lines: Vec<PreviewLine>,
+}
+
+impl Lines {
+    fn are_of(&self, steps: &[edit::Step], lang: Lang) -> bool {
+        self.lang == lang
+            && self.steps.len() == steps.len()
+            && self.steps.iter().zip(steps).all(|(a, b)| Arc::ptr_eq(a, &b.sql))
+    }
+}
+
+/// How many bytes the values of `batch` have, read and new.
+fn value_bytes(batch: &EditBatch) -> usize {
+    let new = |v: &Value| if let Value::Text(t) = v { t.len() } else { 0 };
+    let read = batch
+        .rows()
+        .map(|(_, e)| e.orig.iter().flatten().map(String::len).sum::<usize>() + e.set.values().map(new).sum::<usize>());
+    read.sum::<usize>() + batch.drafts().iter().flat_map(|d| &d.cells).map(new).sum::<usize>()
+}
+
+/// What a model is made for, and the target it is for.
+type MadeFor = (ModelKey, EditTarget);
+
+/// What statements are written for: as a model, but for what was counted, not for which count it was.
+type WrittenFor = (MadeFor, Option<String>, BTreeMap<usize, u64>, BTreeMap<usize, Choice>);
+
 /// A result's changes model as last made.
 #[derive(Debug, Default)]
 pub struct ModelCache {
-    made: RefCell<Option<(ModelKey, EditTarget, Arc<ChangesModel>)>>,
+    made: RefCell<Option<(MadeFor, Arc<ChangesModel>)>>,
+    /// The statements being written away from the screen's thread, by their number: one at a time.
+    writing: RefCell<Option<(u64, WrittenFor)>>,
+    /// Those written last, for the next look at the same changes: an Apply counts its rows afresh, and
+    /// most often finds the same.
+    written: RefCell<Option<(WrittenFor, WrittenEdits)>>,
+    lines: RefCell<Option<Lines>>,
     /// How many times a model was made: read only by tests, which see from it whether the
     /// model was kept.
     builds: Count<u64>,
@@ -241,30 +369,50 @@ impl ModelCache {
     pub fn builds(&self) -> u64 {
         self.builds.get()
     }
-}
 
-/// The cells (row, column) of `rs`'s changed rows whose value as read is not shown whole; `now`: the settings the
-/// session writes dates in. Where those that `rs` was read in are not known, the same text may be another date now,
-/// but for text that every session reads the same.
-fn not_whole(
-    d: Dialect,
-    rs: &ResultSet,
-    zone: Option<&str>,
-    now: Option<&datarig_core::driver::TextStyle>,
-) -> BTreeSet<(usize, usize)> {
-    let mut out = BTreeSet::new();
-    let unsure = rs.text_came_in.is_none() && !now.is_some_and(|now| now.reads_anywhere());
-    for (row, e) in rs.edit.batch.rows() {
-        for (c, v) in e.orig.iter().enumerate() {
-            if let Some(v) = v
-                && c < rs.columns.len()
-                && (unsure && rs.columns[c].meta.styled || !shown_whole(d, rs, c, v, zone))
-            {
-                out.insert((row, c));
-            }
+    /// Statements `job` are written: the model is made again with them, if it still waits for them.
+    fn came(&mut self, job: u64, w: WrittenEdits) {
+        if let Some((_, made_for)) = self.writing.get_mut().take_if(|(id, _)| *id == job) {
+            *self.written.get_mut() = Some((made_for, w));
+            *self.made.get_mut() = None;
         }
     }
-    out
+}
+
+/// How a result's values were read, and what says whether one is shown whole.
+struct AsRead {
+    dialect: Dialect,
+    columns: Vec<datarig_core::driver::ColumnMeta>,
+    read_in: ReadIn,
+    server_zone: Option<String>,
+    /// The settings that text of a `styled` column was written in are not known: none of it is shown whole.
+    unsure: bool,
+}
+
+impl AsRead {
+    /// Of `rs`; `now`: the settings the session writes text in now.
+    fn of(dialect: Dialect, rs: &ResultSet, zone: Option<&str>, now: Option<&datarig_core::driver::TextStyle>) -> Self {
+        Self {
+            dialect,
+            columns: rs.columns.iter().map(|c| c.meta.clone()).collect(),
+            read_in: rs.read_in.clone(),
+            server_zone: zone.map(str::to_string),
+            unsure: rs.text_came_in.is_none() && !now.is_some_and(|now| now.reads_anywhere()),
+        }
+    }
+
+    /// Value `v` of column `c` is shown whole.
+    fn whole(&self, c: usize, v: &str) -> bool {
+        self.columns.get(c).is_none_or(|m| {
+            !(self.unsure && m.styled) && shown_whole(self.dialect, m, &self.read_in, v, self.server_zone.as_deref())
+        })
+    }
+
+    /// The cells (row, column) of `batch`'s rows as read that are not shown whole.
+    fn not_whole(&self, batch: &EditBatch) -> BTreeSet<(usize, usize)> {
+        let cells = batch.rows().flat_map(|(r, e)| e.orig.iter().enumerate().map(move |(c, v)| ((r, c), v)));
+        cells.filter(|((_, c), v)| v.as_ref().is_some_and(|v| !self.whole(*c, v))).map(|(at, _)| at).collect()
+    }
 }
 
 /// The time zone of the session that `rs` was read in, where its driver says it.
@@ -491,33 +639,90 @@ impl App {
             null: self.prefs.paste_null,
         };
         let cache = &rs.edit.changes;
-        if let Some((k, x, m)) = &*cache.made.borrow()
+        if let Some(((k, x), m)) = &*cache.made.borrow()
             && *k == key
             && *x == *target
         {
             return Some(m.clone());
         }
-        let m = Arc::new(self.make_changes(t, rs, &target, format, zone));
+        // Statements of changes that moved are not wanted again, and may be long.
+        cache.written.borrow_mut().take_if(|(((k, _), ..), _)| k.revision != key.revision);
+        let made_for = (key, target.into_owned());
+        let m = Arc::new(self.make_changes(t, rs, &made_for, zone));
         cache.builds.set(cache.builds.get() + 1);
-        *cache.made.borrow_mut() = Some((key, target.into_owned(), m.clone()));
+        *cache.made.borrow_mut() = Some((made_for, m.clone()));
         Some(m)
     }
 
-    /// The cells (row, column) of `rs`'s changed rows (shown in tab `t`) whose value as read is
-    /// not shown whole.
-    pub(super) fn cells_not_whole(&self, t: &Tab, rs: &ResultSet) -> BTreeSet<(usize, usize)> {
-        let zone = self.tab_keys(t).catalog().and_then(|k| k.server_zone());
-        not_whole(self.tab_dialect(t.id), rs, zone, t.exec.text.as_ref())
+    /// The statements of `rs`'s changes, for `made_for`. Those with many long values are written away from the
+    /// screen's thread: [`Planned::Preparing`] until they came ([`App::on_edits_written`]).
+    fn write_changes(&self, t: &Tab, rs: &ResultSet, made_for: &MadeFor, source: Source) -> WrittenEdits {
+        let cache = &rs.edit.changes;
+        let (target, batch) = (&made_for.1, &rs.edit.batch);
+        let Some(tx) = self.tx.clone().filter(|_| value_bytes(batch) >= WRITTEN_AWAY) else {
+            return source.write(target, batch);
+        };
+        let none = |planned| WrittenEdits { planned, problems: Vec::new(), lines: Vec::new() };
+        // WrittenEdits once every row is counted.
+        if source.asked && source.failed.is_none() {
+            return none(Planned::Counting);
+        }
+        let (key, target_of) = made_for.clone();
+        let for_these = (
+            (ModelKey { checks: 0, ..key }, target_of),
+            source.failed.clone(),
+            source.matches.clone(),
+            source.choices.clone(),
+        );
+        if let Some((_, w)) = cache.written.borrow().as_ref().filter(|(x, _)| *x == for_these) {
+            return w.clone();
+        }
+        // Others being written are for changes that moved: these come after them.
+        let mut writing = cache.writing.borrow_mut();
+        if writing.is_none() {
+            let job = self.edits_written.get() + 1;
+            self.edits_written.set(job);
+            *writing = Some((job, for_these));
+            let (tab, result) = (t.id, rs.id);
+            let (target, batch) = (target.clone(), batch.clone());
+            std::thread::spawn(move || {
+                let written = Box::new(source.write(&target, &batch));
+                let _ = tx.send(AppEvent::EditsWritten { tab, result, job, written });
+            });
+        }
+        none(Planned::Preparing)
     }
 
-    fn make_changes(
-        &self,
-        t: &Tab,
-        rs: &ResultSet,
-        target: &EditTarget,
-        format: EditFormat,
-        zone: Option<&str>,
-    ) -> ChangesModel {
+    /// Statements `job` of tab `tab`'s result `result` are written.
+    pub(in crate::app) fn on_edits_written(&mut self, tab: TabId, result: u64, job: u64, w: WrittenEdits) {
+        let Some(t) = self.tabs.get_mut(tab) else { return };
+        if let Some(rs) = t.row_results_mut().find(|rs| rs.id == result) {
+            rs.edit.changes.came(job, w);
+        }
+    }
+
+    /// The lines of statements `steps` that were sent, as the preview shows them.
+    fn sent_lines(&self, rs: &ResultSet, steps: &[edit::Step], dialect: Dialect) -> Vec<PreviewLine> {
+        let (mut kept, lang) = (rs.edit.changes.lines.borrow_mut(), self.i18n.lang);
+        if let Some(l) = kept.as_ref().filter(|l| l.are_of(steps, lang)) {
+            return l.lines.clone();
+        }
+        let lines = step_lines(&self.i18n, steps, dialect);
+        let steps = steps.iter().map(|s| s.sql.clone()).collect();
+        *kept = Some(Lines { steps, lang, lines: lines.clone() });
+        lines
+    }
+
+    /// Whether value `v` of column `c` of `rs` (shown in tab `t`) is shown whole.
+    pub(super) fn whole_as_read(&self, t: &Tab, rs: &ResultSet) -> impl Fn(usize, &str) -> bool + use<> {
+        let zone = self.tab_keys(t).catalog().and_then(|k| k.server_zone());
+        let read = AsRead::of(self.tab_dialect(t.id), rs, zone, t.exec.text.as_ref());
+        move |c, v| read.whole(c, v)
+    }
+
+    fn make_changes(&self, t: &Tab, rs: &ResultSet, made_for: &MadeFor, zone: Option<&str>) -> ChangesModel {
+        let (ModelKey { format, .. }, target) = made_for;
+        let format = *format;
         let i18n = &self.i18n;
         // Nothing pending after an Apply: what it changed, and the statements it sent.
         let applied = rs.edit.applied.as_deref().filter(|_| rs.edit.batch.is_empty());
@@ -542,7 +747,7 @@ impl App {
         if let Some(a) = sent(t, rs) {
             let list = list_lines(target, batch, &names);
             let entries = entries(&[], &list, |at| or_unknown(row_pointer(Some(target), batch, &names, at)));
-            let sql = self.step_lines(&a.steps, dialect);
+            let sql = self.sent_lines(rs, &a.steps, dialect);
             let planned = Planned::Sent(a.steps.clone());
             let problems = Vec::new();
             return ChangesModel {
@@ -561,7 +766,7 @@ impl App {
         if let Some(a) = applied {
             let list = list_lines(target, batch, &names);
             let entries = entries(&[], &list, |at| or_unknown(row_pointer(Some(target), batch, &names, at)));
-            let sql = self.step_lines(&a.sent, dialect);
+            let sql = self.sent_lines(rs, &a.sent, dialect);
             let planned = Planned::Sent(a.sent.clone());
             let why_not = Some(i18n.label(Label::EditWhyApplied).to_string());
             let problems = Vec::new();
@@ -578,29 +783,29 @@ impl App {
                 why_not,
             };
         }
-        let not_whole = not_whole(self.tab_dialect(t.id), rs, zone, t.exec.text.as_ref());
-        let moved = moved(rs, target, t.exec.values.as_ref());
-        let whole = |r: usize, c: usize| !not_whole.contains(&(r, c)) && !moved.contains(&c);
-        let class = |r: usize, c: usize, v: &str| rs.class_read(r, c, v);
         // What was counted for other changes is not theirs.
         let none = Checks::default();
         let checks = if rs.edit.checks.for_revision == batch.revision() { &rs.edit.checks } else { &none };
         // The invalid cells and the revision they were found for, from one snapshot.
         let invalid = self.invalid_cells(t, rs);
-        let facts = Facts {
-            class: &class,
-            whole: &whole,
-            matches: &checks.matches,
-            choices: &checks.choices,
-            invalid: &invalid.set,
+        let source = Source {
+            format,
+            asked: !checks.asked.is_empty(),
+            failed: checks.failed.clone(),
+            matches: checks.matches.clone(),
+            choices: checks.choices.clone(),
+            read: AsRead::of(self.tab_dialect(t.id), rs, zone, t.exec.text.as_ref()),
+            moved: moved(rs, target, t.exec.values.as_ref()),
+            classes: rs.classes.clone(),
+            invalid: invalid.clone(),
             text_in: match &rs.read_in {
                 ReadIn::Values(v) => Some(edit::WrittenIn::Session(v.clone())),
                 _ => rs.text_came_in.clone().map(edit::WrittenIn::Style),
             },
-            invalid_for: invalid.revision,
-            zone: zone_read(rs),
+            zone: zone_read(rs).map(str::to_string),
+            lang: i18n.lang,
         };
-        let planned = planned(target, batch, &*f, checks, &facts);
+        let WrittenEdits { planned, problems: all, lines } = self.write_changes(t, rs, made_for, source);
         let words = |e: &PlanError| self.plan_error_text(rs, &checks.matches, &invalid, e);
         let text = |e: &PlanError| words(e).0;
         // Every row's problem; rows still to be counted are none.
@@ -610,7 +815,6 @@ impl App {
             let text = i18n.msg(&Msg::EditPreviewCountFailed { error }).to_string();
             problems.push(Problem { bare: text.clone(), text, at: None, choice: false });
         }
-        let all = edit::plan_problems(target, batch, &*f, &facts);
         let refused = match &planned {
             Planned::Refused(e) if !all.contains(e) => Some(e),
             _ => None,
@@ -625,6 +829,7 @@ impl App {
         let mut sql = Vec::new();
         let why_not = match &planned {
             Planned::Counting => Some(i18n.label(Label::EditPreviewCounting).to_string()),
+            Planned::Preparing => Some(i18n.label(Label::EditPreviewPreparing).to_string()),
             Planned::Failed(error) => Some(i18n.msg(&Msg::EditPreviewCountFailed { error: error.clone() }).to_string()),
             Planned::NoDefault(errors) => Some(text(&errors[0])),
             Planned::Refused(e) => Some(text(e)),
@@ -632,6 +837,7 @@ impl App {
         };
         match &planned {
             Planned::Counting => sql.push(PreviewLine::Note(i18n.label(Label::EditPreviewCounting).to_string())),
+            Planned::Preparing => sql.push(PreviewLine::Note(i18n.label(Label::EditPreviewPreparing).to_string())),
             Planned::Failed(error) => sql.push(PreviewLine::Problem(
                 i18n.msg(&Msg::EditPreviewCountFailed { error: error.clone() }).to_string(),
             )),
@@ -645,8 +851,13 @@ impl App {
                 sql.push(PreviewLine::Choose { text: text(e), keys });
             }
             Planned::Refused(e) => sql.push(PreviewLine::Problem(text(e))),
-            Planned::Ready(plan) => sql = self.step_lines(&plan.steps, dialect),
-            Planned::Sent(steps) => sql = self.step_lines(steps, dialect),
+            Planned::Ready(plan) => {
+                let steps = plan.steps.iter().map(|s| s.sql.clone()).collect();
+                *rs.edit.changes.lines.borrow_mut() = Some(Lines { steps, lang: i18n.lang, lines: lines.clone() });
+                sql = lines;
+            }
+            // Made above.
+            Planned::Sent(_) => {}
         }
         let unchecked = match &planned {
             Planned::Ready(plan) => self.unchecked_lines(plan, &names),
@@ -678,78 +889,6 @@ impl App {
             })
         };
         by_reason.into_iter().map(|e| line(e).to_string()).collect()
-    }
-
-    /// Statements `steps` (in dialect `dialect`) as the preview shows them: the row checks (and
-    /// the reads of the table's columns and triggers), then the writes, each with the count (or
-    /// the columns) it must give and the text values it carries read back.
-    fn step_lines(&self, steps: &[edit::Step], dialect: Dialect) -> Vec<PreviewLine> {
-        let i18n = &self.i18n;
-        let mut sql = Vec::new();
-        let checks: Vec<&edit::Step> =
-            steps.iter().filter(|s| matches!(s.expect, Expect::Rows(_) | Expect::Same(_))).collect();
-        if !checks.is_empty() {
-            let nowait = checks.iter().all(|s| s.sql.ends_with(" NOWAIT"));
-            let head = if nowait { Label::EditPreviewChecks } else { Label::EditPreviewChecksWait };
-            sql.push(PreviewLine::Head(i18n.label(head).to_string()));
-        }
-        let mut writes = false;
-        for s in steps {
-            let n = match &s.expect {
-                Expect::Rows(n) => *n,
-                Expect::Same(same) => same.rows,
-                // How many columns it must list, the names under it (they may be long).
-                Expect::Columns(names) => {
-                    sql.push(PreviewLine::Head(i18n.label(Label::EditPreviewColumns).to_string()));
-                    let count = names.len() as u64;
-                    let expect = i18n.msg(&Msg::EditPreviewExpectColumns { count }).to_string();
-                    sql.push(PreviewLine::Step { sql: s.sql.clone(), expect, risky: false });
-                    let names: Vec<String> = names.iter().map(|n| crate::text::sanitize_cell(n)).collect();
-                    let label = i18n.label(Label::EditPreviewPartColumns);
-                    sql.push(PreviewLine::Values(format!("{label} {}", names.join(", "))));
-                    continue;
-                }
-                Expect::Zone(zone) => {
-                    sql.push(PreviewLine::Head(i18n.label(Label::EditPreviewZone).to_string()));
-                    let zone = crate::text::sanitize_cell(zone).to_string();
-                    let expect = i18n.msg(&Msg::EditPreviewExpectZone { zone }).to_string();
-                    sql.push(PreviewLine::Step { sql: s.sql.clone(), expect, risky: false });
-                    continue;
-                }
-                // None may be found; it may come after the writes (new rows only).
-                Expect::Triggers => {
-                    sql.push(PreviewLine::Head(i18n.label(Label::EditPreviewTriggers).to_string()));
-                    0
-                }
-                Expect::Affected(n) => {
-                    if !writes {
-                        writes = true;
-                        sql.push(PreviewLine::Head(i18n.label(Label::EditPreviewWrites).to_string()));
-                    }
-                    *n
-                }
-            };
-            let delete = matches!(s.expect, Expect::Affected(_)) && s.sql.starts_with("DELETE ");
-            sql.push(PreviewLine::Step {
-                sql: s.sql.clone(),
-                expect: i18n.msg(&Msg::EditPreviewExpect { count: n }).to_string(),
-                risky: delete || n > 1,
-            });
-            // What the values it reads again are compared with.
-            if let Expect::Same(same) = &s.expect {
-                let value = |(c, v): (&String, &Option<String>)| {
-                    let v = v.clone().map_or(Value::Null, Value::Text);
-                    format!("{} = {}", crate::text::sanitize_cell(c), literal(&v))
-                };
-                let values: Vec<String> = same.columns.iter().zip(&same.cells).map(value).collect();
-                let label = i18n.label(Label::EditPreviewPartRead);
-                sql.push(PreviewLine::Values(format!("{label} {}", values.join(", "))));
-            }
-            if let Some(text) = self.read_back(&s.sql, dialect) {
-                sql.push(PreviewLine::Values(text));
-            }
-        }
-        sql
     }
 
     /// Row `at` of `rs` named as the Changes tab's list names it (`id=5`, `row 31`, `new 1`).
@@ -827,52 +966,122 @@ impl App {
             None => (bare.clone(), bare),
         }
     }
+}
 
-    /// Read-back values as the preview says them, by where they are in their statement (`set
-    /// note = 'text', … · where name = 'text'`): `column = 'text'` (a line break as one
-    /// character, a long text cut), or how many bytes a value that is not text has.
-    fn values_text(&self, values: &[(literals::Part, String, literals::Decoded)]) -> String {
-        let one = |column: &str, v: &literals::Decoded| match v {
-            literals::Decoded::Text(t) => literals::text_pair(column, t, VALUE_W),
-            literals::Decoded::Bytes(n) => {
-                let not_text = self.i18n.msg(&Msg::EditPreviewNotText { count: *n as u64 });
-                format!("{} = {not_text}", crate::text::sanitize_cell(column))
+/// Statements `steps` (in dialect `dialect`) as the preview shows them: the row checks (and
+/// the reads of the table's columns and triggers), then the writes, each with the count (or
+/// the columns) it must give and the text values it carries read back.
+fn step_lines(i18n: &I18n, steps: &[edit::Step], dialect: Dialect) -> Vec<PreviewLine> {
+    let mut sql = Vec::new();
+    let checks: Vec<&edit::Step> =
+        steps.iter().filter(|s| matches!(s.expect, Expect::Rows(_) | Expect::Same(_))).collect();
+    if !checks.is_empty() {
+        let nowait = checks.iter().all(|s| s.sql.ends_with(" NOWAIT"));
+        let head = if nowait { Label::EditPreviewChecks } else { Label::EditPreviewChecksWait };
+        sql.push(PreviewLine::Head(i18n.label(head).to_string()));
+    }
+    let mut writes = false;
+    for s in steps {
+        let n = match &s.expect {
+            Expect::Rows(n) => *n,
+            Expect::Same(same) => same.rows,
+            // How many columns it must list, the names under it (they may be long).
+            Expect::Columns(names) => {
+                sql.push(PreviewLine::Head(i18n.label(Label::EditPreviewColumns).to_string()));
+                let count = names.len() as u64;
+                let expect = i18n.msg(&Msg::EditPreviewExpectColumns { count }).to_string();
+                sql.push(PreviewLine::Step { sql: s.sql.clone(), expect, risky: false });
+                let names: Vec<String> = names.iter().map(|n| crate::text::sanitize_cell(n)).collect();
+                let label = i18n.label(Label::EditPreviewPartColumns);
+                sql.push(PreviewLine::Values(format!("{label} {}", names.join(", "))));
+                continue;
+            }
+            Expect::Zone(zone) => {
+                sql.push(PreviewLine::Head(i18n.label(Label::EditPreviewZone).to_string()));
+                let zone = crate::text::sanitize_cell(zone).to_string();
+                let expect = i18n.msg(&Msg::EditPreviewExpectZone { zone }).to_string();
+                sql.push(PreviewLine::Step { sql: s.sql.clone(), expect, risky: false });
+                continue;
+            }
+            // None may be found; it may come after the writes (new rows only).
+            Expect::Triggers => {
+                sql.push(PreviewLine::Head(i18n.label(Label::EditPreviewTriggers).to_string()));
+                0
+            }
+            Expect::Affected(n) => {
+                if !writes {
+                    writes = true;
+                    sql.push(PreviewLine::Head(i18n.label(Label::EditPreviewWrites).to_string()));
+                }
+                *n
             }
         };
-        let mut groups: Vec<(literals::Part, Vec<String>)> = Vec::new();
-        for (part, column, v) in values {
-            match groups.last_mut() {
-                Some((p, pairs)) if p == part => pairs.push(one(column, v)),
-                _ => groups.push((*part, vec![one(column, v)])),
-            }
+        let delete = matches!(s.expect, Expect::Affected(_)) && s.sql.starts_with("DELETE ");
+        sql.push(PreviewLine::Step {
+            sql: s.sql.clone(),
+            expect: i18n.msg(&Msg::EditPreviewExpect { count: n }).to_string(),
+            risky: delete || n > 1,
+        });
+        // What the values it reads again are compared with.
+        if let Expect::Same(same) = &s.expect {
+            let value = |(c, v): (&String, &Option<String>)| {
+                let v = v.clone().map_or(Value::Null, Value::Text);
+                format!("{} = {}", crate::text::sanitize_cell(c), literal(&v))
+            };
+            let values: Vec<String> = same.columns.iter().zip(&same.cells).map(value).collect();
+            let label = i18n.label(Label::EditPreviewPartRead);
+            sql.push(PreviewLine::Values(format!("{label} {}", values.join(", "))));
         }
-        let label = |p: literals::Part| {
-            self.i18n.label(match p {
-                literals::Part::Set => Label::EditPreviewPartSet,
-                literals::Part::Where => Label::EditPreviewPartWhere,
-                literals::Part::Values => Label::EditPreviewPartValues,
-            })
-        };
-        groups
-            .iter()
-            .map(|(p, pairs)| format!("{} {}", label(*p), pairs.join(", ")))
-            .collect::<Vec<_>>()
-            .join(" \u{B7} ")
+        if let Some(text) = read_back(i18n, &s.sql, dialect) {
+            sql.push(PreviewLine::Values(text));
+        }
     }
+    sql
+}
 
-    /// The text values statement `sql` carries as bytes, read back as the preview says them
-    /// (`None`: it carries none).
-    fn read_back(&self, sql: &str, d: Dialect) -> Option<String> {
-        let values = literals::text_literals(sql, d);
-        (!values.is_empty()).then(|| self.values_text(&values))
+/// Read-back values as the preview says them, by where they are in their statement (`set
+/// note = 'text', … · where name = 'text'`): `column = 'text'` (a line break as one
+/// character, a long text cut), or how many bytes a value that is not text has.
+fn values_text(i18n: &I18n, values: &[(literals::Part, String, literals::Decoded)]) -> String {
+    let one = |column: &str, v: &literals::Decoded| match v {
+        literals::Decoded::Text(t) => literals::text_pair(column, t, VALUE_W),
+        literals::Decoded::Bytes(n) => {
+            let not_text = i18n.msg(&Msg::EditPreviewNotText { count: *n as u64 });
+            format!("{} = {not_text}", crate::text::sanitize_cell(column))
+        }
+    };
+    let mut groups: Vec<(literals::Part, Vec<String>)> = Vec::new();
+    for (part, column, v) in values {
+        match groups.last_mut() {
+            Some((p, pairs)) if p == part => pairs.push(one(column, v)),
+            _ => groups.push((*part, vec![one(column, v)])),
+        }
     }
+    let label = |p: literals::Part| {
+        i18n.label(match p {
+            literals::Part::Set => Label::EditPreviewPartSet,
+            literals::Part::Where => Label::EditPreviewPartWhere,
+            literals::Part::Values => Label::EditPreviewPartValues,
+        })
+    };
+    groups.iter().map(|(p, pairs)| format!("{} {}", label(*p), pairs.join(", "))).collect::<Vec<_>>().join(" \u{B7} ")
+}
+
+/// The text values statement `sql` carries as bytes, read back as the preview says them
+/// (`None`: it carries none).
+fn read_back(i18n: &I18n, sql: &str, d: Dialect) -> Option<String> {
+    let values = literals::text_literals(sql, d);
+    (!values.is_empty()).then(|| values_text(i18n, &values))
 }
 
 /// The Apply of `rs`'s changes (shown in tab `t`) as they are that was sent and not answered: yet, or ever, as its
 /// session is gone. What it sent is shown, not made again: without a session its choices cannot be judged.
 fn sent<'a>(t: &Tab, rs: &'a ResultSet) -> Option<&'a Applying> {
     let lost = || rs.edit.unanswered.as_deref().filter(|_| t.exec.session.is_none());
-    rs.edit.applying.as_deref().or_else(lost).filter(|a| a.batch == rs.edit.batch)
+    rs.edit.applying.as_deref().or_else(lost).filter(|a| {
+        // The same revision is the same changes: compared only when it moved, as by an undo and a redo.
+        a.batch.revision() == rs.edit.batch.revision() || a.batch == rs.edit.batch
+    })
 }
 
 /// Why a row that matches `count` identical rows is not offered one or all of them, in words
@@ -899,32 +1108,6 @@ pub(super) fn withheld_text(count: u64, why: &datarig_core::engine::Why) -> Msg 
 /// `p`, or `?` for a row not found.
 fn or_unknown(p: Option<Pointer>) -> Pointer {
     p.unwrap_or_else(|| Pointer::Key("?".into()))
-}
-
-/// Where the plan of `batch`'s changes to `target` stands, with what was counted (`checks`).
-fn planned(target: &EditTarget, batch: &EditBatch, f: &dyn edit::EditSql, checks: &Checks, facts: &Facts) -> Planned {
-    let missing: Vec<PlanError> = edit::no_default(target, batch)
-        .into_iter()
-        .map(|(id, column)| PlanError::NoDefault { origin: Origin::New(id), column })
-        .chain(
-            edit::not_shown(target, batch)
-                .into_iter()
-                .map(|(id, column)| PlanError::NotShown { origin: Origin::New(id), column }),
-        )
-        .collect();
-    if !missing.is_empty() {
-        return Planned::NoDefault(missing);
-    }
-    if let Some(e) = &checks.failed {
-        return Planned::Failed(e.clone());
-    }
-    if !checks.asked.is_empty() {
-        return Planned::Counting;
-    }
-    match edit::plan(target, batch, f, facts) {
-        Ok(plan) => Planned::Ready(plan),
-        Err(e) => Planned::Refused(e),
-    }
 }
 
 /// The row and the column problem `e` is about.

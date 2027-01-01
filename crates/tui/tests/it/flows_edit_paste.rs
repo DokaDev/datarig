@@ -1043,7 +1043,7 @@ fn a_y_right_after_a_question_was_cancelled_by_another_key_is_ignored_for_a_seco
             "apply" => {
                 type_cell(&mut h, "z@x");
                 h.keys(" da");
-                "Apply cancelled"
+                "Apply cancelled; the changes are still pending"
             }
             "paste" => {
                 h.keys("l");

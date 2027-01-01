@@ -131,10 +131,11 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
     // Rows go in, and only this line says how far while the dialog is hidden.
     .filter(|_| app.import_status_line().is_none());
     // The summary of the grid's selected range, while the grid has the focus: a fresh notice
-    // still comes first, but for the one that says a selection started (the hints have its keys).
+    // still comes first, but for the one that says a selection started (the hints have its keys),
+    // and so does what an Apply waits for.
     let selecting = |m: &Msg| matches!(m, Msg::CopySelecting { .. });
     let fresh = app.transient.as_ref().is_some_and(|(n, _)| !selecting(&n.msg));
-    let summary = (!fresh && !app.grid_prompt_open())
+    let summary = (!fresh && !app.grid_prompt_open() && app.apply_wait.is_none())
         .then(|| app.selection_summary())
         .flatten()
         .map(datarig_i18n::Localized::verbatim);

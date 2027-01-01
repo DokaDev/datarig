@@ -93,6 +93,14 @@ pub struct ApplyWait {
     format: EditFormat,
     /// How many rows are counted.
     pub rows: u64,
+    /// Every row is counted, and the statements of so many changes are being written.
+    pub writing: Option<u64>,
+}
+
+/// Whether `a` and `b` are the same statements. Those of one plan are the same texts in memory, which long ones are
+/// not compared for.
+fn same_steps(a: &[edit::Step], b: &[edit::Step]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| std::sync::Arc::ptr_eq(&a.sql, &b.sql)) || a == b
 }
 
 /// The table the changes of `rs` go to, as it is named to the user; empty when it is not known.
@@ -141,7 +149,7 @@ impl App {
         self.send_counts(tab, format);
         let rows = rows_of(self.tab()).map_or(0, |rs| rs.edit.checks.asked().len() as u64);
         if rows > 0 {
-            self.apply_wait = Some(ApplyWait { tab, result, bound, revision, format, rows });
+            self.apply_wait = Some(ApplyWait { tab, result, bound, revision, format, rows, writing: None });
             return;
         }
         self.apply_decide(tab, result, bound, format, false);
@@ -167,6 +175,13 @@ impl App {
         let Some(m) = self.changes_model(tab, result, format) else { return };
         let Some(t) = self.tabs.get(tab) else { return };
         let Some(rs) = rows_of(t).filter(|rs| rs.id == result) else { return };
+        if matches!(m.planned, Planned::Preparing) {
+            let (revision, writing) = (rs.edit.batch.revision(), Some(rs.edit.batch.counts().total() as u64));
+            self.apply_wait = Some(ApplyWait { tab, result, bound, revision, format, rows: 0, writing });
+            // What was said before is over: the status bar says what is waited for.
+            self.transient = None;
+            return;
+        }
         let count = m.problems.iter().filter(|p| !p.choice).count() as u64;
         if count > 0 {
             let first = m.entries.iter().position(|e| matches!(e, ListEntry::Problem(k) if !m.problems[*k].choice));
@@ -318,7 +333,7 @@ impl App {
             && self.edit_check().is_ok_and(|(_, _, b)| b == a.bound);
         let format = self.tab_edit_format(t.id);
         same && format.and_then(|f| self.changes_model(t.id, rs.id, f)).is_some_and(|m| match &m.planned {
-            Planned::Ready(plan) => plan.steps == a.steps,
+            Planned::Ready(plan) => same_steps(&plan.steps, &a.steps),
             _ => false,
         })
     }
@@ -518,6 +533,9 @@ impl App {
     /// What the status bar says while an Apply waits for its counts.
     pub fn apply_wait_text(&self) -> Option<String> {
         let w = self.apply_wait.as_ref()?;
-        Some(self.i18n.msg(&Msg::EditAskChecking { count: w.rows }).to_string())
+        Some(match w.writing {
+            Some(count) => self.i18n.msg(&Msg::EditAskPreparing { count }).to_string(),
+            None => self.i18n.msg(&Msg::EditAskChecking { count: w.rows }).to_string(),
+        })
     }
 }

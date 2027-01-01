@@ -14,6 +14,11 @@ impl App {
         self.launch(startup);
     }
 
+    /// Headless: background work from now on answers through `tx`, as it does once started (a test feeds the answers).
+    pub fn set_events(&mut self, tx: UnboundedSender<AppEvent>) {
+        self.tx = Some(tx);
+    }
+
     /// Startup flow: the launch-time migration (config v2, keychain entries by id,
     /// plaintext passwords; see [`migrate`]), then the workspace with the explorer on the last
     /// used profile (the new-profile form when there is none), or a connection attempt to the
