@@ -1059,3 +1059,57 @@ fn the_changes_tab_while_the_statements_are_prepared() {
     let more = std::iter::from_fn(|| rx.try_recv().ok()).any(|ev| matches!(ev, AppEvent::EditsWritten { .. }));
     assert!(!more, "written once");
 }
+
+/// The tab's session ended while changes wait: an Apply asked for then, one asked about and one that waits for its
+/// counts say that, and how to keep the changes; never that the changes moved. They stay, and nothing is sent.
+#[test]
+fn an_apply_whose_session_ended_says_so_and_how_to_keep_the_changes() {
+    let lost = |h: &mut Harness| h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+    let keep = Msg::EditConnectionLostPending { key: "Space d p".into(), copy: "c".into() };
+    for when in ["before", "asked", "counting"] {
+        let mut h = match when {
+            "counting" => by_values(Lang::En),
+            "asked" => two_asked(Lang::En),
+            _ => ready(Lang::En),
+        };
+        if when != "asked" {
+            type_cell(&mut h, "z@x");
+        }
+        if when == "counting" {
+            h.command("apply");
+            assert!(h.app.apply_wait.is_some());
+        }
+        h.sent();
+        h.app.transient = None;
+        lost(&mut h);
+        if when == "before" {
+            h.app.transient = None;
+            h.command("apply");
+        }
+        assert!(asked(&h).is_none() && h.app.apply_wait.is_none(), "{when}");
+        assert_eq!(said(&mut h), Some(keep.clone()), "{when}");
+        let waiting = edits_mut(&mut h).batch.counts().total();
+        assert!(waiting > 0, "{when}");
+        // A `y` for the question that went does nothing, and says why.
+        if when != "before" {
+            h.keys("y");
+            let text = said(&mut h).map(|m| h.app.i18n.msg(&m).to_string()).unwrap_or_default();
+            assert_eq!(text, "This tab's connection has ended; nothing was applied \u{b7} y ignored", "{when}");
+        }
+        assert!(applies(&mut h).is_none(), "{when}");
+        assert_eq!(edits_mut(&mut h).batch.counts().total(), waiting, "{when}");
+    }
+    // The keys it names copy them.
+    let mut h = ready(Lang::En);
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    type_cell(&mut h, "z@x");
+    lost(&mut h);
+    h.keys(" dp");
+    h.keys("c");
+    let copied = clip.last().unwrap_or_default();
+    assert!(copied.contains("UPDATE") && copied.contains("z@x"), "{copied}");
+    // A bar too narrow for the whole of it names the keys.
+    h.app.transient = None;
+    h.command("apply");
+    assert!(h.status(80, 24).contains("Space d p, then c"), "{}", h.status(80, 24));
+}

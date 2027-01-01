@@ -207,7 +207,7 @@ impl App {
     pub(super) fn sweep_edit_preview(&mut self) {
         if self.overlays.edit_preview().is_some() && !self.edit_preview_current() {
             self.overlays.close(OverlayKind::EditPreview);
-            self.ask_ended(Label::EditPreviewClosed);
+            self.apply_ended(Label::EditPreviewClosed);
         }
     }
 

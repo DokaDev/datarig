@@ -766,8 +766,11 @@ the question leaves out the table, then the kinds but the deletes, and at its sh
 ("Opens a transaction; nothing is committed.", or "Runs inside the open transaction; nothing is
 committed."); the shortest form says it too: `Apply 3 changes (1 delete), nothing committed? y/n`
 or `…, in the open transaction? y/n`. The question is for the changes as they were asked about: a change, another tab,
-a run, a transaction that begins or ends, or a lost connection drops it ("Apply cancelled: the
-changes changed").
+a run, or a transaction that begins or ends drops it ("Apply cancelled: the changes changed").
+
+When the tab's connection was lost, an Apply says so, also while it asks or counts: "This tab's connection has ended:
+nothing was applied, and the changes stay. Copy them as SQL: Space d p, then c". Do that before you run the query again,
+which drops them.
 
 When a question on the status line (this one, a paste of many rows, CSV or one column) or the
 wait for the counts ends without its answer, cancelled by a key or dropped because something

@@ -131,6 +131,12 @@ impl App {
             self.key_state.clear();
             return self.edit_preview_push(format, bound);
         }
+        if let Some(lost) = self.apply_lost() {
+            self.overlays.close(OverlayKind::Commands);
+            self.overlays.close(OverlayKind::WhichKey);
+            self.key_state.clear();
+            return self.flash(Notice::new(lost, Level::Info));
+        }
         let Some((_, format, bound)) = self.edit_gate() else { return };
         let t = self.tab();
         let Some(rs) = rows_of(t) else { return };
@@ -156,6 +162,37 @@ impl App {
             return;
         }
         self.apply_decide(tab, result, bound, format, false);
+    }
+
+    /// The active tab's shown changes wait, and the session that their rows were read on has ended: that nothing was
+    /// applied, and how to keep them. A new run drops them.
+    pub(super) fn apply_lost(&self) -> Option<Msg> {
+        if self.tabs.is_empty() {
+            return None;
+        }
+        let t = self.tab();
+        let waits = rows_of(t).is_some_and(|rs| !rs.edit.batch.is_empty());
+        (waits && t.exec.session.is_none() && !self.tab_busy(t.id)).then(|| {
+            let (key, copy) = self.keys_to_copy();
+            Msg::EditConnectionLostPending { key, copy }
+        })
+    }
+
+    /// The keys that open the changes and copy them as SQL.
+    pub(super) fn keys_to_copy(&self) -> (String, String) {
+        let key = self.key_for(Action::Edit(EditAction::Preview), Ctx::Grid);
+        (key, self.key_for(Action::Changes(ChangesAction::CopySql), Ctx::Changes))
+    }
+
+    /// The Apply asked about, or waited for, did not happen: as its session ended, when that is why, else `said`.
+    pub(super) fn apply_ended(&mut self, said: Label) {
+        match self.apply_lost() {
+            Some(lost) => {
+                self.guard_answers(Label::EditAskLost);
+                self.flash(Notice::new(lost, Level::Info));
+            }
+            None => self.ask_ended(said),
+        }
     }
 
     /// What the preview opens with when its changes can only be read ([`App::apply_only_read`]): there is no session
@@ -446,7 +483,7 @@ impl App {
             AskAction::Csv(_) => return,
         };
         if !self.ask_current(&a) {
-            return self.ask_ended(Label::EditAskMoved);
+            return self.apply_ended(Label::EditAskMoved);
         }
         let tx = match self.tabs.get(a.tab) {
             Some(t) if self.manual_commit(a.tab) => ApplyTx::Keep { idle_timeout: self.manual_idle_timeout(t) },
@@ -471,7 +508,7 @@ impl App {
             && !self.ask_current(a)
         {
             self.ask = None;
-            self.ask_ended(Label::EditAskMoved);
+            self.apply_ended(Label::EditAskMoved);
         }
         if let Some(StatusAsk { action: AskAction::Paste(a), .. }) = &self.ask
             && !self.paste_current(a)
@@ -499,7 +536,7 @@ impl App {
         let Some(w) = &self.apply_wait else { return };
         if !self.wait_current(w) {
             self.apply_wait = None;
-            return self.ask_ended(Label::EditAskCancelled);
+            return self.apply_ended(Label::EditAskCancelled);
         }
         // One format per Apply: what it decides and what the Changes tab shows are in it.
         if self.tab_edit_format(w.tab) != Some(w.format) {
