@@ -136,6 +136,11 @@ impl Family for MariaDb {
         ]
     }
 
+    /// It reads the files of the tables.
+    fn catalogue_as_at_the_start(&self) -> bool {
+        false
+    }
+
     /// None: MariaDB has no partial revokes (nor the variable), so a global grant counts.
     fn not_undone_global(&self) -> &'static str {
         ""

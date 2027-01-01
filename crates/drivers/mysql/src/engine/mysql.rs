@@ -114,6 +114,11 @@ impl Family for MySql {
         )]
     }
 
+    /// Its dictionary is in InnoDB tables, read in the snapshot of the transaction.
+    fn catalogue_as_at_the_start(&self) -> bool {
+        true
+    }
+
     /// Only without partial revokes: with them on, a global grant may be revoked for the table's
     /// schema, which the privilege tables do not show.
     fn not_undone_global(&self) -> &'static str {

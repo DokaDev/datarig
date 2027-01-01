@@ -147,6 +147,25 @@ pub struct Step {
     pub one: bool,
     /// A write that is sent only once the one before was answered ([`EditTarget::alone`]).
     pub alone: bool,
+    /// How a delete goes with others of its table in one statement, where the format has one ([`super::as_one`]).
+    pub joins: Option<Joins>,
+}
+
+/// The one statement that several deletes of a table make ([`EditSql::deletes`]): `before`, then for each of them
+/// `each` and its condition, with `UNION ALL` between them, then `after`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Deletes {
+    pub before: String,
+    pub each: String,
+    pub after: String,
+}
+
+/// How a delete takes part in one statement with others.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Joins {
+    pub form: Arc<Deletes>,
+    /// Where the condition of this delete begins in [`Step::sql`], which it ends.
+    pub at: usize,
 }
 
 /// The statements of one Apply, in the order they run.
@@ -577,6 +596,13 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
     let (mut checks, mut deletes, mut updates, mut inserts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut columns, mut unchecked) = (None, BTreeSet::new());
     let twins = twins(t, b);
+    let joined = match &t.identity {
+        Identity::Key { primary: true, columns } if !t.alone => {
+            let key: Option<Vec<&TableColumn>> = columns.iter().map(|&c| t.columns.get(c)?.as_ref()).collect();
+            key.and_then(|key| f.deletes(&t.table, &key)).map(Arc::new)
+        }
+        _ => None,
+    };
     for (row, e) in b.rows() {
         let origin = Origin::Row(row);
         let (Located { find: w, checks: all, again, unchecked: not, .. }, n, scope) =
@@ -601,7 +627,7 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
                 (f.check_reading(&t.table, w, &columns), Expect::Same(Box::new(same)))
             };
             verify(f, &t.table, &check, Kind::Check(w))?;
-            checks.push(Step { sql: check.into(), expect, origin, one: false, alone: false });
+            checks.push(Step { sql: check.into(), expect, origin, one: false, alone: false, joins: None });
         }
         // Several rows matched: the user chose one or all of rows the same in every column
         // ([`row_checks`]). Once for the Apply, after the checks (whose locks keep the table as
@@ -609,14 +635,27 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
         if n > 1 && columns.is_none() {
             let sql = f.columns(&t.table);
             verify(f, &t.table, &sql, Kind::Columns)?;
-            columns =
-                Some(Step { sql: sql.into(), expect: Expect::Columns(listed(t)), origin, one: false, alone: false });
+            columns = Some(Step {
+                sql: sql.into(),
+                expect: Expect::Columns(listed(t)),
+                origin,
+                one: false,
+                alone: false,
+                joins: None,
+            });
         }
         let affected = Expect::Affected(if scope == Scope::One { 1 } else { n });
         let sql = write_sql(t, row, e, f, &w, scope)?;
+        // Each finds one row, by the primary key.
+        let joins = match &joined {
+            Some(form) if e.delete && scope == Scope::All && by_key(t, &e.orig) => {
+                Some(Joins { form: form.clone(), at: sql.len() - w.as_str().len() })
+            }
+            _ => None,
+        };
         let kind = if e.delete { Kind::Delete(&w, scope) } else { Kind::Update(&w, scope) };
         verify(f, &t.table, &sql, kind)?;
-        let step = Step { sql: sql.into(), expect: affected, origin, one: scope == Scope::One, alone: t.alone };
+        let step = Step { sql: sql.into(), expect: affected, origin, one: scope == Scope::One, alone: t.alone, joins };
         if e.delete { deletes.push(step) } else { updates.push(step) }
     }
     for d in b.drafts() {
@@ -629,6 +668,7 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
             origin: Origin::New(d.id),
             one: false,
             alone: t.alone,
+            joins: None,
         });
     }
     let triggers = match f.triggers(&t.table) {
@@ -638,8 +678,16 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
         }
         None => None,
     };
-    let triggers =
-        |origin| triggers.clone().map(|sql| Step { sql, expect: Expect::Triggers, origin, one: false, alone: false });
+    let triggers = |origin| {
+        triggers.clone().map(|sql| Step {
+            sql,
+            expect: Expect::Triggers,
+            origin,
+            one: false,
+            alone: false,
+            joins: None,
+        })
+    };
     // Read once a lock of the Apply's holds the table to its end, so that no trigger is made,
     // changed or dropped until then: a check's row locks, or else an insert's.
     let mut steps: Vec<Step> = checks.into_iter().chain(columns).collect();
@@ -653,7 +701,10 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
     // First of all, in the Apply's transaction: behind a proxy it is the session that the others run on.
     if let (Some(origin), Some(sql), Some(zone)) = (zoned(t, b), f.zone(), facts.zone) {
         verify(f, &t.table, sql, Kind::Zone)?;
-        steps.insert(0, Step { sql: sql.into(), expect: Expect::Zone(zone.into()), origin, one: false, alone: false });
+        steps.insert(
+            0,
+            Step { sql: sql.into(), expect: Expect::Zone(zone.into()), origin, one: false, alone: false, joins: None },
+        );
     }
     Ok(Plan { steps, counts: b.counts(), unchecked })
 }

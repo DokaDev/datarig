@@ -692,11 +692,23 @@ whole.
 - **Writes**: the deletes, then the updates, then the inserts. A `DELETE` and a statement that
   expects more than one row are marked `!`, their count in the warning colour.
 
-Every check is answered before the first write is sent. On PostgreSQL up to 100 checks are sent without
-waiting for each answer, and then up to 100 writes, so that many rows do not take long over a slow
-connection. In a table with a trigger, a rule or partitions, and in one that others inherit from, each
-write waits for the answer of the one before, as a trigger may do something that no rollback undoes. So it
-is in a transaction at `REPEATABLE READ` or `SERIALIZABLE`, which does not see a trigger made meanwhile.
+Every check is answered before the first write is sent. So that many rows do not take long over a slow
+connection, up to 100 checks go to the server together:
+
+| Database | Checks | Writes |
+|---|---|---|
+| PostgreSQL | sent without waiting for each answer | the same, up to 100 |
+| MySQL, MariaDB | one statement (`UNION ALL`) | deletes of rows found by the primary key as one statement, up to 100; updates and inserts one by one |
+| SQL Server | one by one | one by one |
+| SQLite | one by one: there is no connection | one by one |
+
+The Changes tab shows the single statements. A trigger may do something that no rollback undoes, so each
+write waits for the answer of the one before in a table with a trigger, a rule or partitions, in one that
+others inherit from, and on MySQL and MariaDB also in one that is not of InnoDB. So it is where the
+transaction may not see a trigger made meanwhile: on PostgreSQL at `REPEATABLE READ` and `SERIALIZABLE`,
+on MySQL in a transaction that you opened. When a statement for
+several rows does not do all that the single ones must, it is undone, and the single ones are sent: they
+name the row.
 
 `c` copies every statement exactly as it is sent, each followed by `;` and a line break (through
 the `clipboard` setting), in both views. While the statements are not final it copies nothing

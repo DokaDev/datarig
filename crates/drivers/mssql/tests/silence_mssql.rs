@@ -147,6 +147,7 @@ async fn a_statement_may_take_longer_than_the_librarys_limit() {
             origin: Origin::Row(0),
             one: false,
             alone: false,
+            joins: None,
         };
         c.session.send(DbCommand::ApplyEdits { id: 100, steps: vec![step], tx: ApplyTx::Commit });
         loop {

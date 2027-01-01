@@ -14,7 +14,7 @@ pub use mysql::MySql;
 pub use pg::Postgres;
 pub use sqlite::Sqlite;
 
-use super::plan::Where;
+use super::plan::{Deletes, Where};
 use super::target::{TableColumn, TableRef};
 use crate::driver::structure::{Reads, RelationKind, StructureColumn};
 use crate::driver::{StorageClass, ValueKind};
@@ -201,6 +201,12 @@ pub trait EditSql {
             Some(rest) => format!("SELECT {} {rest}", names.join(", ")),
             None => one,
         }
+    }
+
+    /// For a format whose server takes one statement at a time, the one that deletes several rows of `t`, each found by
+    /// the condition that it has alone and its primary key, `key` ([`super::as_one`]). It locks no other row.
+    fn deletes(&self, _t: &TableRef, _key: &[&TableColumn]) -> Option<Deletes> {
+        None
     }
 
     /// What a check names right after the table, exactly: a table hint that locks the rows it

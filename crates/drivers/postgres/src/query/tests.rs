@@ -1510,6 +1510,7 @@ mod terminal {
                 origin: Origin::Row(0),
                 one: false,
                 alone: false,
+                joins: None,
             };
             vec![
                 step(format!("SELECT 1 FROM {table} WHERE id = 1 FOR UPDATE NOWAIT"), Expect::Rows(1)),
@@ -1616,8 +1617,14 @@ mod terminal {
             let mut s = Session::open(&url).await;
             s.run_all(&["SET DateStyle = 'SQL, DMY'"], None).await;
             let sql = format!("UPDATE {table} SET v = 'b' WHERE id = 1 RETURNING id, d");
-            let step =
-                Step { sql: sql.into(), expect: Expect::Affected(1), origin: Origin::Row(0), one: false, alone: false };
+            let step = Step {
+                sql: sql.into(),
+                expect: Expect::Affected(1),
+                origin: Origin::Row(0),
+                one: false,
+                alone: false,
+                joins: None,
+            };
             let events = s.apply(&[step], ApplyTx::Commit, &Hooks::default()).await;
             let returned = events.iter().find_map(|e| match e {
                 DbEvent::Applied { result: Ok(steps), .. } => steps.first().and_then(|s| s.returned.clone()),
@@ -1773,6 +1780,7 @@ mod terminal {
                 origin: Origin::New(i as u64),
                 one: false,
                 alone: false,
+                joins: None,
             };
             let (flag, run, token) = (s.cancel.clone(), s.runs + 1, s.token.clone());
             let asker = tokio::spawn(async move {

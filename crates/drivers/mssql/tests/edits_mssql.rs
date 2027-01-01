@@ -722,6 +722,7 @@ async fn a_read_of_the_tables_columns_must_list_exactly_those_expected() {
             origin: Origin::Row(0),
             one: false,
             alone: false,
+            joins: None,
         };
         let steps = |listed: &[&str]| {
             vec![

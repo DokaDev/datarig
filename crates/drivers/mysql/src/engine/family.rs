@@ -114,6 +114,10 @@ pub(crate) trait Family: Sync {
     /// the time limit, the lock wait and the sort length.
     fn check_sql(&self, isolation: &str, lookup: &str) -> Vec<String>;
 
+    /// Whether a transaction that began before sees the data dictionary (triggers, engines) as it was at its start,
+    /// also of a table that it holds.
+    fn catalogue_as_at_the_start(&self) -> bool;
+
     /// The condition, with the `AND` before it, under which a global grant counts for every
     /// schema in the question whether a statement's tables undo (empty: it always does).
     fn not_undone_global(&self) -> &'static str;

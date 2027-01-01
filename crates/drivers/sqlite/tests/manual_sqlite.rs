@@ -411,6 +411,7 @@ async fn an_apply_opens_it_and_leaves_it_open() {
             origin: Origin::Row(0),
             one: false,
             alone: false,
+            joins: None,
         };
         let keep = ApplyTx::Keep { idle_timeout: None };
         let apply = |id, steps| DbCommand::ApplyEdits { id, steps, tx: keep };
