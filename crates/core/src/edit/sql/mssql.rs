@@ -149,7 +149,9 @@ WHERE p.target_object_id = OBJECT_ID({name})) \
 UNION ALL SELECT N'?trigger', NULL WHERE {alone} OR EXISTS (SELECT 1 FROM reach \
 JOIN sys.triggers g ON g.parent_id = reach.id) \
 UNION ALL SELECT N'?default', NULL WHERE EXISTS (SELECT 1 FROM sys.default_constraints c \
-WHERE c.parent_object_id = OBJECT_ID({name}) AND (c.definition IS NULL \
+WHERE (c.parent_object_id = OBJECT_ID({name}) OR c.parent_object_id IN (SELECT k.parent_object_id FROM reach \
+JOIN sys.foreign_keys k ON k.referenced_object_id = reach.id \
+AND 3 IN (k.delete_referential_action, k.update_referential_action))) AND (c.definition IS NULL \
 OR LOWER(c.definition) LIKE N'%session_context%' OR c.definition LIKE N'%].[[]%'))";
 
 impl EditSql for Mssql {

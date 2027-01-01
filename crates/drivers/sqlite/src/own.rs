@@ -22,14 +22,14 @@ use crate::query::split;
 use crate::session::Served;
 use crate::values;
 use datarig_core::driver::{
-    Cell, DbError, EXPORT_BATCH_BYTES, ExportBatch, ExportGuard, ExportRead, ExportSink, GroupCounts, PeekedRows,
-    StorageClasses,
+    Cell, ColumnMeta, ColumnOrigin, DbError, EXPORT_BATCH_BYTES, ExportBatch, ExportGuard, ExportRead, ExportSink,
+    GroupCounts, PeekedRows, StorageClasses,
 };
 use datarig_core::export::keyset::LOCK_WAIT_SECS;
 use datarig_core::sql::risk::Class;
 use datarig_core::sql::risk::sqlite::{classify, repeatable};
 use rusqlite::types::ValueRef;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 /// The rows `sql` (the app's `SELECT COUNT(*) FROM (…)` of a statement on the allowlist,
@@ -103,8 +103,29 @@ pub(crate) fn peek(s: &mut Served<'_>, sql: &str, max_rows: usize) -> Result<Pee
     Ok(PeekedRows { columns, rows, more, classes: Some(classes) })
 }
 
-/// The facts that `ask` reads of where the session stands, and which file it has open.
-pub(crate) fn facts(s: &Served<'_>, ask: &str) -> Result<BTreeMap<String, Option<String>>, DbError> {
+/// How often the schema of database `name` of `conn` was changed: another program's changes count too.
+fn schema_version(conn: &rusqlite::Connection, name: &str) -> rusqlite::Result<i64> {
+    conn.pragma_query_value(Some(name), "schema_version", |row| row.get(0))
+}
+
+/// Before the rows of a run with `columns` are read: under which schema, for the changes that may come of them
+/// ([`facts`]). A table made again after that is another one. Waits for no lock: not known then.
+pub(crate) fn reads_under(s: &mut Served<'_>, columns: &[ColumnMeta]) {
+    let schema = |c: &ColumnMeta| match &c.origin {
+        Some(ColumnOrigin::Named { schema, .. }) => Some(schema.clone()),
+        _ => None,
+    };
+    let names: BTreeSet<String> = columns.iter().filter_map(schema).collect();
+    let version = |name: String| {
+        let n = crate::busy::at_once(s.conn, || schema_version(s.conn, &name)).ok()?;
+        Some((name.to_ascii_lowercase(), n))
+    };
+    s.read_under = names.into_iter().filter_map(version).collect();
+}
+
+/// The facts that `ask` reads of where the session stands, which file it has open, and how often the schema that they
+/// name was changed there: now, or (`read`) as the rows of the last run were read.
+pub(crate) fn facts(s: &Served<'_>, ask: &str, read: bool) -> Result<BTreeMap<String, Option<String>>, DbError> {
     let mut stmt = busy::prepare(s.conn, ask).map_err(db_error)?;
     let text = |v: ValueRef<'_>| match v {
         ValueRef::Null => None,
@@ -116,6 +137,13 @@ pub(crate) fn facts(s: &Served<'_>, ask: &str) -> Result<BTreeMap<String, Option
     let facts = stmt.query_map([], fact).and_then(Iterator::collect::<Result<BTreeMap<_, _>, _>>);
     let mut facts = facts.map_err(db_error)?;
     facts.insert("file".into(), Some(s.hold.file()));
+    if let Some(Some(schema)) = facts.remove("schema") {
+        let version = match read {
+            true => s.read_under.get(&schema.to_ascii_lowercase()).copied().ok_or(DbError::NotSupported)?,
+            false => schema_version(s.conn, &schema).map_err(db_error)?,
+        };
+        facts.insert("schema_version".into(), Some(version.to_string()));
+    }
     Ok(facts)
 }
 

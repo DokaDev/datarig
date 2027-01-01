@@ -181,6 +181,7 @@ fn a_session_that_stands_elsewhere_says_what_is_another_one_and_keeps_the_change
     for (why, want) in [
         (other("TimeZone"), "TimeZone is Asia/Seoul now, not UTC"),
         (other("table"), "the table is another one now"),
+        (other("schema_version"), "the structure of the file is another one now"),
         (other("server"), "the server is another one now"),
         (Moved::NoTable, "the table is another one now"),
         (Moved::Hidden(Hidden::Trigger), "a trigger or a rule may use settings"),

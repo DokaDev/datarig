@@ -161,6 +161,7 @@ fn run(
         let columns = values::columns(&stmt);
         let width = columns.len();
         let writes = !stmt.readonly();
+        crate::own::reads_under(s, &columns);
         let error = if commits { commit_error } else { db_error };
         let mut rows = match stmt.query([]) {
             Ok(rows) => rows,

@@ -2192,6 +2192,12 @@ async fn another_session_applies_changes_only_where_it_stands_the_same() {
         let fires = "CREATE TRIGGER zz_edit.zz_many_child_t ON zz_edit.zz_many_child AFTER DELETE AS SET NOCOUNT ON";
         let uses = "ALTER TABLE zz_edit.zz_many ADD w nvarchar(40) NULL \
                     DEFAULT CONVERT(nvarchar(40), SESSION_CONTEXT(N'who'))";
+        let defaults = ["SET DEFAULT", "CASCADE"].map(|action| {
+            format!(
+                "CREATE TABLE zz_edit.zz_many_child (id int NOT NULL PRIMARY KEY, many int NULL \
+                 DEFAULT CONVERT(int, SESSION_CONTEXT(N'who')) REFERENCES zz_edit.zz_many (id) ON DELETE {action})"
+            )
+        });
         // What is made, what the other session runs before, and what it comes to.
         let cases: Vec<(Vec<&str>, &str, Comes)> = vec![
             (vec![], "", Applied),
@@ -2207,6 +2213,9 @@ async fn another_session_applies_changes_only_where_it_stands_the_same() {
             (vec![child], "", Applied),
             (vec![child, fires], "", Hidden(Trigger)),
             (vec![uses], "", Hidden(Default)),
+            // A default that the change writes into another table.
+            (vec![&defaults[0]], "", Hidden(Default)),
+            (vec![&defaults[1]], "", Applied),
         ];
         for (made, before, comes) in cases {
             e.q.run("DROP TABLE IF EXISTS zz_edit.zz_many_child, zz_edit.zz_many").await;

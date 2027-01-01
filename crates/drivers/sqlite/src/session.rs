@@ -151,6 +151,8 @@ pub(crate) struct Served<'c> {
     pub(crate) manual: ManualTx,
     /// The statement that just failed may have committed ([`DbError::WriteUnknown`]).
     pub(crate) unknown: bool,
+    /// How often the schema of each database that the last run read rows of had been changed, by its name.
+    pub(crate) read_under: std::collections::BTreeMap<String, i64>,
     /// The run going on committed something.
     pub(crate) committed: bool,
     /// When the running statement must stop, if it must.
@@ -448,6 +450,7 @@ fn serve(
         reading: false,
         manual: ManualTx::default(),
         unknown: false,
+        read_under: Default::default(),
         committed: false,
         deadline,
         stopped,
@@ -593,7 +596,7 @@ fn answer(s: &mut Served<'_>, role: SessionRole, cmd: DbCommand) -> Next {
         (SessionRole::Query, DbCommand::Import { id, plan, rows }) => import::import(s, id, &plan, &rows),
         (SessionRole::Query, DbCommand::LoadPlace { id, asks }) => {
             let ask = asks.first().ok_or(DbError::NotSupported);
-            let result = ask.and_then(|a| own::facts(s, a).map(|facts| Place::new(a.clone(), facts)));
+            let result = ask.and_then(|a| own::facts(s, a, true).map(|facts| Place::new(a.clone(), facts)));
             let failed = result.is_err();
             s.send(DbEvent::Placed { id, result });
             s.tx_after(id, failed);

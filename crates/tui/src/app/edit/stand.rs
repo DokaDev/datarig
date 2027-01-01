@@ -212,6 +212,7 @@ fn thing(name: &str) -> Option<Label> {
         "database" | "file" => Label::EditMovedDatabase,
         "table" => Label::EditMovedTable,
         "columns" | "constraints" | "keys" | "definition" | "temporary triggers" => Label::EditMovedDefinition,
+        "schema_version" => Label::EditMovedSchema,
         "user" | "login" | "roles" | "current_user" | "session_user" => Label::EditMovedUser,
         _ => return None,
     })

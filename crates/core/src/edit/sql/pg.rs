@@ -92,7 +92,9 @@ impl Postgres {
     }
 }
 
-/// [`EditSql::place`], `{name}` the table as a text and `{server}` what tells the server from others.
+/// [`EditSql::place`], `{name}` the table as a text and `{server}` what tells the server from others. `written`: the
+/// tables whose rows a change writes, with the defaults of their columns (`whole`: a `SET DEFAULT`), or only the
+/// columns that are generated.
 const PLACE: &str = "\
 WITH RECURSIVE t AS (\
 SELECT c.oid, c.relpersistence, c.relrowsecurity FROM pg_catalog.pg_class c \
@@ -101,9 +103,21 @@ WHERE c.oid = pg_catalog.to_regclass({name})\
 SELECT t.oid FROM t UNION \
 SELECT k.conrelid FROM reach JOIN pg_catalog.pg_constraint k ON k.confrelid = reach.id AND k.contype = 'f' \
 AND (k.confdeltype IN ('c', 'n', 'd') OR k.confupdtype IN ('c', 'n', 'd'))\
+), written(id, whole) AS (\
+SELECT t.oid, true FROM t UNION \
+SELECT k.conrelid, k.confdeltype = 'd' OR k.confupdtype = 'd' FROM reach \
+JOIN pg_catalog.pg_constraint k ON k.confrelid = reach.id AND k.contype = 'f' \
+AND (k.confdeltype IN ('n', 'd') OR k.confupdtype IN ('c', 'n', 'd'))\
 ), defaults AS (\
-SELECT f.oid, f.adnum, pg_catalog.pg_get_expr(f.adbin, f.adrelid) AS text \
-FROM t JOIN pg_catalog.pg_attrdef f ON f.adrelid = t.oid\
+SELECT 'pg_catalog.pg_attrdef'::pg_catalog.regclass AS class, f.oid, f.adrelid, f.adnum, \
+pg_catalog.pg_get_expr(f.adbin, f.adrelid) AS text \
+FROM written w JOIN pg_catalog.pg_attrdef f ON f.adrelid = w.id \
+JOIN pg_catalog.pg_attribute a ON a.attrelid = f.adrelid AND a.attnum = f.adnum \
+WHERE w.whole OR COALESCE(pg_catalog.to_jsonb(a) ->> 'attgenerated', '') <> '' \
+UNION SELECT 'pg_catalog.pg_type'::pg_catalog.regclass, y.oid, a.attrelid, a.attnum, y.typdefault \
+FROM written w JOIN pg_catalog.pg_attribute a ON a.attrelid = w.id AND w.whole AND a.attnum > 0 \
+AND NOT a.attisdropped AND NOT a.atthasdef \
+JOIN pg_catalog.pg_type y ON y.oid = a.atttypid AND y.typtype = 'd' AND y.typdefault IS NOT NULL\
 ) \
 SELECT 'server' AS name, {server} AS value \
 UNION ALL SELECT 'standby', pg_catalog.pg_is_in_recovery()::text \
@@ -114,7 +128,7 @@ UNION ALL SELECT 'columns', (SELECT pg_catalog.md5(pg_catalog.string_agg(pg_cata
 a.attname, a.atttypid, a.atttypmod, a.attnotnull, a.attcollation, pg_catalog.to_jsonb(a) ->> 'attidentity', \
 pg_catalog.to_jsonb(a) ->> 'attgenerated', f.text), ',' ORDER BY a.attnum)) \
 FROM t JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum > 0 AND NOT a.attisdropped \
-LEFT JOIN defaults f ON f.adnum = a.attnum) \
+LEFT JOIN defaults f ON f.adrelid = t.oid AND f.adnum = a.attnum) \
 UNION ALL SELECT 'constraints', (SELECT pg_catalog.md5(pg_catalog.string_agg(pg_catalog.concat(k.conname, ' ', \
 pg_catalog.pg_get_constraintdef(k.oid)), ',' ORDER BY k.conname)) \
 FROM t JOIN pg_catalog.pg_constraint k ON k.conrelid = t.oid) \
@@ -128,7 +142,7 @@ UNION ALL SELECT '?row_security', NULL FROM t WHERE t.relrowsecurity \
 UNION ALL SELECT '?trigger', NULL WHERE {alone} OR EXISTS (SELECT 1 FROM reach \
 JOIN pg_catalog.pg_trigger g ON g.tgrelid = reach.id AND NOT g.tgisinternal) \
 UNION ALL SELECT '?default', NULL WHERE EXISTS (SELECT 1 FROM defaults f WHERE f.text LIKE '%current_setting%' \
-OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid = 'pg_catalog.pg_attrdef'::pg_catalog.regclass \
+OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid = f.class \
 AND d.objid = f.oid AND d.refclassid = 'pg_catalog.pg_proc'::pg_catalog.regclass))";
 
 impl EditSql for Postgres {

@@ -957,6 +957,16 @@ impl Comes {
     }
 }
 
+/// Another program makes the table of file `path` again: the same text and the same rows, and another table.
+fn made_again(path: &std::path::Path) {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let sql: String = conn.query_row("SELECT sql FROM sqlite_master WHERE name = 'items'", [], |r| r.get(0)).unwrap();
+    conn.execute_batch(&format!(
+        "CREATE TABLE zz AS SELECT * FROM items; DROP TABLE items; {sql}; INSERT INTO items SELECT * FROM zz; DROP TABLE zz"
+    ))
+    .unwrap();
+}
+
 /// Changes go out on another session only where it stands as the one did that read the rows: in the same file, not in
 /// one that took its place, with the same table and settings. A temporary trigger is gone with its session.
 #[tokio::test]
@@ -972,6 +982,12 @@ async fn another_session_applies_changes_only_where_it_stands_the_same() {
         ("", "ALTER TABLE items ADD COLUMN w", Other("table")),
         ("", "CREATE INDEX i ON items (name)", Other("definition")),
         ("", "DROP TABLE items", Comes::NoTable),
+        ("", "made again", Other("schema_version")),
+        // Before it was asked where it stands, and after the rows were read.
+        ("made again", "", Other("schema_version")),
+        // Nothing tells a `VACUUM` from it. Rows that another program writes are no such change.
+        ("", "VACUUM", Other("schema_version")),
+        ("", "INSERT INTO items (id, name) VALUES (70, 'x')", Applied),
         (trigger, "", Other("temporary triggers")),
         (trigger, trigger, Applied),
         ("", "another file", Other("file")),
@@ -981,12 +997,17 @@ async fn another_session_applies_changes_only_where_it_stands_the_same() {
         let path = dir.db("f.db", SHOP);
         let cfg = profile(&path);
         let mut e = Read::open(&cfg, false).await;
-        if !first.is_empty() {
+        if !first.is_empty() && first != "made again" {
             e.run(first).await;
         }
         let select = "SELECT * FROM items ORDER BY id";
         let (columns, rows) = e.rows(select).await;
         let (t, _) = e.target("items", select).await.unwrap();
+        // The rows that count are the last ones read.
+        assert_eq!(e.rows(select).await.1, rows);
+        if first == "made again" {
+            made_again(&path);
+        }
         let mut b = EditBatch::new();
         b.delete(&[0], |r| rows[r].clone());
         let steps = steps(&t, &b, &columns, &[]);
@@ -998,11 +1019,21 @@ async fn another_session_applies_changes_only_where_it_stands_the_same() {
             std::fs::rename(&copy, &path).unwrap();
         }
         let mut e = Read::open(&cfg, false).await;
-        if !before.is_empty() && before != "another file" {
+        if before == "made again" {
+            made_again(&path);
+        } else if !before.is_empty() && before != "another file" {
             e.run(before).await;
         }
         let all = [vec![std::sync::Arc::new(place).step(steps[0].origin)], steps].concat();
-        let names = ["foreign_keys", "recursive_triggers", "table", "definition", "temporary triggers", "file"];
+        let names = [
+            "foreign_keys",
+            "recursive_triggers",
+            "table",
+            "definition",
+            "schema_version",
+            "temporary triggers",
+            "file",
+        ];
         assert_eq!(Comes::of(e.apply(all).await, &names), comes, "{first}, {before}");
         if comes != Comes::NoTable {
             let left = one(&path, "SELECT CAST(count(*) AS TEXT) FROM items WHERE id = 1");

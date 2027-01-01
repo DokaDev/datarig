@@ -102,7 +102,7 @@ pub(crate) fn apply(s: &mut Served<'_>, id: u64, steps: &[Step], rule: ApplyTx) 
             break;
         }
         if let Expect::Place(place) = &step.expect {
-            let why = match crate::own::facts(s, &step.sql) {
+            let why = match crate::own::facts(s, &step.sql, false) {
                 Ok(now) => place.moved(&now).map(ApplyError::Moved),
                 Err(e) => Some(ApplyError::Db(s.or_cancelled(e))),
             };

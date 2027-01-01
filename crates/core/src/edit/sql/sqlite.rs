@@ -144,14 +144,17 @@ impl EditSql for Sqlite {
     }
 
     /// A trigger reads nothing of a session but the tables it is made on, and a temporary one is gone with its session:
-    /// it is among the table's definition. Which file it is, its driver says.
+    /// it is among the table's definition. Which file it is, its driver says, and how often the schema changed in it
+    /// (of `schema`): nothing else tells a table from one made again with the same text.
     fn place(&self, t: &TableRef, _alone: bool) -> Vec<String> {
         let (schema, name) = (D.force_quote_ident(&t.schema), D.quote_literal(&t.name));
+        let of_schema = D.quote_literal(&t.schema);
         let of = format!("lower(tbl_name) = lower({name})");
         let all = "group_concat(type || ' ' || name || ' ' || ifnull(sql, ''), ';')";
         let in_order = "ORDER BY type, name";
         let mut text = format!(
-            "SELECT 'table' AS name, (SELECT sql FROM {schema}.sqlite_master WHERE type = 'table' AND {of}) AS value \
+            "SELECT 'schema' AS name, {of_schema} AS value \
+             UNION ALL SELECT 'table', (SELECT sql FROM {schema}.sqlite_master WHERE type = 'table' AND {of}) \
              UNION ALL SELECT 'definition', (SELECT {all} FROM (SELECT * FROM {schema}.sqlite_master WHERE {of} {in_order})) \
              UNION ALL SELECT 'temporary triggers', \
              (SELECT {all} FROM (SELECT * FROM temp.sqlite_master WHERE type = 'trigger' AND {of} {in_order}))"

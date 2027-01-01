@@ -353,6 +353,7 @@
 "edit.moved.database" = "데이터베이스"
 "edit.moved.table" = "테이블"
 "edit.moved.definition" = "테이블 정의"
+"edit.moved.schema" = "파일의 구조"
 "edit.moved.user" = "사용자"
 "edit.moved.trigger" = "트리거나 규칙이 끝난 세션의 설정을 쓸 수 있어"
 "edit.moved.row_security" = "테이블의 행 수준 보안이 끝난 세션의 설정을 쓸 수 있어"

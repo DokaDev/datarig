@@ -1602,6 +1602,17 @@ async fn another_session_applies_changes_only_where_it_stands_the_same() {
     let trigger = "; CREATE FUNCTION {t}_f() RETURNS trigger LANGUAGE plpgsql AS 'begin return null;end'; \
                    CREATE TRIGGER g AFTER DELETE ON";
     let fires = "FOR EACH ROW EXECUTE FUNCTION {t}_f()";
+    let own_type = "CREATE TABLE {t} (id int PRIMARY KEY, v {t}_d)";
+    let computes = "; CREATE FUNCTION {t}_f(int) RETURNS text IMMUTABLE LANGUAGE sql \
+                    AS 'select current_setting(''app.who'', true)'; \
+                    CREATE TABLE {t}_c (id int PRIMARY KEY, w text GENERATED ALWAYS AS ({t}_f(id)) STORED, \
+                    p int REFERENCES {t}";
+    let on_delete = |action: &str| {
+        format!(
+            "; CREATE TABLE {{t}}_c (id int PRIMARY KEY, \
+             p int DEFAULT current_setting('app.who', true)::int REFERENCES {{t}} ON DELETE {action})"
+        )
+    };
     // The table, what comes before the changes on the other session, and what it comes to.
     let cases: Vec<(String, &str, Comes)> = vec![
         (plain.into(), "", Applied),
@@ -1628,6 +1639,19 @@ async fn another_session_applies_changes_only_where_it_stands_the_same() {
             "",
             Hidden(Default),
         ),
+        // A default that the change writes into another table.
+        (format!("{plain}{}", on_delete("SET DEFAULT")), "", Hidden(Default)),
+        (format!("{plain}{}", on_delete("CASCADE")), "", Applied),
+        // A column of another table that is computed again as the change writes its row.
+        (format!("{plain}{computes} ON DELETE SET NULL)"), "", Hidden(Default)),
+        (format!("{plain}{computes} ON DELETE CASCADE)"), "", Applied),
+        // The default is the type's.
+        (
+            format!("CREATE DOMAIN {{t}}_d AS text DEFAULT current_setting('app.who', true); {own_type}"),
+            "",
+            Hidden(Default),
+        ),
+        (format!("CREATE DOMAIN {{t}}_d AS text DEFAULT 'x'; {own_type}"), "", Applied),
         (
             "CREATE TABLE {t} (id int PRIMARY KEY, v text DEFAULT lower('X'), at timestamptz DEFAULT now())".into(),
             "",
@@ -1638,7 +1662,8 @@ async fn another_session_applies_changes_only_where_it_stands_the_same() {
         let name = table(&format!("place{i}"));
         let named = |sql: &str| sql.replace("{t}", &name);
         // The table first, as its trigger uses the function.
-        let _function = Guard(url.clone(), format!("DROP FUNCTION IF EXISTS {name}_f()"));
+        let _function = Guard(url.clone(), format!("DROP FUNCTION IF EXISTS {name}_f"));
+        let _domain = Guard(url.clone(), format!("DROP DOMAIN IF EXISTS {name}_d"));
         let _table = Guard(url.clone(), format!("DROP TABLE IF EXISTS {name}_c, {name}"));
         let mut made = Conn::open(&url, SessionRole::Query, false).await;
         for sql in named(&table_sql).split("; ").filter(|s| !s.is_empty()) {

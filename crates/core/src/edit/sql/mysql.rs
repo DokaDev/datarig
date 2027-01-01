@@ -245,6 +245,10 @@ impl<F: Family> EditSql for F {
         if alone {
             text.push_str(" UNION ALL SELECT '?trigger', NULL");
         }
+        // MariaDB takes one that reads a variable of the system's, and not all of those are compared.
+        text.push_str(&format!(
+            " UNION ALL SELECT '?default', NULL FROM information_schema.COLUMNS WHERE {at} AND COLUMN_DEFAULT LIKE '%@@%'"
+        ));
         // Its own limit, as of [`EditSql::zone`].
         let end = " LIMIT 100000";
         let variables = format!("{text} UNION ALL SELECT '@', NULL UNION ALL {}{end}", self.variables());

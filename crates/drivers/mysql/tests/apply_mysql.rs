@@ -2110,6 +2110,14 @@ async fn another_session_applies_changes_only_where_it_stands_the_same() {
         (false, "", "ALTER TABLE {t} ADD COLUMN w INT", Other("columns")),
         (false, "", "ALTER TABLE {t} ADD INDEX (v)", Other("keys")),
         (false, "", "DROP TABLE {t}", Comes::NoTable),
+        // The time it was made tells it, in whole seconds.
+        (
+            false,
+            "",
+            "DO SLEEP(1.1); DROP TABLE {t}; CREATE TABLE {t} (id INT PRIMARY KEY, v VARCHAR(9)); \
+             INSERT INTO {t} VALUES (1, 'v'), (2, 'v')",
+            Other("table"),
+        ),
         (true, "", "", if maria { Applied } else { trigger }),
     ];
     let mut i = 0;
@@ -2139,8 +2147,8 @@ async fn another_session_applies_changes_only_where_it_stands_the_same() {
         let mut b = EditBatch::new();
         b.delete(&[0], e.orig());
         let steps = e.plan(&mut other, &b, &[]).await.steps;
-        if !before.is_empty() {
-            other.ok(&named(before)).await;
+        for sql in named(before).split("; ").filter(|sql| !sql.is_empty()) {
+            other.ok(sql).await;
         }
         let all = [vec![std::sync::Arc::new(place).step(steps[0].origin)], steps].concat();
         let result = other.apply(all, ApplyTx::Commit).await;
@@ -2170,5 +2178,15 @@ async fn another_session_applies_changes_only_where_it_stands_the_same() {
         let now = Conn::open(&url, SessionRole::Query, false).await.place(&e).await.expect("a place");
         let other = edit::Moved::Other { name: "@zz_who".into(), was: Some("me".into()), now: None };
         assert_eq!(place.moved(&now.facts), Some(other));
+        // A default there may read a variable: one of the user's is compared, of the system's not each.
+        for (default, hidden) in [("@zz_who", false), ("@@SESSION.tx_isolation", true)] {
+            let ddl = [&*format!("CREATE TABLE {{t}} (id INT PRIMARY KEY, v VARCHAR(40) DEFAULT ({default}))")];
+            let t = Table::make(&url, "place_default", &ddl).await;
+            let mut c = Conn::open(&url, SessionRole::Query, false).await;
+            let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {}", t.q())).await;
+            let place = c.place(&e).await.expect("a place");
+            let want = hidden.then_some(edit::Moved::Hidden(edit::Hidden::Default));
+            assert_eq!(place.moved(&place.facts), want, "{default}");
+        }
     }
 }

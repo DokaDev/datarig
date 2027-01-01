@@ -355,6 +355,7 @@
 "edit.moved.database" = "the database"
 "edit.moved.table" = "the table"
 "edit.moved.definition" = "the table's definition"
+"edit.moved.schema" = "the structure of the file"
 "edit.moved.user" = "the user"
 "edit.moved.trigger" = "a trigger or a rule may use settings of the session that ended"
 "edit.moved.row_security" = "the table's row level security may use settings of the session that ended"

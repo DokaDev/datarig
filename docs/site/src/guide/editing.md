@@ -916,7 +916,9 @@ Changes that wait stay when the tab's session ends. `Space d a` connects again a
 an earlier session" in front. The Apply then first compares where the new session stands with where the old
 one stood, in its own transaction, and applies nothing when they differ:
 
-- the server, the database, the table and its definition, and the user;
+- the server, the database, the table and its definition, and the user (in a SQLite file also whether
+  anything in its structure changed since the rows were read, as a table made again looks the same there; a `VACUUM`
+  counts as such a change, rows that another program writes do not);
 - the settings by which values are read and written, such as the time zone, the date format, the character
   set and the `sql_mode`, and the user variables where the server tells them (MariaDB, and MySQL for a user
   who may read `performance_schema`).
@@ -928,7 +930,8 @@ changes, and apply again.
 datarig can't compare some settings that code in the database may use: settings of your own in
 PostgreSQL (a name with a dot, as in `SET myapp.actor = 'me'`), `SESSION_CONTEXT` in SQL Server and, where the server does not tell them, user
 variables. So nothing is applied either when the table has a trigger or a rule, when a cascade reaches a
-trigger (PostgreSQL and SQL Server), when a default uses such a setting, or when the table has row level
+trigger (PostgreSQL and SQL Server), when a default uses such a setting or calls a function (also one
+of another table that a foreign key with `SET DEFAULT` writes, and a generated column there), or when the table has row level
 security. On SQL Server row level security is found only by a user who may see its policies.
 
 The changes can't be applied on a new session, and datarig says how to copy them as SQL, when:
