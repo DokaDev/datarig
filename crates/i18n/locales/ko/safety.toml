@@ -87,3 +87,4 @@
 "safety.why_outside_tx" = "트랜잭션 밖에서 즉시 실행됨(롤백 불가)"
 "safety.why_commits_itself" = "스스로 커밋함: 트랜잭션 밖에서 즉시 실행됨(롤백 불가)"
 "safety.why_implicit_commit" = "열린 트랜잭션을 먼저 커밋함: SQL 문 {count}개({rows})"
+"safety.why_implicit_commit_uncounted" = "열린 트랜잭션을 먼저 커밋함"

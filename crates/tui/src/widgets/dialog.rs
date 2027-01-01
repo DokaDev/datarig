@@ -540,7 +540,7 @@ pub(crate) fn draw_tx_summary(app: &mut App, area: Rect, buf: &mut Buffer) {
     }
     y += shown as u16 + 1;
     // What it holds, for how long, and since when it is idle.
-    let rows = app.i18n.msg(&Msg::TxRows { count: tx.rows }).to_string();
+    let rows = app.tx_rows(&tx);
     let time = crate::app::tx::fmt_clock(app.tx_elapsed(&tx));
     let idle = crate::app::tx::fmt_clock(tx.idle(app.now(), busy));
     let mut footer = app.i18n.msg(&Msg::TxSummaryFooter { counts: app.tx_counts(&tx), rows, time, idle }).to_string();

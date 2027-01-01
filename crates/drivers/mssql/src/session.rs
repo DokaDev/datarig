@@ -376,7 +376,30 @@ impl Served {
         let events = self.conn.take_transaction_events();
         let open = self.conn.in_transaction();
         let ended = (!datarig_core::sql::risk::mssql::controls_tx(sql)).then(|| ended_as(&events, ServerEnd::Unknown));
+        self.began_inside(id, open, &events, sql);
         self.tx_now(id, open, ended);
+    }
+
+    /// Before [`Served::tx_now`]: says that the transaction `open` now began inside the statement that just ran, as
+    /// what the server said of transactions meanwhile (`events`) tells: one ended, and another is open. Also one
+    /// that the statement (`sql`, where it is known) opened, maybe after something else in it.
+    fn began_inside(&mut self, id: u64, open: bool, events: &[tiberius::TransactionEvent], sql: &str) {
+        let manual = self.io.manual.as_ref().filter(|m| m.opening.is_some());
+        // Left unsaid, and rolled back ([`Served::tx_now`]).
+        let unsaid = manual.is_some_and(|m| m.failed.load(Ordering::Relaxed));
+        let switched = events.iter().any(|e| !matches!(e, tiberius::TransactionEvent::Begin));
+        let opened = !self.io.open && manual.is_none();
+        let late = self.io.implicit != Some(true) && !datarig_core::sql::risk::mssql::begins_tx(sql);
+        if !open || unsaid || !(switched || late && opened) {
+            return;
+        }
+        let ended = self.io.open.then(|| ended_as(events, ServerEnd::Unknown));
+        self.io.send(DbEvent::TxBeganInside { id, ended });
+        if self.io.open {
+            self.io.open = false;
+            self.io.send(DbEvent::Block(false));
+            self.io.send(DbEvent::TxOpen(false));
+        }
     }
 
     /// The transaction is `open` now; `ended`: how the server ended it, to be said when it was
@@ -499,6 +522,7 @@ impl Served {
         let _ = self.conn.take_transaction_events();
         let stopped = std::mem::take(&mut self.io.stopped);
         let ended = (!stopped.is_empty()).then(|| ended_as(&stopped, ServerEnd::Unknown));
+        self.began_inside(id, n > 0, &stopped, "");
         self.tx_now(id, n > 0, ended);
         self.levels_now(u32::try_from(n).unwrap_or(0));
     }
@@ -705,6 +729,8 @@ impl Served {
         match open {
             Ok(n) => {
                 self.io.send(DbEvent::Failed { id, error, cancelled: false });
+                // One that it opened stays open also where the server says that it should not (error 266).
+                self.began_inside(id, n > 0, &events, sql);
                 self.tx_now(id, n > 0, Some(ended_as(&events, ServerEnd::RolledBack)));
                 self.levels_now(u32::try_from(n).unwrap_or(0));
                 Some(())

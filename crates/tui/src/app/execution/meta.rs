@@ -501,6 +501,7 @@ impl App {
             | DbEvent::RunKept { .. }
             | DbEvent::TxEnded { .. }
             | DbEvent::TxClosedBy { .. }
+            | DbEvent::TxBeganInside { .. }
             | DbEvent::Autocommit(_)
             | DbEvent::Isolation(_)
             | DbEvent::ImportPrepared { .. }

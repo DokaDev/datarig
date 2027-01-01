@@ -273,6 +273,8 @@ struct State {
     /// The statement running now sets the next transaction's own settings, or may set them
     /// ([`sets_next_transaction`]): once it ended the session takes it ([`Tracked::next_once`]).
     sets_next: SetsNext,
+    /// What the server had counted before the statement running now, which may end a transaction inside it.
+    inside: Option<inside::Before>,
     limit: Limit,
     tx: Tx,
     /// The request being served (a run, an `EndTx`, a count), whose id a server's end of the
@@ -559,6 +561,7 @@ pub(crate) async fn query_loop(
         hinted: false,
         unheld: false,
         sets_next: SetsNext::No,
+        inside: None,
         limit: Limit { current: select_limit, user: None },
         // Autocommit as the start-up statements left it (set up on, unless they turned it off).
         tx: Tx { autocommit, ..Tx::default() },
@@ -1379,6 +1382,17 @@ async fn statement<'a>(
         return failed(conn, link, env, s, reply, &e, false, false).await;
     }
     let was_open = s.tx.open;
+    // Not asked before a statement that reads the outcome of the one before: not known then.
+    let before = match inside::may_end_inside(sql, &risk, s.dialect) && undo.is_none() {
+        true if (was_open || !s.tx.autocommit) && !reads_outcome(sql, s.dialect) => {
+            match halt!(counted(conn, link).await, Some(reply)) {
+                Ok(counts) => Some(inside::Before(counts)),
+                Err(e) => return failed(conn, link, env, s, reply, &e, false, false).await,
+            }
+        }
+        true => Some(inside::Before(None)),
+        false => None,
+    };
     // The result was stopped at its cap ([`stop_result`]): its answer says nothing of the
     // session, which is asked instead.
     let mut stopped = false;
@@ -1397,6 +1411,7 @@ async fn statement<'a>(
     // Only what is sent may set the next transaction's own settings: a statement refused before
     // it was sent sets nothing.
     s.sets_next = sets_next_transaction(sql, s.dialect, s.judged);
+    s.inside = before;
     s.unheld = env.read_only;
     let sent = halt!(link.guard(Some(env.killer), conn.query_iter(sql)).await, Some(reply));
     let mut qr = match sent {
@@ -1658,6 +1673,18 @@ async fn statement<'a>(
     }
 }
 
+/// What the session counted of its statements ([`inside`]); `None` when it can't be told. The error ends the session.
+async fn counted(
+    conn: &mut Conn,
+    link: &mut Link,
+) -> Result<Result<Option<inside::Counts>, mysql_async::Error>, Closed> {
+    Ok(match link.guard(None, conn.query::<(String, String), _>(inside::ASK)).await? {
+        Ok(rows) => Ok(inside::Counts::of(rows)),
+        Err(e) if e.is_fatal() => Err(e),
+        Err(_) => Ok(None),
+    })
+}
+
 /// A statement failed (`e`): the run says so, and the session asks the server what it left
 /// (whether the user's transaction is open: after a failure inside one, or a cancel). A broken
 /// connection ends the session (`Lost` after the failure).
@@ -1753,12 +1780,33 @@ async fn after(
         };
         s.tracked.client_charset = Some(asked.unwrap_or_else(|| SessionValues::UNKNOWN.to_string()));
     }
+    // Code of the server's may have left one open that it began.
+    let before = s.inside.take();
+    let ask = ask || before.is_some();
     if status.is_none() && (ask || !ok) && (s.tx.open || ask) && !link.tainted() {
         status = match link.guard(None, conn.ping()).await? {
             Ok(()) => conn.last_ok_packet().map(|p| p.status_flags()),
             Err(_) => None,
         };
     }
+    // Whether it is the transaction that was open before, and how that one ended.
+    let inside = match (before, status) {
+        (Some(before), Some(st)) if st.contains(StatusFlags::SERVER_STATUS_IN_TRANS) => {
+            let autocommit = st.contains(StatusFlags::SERVER_STATUS_AUTOCOMMIT);
+            let after = match link.tainted() || before.0.is_none() {
+                true => None,
+                false => match counted(conn, link).await? {
+                    Ok(counts) => counts,
+                    Err(e) => return Ok(Some(my_error(&e))),
+                },
+            };
+            match before.tell(after.as_ref(), autocommit) {
+                inside::Inside::Same => None,
+                inside::Inside::Another(how) => Some(how),
+            }
+        }
+        _ => None,
+    };
     // A limit the user set (the session's own are taken where they are set).
     if let Some(v) = s.tracked.select_limit.take() {
         let limit = limit_value(&v);
@@ -1780,7 +1828,7 @@ async fn after(
         let open = st.contains(StatusFlags::SERVER_STATUS_IN_TRANS);
         let was_open = s.tx.open;
         let switches = ok && (implicit_commit || chains(sql, s.dialect));
-        let chained = was_open && open && switches;
+        let chained = was_open && open && (switches || inside.is_some());
         // The transaction the run opened is not the one open any more, or may not be (a
         // procedure that commits and starts another): the run's end never rolls back what is
         // open now (committed work, the user's own block).
@@ -1792,7 +1840,10 @@ async fn after(
         }
         // The server ended the transaction the UI knows open: a statement committed it
         // implicitly, or a failure rolled all of it back (a deadlock).
-        if s.tx.reported && was_open && (!open || chained) {
+        if let Some(how) = inside {
+            let ended = s.tx.reported.then_some(how);
+            let _ = env.events.send(DbEvent::TxBeganInside { id: s.request, ended });
+        } else if s.tx.reported && was_open && (!open || chained) {
             // A statement that commits implicitly does so before it runs: failed or not, what the
             // transaction did was kept. A procedure that failed may have committed it itself.
             let how = match (ok, open) {
@@ -3400,6 +3451,7 @@ mod apply;
 pub(crate) mod export;
 mod group;
 mod import;
+mod inside;
 
 #[cfg(test)]
 mod tests;

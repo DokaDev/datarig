@@ -144,6 +144,7 @@ fn said(events: &[DbEvent]) -> Vec<String> {
             DbEvent::Block(open) => Some(format!("block {open}")),
             DbEvent::TxLevels(n) => Some(format!("levels {n}")),
             DbEvent::TxClosedBy { how, .. } => Some(format!("closed {how:?}")),
+            DbEvent::TxBeganInside { ended, .. } => Some(format!("inside {ended:?}")),
             DbEvent::TxEnded { outcome, .. } => Some(format!("ended {outcome:?}")),
             DbEvent::Done { .. } | DbEvent::Page { .. } => Some("answer".to_string()),
             DbEvent::Failed { error: DbError::Server(_), .. } => Some("failed".to_string()),
@@ -507,6 +508,68 @@ async fn a_batch_of_several_result_sets_opens_and_rolls_back_as_one_statement() 
     assert_eq!(kept, [(0, vec![vec![Some("1".to_string())]]), (1, vec![])], "the rows sent stay: {events:?}");
     assert_eq!(trancount(&session, &mut rx).await, "0");
     assert_eq!(committed(&admin, &mut arx, &t).await, "0");
+    session.close();
+    admin.close();
+}
+
+/// A statement that ends the open transaction and begins another inside it: how the first one ended is said, and that
+/// the one open now began inside a statement. Levels and savepoints end none.
+#[tokio::test]
+async fn a_transaction_that_a_statement_ends_and_begins_again_is_another_one() {
+    let Some(env) = env("a_transaction_that_a_statement_ends_and_begins_again_is_another_one") else { return };
+    let (session, mut rx) = open(&env.url).await;
+    let (admin, mut arx) = open(&env.admin).await;
+    let t = table("inside");
+    made(&admin, &mut arx, &t).await;
+    let insert = |n: u32| format!("INSERT INTO {t} VALUES ({n})");
+    let again = ["block false", "block true"];
+    for (k, (sql, ends, kept)) in [
+        (format!("COMMIT; BEGIN TRANSACTION; {}", insert(2)), Some("Committed"), "1"),
+        (format!("ROLLBACK; BEGIN TRANSACTION; {}", insert(2)), Some("RolledBack"), "0"),
+        // Each of them is another one: what the first did was kept.
+        (format!("COMMIT; BEGIN TRANSACTION; {}; ROLLBACK; BEGIN TRANSACTION", insert(2)), Some("Committed"), "1"),
+        (format!("BEGIN TRANSACTION; {}; COMMIT", insert(2)), None, "0"),
+        (format!("SAVE TRANSACTION a; {}; ROLLBACK TRANSACTION a", insert(2)), None, "0"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = 10 * (k as u64 + 1);
+        auto(&session, &mut rx, id, &["BEGIN TRANSACTION"]).await;
+        auto(&session, &mut rx, id + 1, &[&insert(1)]).await;
+        let mut events = auto(&session, &mut rx, id + 2, &[&format!("EXEC('{sql}')")]).await;
+        events.extend(idle(&session, &mut rx).await);
+        let want: Vec<String> = match ends {
+            Some(how) => std::iter::once(format!("inside Some({how})")).chain(again.map(String::from)).collect(),
+            None => Vec::new(),
+        };
+        let got: Vec<String> = said(&events).into_iter().filter(|s| s != "answer").collect();
+        assert_eq!(got, want, "{sql}");
+        end(&session, &mut rx, id + 3, false).await;
+        assert_eq!(committed(&admin, &mut arx, &t).await, kept, "{sql}");
+        auto(&admin, &mut arx, id + 4, &[&format!("DELETE FROM {t}")]).await;
+    }
+    // One that failed after it, in the same batch.
+    auto(&session, &mut rx, 80, &["BEGIN TRANSACTION"]).await;
+    let sql = format!("EXEC('COMMIT; BEGIN TRANSACTION; {}; SELECT 1/0')", insert(1));
+    let mut events = auto(&session, &mut rx, 81, &[&sql]).await;
+    events.extend(idle(&session, &mut rx).await);
+    assert!(said(&events).contains(&"inside Some(Committed)".to_string()), "{events:?}");
+    end(&session, &mut rx, 82, false).await;
+    // None was open: what came before the `BEGIN` is committed already.
+    let sql = format!("EXEC('{}; BEGIN TRANSACTION; {}')", insert(5), insert(6));
+    let mut events = auto(&session, &mut rx, 83, &[&sql]).await;
+    events.extend(idle(&session, &mut rx).await);
+    // The server calls it an error that the count of transactions is another one, and leaves it open.
+    assert_eq!(said(&events), ["failed", "inside None", "block true"], "{events:?}");
+    end(&session, &mut rx, 84, false).await;
+    assert_eq!(committed(&admin, &mut arx, &t).await, "1");
+    // The one that manual commit opened for the statement.
+    let sql = format!("EXEC('{}; COMMIT; BEGIN TRANSACTION; {}')", insert(7), insert(8));
+    let events = manual(&session, &mut rx, 85, &[&sql]).await;
+    assert_eq!(said(&events)[..3], ["inside None", "begun 0", "block true"], "{events:?}");
+    end(&session, &mut rx, 86, false).await;
+    assert_eq!(committed(&admin, &mut arx, &t).await, "2");
     session.close();
     admin.close();
 }

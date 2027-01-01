@@ -88,6 +88,9 @@ pub struct OpenTx {
     pub levels: u32,
     /// A `ROLLBACK TO` undid a part of it: how many of its changes are left is not known.
     pub undone: bool,
+    /// It began inside a statement, which may have changed something before: what of that is in it is not known, so
+    /// no number of its changes is said.
+    pub part: bool,
 }
 
 /// What run `run` booked into the open transaction.
@@ -116,7 +119,13 @@ impl OpenTx {
             rollback: None,
             levels: 1,
             undone: false,
+            part: false,
         }
+    }
+
+    /// How many changes it holds, where that is known.
+    pub fn counted(&self) -> Option<u64> {
+        (!self.part).then_some(self.changes)
     }
 
     /// A statement ran in it at `now` (`wall` by the wall clock): it is not idle (a new idle
@@ -225,6 +234,8 @@ pub enum TxReason {
     OutsideTx,
     /// MySQL commits the open transaction before it runs: what the transaction did so far.
     ImplicitCommit { statements: u64, rows: u64 },
+    /// The same, for one whose changes are not counted ([`OpenTx::part`]).
+    ImplicitCommitUncounted,
     /// A procedure that commits by itself, to run once outside a transaction: it takes effect
     /// at once and cannot be rolled back.
     CommitsItself,
@@ -394,6 +405,7 @@ impl App {
         let mut open = t.exec.user_tx();
         // What the open transaction did before the run; once a statement of the run ends it, none.
         let (mut changes, mut rows) = t.exec.tx.as_ref().map_or((0, 0), |x| (x.changes, x.rows));
+        let mut part = t.exec.tx.as_ref().is_some_and(|x| x.part);
         // Statements of this run that may write in the open transaction before a later one.
         let mut pending = 0u64;
         let mut c = self.classifier(id);
@@ -424,6 +436,7 @@ impl App {
             }
             match v.ask {
                 Some(TxAsk::OutsideTx) => out.reasons.push((i, TxReason::OutsideTx)),
+                Some(TxAsk::ImplicitCommit) if part => out.reasons.push((i, TxReason::ImplicitCommitUncounted)),
                 Some(TxAsk::ImplicitCommit) => {
                     let statements = changes + pending;
                     out.reasons.push((i, TxReason::ImplicitCommit { statements, rows }));
@@ -446,12 +459,12 @@ impl App {
             }
             if v.ends_tx {
                 open = false;
-                (changes, rows, pending) = (0, 0, 0);
+                (changes, rows, pending, part) = (0, 0, 0, false);
             }
             match block_change(sql, dialect) {
                 Some(o) => {
                     open = o;
-                    (changes, rows, pending) = (0, 0, 0);
+                    (changes, rows, pending, part) = (0, 0, 0, false);
                 }
                 None if step == TxStep::Opens && (open || manual) => {
                     open = true;
@@ -584,10 +597,21 @@ impl App {
     }
 
     /// How many statements ran in `tx` and how many of them may have written: `5 statements, 3
-    /// changes`.
+    /// changes`; the statements alone where the changes are not counted ([`Self::tx_rows`] says so).
     pub(crate) fn tx_counts(&self, tx: &OpenTx) -> String {
         let statements = self.i18n.msg(&Msg::TxStatements { count: tx.statements });
-        format!("{statements}, {}", self.i18n.msg(&Msg::TxChanges { count: tx.changes }))
+        match tx.counted() {
+            Some(count) => format!("{statements}, {}", self.i18n.msg(&Msg::TxChanges { count })),
+            None => statements.to_string(),
+        }
+    }
+
+    /// How many rows `tx` changed, or that its changes are not counted.
+    pub(crate) fn tx_rows(&self, tx: &OpenTx) -> String {
+        match tx.part {
+            true => self.i18n.label(Label::TxNotCounted).to_string(),
+            false => self.i18n.msg(&Msg::TxRows { count: tx.rows }).to_string(),
+        }
     }
 
     /// The status bar's words for the active tab's open transaction, whole: `TX open · 5
@@ -606,7 +630,7 @@ impl App {
         let e = &self.tab().exec;
         let Some(tx) = e.tx.as_ref().filter(|_| e.user_tx() && !e.tx_aborted) else { return Vec::new() };
         let i18n = &self.i18n;
-        let rows = i18n.msg(&Msg::TxRows { count: tx.rows }).to_string();
+        let rows = self.tx_rows(tx);
         let time = fmt_clock(self.tx_elapsed(tx));
         // Idle a minute or more: for how long; past the warning, that what it changed is locked
         // (a file's write lock is known, and said from the start).
@@ -625,13 +649,13 @@ impl App {
             (tx.levels > 1).then(|| i18n.msg(&Msg::StatusTxLevels { count: u64::from(tx.levels) }).to_string());
         let form = |dropped: usize| {
             let counts = match dropped {
-                0 | 1 => self.tx_counts(tx),
-                _ => i18n.msg(&Msg::TxChanges { count: tx.changes }).to_string(),
+                0 | 1 => Some(self.tx_counts(tx)),
+                _ => tx.counted().map(|count| i18n.msg(&Msg::TxChanges { count }).to_string()),
             };
             let parts = [
                 Some(i18n.label(Label::StatusTxOpen).to_string()),
-                Some(counts),
-                (dropped < 1).then(|| rows.clone()),
+                counts,
+                (dropped < 1 || tx.part).then(|| rows.clone()),
                 (dropped < 3).then(|| time.clone()),
                 idle.clone().filter(|_| dropped < 4),
                 locks.clone().filter(|_| dropped < 5),
@@ -642,7 +666,10 @@ impl App {
         };
         let mut forms: Vec<String> = (0..=5).map(form).collect();
         if tx.changes > 0 {
-            let changes = i18n.msg(&Msg::StatusTxUncommitted { count: tx.changes }).to_string();
+            let changes = match tx.counted() {
+                Some(count) => i18n.msg(&Msg::StatusTxUncommitted { count }).to_string(),
+                None => i18n.label(Label::StatusTxUncommittedUncounted).to_string(),
+            };
             forms.push([Some(changes), levels, ends].into_iter().flatten().collect::<Vec<_>>().join(" · "));
         }
         forms.dedup();
@@ -898,9 +925,12 @@ impl App {
             let Some(tx) = t.exec.tx.as_ref() else { continue };
             let rows = self.i18n.msg(&Msg::TxRows { count: tx.rows }).to_string();
             let time = fmt_clock(self.tx_elapsed(tx));
-            lines.push(match several {
-                true => Msg::TxPendingTab { tab: (i + 1).to_string(), count: tx.changes, rows, time },
-                false => Msg::TxPending { count: tx.changes, rows, time },
+            let tab = (i + 1).to_string();
+            lines.push(match (several, tx.counted()) {
+                (true, Some(count)) => Msg::TxPendingTab { tab, count, rows, time },
+                (false, Some(count)) => Msg::TxPending { count, rows, time },
+                (true, None) => Msg::TxPendingTabUncounted { tab, time },
+                (false, None) => Msg::TxPendingUncounted { time },
             });
         }
         let n = at_risk.len() as u64;

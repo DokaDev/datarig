@@ -932,7 +932,8 @@ statement in a message is its first line, cut short when long:
   the query; what is not there yet may still come while the server has the lost session open." The
   changes may be in the table already, or come later: `Space d a` opens the
   [dialog](#the-apply-dialog) to read them. On SQL Server this is also said when the connection is lost
-  while a change waits for its answer, as a trigger may have committed it.
+  while a change waits for its answer, as a trigger may have committed it. When another session ended yours
+  with `KILL` the server says so, and then the result is known: nothing was applied, or a trigger had committed a part.
 - SQL Server: "The changes failed, but a trigger committed some of them before. Re-run the query to see
   the current values." This is also said after a cancel.
 - SQL Server: "id=5 · a trigger began a transaction and left it open. Nothing was applied." The Apply's

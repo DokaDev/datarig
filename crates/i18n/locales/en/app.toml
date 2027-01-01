@@ -147,6 +147,7 @@
 "status.autocommit_off" = "autocommit off (session)"
 "status.tx_idle" = "idle {time}"
 "status.tx_uncommitted" = { one = "{count} uncommitted change", other = "{count} uncommitted changes" }
+"status.tx_uncommitted_uncounted" = "uncommitted changes, not counted"
 "status.tx_rolls_back" = "rolls back in {time}"
 "status.tx_session_closes" = "session closes in {time}"
 "status.tx_tab" = "tab {tab}: {what}"

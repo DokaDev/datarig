@@ -2009,13 +2009,18 @@ async fn what_a_trigger_committed_is_said_to_be_kept() {
 }
 
 /// An Apply stopped in the middle of a trigger says what the server said of the transaction: after a cancel, that the
-/// trigger committed a part, or that nothing was applied; while the connection is lost, that it is not known. One write
-/// alone goes another way than several.
+/// trigger committed a part, or that nothing was applied, and the same after a `KILL`, which the server says itself;
+/// while the connection is lost, that it is not known. One write alone goes another way than several.
 #[tokio::test]
 async fn an_apply_stopped_in_a_trigger_says_what_is_known_of_its_changes() {
     with_fixture("an_apply_stopped_in_a_trigger_says_what_is_known_of_its_changes", async |e, url| {
-        for (commits, lose, several, abort) in (0..16).map(|i| (i & 1 > 0, i & 2 > 0, i & 4 > 0, i & 8 > 0)) {
-            let what = format!("commits {commits}, lose {lose}, several {several}, abort {abort}");
+        // Only an administrator may end a session.
+        let admin = std::env::var("DATARIG_TEST_MSSQL_ADMIN_URL").ok().filter(|v| !v.is_empty());
+        assert!(admin.is_some() || std::env::var("DATARIG_REQUIRE_MSSQL").is_err(), "DATARIG_TEST_MSSQL_ADMIN_URL");
+        let hows = ["cancel", "lose", "kill"].into_iter().filter(|how| *how != "kill" || admin.is_some());
+        let ways = hows.flat_map(|how| (0..8).map(move |i| (how, i)));
+        for (how, commits, several, abort) in ways.map(|(how, i)| (how, i & 1 > 0, i & 2 > 0, i & 4 > 0)) {
+            let what = format!("{how}, commits {commits}, several {several}, abort {abort}");
             e.q.run("DROP TABLE IF EXISTS zz_edit.zz_many_child, zz_edit.zz_many").await;
             for sql in MANY {
                 e.q.run(sql).await;
@@ -2040,27 +2045,29 @@ async fn an_apply_stopped_in_a_trigger_says_what_is_known_of_its_changes() {
             let deleted = if several { 0..6 } else { 1..2 };
             b.delete(&deleted.collect::<Vec<_>>(), |r| rows[r].clone());
             let steps = e.steps(&t, &b).await.unwrap();
+            let own = e.q.one("SELECT @@SPID").await.unwrap();
             let id = e.q.id();
             e.q.session.send(DbCommand::ApplyEdits { id, steps, tx: ApplyTx::Commit });
             tokio::time::sleep(Duration::from_millis(1_500)).await;
-            if lose {
-                far.cut()
-            } else {
-                e.q.session.cancel()
+            match how {
+                "cancel" => e.q.session.cancel(),
+                "lose" => far.cut(),
+                _ => Query::open(admin.as_deref().unwrap_or(url)).await.run(&format!("KILL {own}")).await,
             }
             let result = loop {
                 if let DbEvent::Applied { result, .. } = next(&mut e.q.rx).await {
                     break result;
                 }
             };
-            let want = match (lose, commits) {
-                (true, _) => DbError::CommitUnknown,
-                (false, true) => DbError::ApplyCommitted,
-                (false, false) => DbError::Cancelled,
-            };
-            assert_eq!(result.expect_err(&what).why, ApplyError::Db(want), "{what}");
+            let ApplyError::Db(why) = result.expect_err(&what).why else { panic!("{what}") };
+            match (how, commits) {
+                ("lose", _) => assert_eq!(why, DbError::CommitUnknown, "{what}"),
+                (_, true) => assert_eq!(why, DbError::ApplyCommitted, "{what}"),
+                ("cancel", false) => assert_eq!(why, DbError::Cancelled, "{what}"),
+                _ => assert!(matches!(&why, DbError::Server(e) if e.contains("kill state")), "{what}: {why:?}"),
+            }
             // The server notices a lost connection as the trigger ends.
-            if lose {
+            if how != "cancel" {
                 tokio::time::sleep(Duration::from_secs(4)).await;
                 *e = Edits::on(url).await;
             }

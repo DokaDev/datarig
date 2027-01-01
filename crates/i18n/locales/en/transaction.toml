@@ -5,6 +5,7 @@
 "tx.changes" = { one = "{count} change", other = "{count} changes" }
 "tx.statements" = { one = "{count} statement", other = "{count} statements" }
 "tx.rows" = { one = "{count} row", other = "{count} rows" }
+"tx.not_counted" = "changes not counted"
 "tx.none" = "No transaction is open in this tab"
 "tx.not_supported" = "This connection can't commit or roll back from here: run COMMIT or ROLLBACK instead"
 "tx.committing" = "Committing…"
@@ -16,6 +17,8 @@
 "tx.file_waits" = "New in 0.65.0: with commit = \"manual\", writes to SQLite files wait for your commit, as on the other databases. With commit = \"auto\" in the environment each statement commits by itself"
 "tx.committed" = { one = "Committed {count} change · {rows} · {time}", other = "Committed {count} changes · {rows} · {time}" }
 "tx.rolled_back" = { one = "Rolled back {count} change · {time}", other = "Rolled back {count} changes · {time}" }
+"tx.committed_uncounted" = "Committed · {time} · the changes were not counted, as the transaction began inside a statement"
+"tx.rolled_back_uncounted" = "Rolled back · {time} · the changes were not counted, as the transaction began inside a statement"
 "tx.rolled_back_instead" = "Not committed: the transaction had failed, so the server rolled it back; nothing of it was kept"
 "tx.commit_failed" = "Commit failed: {error}. The server rolled the transaction back"
 "tx.file_commit_failed" = "Commit failed: {error}. SQLite rolled the transaction back"
@@ -33,6 +36,14 @@
 "tx.cancel_rolled_back" = { one = "The server rolled back the whole transaction with the cancel: {count} change is gone", other = "The server rolled back the whole transaction with the cancel: {count} changes are gone" }
 "tx.file_rolled_back" = { one = "SQLite rolled back the whole transaction: {count} change is gone", other = "SQLite rolled back the whole transaction: {count} changes are gone" }
 "tx.committed_implicitly" = { one = "Statement {step} committed the open transaction implicitly: {count} change was kept", other = "Statement {step} committed the open transaction implicitly: {count} changes were kept" }
+"tx.server_rolled_back_uncounted" = "The server rolled back the whole transaction (a deadlock or a lock wait timeout): its changes are gone"
+"tx.cancel_rolled_back_uncounted" = "The server rolled back the whole transaction with the cancel: its changes are gone"
+"tx.committed_implicitly_uncounted" = "Statement {step} committed the open transaction implicitly: its changes were kept"
+"tx.restarted_committed" = "Statement {step} committed {what} and began a new transaction, whose changes are not counted"
+"tx.restarted_rolled_back" = "Statement {step} rolled back {what} and began a new transaction, whose changes are not counted"
+"tx.restarted_unknown" = "Statement {step} may have ended the open transaction and begun a new one. Whether the changes before it were kept is not known: check the data"
+"tx.earlier" = { one = "the {count} change before it", other = "the {count} changes before it" }
+"tx.earlier_all" = "the open transaction"
 "tx.closed_unknown" = "The transaction ended while server code failed: its changes may or may not have been kept, so check the data"
 "tx.file_closed_unknown" = "The transaction is over, and whether its changes were kept is not known: check the data"
 "tx.manual_rolled_back" = "Statement {step} and the ones after it were rolled back with the transaction opened for it"
@@ -54,10 +65,13 @@
 "tx.button.commit" = "Commit first"
 "tx.pending" = { one = "{count} change ({rows}) uncommitted for {time}", other = "{count} changes ({rows}) uncommitted for {time}" }
 "tx.pending_tab" = { one = "Tab {tab}: {count} change ({rows}) uncommitted for {time}", other = "Tab {tab}: {count} changes ({rows}) uncommitted for {time}" }
+"tx.pending_uncounted" = "Uncommitted changes for {time}, not counted"
+"tx.pending_tab_uncounted" = "Tab {tab}: uncommitted changes for {time}, not counted"
 "tx.idle_warning" = "Tab {tab}: the open transaction has been idle for {time} and holds its locks: commit ({commit}) or roll back ({rollback})"
 "tx.idle_rollback_warning" = "Tab {tab}: the open transaction has sat idle and is rolled back in {time} (the session stays open): commit ({commit}) or roll back ({rollback})"
 "tx.idle_rolling_back" = "Rolling back the transaction idle for {time}…"
 "tx.idle_rolled_back" = { one = "Rolled back after {time} idle: {count} change undone; the session stays open", other = "Rolled back after {time} idle: {count} changes undone; the session stays open" }
+"tx.idle_rolled_back_uncounted" = "Rolled back after {time} idle: its changes are undone; the session stays open"
 "tx.end_idle_rolling_back" = "Nothing done: tab {tab}'s transaction is being rolled back for sitting idle (that tab says how it ends); nothing was committed or rolled back on request"
 "tx.idle_close_warning" = "Tab {tab}: the session closes in {time} for being unused, and the server rolls back its open transaction then: commit ({commit}) or roll back ({rollback})"
 "tx.file_idle_close_warning" = "Tab {tab}: the session closes in {time} for being unused, and its open transaction is rolled back then: commit ({commit}) or roll back ({rollback})"

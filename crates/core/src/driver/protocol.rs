@@ -2447,6 +2447,15 @@ pub enum DbEvent {
         id: u64,
         how: ServerEnd,
     },
+    /// The transaction open after a statement of run `id` began inside that statement (dynamic SQL, a
+    /// procedure), which may have changed something before it began: what of the statement is in the
+    /// transaction is not known. `ended`: how the statement ended the one that was open before it
+    /// (`None`: none was, or it was not said open). Sent before the `Block(true)` of the new one, and
+    /// before the `Block(false)` of the one that ended.
+    TxBeganInside {
+        id: u64,
+        ended: Option<ServerEnd>,
+    },
     /// The answer to [`DbCommand::EndTx`] `id`: how the transaction ended. The `Block` and
     /// `TxOpen` changes follow.
     TxEnded {

@@ -88,6 +88,22 @@ datarig reads on its own (a row count, the next page, an export) are not counted
 `ROLLBACK TO` of yours the numbers still say what ran, not what is left. In a narrow terminal the
 line gets shorter: the rows go first, the number of changes never does.
 
+One statement can commit the open transaction and begin another: dynamic SQL on SQL Server
+(`EXEC('COMMIT; BEGIN TRANSACTION; …')`), or a procedure on MySQL and MariaDB. datarig then says what became
+of the changes before it: "Statement 1 committed the 2 changes before it and began a new transaction, whose
+changes are not counted". Part of that statement may have run before the new transaction began, so the status bar, `:commit`
+and `:rollback` give no number for that transaction: `◆ TX open · 1 statement · changes not counted · 0:12`.
+
+- SQL Server says itself how the transaction ended.
+- MySQL and MariaDB don't. datarig compares how many transactions the session began, committed and rolled back
+  before and after the call (`SHOW SESSION STATUS`, which needs no privilege). When that does not tell, it says that the
+  transaction may have ended and that you should check the data: for example when a procedure rolls back and begins
+  again, or without autocommit when it runs DDL or a `SET`.
+  These questions are statements in your session, asked for a `CALL` or an `EXECUTE` while a transaction is open (or
+  autocommit is off). As after any `CALL`, where datarig asks for the session's settings, `ROW_COUNT()` and
+  `FOUND_ROWS()` then speak of the question, not of your call, also inside the procedure; and `SHOW WARNINGS` right after it
+  shows nothing, on MariaDB too. `LAST_INSERT_ID()` stays as it was.
+
 ```text
 {{#include ../screens/tx-uncommitted.txt}}
 ```
