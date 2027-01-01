@@ -109,6 +109,9 @@ pub struct FakeDriver {
     pub any_cancel: Arc<AtomicBool>,
     /// The password each `connect` was given, in order.
     pub passwords: Arc<Mutex<Vec<String>>>,
+    /// All that a server would be sent for a login, of each `connect` and each `ping`: the connection string
+    /// and the password beside it.
+    pub logins: Arc<Mutex<Vec<String>>>,
     /// Without `Capabilities::structure` (as a driver that cannot read a table's structure):
     /// an open table shows its columns from the completion catalog.
     pub no_structure: Arc<AtomicBool>,
@@ -194,6 +197,7 @@ impl Driver for FakeDriver {
         _events: UnboundedSender<DbEvent>,
     ) -> Session {
         self.passwords.lock().unwrap().push(cfg.password.clone());
+        self.logins.lock().unwrap().push(format!("{:?} {}", cfg.dsn, cfg.password));
         let (tx, cmds) = unbounded_channel();
         let own = Arc::new(AtomicBool::new(false));
         let cancel = Arc::new(FakeCancel { own: own.clone(), any: self.any_cancel.clone() });
@@ -211,10 +215,11 @@ impl Driver for FakeDriver {
 
     fn ping(
         &self,
-        _cfg: &ConnectionConfig,
+        cfg: &ConnectionConfig,
         _timeout: Duration,
         _dialer: Option<datarig_core::transport::DialerRef>,
     ) -> futures::future::BoxFuture<'static, Result<PingInfo, PingError>> {
+        self.logins.lock().unwrap().push(format!("{:?} {}", cfg.dsn, cfg.password));
         Box::pin(async { Err(PingError::Failed("fake driver".into())) })
     }
 }

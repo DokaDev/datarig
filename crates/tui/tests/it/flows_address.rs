@@ -296,14 +296,17 @@ fn a_connection_string_typed_in_the_form_shows_no_password() {
 // Addresses at random: no list of forms to forget one in.
 
 const SECRET: &str = "QzXj7Vw9Kp3N";
+/// The password that comes in its place while datarig runs.
+const LATER: &str = "Hb4GtYr8Ld2W";
 
-/// Whether `text` has four characters in a row of [`SECRET`].
+/// Whether `text` has four characters in a row of [`SECRET`] or [`LATER`].
 fn leaks(text: &str) -> bool {
     let mut text = text.to_string();
     // Whoever sees it encoded can read it.
     for _ in 0..4 {
-        let (low, secret) = (text.to_lowercase(), SECRET.to_lowercase());
-        if (0..=secret.len() - 4).any(|i| low.contains(&secret[i..i + 4])) {
+        let low = text.to_lowercase();
+        let has = |secret: &str| (0..=secret.len() - 4).any(|i| low.contains(&secret[i..i + 4]));
+        if has(&SECRET.to_lowercase()) || has(&LATER.to_lowercase()) {
             return true;
         }
         text = dsn::decode_lossy(&text);
@@ -311,8 +314,8 @@ fn leaks(text: &str) -> bool {
     false
 }
 
-/// The same addresses in each run, from a number that a failure names.
-struct Dice(u64);
+/// The same addresses in each run, from a number that a failure names, with the password that is named beside.
+struct Dice(u64, &'static str);
 
 impl Dice {
     fn below(&mut self, n: usize) -> usize {
@@ -333,7 +336,7 @@ impl Dice {
             " ", "%40", "%2F", "%3f", "%", "://", "=x&", ";a=", "\t",
         ];
         let mut out = self.one(&["", "", "x", "1", "12", "5432", "1/", "1?", "@"]).to_string();
-        let mut rest = SECRET;
+        let mut rest = self.1;
         for _ in 0..self.below(3) {
             let (piece, after) = rest.split_at(self.below(rest.len() + 1));
             out += piece;
@@ -499,7 +502,7 @@ impl Dice {
             ("x=1;pass=PW", true),
         ];
         let (text, any) = ALL[self.below(ALL.len())];
-        let password = if self.below(3) == 0 { self.password() } else { SECRET.to_string() };
+        let password = if self.below(3) == 0 { self.password() } else { self.1.to_string() };
         (text.replace("PW", &password), any)
     }
 
@@ -598,7 +601,7 @@ async fn no_driver_says_or_looks_up_a_piece_of_a_password() {
     // How many were tried, had the password in them, and led to a server's name.
     let mut seen = (0, 0, 0);
     for i in 0..rounds(4000) {
-        let mut dice = Dice(0x9E37_79B9_7F4A_7C15 ^ (i as u64 + 1));
+        let mut dice = Dice(0x9E37_79B9_7F4A_7C15 ^ (i as u64 + 1), SECRET);
         let dsn = dice.address();
         for (name, from_file) in ENGINES.into_iter().flat_map(|e| [(e, false), (e, true)]) {
             let mut c = ConnectionConfig { driver: name.into(), dsn: Some(dsn.clone()), ..ConnectionConfig::default() };
@@ -646,7 +649,7 @@ async fn no_driver_says_or_looks_up_a_piece_of_a_password() {
 #[tokio::test]
 async fn no_screen_and_no_line_of_the_log_has_a_piece_of_a_password() {
     for i in 0..rounds(40) {
-        let mut dice = Dice(0xD1B5_4A32_D192_ED03 ^ (i as u64 + 1));
+        let mut dice = Dice(0xD1B5_4A32_D192_ED03 ^ (i as u64 + 1), SECRET);
         let dsn = dice.address();
         let name = ENGINES[dice.below(ENGINES.len())];
         // As it is read from a file: an address may become fields there.
@@ -751,6 +754,77 @@ fn started(dir: &std::path::Path, text: &str) -> Harness {
     h
 }
 
+/// The password in the file changes while datarig runs, in every form of an address that the dice give, alone
+/// or with the rest of the address. Neither of the two is on a screen, in a message or in the log.
+#[test]
+fn neither_password_is_seen_when_the_file_has_another_one() {
+    let line = "password: ";
+    // How often it was asked about, was said without a question, and was refused.
+    let mut seen = (0, 0, 0);
+    for i in 0..rounds(60) {
+        let seed = 0xE703_7ED1_A0B4_28DB ^ (i as u64 + 1);
+        // Most of them are read for certain: only those are asked about.
+        let address = |seed: u64, secret: &'static str| {
+            let mut dice = Dice(seed, secret);
+            let mut tries = std::iter::repeat_with(|| dice.address()).take(if i % 4 == 0 { 1 } else { 500 });
+            let first = tries.next().unwrap();
+            if dsn::certain(&first) { first } else { tries.find(|a| dsn::certain(a)).unwrap_or(first) }
+        };
+        let was = address(seed, SECRET);
+        let is = address(if i % 3 == 0 { seed.rotate_left(17) } else { seed }, LATER);
+        let engine = ENGINES[i % ENGINES.len()];
+        let file = |dsn: &str, plain: &str| {
+            let quoted: String = dsn.chars().map(|c| format!("\\U{:08X}", c as u32)).collect();
+            format!(
+                "version = 2\n\n[[connections]]\nid = \"8f0c6d1e-2b4a-4c1e-9a53-0d1f6a7b2c01\"\nname = \"one\"\n\
+                 driver = \"{engine}\"\ndsn = \"{quoted}\"\n{plain}"
+            )
+        };
+        let plain = |secret: &str| if i % 5 == 0 { format!("password = \"{secret}\"\n") } else { String::new() };
+        let dir = std::env::temp_dir().join(format!("datarig-changed-{}-{i}", std::process::id()));
+        std::fs::create_dir_all(dir.join("state")).unwrap();
+        let mut h = started(&dir, &file(&was, &plain(SECRET)));
+        let look = |h: &mut Harness, place: &str| {
+            for (w, rows) in [(80, 24), (200, 50)] {
+                let screen = h.screen(w, rows);
+                assert!(!leaks(&screen), "{i} {engine} {was:?} then {is:?} on {place}:\n{screen}");
+            }
+        };
+        h.key(KeyCode::Esc);
+        std::fs::write(dir.join("config.toml"), file(&is, &plain(LATER))).unwrap();
+        let mut asked = false;
+        for answer in [KeyCode::Esc, KeyCode::Char('y')] {
+            h.explore("one");
+            h.key(KeyCode::Enter);
+            look(&mut h, "the question");
+            if h.overlay_kind() == Some(datarig_tui::app::overlay::OverlayKind::Confirm) {
+                asked |= h.screen(200, 50).contains(line);
+                h.advance(datarig_tui::app::overlay::ARM_DELAY);
+                h.key(answer);
+                look(&mut h, "the answer");
+            }
+            // The prompt for a password that neither has.
+            while h.overlay_kind().is_some() {
+                h.key(KeyCode::Esc);
+            }
+            h.command("messages");
+            look(&mut h, "the messages");
+            h.key(KeyCode::Esc);
+        }
+        let said: Vec<String> = h.app.notices.iter().map(|n| n.render(&h.app.i18n).to_string()).collect();
+        assert!(!leaks(&said.join("\n")), "{i} {engine} {was:?} then {is:?}: {said:?}");
+        let log = std::fs::read_to_string(dir.join("state").join("errors.log")).unwrap_or_default();
+        assert!(!leaks(&log), "{i} {engine} {was:?} then {is:?}: {log}");
+        let told = said.iter().any(|m| m.contains("another password for one"));
+        seen.0 += usize::from(asked);
+        seen.1 += usize::from(!asked && told);
+        seen.2 += usize::from(!asked && !told);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    println!("{seen:?}");
+    assert!(seen.0 * 5 > seen.0 + seen.1 + seen.2, "it asks too seldom to say much: {seen:?}");
+}
+
 /// A password, or an address with one, in a line of the config file where it does not belong.
 #[test]
 fn a_value_in_the_wrong_line_of_the_config_is_on_no_screen_and_not_in_the_log() {
@@ -841,7 +915,7 @@ fn an_address_on_the_command_line_is_not_repeated() {
 #[test]
 fn an_address_with_a_raw_at_sign_still_connects() {
     for i in 0..rounds(3000) {
-        let mut dice = Dice(0xA409_3822_299F_31D0 ^ (i as u64 + 1));
+        let mut dice = Dice(0xA409_3822_299F_31D0 ^ (i as u64 + 1), SECRET);
         let (scheme, engine) = [
             ("postgres", "postgres"),
             ("postgresql", "postgres"),
@@ -994,7 +1068,7 @@ async fn a_refused_address_says_how_it_has_to_be_written() {
 #[tokio::test]
 async fn no_field_shows_or_looks_up_a_piece_of_a_password() {
     for i in 0..rounds(4000) {
-        let mut dice = Dice(0xA076_1D64_78BD_642F ^ (i as u64 + 1));
+        let mut dice = Dice(0xA076_1D64_78BD_642F ^ (i as u64 + 1), SECRET);
         let (text, any) = dice.pasted();
         let text = dice.encoded(&text, any);
         for name in ENGINES {

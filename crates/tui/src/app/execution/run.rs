@@ -224,9 +224,7 @@ impl App {
             return self.tab_status(id, Notice::new(Label::SafetyConfirmMoved, Level::Warning));
         }
         // A profile whose sessions closed for being idle connects again first (its tunnel too).
-        if t.exec.session.is_none()
-            && self.conns.get(pid).is_none_or(|c| c.resolved.is_none() || c.idle_closed.is_some())
-        {
+        if t.exec.session.is_none() && self.conns.get(pid).is_none_or(|c| c.connects_first()) {
             // Bound to this tab, this profile and this tab generation.
             let q = Queued { tab: id, profile: pid, binding: t.binding, statements, confirmed, read_in };
             let c = self.conns.entry(pid);
@@ -385,8 +383,8 @@ impl App {
     /// one after the connection was lost). A lost metadata session reopens too.
     fn open_query_session(&mut self, id: TabId) -> bool {
         let Some(pid) = self.tabs.get(id).and_then(|t| t.profile) else { return false };
-        let Some(c) = self.conns.get(pid) else { return false };
-        let Some(cfg) = c.resolved.clone() else { return false };
+        let Some(c) = self.conns.get(pid).filter(|c| !c.connects_first()) else { return false };
+        let Some(cfg) = c.resolved().cloned() else { return false };
         // Checked again as a connect checks (the environment, the tunnel setting, what the
         // session starts with may have changed since the profile connected): nothing opens,
         // not even the metadata session it lost, without them.
@@ -415,7 +413,8 @@ impl App {
         t.exec.lost_tx = false;
         if lost {
             let label = if lost_tx { Label::QueryReconnectedTx } else { Label::QueryReconnected };
-            self.flash(Notice::new(label, Level::Warning));
+            // Said once it is open.
+            t.exec.reconnects = Some(label);
         }
         true
     }

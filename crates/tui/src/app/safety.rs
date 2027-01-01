@@ -115,7 +115,7 @@ impl App {
         let id = t.profile.filter(|_| t.is_table())?;
         self.not_opening(id).or_else(|| {
             let c = self.conns.get(id).filter(|c| c.connected && t.exec.session.is_none())?;
-            let refused = self.session_checks(c.resolved.as_ref()?).err()?;
+            let refused = self.session_checks(c.resolved()?).err()?;
             Some(refused.render(&self.i18n).to_string())
         })
     }
@@ -343,9 +343,8 @@ impl App {
         if !matches!(self.read_only_context(tab, pid).extensions, ExtensionLookup::Pending) {
             return;
         }
-        let closed = self.conns.get(pid).is_none_or(|c| {
-            c.meta.is_none() && c.connecting.is_none() && (c.resolved.is_none() || c.idle_closed.is_some())
-        });
+        let closed =
+            self.conns.get(pid).is_none_or(|c| c.meta.is_none() && c.connecting.is_none() && c.connects_first());
         if closed {
             self.connect(pid);
         }

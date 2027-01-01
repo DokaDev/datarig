@@ -522,7 +522,7 @@ fn a_reconnect_ends_a_running_tabs_run_once() {
         let pid = h.app.tab().profile.unwrap();
         // The tunnel was lost: the profile is no longer resolved, the tab's session not told yet.
         let c = h.app.conns.entry(pid);
-        c.resolved = None;
+        c.connects_with(None);
         c.connected = false;
         h.ctrl('t');
         h.app.tab_mut().editor = Editor::new("SELECT 2;");
@@ -626,7 +626,7 @@ fn a_run_that_never_starts_leaves_nothing_staged() {
 fn reconnect_from_another_tab(h: &mut Harness) {
     let pid = h.app.tab().profile.unwrap();
     let c = h.app.conns.entry(pid);
-    c.resolved = None;
+    c.connects_with(None);
     c.connected = false;
     h.ctrl('t');
     h.app.tab_mut().editor = Editor::new("SELECT 2;");

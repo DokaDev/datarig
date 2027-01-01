@@ -1720,6 +1720,9 @@ impl App {
         }
         self.keys_after_ddl(id, profile, run_ended, tx_ended);
         if connected {
+            if let Some(label) = self.tabs.get_mut(id).and_then(|t| t.exec.reconnects.take()) {
+                self.flash(Notice::new(label, Level::Warning));
+            }
             self.table_session_ready(id);
             self.send_held(id);
         }

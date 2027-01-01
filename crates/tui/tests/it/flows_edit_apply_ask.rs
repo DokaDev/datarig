@@ -46,13 +46,13 @@ const SQL: &str = "SELECT id, email, nickname FROM shop.users";
 const CHECK_1: &str = r#"SELECT 1 FROM "shop"."users" WHERE "id" OPERATOR(pg_catalog.=) '1' AND "email" OPERATOR(pg_catalog.=) 'a@x' FOR UPDATE NOWAIT"#;
 const UPDATE_1: &str = r#"UPDATE "shop"."users" SET "email" = 'z@x' WHERE "id" OPERATOR(pg_catalog.=) '1' AND "email" OPERATOR(pg_catalog.=) 'a@x' RETURNING *"#;
 
-fn structure(h: &mut Harness, st: TableStructure) {
+pub(super) fn structure(h: &mut Harness, st: TableStructure) {
     let name = h.app.profiles[0].name.clone();
     h.meta_db(&name, DbEvent::Structure { schema: "shop".into(), table: "users".into(), result: Ok(Box::new(st)) });
 }
 
 /// Run the users' query and let its rows come, the grid focused.
-fn answer(h: &mut Harness) {
+pub(super) fn answer(h: &mut Harness) {
     h.app.run(vec![SQL.to_string()]);
     let id = h.app.tab().exec.query_id;
     h.db(DbEvent::Page {
@@ -79,7 +79,7 @@ fn resolved(mut h: Harness, st: TableStructure) -> Harness {
 }
 
 /// `shop.users` whose `name` (NOT NULL, not in the results here) has a default.
-fn named() -> TableStructure {
+pub(super) fn named() -> TableStructure {
     let mut st = users_structure();
     st.columns[2].default = Some("''::text".into());
     st
@@ -141,7 +141,7 @@ fn said(h: &mut Harness) -> Option<Msg> {
 }
 
 /// Type `v` into the cursor's cell.
-fn type_cell(h: &mut Harness, v: &str) {
+pub(super) fn type_cell(h: &mut Harness, v: &str) {
     h.keys("e");
     let n = h.app.tab().cell_edit.as_ref().map_or(0, |e| e.input.text().chars().count());
     for _ in 0..n {

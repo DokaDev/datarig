@@ -260,7 +260,7 @@ pub struct ProfileConn {
     pub keys_retry: Option<KeysRetry>,
     /// The profile with the password of the current attempt: tabs open their query sessions
     /// with it, without asking the password source again.
-    pub resolved: Option<ConnectionConfig>,
+    resolved: Option<ConnectionConfig>,
     /// Statements that wait for the connection, at most one per tab (run once it is
     /// connected, see [`Queued`]).
     pub pending: Vec<Queued>,
@@ -340,6 +340,12 @@ pub struct ProfileConn {
     /// The profile's sessions were closed for being idle (why, for the explorer): the next
     /// action connects again with the password the profile connected with.
     pub idle_closed: Option<Notice>,
+    /// The last attempt connected, and `resolved` is what it connected with. However else an attempt ends,
+    /// this stays false: a password that was refused, or that the user said no to, opens nothing more.
+    pub(super) opened: bool,
+    /// The file has this other password, and the attempt goes on with the one that is here: there can be no
+    /// question ([`super::config_look`]).
+    pub(super) goes_on: Option<datarig_core::config::now::Password>,
 }
 
 impl ProfileConn {
@@ -391,6 +397,8 @@ impl ProfileConn {
             read_only_unconfirmed: None,
             used: None,
             idle_closed: None,
+            opened: false,
+            goes_on: None,
         }
     }
 
@@ -402,6 +410,34 @@ impl ProfileConn {
         let (keep, files) = (std::mem::take(&mut self.keep), std::mem::take(&mut self.files));
         *self = Self::new();
         (self.generation, self.language, self.keep, self.files) = (generation, language, keep, files);
+    }
+
+    /// A run without a session of its own connects first, and opens none by the settings of the last connect:
+    /// there was none, it was closed for being idle, or it did not open. A connect that looks at the config
+    /// file may still ask what to open with.
+    pub(super) fn connects_first(&self) -> bool {
+        self.resolved().is_none() || self.idle_closed.is_some() || self.looking.is_some()
+    }
+
+    /// What the connect goes by, its password too: of the attempt that is on its way or that connected. The one
+    /// way to it: an attempt that ended otherwise leaves nothing, however it ended.
+    pub(super) fn resolved(&self) -> Option<&ConnectionConfig> {
+        let holds = self.opened || self.connecting.is_some() || self.idle_closed.is_some();
+        self.resolved.as_ref().filter(|_| holds)
+    }
+
+    pub(super) fn resolved_mut(&mut self) -> Option<&mut ConnectionConfig> {
+        self.resolved().is_some().then_some(self.resolved.as_mut())?
+    }
+
+    /// [`Self::resolved`], and nothing is left of it here.
+    pub fn take_resolved(&mut self) -> Option<ConnectionConfig> {
+        let holds = self.resolved().is_some();
+        self.resolved.take().filter(|_| holds)
+    }
+
+    pub fn connects_with(&mut self, resolved: Option<ConnectionConfig>) {
+        self.resolved = resolved;
     }
 
     pub fn state(&self) -> NodeState {

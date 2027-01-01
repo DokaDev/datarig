@@ -14,13 +14,16 @@
 //! cannot be shown without a password, or when there is more than fits.
 
 use super::merge::{container, entries, plain, rest};
-use super::now::{Fact, Here, Holds, Verdict, View, facts, judge, shown_less};
+use super::now::{Fact, Here, Holds, PasswordNow, Verdict, View, facts, judge, password, shown_less};
 use super::{Base, Config, ConfigError, part};
 use crate::fault::ConfigItem;
 use crate::profile::ProfileId;
 use crate::profile::session::SessionRef;
 use crate::profile::tunnel::TunnelId;
 use toml_edit::{DocumentMut, Item, Table};
+
+/// The key of the row that tells of a password.
+const PASSWORD: &str = "password";
 
 /// The most lines that are shown.
 const MOST: usize = 12;
@@ -41,6 +44,10 @@ pub enum Values {
     Shown(String, String),
     /// They can hold a password.
     Hidden,
+    /// There is one in the file now, and it is not shown.
+    New,
+    /// There was one, and it is gone.
+    Gone,
 }
 
 /// What the user is asked.
@@ -57,6 +64,20 @@ pub struct Offer {
     then: String,
     /// Then the file says nothing that this process does not know.
     all: bool,
+    /// No item but the connection's own is another one.
+    alone: bool,
+}
+
+impl Offer {
+    /// Only the password is another one: the server, the user, the database and every rule are the same.
+    pub fn password_only(&self) -> bool {
+        self.others.is_empty() && self.rows.iter().all(|r| r.key == PASSWORD)
+    }
+
+    /// Nothing but the connection itself is taken over.
+    pub fn alone(&self) -> bool {
+        self.alone
+    }
 }
 
 /// The texts can hold passwords.
@@ -75,6 +96,8 @@ pub(super) fn offer(known: &View, now: &View, here: &Here) -> Option<Offer> {
     let mut doc = known.doc.clone();
     let table = now.doc.get("connections")?.as_array_of_tables()?.get(is)?.clone();
     *doc.get_mut("connections")?.as_array_of_tables_mut()?.get_mut(was)? = table;
+
+    let connection = doc.to_string();
 
     let c = there.connection;
     let rules = there.policies.get(c.policy.as_deref()).ok()?;
@@ -133,9 +156,21 @@ pub(super) fn offer(known: &View, now: &View, here: &Here) -> Option<Offer> {
         known.written[i].id.as_ref()?;
         others.push(known.here(i).connection.id);
     }
-    let rows = rows(&facts(here), &facts(&mine), here, &mine)?;
-    let all = rest(&doc) == rest(&now.doc);
-    (!rows.is_empty() && rows.len() <= MOST).then(|| Offer { rows, others, tunnel, was: known.text.clone(), then, all })
+    let mut rows = rows(&facts(here), &facts(&mine), here, &mine)?;
+    if let Some(p) = password(known, now, here) {
+        if !p.clear {
+            return None;
+        }
+        let values = match p.is {
+            PasswordNow::Another => Values::Hidden,
+            PasswordNow::New => Values::New,
+            PasswordNow::Gone | PasswordNow::Moved => Values::Gone,
+        };
+        rows.push(Row { key: PASSWORD.into(), values, looser: false });
+    }
+    let (all, alone) = (rest(&doc) == rest(&now.doc), then == connection);
+    let was = known.text.clone();
+    (!rows.is_empty() && rows.len() <= MOST).then_some(Offer { rows, others, tunnel, was, then, all, alone })
 }
 
 /// The item `name` of `kind` as `from` has it, into `doc`.

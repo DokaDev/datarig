@@ -388,7 +388,7 @@ impl App {
         self.close_tunnel(id);
         self.drop_tunnel_asks(id);
         let c = self.conns.entry(id);
-        let resolved = c.resolved.take();
+        let resolved = c.take_resolved();
         let catalog = std::mem::take(&mut c.catalog);
         let keys = std::mem::replace(&mut c.keys, super::conn::Keys::Unknown);
         let (expanded, language) = (c.expanded, c.language);
@@ -403,7 +403,8 @@ impl App {
         };
         let c = self.conns.entry(id);
         c.reset();
-        (c.resolved, c.catalog, c.keys, c.language) = (resolved, catalog, keys, language);
+        (c.catalog, c.keys, c.language) = (catalog, keys, language);
+        c.connects_with(resolved);
         c.expand_on_connect = expanded;
         c.idle_closed = Some(m.clone());
         self.cursor_off_profile(id);

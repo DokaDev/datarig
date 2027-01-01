@@ -9,7 +9,7 @@
 
 use super::*;
 use datarig_core::config::look::{Ask, Known, Looker, Reader, Refused, Reply};
-use datarig_core::config::now::Change;
+use datarig_core::config::now::{Change, Password, PasswordNow};
 use datarig_core::config::take::Offer;
 use datarig_core::fault::FaultKind;
 use datarig_core::profile::tunnel::TunnelPreset;
@@ -37,6 +37,11 @@ pub(super) enum Look {
     Done(Reply),
     /// To be waited for on a task.
     Wait(Looking),
+}
+
+/// The file has a password that is surely not the one of this window.
+fn another(p: &Password) -> bool {
+    p.clear && matches!(p.is, PasswordNow::Another | PasswordNow::New)
 }
 
 pub(super) fn known(base: &config::Base) -> Known {
@@ -86,10 +91,41 @@ impl App {
         match (&self.tx, self.config_looker.clone()) {
             (None, _) => {
                 let mut answers = Reader::new(path.clone(), self.config_known.clone()).answer(&[&ask]);
-                Look::Done(answers.pop().unwrap_or((Err(Refused::NoAnswer), None)))
+                Look::Done(answers.pop().unwrap_or(Refused::NoAnswer.into()))
             }
             (Some(_), Some(looker)) => Look::Wait(Box::pin(async move { looker.look(ask).await })),
-            (Some(_), None) => Look::Done((Err(Refused::NoAnswer), None)),
+            (Some(_), None) => Look::Done(Refused::NoAnswer.into()),
+        }
+    }
+
+    /// The look right before a login with connection `c`, for every session and test: the one place that lets
+    /// a password out. With another one in the file, the one that is here opens nothing more, but while the
+    /// connection stands, or where a connect found that it cannot ask ([`Self::on_looked`]). A session of a tab
+    /// that is left, a dialog or a job that wants one is no connection that stands.
+    pub(super) fn look_at_the_door(&self, c: &ConnectionConfig, form: bool) -> Look {
+        let conn = self.conns.get(c.id);
+        let connected = conn.is_some_and(|c| c.connected);
+        let goes_on = conn.and_then(|c| c.goes_on.clone());
+        let judge = move |mut reply: Reply| {
+            let refuse = |p: &Password| another(p) && !connected && goes_on.as_ref() != Some(p);
+            if reply.answer.is_ok() && reply.password.as_ref().is_some_and(refuse) {
+                reply = Refused::Password.into();
+            }
+            reply
+        };
+        match self.look(c, form, false) {
+            Look::None => Look::None,
+            Look::Done(reply) => Look::Done(judge(reply)),
+            Look::Wait(answer) => {
+                let (tx, profile) = (self.tx.clone(), c.id);
+                Look::Wait(Box::pin(async move {
+                    let mut reply = judge(answer.await);
+                    if let (Ok(_), Some(password), Some(tx)) = (&reply.answer, reply.password.take(), tx) {
+                        let _ = tx.send(AppEvent::ConfigPassword { profile, password });
+                    }
+                    reply
+                }))
+            }
         }
     }
 
@@ -125,34 +161,51 @@ impl App {
     }
 
     /// The look for the current attempt of profile `id` answered.
-    pub(super) fn on_looked(&mut self, id: ProfileId, (answer, offer): Reply) {
+    pub(super) fn on_looked(&mut self, id: ProfileId, Reply { answer, password, offer }: Reply) {
         let Some((step, user)) = self.conns.get_mut(id).and_then(|c| c.looking.take()) else { return };
-        match answer {
+        if let (Step::Take(shown), Some(now)) = (&step, &offer)
+            && shown == now
+        {
+            return self.as_the_user(user, |app| app.take_over(id, now));
+        }
+        // Another password alone is asked about where it can be taken over. Else it opens with the one that is
+        // here: the server and the rules are the same.
+        let asks = offer.as_ref().is_some_and(|o| self.could_take(id, o));
+        let name = self.profile(id).map(|p| p.name.clone()).unwrap_or_default();
+        let m = match answer {
+            Err(refused) => self.not_opened_notice(&name, &refused),
+            Ok(_) if asks => {
+                let reason = self.i18n.label(Label::ConfigNowPassword).to_string();
+                Notice::new(Msg::ConfigNowRefused { name, reason }, Level::Error)
+            }
+            // The yes was to another password than the one that is here.
+            Ok(_) if matches!(step, Step::Take(_)) && password.is_some() => {
+                Notice::new(Label::ConfigTakeMoved, Level::Warning)
+            }
+            // Sessions of it are still there: only the user's own disconnect makes room for the question.
+            Ok(_) if self.open_on(id) && password.as_ref().is_some_and(another) => {
+                self.not_opened_notice(&name, &Refused::Password)
+            }
             Ok(change) => {
                 if let Some(change) = change {
                     self.say_looser(id, &change);
                 }
-                self.as_the_user(user, |app| app.go_on(id, step));
-            }
-            Err(refused) => {
-                if let (Step::Take(shown), Some(now)) = (&step, &offer)
-                    && shown == now
-                {
-                    return self.as_the_user(user, |app| app.take_over(id, now));
+                if let Some(password) = password {
+                    self.conns.entry(id).goes_on = Some(password.clone());
+                    self.say_password(id, password);
                 }
-                let c = self.conns.entry(id);
-                let wanted = (c.console, c.expand_on_connect);
-                let name = self.profile(id).map(|p| p.name.clone()).unwrap_or_default();
-                let m = self.not_opened_notice(&name, &refused);
-                self.close_tunnel_for_attempt(id);
-                self.attempt_failed(id, m.clone());
-                self.status = Some(m.clone());
-                // Over what a reconnect just said of the disconnect.
-                self.flash(m.clone());
-                if let Some(offer) = offer {
-                    self.offer_file(id, offer, wanted, &m);
-                }
+                return self.as_the_user(user, |app| app.go_on(id, step));
             }
+        };
+        let c = self.conns.entry(id);
+        let wanted = (c.console, c.expand_on_connect);
+        self.close_tunnel_for_attempt(id);
+        self.attempt_failed(id, m.clone());
+        self.status = Some(m.clone());
+        // Over what a reconnect just said of the disconnect.
+        self.flash(m.clone());
+        if let Some(offer) = offer {
+            self.offer_file(id, offer, wanted, &m);
         }
     }
 
@@ -184,7 +237,7 @@ impl App {
 
     /// Asks whether connection `id` shall open with the settings of the file (`why` it was refused). Only
     /// where nothing of this window is lost or left on the old ones: no change that is not saved, no cell
-    /// edits, and nothing open on what changes with it. A connection that is in the way is named.
+    /// edits (for more than a password), and nothing open on what changes with it. A connection that is in the way is named.
     fn offer_file(&mut self, id: ProfileId, offer: Box<Offer>, wanted: (Option<bool>, bool), why: &Notice) {
         self.offered.retain(|(of, ..)| *of != id);
         if !self.may_take(id, &offer) {
@@ -229,20 +282,40 @@ impl App {
         self.overlays.push_own(ask, false);
     }
 
-    /// Nothing that was changed here is unsaved, nor are cells of a tab that goes with it.
+    /// Nothing that was changed here is lost by it.
     fn may_take(&mut self, id: ProfileId, offer: &Offer) -> bool {
+        !self.in_use(id) && self.all_saved_for(id, offer)
+    }
+
+    /// [`Self::offer_file`] would ask, once the attempt that is on its way is given up.
+    fn could_take(&mut self, id: ProfileId, offer: &Offer) -> bool {
+        !self.open_on(id) && !offer.others.iter().any(|o| self.in_use(*o)) && self.all_saved_for(id, offer)
+    }
+
+    fn all_saved_for(&mut self, id: ProfileId, offer: &Offer) -> bool {
         let with = |p: Option<ProfileId>| p.is_some_and(|p| p == id || offer.others.contains(&p));
         let edits: u64 = self.tabs.iter().filter(|t| with(t.profile)).map(|t| self.pending_in(Some(t.id))).sum();
-        edits == 0
-            && !self.migrating
-            && !self.in_use(id)
-            && self.on_config(|base, settings, profiles| base.all_saved(settings, profiles))
+        if self.migrating {
+            return false;
+        }
+        // Another password changes nothing that an edit or another change stands on. One of the connection itself is
+        // different: the password in the file may be for a server that this window has changed.
+        let (only, key) = (offer.password_only(), id.to_string());
+        (edits == 0 || only)
+            && self.on_config(|base, settings, profiles| match only && offer.alone() {
+                true => base.saved(&key, settings, profiles),
+                false => base.all_saved(settings, profiles),
+            })
     }
 
     /// Something of profile `id` is open, or on its way.
     fn in_use(&self, id: ProfileId) -> bool {
-        !matches!(self.conns.state(id), NodeState::Disconnected | NodeState::Failed)
-            || self.tabs.iter().any(|t| t.profile == Some(id) && t.exec.session.is_some())
+        !matches!(self.conns.state(id), NodeState::Disconnected | NodeState::Failed) || self.open_on(id)
+    }
+
+    /// A tab, an import or an export has something open on profile `id`.
+    fn open_on(&self, id: ProfileId) -> bool {
+        self.tabs.iter().any(|t| t.profile == Some(id) && t.exec.session.is_some())
             || self.import().is_some_and(|i| i.profile == id)
             || self.tables_exporting_on(id)
     }
@@ -260,6 +333,8 @@ impl App {
                 (Values::Shown(a, b), false) => Msg::ConfigTakeRow { key, here: clean(a), there: clean(b) },
                 (Values::Shown(a, b), true) => Msg::ConfigTakeRowLooser { key, here: clean(a), there: clean(b) },
                 (Values::Hidden, _) => Msg::ConfigTakeRowHidden { key },
+                (Values::New, _) => Msg::ConfigTakeRowNew { key },
+                (Values::Gone, _) => Msg::ConfigTakeRowGone { key },
             };
             self.i18n.msg(&m).to_string()
         };
@@ -308,9 +383,33 @@ impl App {
         for p in offer.others.iter().chain([&id]) {
             self.forget_for_file(*p);
         }
-        self.take_folders(&cfg.folders);
         let name = new.name.clone();
+        let folder = new.folder_path();
         self.profiles[at] = new;
+        if offer.alone() {
+            // What else was changed here, and may not be saved yet, stays.
+            if let Some(f) = folder {
+                self.folders.insert(&f);
+            }
+        } else {
+            self.take_items(&cfg, offer);
+        }
+        self.keep();
+        self.set_unread(self.config_base.unread().to_vec());
+        for p in offer.others.iter().chain([&id]) {
+            self.sync_profile_tabs(*p);
+        }
+        // In place of why it was refused.
+        self.show_status(Notice::new(Msg::ConnConnecting { name: name.clone() }, Level::Info));
+        let done = Notice::new(Msg::ConfigTakeDone { name }, Level::Info);
+        self.notices.push(done.clone());
+        self.flash(done);
+        self.go_on(id, Step::Password(None));
+    }
+
+    /// The folders, the environments, the tunnels and the Startup SQL of `cfg`, as `offer` has them.
+    fn take_items(&mut self, cfg: &config::Config, offer: &Offer) {
+        self.take_folders(&cfg.folders);
         for e in cfg.policies.environments() {
             match self.policies.environments_mut().iter_mut().find(|x| x.name == e.name) {
                 // The same one: what is open on it by its id stays.
@@ -340,17 +439,6 @@ impl App {
             }
         }
         self.session_checks = super::sessions::Checks::of(&self.session_presets);
-        self.keep();
-        self.set_unread(self.config_base.unread().to_vec());
-        for p in offer.others.iter().chain([&id]) {
-            self.sync_profile_tabs(*p);
-        }
-        // In place of why it was refused.
-        self.show_status(Notice::new(Msg::ConnConnecting { name: name.clone() }, Level::Info));
-        let done = Notice::new(Msg::ConfigTakeDone { name }, Level::Info);
-        self.notices.push(done.clone());
-        self.flash(done);
-        self.go_on(id, Step::Password(None));
     }
 
     /// The folders of the file, each open or closed as it was here.
@@ -380,8 +468,9 @@ impl App {
         self.save_on_connect = self.save_on_connect.take().filter(|(of, _)| *of != id);
         self.tunnel_saves.remove(&id);
         self.config_looser.retain(|(of, _)| *of != id);
+        self.config_passwords.remove(&id);
         if let Some(c) = self.conns.get_mut(id) {
-            c.resolved = None;
+            c.connects_with(None);
             c.idle_closed = None;
             c.tunnel_wait = None;
         }
@@ -403,6 +492,7 @@ impl App {
             Refused::Missing => Label::ConfigNowMissing.into(),
             Refused::Emptied => Label::ConfigNowEmptied.into(),
             Refused::NoAnswer => Label::ConfigNowNoAnswer.into(),
+            Refused::Password => Label::ConfigNowPasswordRefused.into(),
             Refused::Unreadable(f) => {
                 Msg::ConfigNowUnreadable { error: self.reason_text(&super::persist::fault_reason(f)) }
             }
@@ -426,13 +516,38 @@ impl App {
         }
     }
 
+    /// The file has another password for profile `id`, and the one that is here is used: in Messages, once for
+    /// each change.
+    pub(super) fn say_password(&mut self, id: ProfileId, password: Password) {
+        let Some(name) = self.profile(id).map(|p| p.name.clone()) else { return };
+        let m = match password.is {
+            // It is in a store now.
+            PasswordNow::Moved => return,
+            PasswordNow::Gone => Msg::ConfigNowPasswordGone { name },
+            // Connected again, it is asked about. Where it is not, only a restart takes the new one.
+            _ if password.clear && self.conns.is_connected(id) => Msg::ConfigNowPasswordKept { name },
+            _ => Msg::ConfigNowPasswordRestart { name },
+        };
+        // Once for a change, and again when it is something else that helps.
+        let said = (password, m.clone());
+        if self.config_passwords.insert(id, said.clone()).as_ref() != Some(&said) {
+            self.notices.push(Notice::new(m, Level::Warning));
+        }
+    }
+
     /// The look before a test of `cfg`: `Err` when it was refused at once and said, else what its task
     /// waits for first.
     pub(super) fn look_before_test(&mut self, cfg: &ConnectionConfig) -> Result<Option<Looking>, ()> {
         let form = self.overlays.form().is_some();
-        match self.look(cfg, form, false) {
-            Look::None | Look::Done((Ok(_), _)) => Ok(None),
-            Look::Done((Err(refused), _)) => {
+        match self.look_at_the_door(cfg, form) {
+            Look::None => Ok(None),
+            Look::Done(Reply { answer: Ok(_), password, .. }) => {
+                if let Some(password) = password {
+                    self.say_password(cfg.id, password);
+                }
+                Ok(None)
+            }
+            Look::Done(Reply { answer: Err(refused), .. }) => {
                 let text = self.not_opened_notice(&cfg.name, &refused).render(&self.i18n).to_string();
                 self.test_refused(text);
                 Err(())
@@ -454,7 +569,7 @@ impl App {
 /// Whether test `seq` of `name` may go on; else the app is told.
 pub(super) async fn test_may(look: Option<Looking>, seq: u64, name: &str, tx: &UnboundedSender<AppEvent>) -> bool {
     let Some(look) = look else { return true };
-    let (Err(refused), _) = look.await else { return true };
+    let Err(refused) = look.await.answer else { return true };
     let _ = tx.send(AppEvent::TestRefused { seq, name: name.to_string(), refused });
     false
 }

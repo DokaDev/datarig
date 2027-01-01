@@ -497,6 +497,31 @@ fn pairs(text: &str) -> Option<Vec<ConninfoPair>> {
     (!all.is_empty() && all.iter().all(known)).then_some(all)
 }
 
+/// The passwords of connection string `text`, decoded, each after the name of its option: to be compared, and
+/// never shown. `None` when it is not known for certain, so that they cannot be told from the rest.
+pub fn passwords(text: &str) -> Option<Vec<(String, String)>> {
+    if !certain(text) {
+        return None;
+    }
+    let mut out: Vec<(String, String)> = match url(text) {
+        Some(u) => {
+            let login = u.password_at().zip(u.login.as_ref()).map(|(i, l)| {
+                let colon = if u.text[i..].starts_with(':') { 1 } else { 3 };
+                (String::new(), decode_lossy(&u.text[i + colon..l.end]))
+            });
+            let of = |o: &Range<usize>| u.text[o.clone()].split_once('=');
+            let options = u.options.iter().filter(|o| u.option(o) != Some(false)).filter_map(of);
+            login.into_iter().chain(options.map(|(k, v)| (decode_lossy(k), decode_lossy(v)))).collect()
+        }
+        None => {
+            let all = conninfo(text)?.into_iter().filter(|p| holds_password(&p.key) != Some(false));
+            all.map(|p| (p.key, p.value)).collect()
+        }
+    };
+    out.retain(|(_, password)| !password.is_empty());
+    Some(out)
+}
+
 /// Whether every part of connection string `text` is known for certain, so that an error may name one.
 pub fn certain(text: &str) -> bool {
     match url(text) {

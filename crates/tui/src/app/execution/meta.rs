@@ -24,7 +24,7 @@ impl App {
         if known.is_some_and(|(_, open)| open) {
             return;
         }
-        let Some(cfg) = self.conns.get(id).filter(|c| c.connected).and_then(|c| c.resolved.clone()) else { return };
+        let Some(cfg) = self.conns.get(id).filter(|c| c.connected).and_then(|c| c.resolved().cloned()) else { return };
         // Checked as a connect checks (the profile may have changed since it connected): when
         // they fail it ends as a failed open does (what waited for it stops, the picker and the
         // explorer say why), and opens again on the next use.

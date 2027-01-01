@@ -225,7 +225,7 @@ impl App {
     /// A start-up statement of profile `pid`'s query session failed (`index` from 0, as the
     /// driver counts): which one, from where, and the server's words.
     pub(super) fn session_failed_text(&self, pid: Option<ProfileId>, index: usize, sql: &str, error: &str) -> String {
-        let cfg = pid.and_then(|p| self.conns.get(p).and_then(|c| c.resolved.as_ref()).or(self.profile(p)));
+        let cfg = pid.and_then(|p| self.conns.get(p).and_then(|c| c.resolved()).or(self.profile(p)));
         let name = cfg.map(|c| c.name.clone()).unwrap_or_default();
         let plan = cfg.and_then(|c| self.session_plan_of(c).ok());
         let statement = match plan.as_ref().and_then(|p| p.statement_source(index)) {
@@ -239,7 +239,7 @@ impl App {
     /// A PostgreSQL query session behind a pooler sets its start-up statements per transaction;
     /// `refused` (indexes from 0) were not sent at all.
     pub(super) fn session_per_transaction_notice(&self, pid: Option<ProfileId>, refused: &[usize]) -> Notice {
-        let cfg = pid.and_then(|p| self.conns.get(p).and_then(|c| c.resolved.as_ref()).or(self.profile(p)));
+        let cfg = pid.and_then(|p| self.conns.get(p).and_then(|c| c.resolved()).or(self.profile(p)));
         let name = cfg.map(|c| c.name.clone()).unwrap_or_default();
         if refused.is_empty() {
             return Notice::new(Msg::SessionPerTransaction { name }, Level::Info);
@@ -694,7 +694,7 @@ impl App {
         };
         if let Err(fault) = self.try_persist() {
             for id in moved {
-                if let Some(r) = self.conns.get_mut(id).and_then(|c| c.resolved.as_mut()) {
+                if let Some(r) = self.conns.get_mut(id).and_then(|c| c.resolved_mut()) {
                     r.session = SessionRef::Named(renamed.clone().unwrap_or_default());
                 }
             }
@@ -741,7 +741,7 @@ impl App {
         }
         let mut moved = Vec::new();
         for (id, c) in self.conns.iter_mut() {
-            if let Some(r) = c.resolved.as_mut().filter(|r| named(&r.session)) {
+            if let Some(r) = c.resolved_mut().filter(|r| named(&r.session)) {
                 r.session = SessionRef::Named(to.to_string());
                 moved.push(id);
             }
@@ -847,7 +847,7 @@ impl App {
         let connected: Vec<ProfileId> = candidates
             .iter()
             .copied()
-            .filter(|id| self.conns.get(*id).is_some_and(|c| c.connected && c.resolved.is_some()))
+            .filter(|id| self.conns.get(*id).is_some_and(|c| c.connected && c.resolved().is_some()))
             .collect();
         match connected.as_slice() {
             [] => {
@@ -895,7 +895,7 @@ impl App {
     /// then closed.
     pub(super) fn run_session_test(&mut self, p: SessionPreset, pid: ProfileId) {
         self.clear_test();
-        let Some(mut cfg) = self.conns.get(pid).and_then(|c| c.resolved.clone()) else { return };
+        let Some(mut cfg) = self.conns.get(pid).and_then(|c| c.resolved().cloned()) else { return };
         // The connection is reached as a connect would (its environment, its tunnel setting).
         if let Err(m) = self.reach_checks(&cfg) {
             return self.test_refused(m.render(&self.i18n).to_string());

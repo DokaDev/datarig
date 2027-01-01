@@ -206,7 +206,7 @@ impl App {
     /// What profile `profile`'s monitor may do: its environment as it connected or as it is
     /// now is read-only (one that cannot be read counts as read-only), or it is not connected.
     fn monitor_read_only(&self, profile: ProfileId) -> bool {
-        self.conns.get(profile).and_then(|c| c.resolved.as_ref()).is_none_or(|cfg| self.session_read_only(cfg))
+        self.conns.get(profile).and_then(|c| c.resolved()).is_none_or(|cfg| self.session_read_only(cfg))
     }
 
     /// The query tab of profile `profile` whose own session row `row` is: its session said it
@@ -221,7 +221,7 @@ impl App {
         if row.monitor || row.kind != datarig_core::monitor::SessionKind::Client {
             return None;
         }
-        let user = self.conns.get(profile).and_then(|c| c.resolved.as_ref()).map(|c| c.user.as_str());
+        let user = self.conns.get(profile).and_then(|c| c.resolved()).map(|c| c.user.as_str());
         if user.filter(|u| !u.is_empty()).is_some_and(|u| row.user.as_deref() != Some(u)) {
             return None;
         }

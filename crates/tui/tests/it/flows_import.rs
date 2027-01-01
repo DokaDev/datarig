@@ -26,13 +26,13 @@ use std::time::{Duration, Instant};
 const WAIT: Duration = Duration::from_secs(10);
 
 /// `id`, `email`, `name`, `nickname` of `shop.users` (`profile` is a jsonb); no trigger.
-fn table() -> TableStructure {
+pub(super) fn table() -> TableStructure {
     let mut s = users_structure();
     s.triggers.clear();
     s
 }
 
-fn facts(structure: TableStructure) -> ImportFacts {
+pub(super) fn facts(structure: TableStructure) -> ImportFacts {
     let kind = |t: &str| match t {
         "bigint" => "int8",
         "jsonb" => "jsonb",

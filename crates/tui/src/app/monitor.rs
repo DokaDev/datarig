@@ -1151,7 +1151,7 @@ impl App {
     /// Open tab `id`'s monitor connection on profile `profile` (connected), once
     /// [`App::session_checks`] pass (else the tab says why).
     fn monitor_open(&mut self, id: TabId, profile: ProfileId) {
-        let Some(cfg) = self.conns.get(profile).filter(|c| c.connected).and_then(|c| c.resolved.clone()) else {
+        let Some(cfg) = self.conns.get(profile).filter(|c| c.connected).and_then(|c| c.resolved().cloned()) else {
             return;
         };
         if let Err(n) = self.session_checks(&cfg) {

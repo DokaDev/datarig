@@ -456,6 +456,7 @@ fn the_next_statement_after_a_lost_tunnel_connects_again() {
     tunnel(&mut h, id, generation, TunnelEvent::Opened(Arc::new(FakeTunnel::default())));
     h.db(DbEvent::Connected);
     assert_eq!(executed(&mut h), [["select 1"]], "only the new statement, once");
+    h.tab_db(0, DbEvent::Connected);
     let status = h.status(160, 24);
     assert!(status.contains("the transaction that was open is gone"), "{status}");
 }

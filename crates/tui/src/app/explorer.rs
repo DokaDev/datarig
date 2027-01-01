@@ -1248,7 +1248,7 @@ impl App {
             R::DatabasesNote(id) => toggle(matches!(self.conns.get(*id).map(|c| &c.databases), Some(Some(Err(_))))),
             // The database's session opens again (`ensure_aux`), unless it is open.
             R::DatabaseNote(id, db) => toggle(
-                self.conns.get(*id).is_some_and(|c| c.connected && c.resolved.is_some())
+                self.conns.get(*id).is_some_and(|c| c.connected && c.resolved().is_some())
                     && self.conns.aux(*id, db).is_none_or(|a| a.session.is_none()),
             ),
             R::ConnectionsHeader

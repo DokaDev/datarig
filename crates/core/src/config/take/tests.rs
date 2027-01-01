@@ -326,3 +326,53 @@ fn a_save_after_it_sees_no_change_here() {
     assert!(c.base.taken(&offered(&now).unwrap()).is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The password is a line of its own, beside what else changes. It is taken over, and never shown.
+#[test]
+fn another_password_is_a_line_without_it() {
+    let of = |dsn: &str| {
+        format!(
+            "version = 2\n[[connections]]\nid = \"8f0c6d1e-2b4a-4c1e-9a53-0d1f6a7b2c01\"\nname = \"x\"\ndsn = \"{dsn}\"\n"
+        )
+    };
+    let offer = |a: &str, b: &str| {
+        let known = view(&of(a));
+        offer(&known, &view(&of(b)), &known.here(0))
+    };
+    let hidden = |values| Row { key: "password".into(), values, looser: false };
+    let o = offer("host=a user=u password=zzOLD", "host=a user=u password=zzNEW").unwrap();
+    assert_eq!(o.rows, [hidden(Values::Hidden)]);
+    assert!(!format!("{o:?}").contains("zz"), "{o:?}");
+    assert!(o.then.contains("zzNEW"));
+    let o = offer("postgres://u:zzOLD@a,b/d", "postgres://u:zzNEW@a,c/d").unwrap();
+    assert_eq!(o.rows, [row("dsn", "postgres://u@a,b/d", "postgres://u@a,c/d", false), hidden(Values::Hidden)]);
+    let o = offer("host=a user=u password=zzOLD", "host=b user=u").unwrap();
+    assert_eq!(o.rows.last(), Some(&hidden(Values::Gone)));
+    let o = offer("host=a user=u", "host=a user=u password=zzNEW").unwrap();
+    assert_eq!(o.rows, [hidden(Values::New)]);
+    // Which part is the password cannot be told.
+    let unclear = |p: &str| format!("postgres://u:1/{p}@a/d?application_name=x");
+    assert_eq!(offer(&unclear("zzOLD"), &unclear("zzNEW")), None);
+}
+
+/// A password that is alone changes nothing that this window stands on. With an environment, a tunnel or the server it
+/// does, also with what only shows.
+#[test]
+fn a_password_alone_is_told_from_one_with_more() {
+    let new = with("policy = \"prod\"\n", "policy = \"prod\"\npassword = \"zzNEW\"\n");
+    let o = offered(&new).unwrap();
+    assert!(o.password_only() && o.alone(), "{o:?}");
+    for (more, only) in [
+        (new.replace("# The live ones.\n[policy.prod]\n", "[policy.prod]\nbadge = \"LIVE\"\n"), true),
+        (new.replace("port = 5432", "port = 6432"), false),
+        (new.replace("read_only = true", "read_only = false"), false),
+        (new.replace("host = \"bastion\"", "host = \"elsewhere\""), false),
+    ] {
+        assert_ne!(more, new);
+        let o = offered(&more).unwrap();
+        assert_eq!(o.password_only(), only, "{o:?}");
+        assert!(!only || !o.alone(), "{o:?}");
+    }
+    // Not of this connection.
+    assert!(offered(&new.replace("[policy.dev]", "[policy.dev]\nread_only = true")).unwrap().alone());
+}

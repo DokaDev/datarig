@@ -455,10 +455,10 @@ fn results_arriving_for_a_waiting_zoom_take_the_focus() {
     h.app.tabs.active_mut().pane.zoom = Some(Focus::Results);
     // The password not read yet (a keychain read off the UI thread): the run is queued.
     let id = h.app.profiles[0].id;
-    let profile = h.app.conns.entry(id).resolved.take();
+    let profile = h.app.conns.entry(id).take_resolved();
     h.ctrl('e');
     assert_eq!((h.app.tab().ran, h.app.zoomed()), (false, None), "the run waits");
-    h.app.conns.entry(id).resolved = profile;
+    h.app.conns.entry(id).connects_with(profile);
     h.db(datarig_core::driver::DbEvent::Connected);
     assert!(h.app.tab().ran, "the queued run started");
     assert_eq!(h.app.zoomed(), Some(Focus::Results));
@@ -497,9 +497,9 @@ fn a_focus_given_by_an_event_does_not_end_the_next_tabs_zoom() {
     assert_eq!(h.app.tabs.active_index(), 0);
     h.app.tabs.active_mut().pane.zoom = Some(Focus::Results);
     let id = h.app.profiles[0].id;
-    let profile = h.app.conns.entry(id).resolved.take();
+    let profile = h.app.conns.entry(id).take_resolved();
     h.ctrl('e');
-    h.app.conns.entry(id).resolved = profile;
+    h.app.conns.entry(id).connects_with(profile);
     h.db(datarig_core::driver::DbEvent::Connected);
     assert_eq!(h.app.focus, Focus::Results, "the event focused the zoomed results");
     h.key_mod(KeyCode::PageDown, KeyModifiers::CONTROL);
