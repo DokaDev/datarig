@@ -836,6 +836,13 @@ impl App {
         }
     }
 
+    /// The session that read the active tab's shown rows is there no more.
+    fn edit_session_gone(&self) -> bool {
+        let t = self.tab();
+        let bound = rows_of(t).and_then(|rs| rs.edit.bound.as_ref());
+        t.exec.session.is_none() || bound.is_some_and(|b| b.session != t.exec.generation)
+    }
+
     /// [`App::edit_gate`] without saying anything: else what says why not, and its few words
     /// for a menu (nothing without a row result).
     fn edit_check(&self) -> Result<(ProfileId, EditFormat, Bound), Option<Box<Off>>> {

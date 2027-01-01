@@ -16,6 +16,7 @@
 "edit.shown_back" = "The change is gone (undo brings it back): the stored value shows as this very text but is of another kind (bytes, or text that spells them)"
 "edit.connection_changed" = "The connection changed since these rows were read; run the query again"
 "edit.connection_changed_pending" = "Connection changed: copy the changes as SQL ({key}, then {copy}), then run the query again"
+"edit.connection_changed_pending_short" = "Copy the changes first: {key}, then {copy}"
 "edit.why.not_connected" = "the tab's connection is not open"
 "edit.why.read_only" = "the connection's environment is read-only"
 "edit.why.no_format" = "this connection type can't edit data"

@@ -198,11 +198,13 @@ impl App {
             Planned::Sent(steps) => return self.copy_steps(steps),
             _ => m.problems.len() as u64,
         };
-        let msg = match n {
+        let msg = match (n, self.edit_check()) {
             // On another session than the one that read them they are not counted.
-            0 if self.edit_check().is_err() => Label::ChangesCopyNotCountable.into(),
-            0 => Label::ChangesCopyCounting.into(),
-            count => Msg::ChangesCopyNotFinal { count },
+            (0, _) if self.edit_session_gone() => Label::ChangesCopyNotCountable.into(),
+            // Nor while the changes can't be applied for another reason, which is said.
+            (0, Err(Some(off))) => return self.flash(off.notice),
+            (0, _) => Label::ChangesCopyCounting.into(),
+            (count, _) => Msg::ChangesCopyNotFinal { count },
         };
         self.flash(Notice::new(msg, Level::Info));
     }

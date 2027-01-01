@@ -14,6 +14,7 @@
 "edit.shown_back" = "적용 전 변경이 사라졌습니다(되돌리기로 복구). 저장된 값은 입력한 텍스트와 똑같이 표시되지만 다른 종류의 값(바이트, 또는 바이트처럼 보이는 텍스트)입니다"
 "edit.connection_changed" = "이 행을 읽은 뒤 연결이 바뀌었습니다. 쿼리를 다시 실행하세요"
 "edit.connection_changed_pending" = "연결이 바뀌었습니다: 변경 사항을 SQL로 복사한 뒤({key}, 그다음 {copy}) 쿼리를 다시 실행하세요"
+"edit.connection_changed_pending_short" = "먼저 변경 사항 복사: {key}, 그다음 {copy}"
 "edit.why.not_connected" = "탭의 연결이 열려 있지 않습니다"
 "edit.why.read_only" = "이 연결 환경은 읽기 전용입니다"
 "edit.why.no_format" = "이 연결 유형에서는 데이터를 편집할 수 없습니다"

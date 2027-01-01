@@ -714,6 +714,11 @@ fn changes_left_by_a_session_that_is_gone_are_copied_as_the_message_says() {
     h.command("apply");
     let text = h.app.transient.as_ref().map(|(n, _)| n.render(&h.app.i18n).to_string()).unwrap_or_default();
     assert_eq!(text, "Connection changed: copy the changes as SQL (Space d p, then c), then run the query again");
+    // The keys are there in a narrow window too.
+    for w in [80, 90, 100] {
+        let bar = screen(&mut h, w, 24);
+        assert!(bar.contains("Space d p, then c"), "{w} columns:\n{bar}");
+    }
     h.key(KeyCode::Char(' '));
     h.keys("dp");
     assert_eq!(h.app.key_context(), Ctx::Changes);
@@ -753,4 +758,18 @@ fn rows_that_can_no_longer_be_counted_are_said_so() {
             true => assert!(clip.last().is_some_and(|c| c.contains("UPDATE")), "{:?}", said(&mut h)),
         }
     }
+}
+
+/// Rows that are not counted as the changes can't be applied for another reason: that is said, not that their session
+/// is gone.
+#[test]
+fn rows_not_counted_for_another_reason_say_that_one() {
+    let mut h = by_values(Lang::En);
+    type_cell(&mut h, "z@x");
+    h.key(KeyCode::Char(' '));
+    h.keys("dp");
+    h.app.transient = None;
+    h.app.profiles[0].policy = Some("nowhere".into());
+    h.keys("c");
+    assert!(matches!(said(&mut h), Some(Msg::EnvironmentNotFound { .. })));
 }

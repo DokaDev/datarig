@@ -238,6 +238,11 @@ impl App {
     }
 
     pub(super) fn flash(&mut self, m: Notice) {
+        // Said from many places, and it names keys that a narrow bar would cut.
+        if let Msg::EditConnectionChangedPending { key, copy } = &m.msg {
+            let short = Msg::EditConnectionChangedPendingShort { key: key.clone(), copy: copy.clone() };
+            self.transient_shorter = Some((m.msg.clone(), vec![short]));
+        }
         self.transient = Some((m, Instant::now()));
     }
 
