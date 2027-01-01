@@ -531,6 +531,12 @@ impl MonitorTab {
         }
     }
 
+    /// The view shows sessions that an action may be on, with no server pane over them: nothing is done on a
+    /// row the user cannot see.
+    pub(crate) fn acts_here(&self) -> bool {
+        matches!(self.view, MonitorView::Sessions | MonitorView::Locks) && self.server_info.is_none()
+    }
+
     /// Session `id` of the latest read.
     pub fn session(&self, id: i64) -> Option<&SessionRow> {
         self.snapshot.as_ref()?.sessions.as_ref()?.rows.get(*self.by_id.get(&id)?)
@@ -1706,8 +1712,8 @@ impl App {
         self.flash(done);
     }
 
-    /// A right click in the Monitor tab at (`x`, `y`): on a row of the session list, that row is
-    /// selected (the menu that opens is about it); elsewhere the selection stays.
+    /// A right click in the Monitor tab at (`x`, `y`): on a row of the session list, or a line of the Locks
+    /// view, that one is selected (the menu that opens is about it); elsewhere the selection stays.
     pub(super) fn monitor_select_at(&mut self, x: u16, y: u16) {
         if !self.monitor_shown() {
             return;
@@ -1715,13 +1721,14 @@ impl App {
         let id = self.tab().id;
         let Some(m) = self.monitor_mut(id) else { return };
         let r = m.hits.rows;
-        if m.hits.rows_view == Some(MonitorView::Sessions)
-            && x >= r.x
-            && x < r.x + r.width
-            && y >= r.y
-            && y < r.y + r.height
-        {
-            m.select(m.list.top + (y - r.y) as usize);
+        if !(x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height) {
+            return;
+        }
+        let n = (y - r.y) as usize;
+        match m.hits.rows_view {
+            Some(MonitorView::Sessions) => m.select(m.list.top + n),
+            Some(MonitorView::Locks) => m.select_line(m.lock_view.top + n),
+            _ => {}
         }
     }
 

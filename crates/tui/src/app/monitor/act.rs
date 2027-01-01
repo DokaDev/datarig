@@ -1,5 +1,5 @@
-//! Acting on a session from the Monitor tab's Sessions view: `c` cancels the selected
-//! session's statement, `X` ends the session. What may be offered and how it is asked is the
+//! Acting on a session from the Monitor tab's Sessions or Locks view: `c` cancels the statement
+//! of the selected line's session, `X` ends the session. What may be offered and how it is asked is the
 //! core's ([`core_act::decide`]): a refusal is said and nothing is sent; a cancel asks one line
 //! on the status line (only `y` sends), anything that warns opens a dialog where `Enter` keeps
 //! the session as it is and only `y` sends. The row of one of this app's query tabs that runs a
@@ -167,6 +167,14 @@ fn refusal_short(refusal: &Refusal) -> Label {
         Refusal::LoggingIn => Label::MonitorActOffLoggingIn,
         Refusal::RollingBack => Label::MonitorStateRollingBack,
         Refusal::Engine(why) => super::super::engine_why::why_label(why),
+    }
+}
+
+/// Why nothing can be done on the Locks view's line of `node`, which no session of the latest read has.
+fn no_row_msg(node: &Holder) -> Msg {
+    match node {
+        Holder::Session(id) => Msg::MonitorActNotListed { id: id.to_string() },
+        Holder::Prepared(_) | Holder::Transaction { .. } | Holder::NoSession(_) => Label::MonitorActNoSession.into(),
     }
 }
 
@@ -388,12 +396,14 @@ impl App {
         let select = || Notice::new(Label::MonitorActSelect, Level::Info);
         let m = self.monitor_of(self.tab().id).ok_or_else(select)?;
         let profile = self.tab().profile.ok_or_else(select)?;
-        // The server pane covers the list: nothing is done on a row the user cannot see.
-        if m.view != MonitorView::Sessions || m.server_info.is_some() {
+        if !m.acts_here() {
             return Err(select());
         }
         let format = m.format().cloned().ok_or(Notice::new(Label::MonitorActNotReady, Level::Info))?;
-        let row = m.selected_row().cloned().ok_or_else(select)?;
+        let row = m.acted_row().cloned().ok_or_else(|| match m.tree.lines.get(m.lock_view.cursor) {
+            Some(l) if m.view == MonitorView::Locks => Notice::new(no_row_msg(&l.node), Level::Info),
+            _ => select(),
+        })?;
         // The list was read on an earlier connection (the server may have restarted since, and
         // given its ids to other sessions): nothing is done on it until it is read again.
         if m.read_on != m.generation {

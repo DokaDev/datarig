@@ -934,10 +934,7 @@ impl App {
         }
         let tab = self.tab().id;
         let m = self.monitor_of(tab)?;
-        let key = match m.view == MonitorView::Sessions && m.server_info.is_none() {
-            true => m.selected_row().map(|r| r.key),
-            false => None,
-        };
+        let key = m.acted_row().filter(|_| m.acts_here()).map(|r| r.key);
         Some(MenuTarget::Monitor { tab, key, read_on: m.read_on })
     }
 
@@ -1474,9 +1471,13 @@ impl App {
         use datarig_core::monitor::ActionKind;
         let Some(target) = self.monitor_target() else { return };
         let Some(m) = self.monitor_of(self.tab().id) else { return };
-        let selected = m.view == MonitorView::Sessions && m.server_info.is_none() && m.selected_row().is_some();
+        let selected = m.acts_here() && m.acted_row().is_some();
         let rows = m.hits.rows;
-        let line = m.list.cursor.saturating_sub(m.list.top) as u16;
+        let (cursor, top) = match m.view {
+            MonitorView::Locks => (m.lock_view.cursor, m.lock_view.top),
+            _ => (m.list.cursor, m.list.top),
+        };
+        let line = cursor.saturating_sub(top) as u16;
         let r = self.layout.results;
         let at = match rows.height > 0 && line < rows.height {
             true => (rows.x + 2, rows.y + line),
