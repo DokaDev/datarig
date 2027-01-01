@@ -2,7 +2,7 @@
 //! before. Above all where an entry deletes, ends or closes something.
 
 use crate::common;
-use crate::{flows_edit_rows, flows_monitor};
+use crate::{flows_edit_rows, flows_follow_key, flows_monitor, flows_peek};
 
 use common::*;
 use datarig_core::driver::DbCommand;
@@ -15,6 +15,17 @@ use ratatui::crossterm::event::{KeyCode, MouseButton, MouseEventKind};
 fn right(h: &mut Harness, (x, y): (u16, u16)) {
     h.mouse(MouseEventKind::Down(MouseButton::Right), x, y);
     assert_eq!(h.overlay_kind(), Some(OverlayKind::ContextMenu), "a menu at ({x}, {y})");
+}
+
+/// Run the entry of the open menu whose label is `label`.
+fn pick(h: &mut Harness, label: &str) {
+    let labels = h.menu_labels();
+    let n = labels.iter().position(|l| l == label).unwrap_or_else(|| panic!("{label}: {labels:?}"));
+    h.draw(160, 45);
+    for _ in 0..n {
+        h.key(KeyCode::Down);
+    }
+    h.key(KeyCode::Enter);
 }
 
 /// Where `text` stands on the screen.
@@ -226,4 +237,96 @@ fn a_right_click_on_no_row_offers_nothing_for_a_row() {
     let labels = h.menu_labels();
     let edits = ["Edit", "Set NULL", "Duplicate row", "Delete row"];
     assert!(!labels.iter().any(|l| edits.contains(&l.as_str())), "{labels:?}");
+}
+
+/// Order 5 selected in the grid, and below it the preview of its items: lines 1 to 3, products 301 to 303.
+fn preview() -> Harness {
+    let mut h = flows_follow_key::orders(Some("7"), 0);
+    h.draw(160, 45);
+    h.keys("K");
+    h.key(KeyCode::Enter);
+    flows_peek::peeks(&mut h);
+    flows_peek::items(&mut h, 3, false);
+    h
+}
+
+fn preview_open(h: &Harness) -> bool {
+    h.app.tab().peek.is_some()
+}
+
+/// In the preview of a linked row the menu is for the row clicked there: it copies that one, and nothing in it
+/// changes a row, not even one found by typing. The preview stays open.
+#[test]
+fn a_right_click_in_the_preview_is_for_its_own_row() {
+    let mut h = preview();
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    for product in ["303", "302"] {
+        let spot = at(&mut h, product);
+        right(&mut h, spot);
+        let labels = h.menu_labels();
+        let edits = ["Edit", "Set NULL", "Duplicate row", "Delete row", "New row", "Apply changes"];
+        assert!(!labels.iter().any(|l| edits.contains(&l.as_str())), "{labels:?}");
+        if product == "302" {
+            insta::assert_snapshot!("preview_menu_en_120x40", h.draw(120, 40).backend());
+        }
+        pick(&mut h, "Copy cell");
+        assert_eq!(clip.last().as_deref(), Some(product));
+        right(&mut h, spot);
+        pick(&mut h, "Copy row");
+        assert!(clip.last().is_some_and(|t| t.contains(product)), "{:?}", clip.last());
+        assert!(preview_open(&h) && h.app.tab().grid.row == 0, "both stay");
+    }
+    // Right of the last column: the row there.
+    let (_, y) = at(&mut h, "301");
+    let far = h.app.layout.results.right() - 3;
+    right(&mut h, (far, y));
+    pick(&mut h, "Copy row");
+    assert!(clip.last().is_some_and(|t| t.contains("301")), "{:?}", clip.last());
+    // The search of the menu knows every action: one that changes a row is refused here.
+    let spot = at(&mut h, "302");
+    right(&mut h, spot);
+    h.type_text("delete row");
+    h.draw(160, 45);
+    h.key(KeyCode::Enter);
+    assert!(deleted(&h).is_empty(), "nothing behind it is marked");
+}
+
+/// The rows of the preview open in a tab from the menu too, also where no row is under the pointer. Outside of it
+/// the preview closes, and the menu is the one of the grid.
+#[test]
+fn the_preview_menu_opens_its_rows_and_ends_at_its_edge() {
+    let mut h = preview();
+    let (x, y) = at(&mut h, "303");
+    let area = h.app.tab().peek.as_ref().unwrap().area;
+    right(&mut h, (x, area.bottom() - 1));
+    let labels = h.menu_labels();
+    assert!(!labels.iter().any(|l| l.starts_with("Copy")), "{labels:?}");
+    h.key(KeyCode::Esc);
+    assert!(preview_open(&h));
+    let tabs = h.app.tabs.len();
+    right(&mut h, (x, y));
+    pick(&mut h, "Go to the referencing rows");
+    assert_eq!(h.app.tabs.len(), tabs + 1, "a table tab with them");
+
+    let mut h = preview();
+    let y = row(&mut h, 0);
+    right(&mut h, (x, y));
+    assert!(!preview_open(&h));
+    assert!(h.menu_labels().iter().any(|l| l == "Delete row"), "{:?}", h.menu_labels());
+}
+
+/// While its rows are read there is none to copy. The menu stays good when they come.
+#[test]
+fn the_preview_menu_while_its_rows_are_read() {
+    let mut h = preview();
+    h.keys("r");
+    h.draw(160, 45);
+    let area = h.app.tab().peek.as_ref().expect("open").area;
+    right(&mut h, (area.x + 5, area.y + 1));
+    let labels = h.menu_labels();
+    assert!(!labels.iter().any(|l| l.starts_with("Copy")), "{labels:?}");
+    flows_peek::items(&mut h, 2, false);
+    let tabs = h.app.tabs.len();
+    pick(&mut h, "Go to the referencing rows");
+    assert_eq!(h.app.tabs.len(), tabs + 1, "a table tab with them");
 }

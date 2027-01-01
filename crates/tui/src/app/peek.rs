@@ -1053,6 +1053,30 @@ impl App {
         true
     }
 
+    /// A right click at (x, y): in the open peek the cell there is selected (beside the cells, the row), and
+    /// whether there was one; `None`: not in a peek.
+    pub(super) fn peek_select_at(&mut self, x: u16, y: u16) -> Option<bool> {
+        if self.tabs.is_empty() {
+            return None;
+        }
+        let p = self.tabs.active_mut().peek.as_deref_mut().filter(|p| rect_holds(p.area, x, y))?;
+        let PeekState::Rows(rs) = &p.state else { return Some(false) };
+        let total = rs.rows.len();
+        // Its bottom line (its keys) is no row of it.
+        if y + 1 == p.area.y + p.area.height {
+            return Some(false);
+        }
+        if p.grid.click(x, y, total) {
+            return Some(true);
+        }
+        let row = p.grid.drawn_row(y, total);
+        if let Some(r) = row {
+            p.grid.go_to(r, p.grid.col);
+            p.grid.detached = false;
+        }
+        Some(row.is_some())
+    }
+
     /// The wheel at (x, y) on the results while a peek is open: over it, its rows scroll
     /// (`true`); elsewhere it closes first and the wheel acts as usual.
     pub(super) fn peek_wheel(&mut self, x: u16, y: u16, rows: isize, chars: isize) -> bool {

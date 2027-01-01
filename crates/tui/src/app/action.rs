@@ -1451,8 +1451,10 @@ pub const REGISTRY: &[ActionSpec] = &[
         .short(Label::MenuShortRelationsReferencing),
     act(Action::Relations(RA::Peek), "relations.peek", Label::ActionRelationsPeek, follow_offered)
         .short(Label::MenuShortRelationsPeek),
-    act(Action::Relations(RA::PeekClose), "relations.peek_close", Label::ActionRelationsPeekClose, peek_focused),
-    act(Action::Relations(RA::PeekRead), "relations.peek_read", Label::ActionRelationsPeekRead, peek_focused),
+    act(Action::Relations(RA::PeekClose), "relations.peek_close", Label::ActionRelationsPeekClose, peek_focused)
+        .short(Label::MenuShortRelationsPeekClose),
+    act(Action::Relations(RA::PeekRead), "relations.peek_read", Label::ActionRelationsPeekRead, peek_focused)
+        .short(Label::MenuShortRelationsPeekRead),
     act(Action::Monitor(M::Open), "monitor.open", Label::ActionMonitorOpen, monitor_profile)
         .short(Label::MenuShortMonitorOpen),
     act(

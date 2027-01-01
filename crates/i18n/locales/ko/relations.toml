@@ -212,6 +212,8 @@
 "menu.peek_at_tables" = "테이블 {count}개 미리보기…"
 "menu.relations_of" = "{table}의 관계"
 "menu.short.relations.peek" = "연결된 행 미리보기"
+"menu.short.relations.peek_close" = "미리보기 닫기"
+"menu.short.relations.peek_read" = "다시 읽기"
 "hint.peek.open_tab" = "탭으로 열기"
 "hint.peek.read_again" = "다시 읽기"
 "hint.peek.close" = "닫기"

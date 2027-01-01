@@ -27,6 +27,7 @@ use super::action::{ChartAction, MonitorAction, PanelAction, PlanAction, PlanVie
 use super::copy::{CopyFormat, CopyScope};
 use super::edit::{EditAction, NotOffered};
 use super::explorer::view::Line;
+use super::follow_key::Way;
 use super::monitor::MonitorView;
 use super::table_filter::TableAction;
 use super::table_text::TableText;
@@ -346,6 +347,9 @@ pub enum MenuTarget {
         cell: Option<(usize, usize)>,
         range: Option<((usize, usize), crate::widgets::grid::Shape)>,
     },
+    /// The preview open below the active tab's row: the result and row it is on, and the rows it shows with the
+    /// cell clicked in them (none beside its rows).
+    Peek { tab: TabId, binding: u64, result: u64, anchor: usize, rows: Option<u64>, cell: Option<(usize, usize)> },
     /// The active tab's plan: the run and statement it came from, its view and selected node.
     Plan { tab: TabId, binding: u64, query: u64, index: usize, view: PlanView, node: usize },
     /// The active tab's chart: the result it draws, what it draws and the point at its cursor.
@@ -801,6 +805,7 @@ impl App {
                 Some(MenuTarget::Explorer(row, key))
             }
             MenuTarget::Grid { .. } => self.grid_target(),
+            MenuTarget::Peek { cell, .. } => self.peek_target(cell.is_some()),
             MenuTarget::Plan { .. } => self.plan_target(),
             MenuTarget::Chart { .. } => self.chart_target(),
             MenuTarget::Editor { .. } => self.editor_target(),
@@ -835,6 +840,49 @@ impl App {
             cell: rows.then_some((t.grid.row, t.grid.col)),
             range: t.grid.anchor.filter(|_| rows).map(|a| (a, t.grid.shape)),
         })
+    }
+
+    /// The open preview, with the cell its cursor is on (`on_cell`).
+    fn peek_target(&self, on_cell: bool) -> Option<MenuTarget> {
+        if !self.peek_focused() {
+            return None;
+        }
+        let t = self.tab();
+        let p = t.peek.as_deref()?;
+        Some(MenuTarget::Peek {
+            tab: t.id,
+            binding: t.binding,
+            result: p.result,
+            anchor: p.anchor,
+            rows: p.rows().filter(|_| on_cell).map(|rs| rs.id),
+            cell: on_cell.then_some((p.grid.row, p.grid.col)),
+        })
+    }
+
+    /// Right click at (`x`, `y`) in the open preview: the menu of the row there, which offers what the preview's
+    /// keys do. It changes no row, here or behind it. `false`: not in the preview.
+    pub(super) fn open_peek_menu(&mut self, x: u16, y: u16) -> bool {
+        let Some(on_cell) = self.peek_select_at(x, y) else { return false };
+        self.focus = Focus::Results;
+        let (Some(target), Some(way)) = (self.peek_target(on_cell), self.tab().peek.as_ref().map(|p| p.open.way))
+        else {
+            return false;
+        };
+        let group = |actions: &[Action]| actions.iter().copied().map(MenuItem::Action).collect::<Vec<_>>();
+        let own = match on_cell {
+            true => vec![group(&[GRID_VIEW[0]]), group(GRID_COPY)],
+            false => Vec::new(),
+        };
+        let follow = match way {
+            Way::Referenced => RelationsAction::Referenced,
+            Way::Referencing => RelationsAction::Referencing,
+        };
+        let pane = vec![
+            group(&[Action::Relations(follow)]),
+            group(&[Action::Relations(RelationsAction::PeekRead), Action::Relations(RelationsAction::PeekClose)]),
+        ];
+        self.push_menu(Ctx::GridPeek, target, (own, pane, Vec::new()), (x, y));
+        true
     }
 
     fn plan_target(&self) -> Option<MenuTarget> {
@@ -1984,6 +2032,16 @@ impl App {
                     return self.i18n.msg(&Msg::MenuHeadingNewCell { column });
                 }
                 self.i18n.msg(&Msg::MenuHeadingCell { column, row: (row + 1).to_string() })
+            }
+            (Heading::Target, MenuTarget::Peek { cell, .. }) => {
+                let rs = self.tab().peek.as_deref().and_then(|p| p.rows());
+                let (row, col) = cell.unwrap_or_default();
+                let column = rs.and_then(|rs| rs.columns.get(col)).map(|c| c.meta.name.clone()).unwrap_or_default();
+                self.i18n.msg(&Msg::MenuHeadingCell { column, row: (row + 1).to_string() })
+            }
+            (Heading::Pane, MenuTarget::Peek { .. }) => {
+                let table = self.tab().peek.as_deref().map(|p| crate::text::sanitize_cell(&p.open.table.name));
+                Localized::verbatim(table.unwrap_or_default())
             }
             // A DDL tab's are about its text as a whole: named as its pane is.
             (Heading::Target, MenuTarget::Editor { tab, .. }) if self.tabs.get(*tab).is_some_and(|t| t.is_ddl()) => {

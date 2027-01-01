@@ -1106,9 +1106,11 @@ impl App {
             MouseEventKind::Down(MouseButton::Right)
                 if inside(l.results) && !self.overlays.is_open(OverlayKind::CellViewer) =>
             {
-                // Its menu is the outer grid's: a peek closes first.
-                self.peek_close(false);
-                self.open_grid_menu(x, y);
+                // A peek has a menu of its own; outside of it, it closes first.
+                if !self.open_peek_menu(x, y) {
+                    self.peek_close(false);
+                    self.open_grid_menu(x, y);
+                }
             }
             MouseEventKind::Down(MouseButton::Right) if inside(l.tab_bar) && !self.tabs.is_empty() => {
                 self.tab_bar_menu(x, y)
