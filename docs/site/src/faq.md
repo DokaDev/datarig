@@ -68,7 +68,7 @@ only. The usual causes:
   found again: add the primary key to the `SELECT`.
 - The profile's environment is read-only, or the server cannot edit (MySQL before 8.0.17).
 - The tab's connection changed since the rows were read, or changes were already applied to
-  them: run the query again.
+  them: run the query again. If changes still wait, copy them as SQL first (`Space d p`, then `c`).
 
 Every reason is listed on [Editing data](guide/editing.md#what-can-be-edited).
 

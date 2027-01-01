@@ -199,6 +199,8 @@ impl App {
             _ => m.problems.len() as u64,
         };
         let msg = match n {
+            // On another session than the one that read them they are not counted.
+            0 if self.edit_check().is_err() => Label::ChangesCopyNotCountable.into(),
             0 => Label::ChangesCopyCounting.into(),
             count => Msg::ChangesCopyNotFinal { count },
         };

@@ -702,3 +702,55 @@ fn no_counts_while_another_tab_is_active() {
     h.advance(Duration::from_secs(2));
     assert!(counts(&mut h).is_empty(), "the other tab counts nothing");
 }
+
+/// Changes that wait while the tab's session is opened again can't be applied, and a new run drops them. The message
+/// says how to keep them, and the keys it names copy them.
+#[test]
+fn changes_left_by_a_session_that_is_gone_are_copied_as_the_message_says() {
+    let mut h = ready(Lang::En);
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    type_cell(&mut h, "z@x");
+    h.app.tab_mut().exec.generation += 1;
+    h.command("apply");
+    let text = h.app.transient.as_ref().map(|(n, _)| n.render(&h.app.i18n).to_string()).unwrap_or_default();
+    assert_eq!(text, "Connection changed: copy the changes as SQL (Space d p, then c), then run the query again");
+    h.key(KeyCode::Char(' '));
+    h.keys("dp");
+    assert_eq!(h.app.key_context(), Ctx::Changes);
+    h.keys("c");
+    let copied = clip.last().expect("copied");
+    assert!(copied.contains("UPDATE") && copied.contains("z@x"), "{copied}");
+    // With nothing that waits there is nothing to lose.
+    let mut h = ready(Lang::En);
+    h.app.tab_mut().exec.generation += 1;
+    h.keys("e");
+    assert_eq!(said(&mut h), Some(Label::EditConnectionChanged.into()));
+}
+
+/// Rows found by their values are counted on the session that read them: once it is gone, the copy does not say that
+/// they are still being counted. Counted before, they are copied.
+#[test]
+fn rows_that_can_no_longer_be_counted_are_said_so() {
+    for counted in [false, true] {
+        let mut h = by_values(Lang::En);
+        let clip = FakeClipboard::attach(&mut h, false, &[]);
+        type_cell(&mut h, "z@x");
+        h.key(KeyCode::Char(' '));
+        h.keys("dp");
+        if counted {
+            h.advance(COUNT_SETTLE);
+            let sent = counts(&mut h);
+            h.db(DbEvent::Counted { id: sent[0].0, result: Ok(1), snapshot: false });
+        }
+        h.app.transient = None;
+        h.app.tab_mut().exec.generation += 1;
+        h.keys("c");
+        match counted {
+            false => {
+                assert_eq!(said(&mut h), Some(Label::ChangesCopyNotCountable.into()));
+                assert!(clip.last().is_none());
+            }
+            true => assert!(clip.last().is_some_and(|c| c.contains("UPDATE")), "{:?}", said(&mut h)),
+        }
+    }
+}

@@ -870,7 +870,16 @@ impl App {
         // Read under another connection or database, the rows may not be the table's now.
         let bound = self.edit_bound(t).filter(|b| rs.edit.bound.as_ref() == Some(b));
         let Some(bound) = bound else {
-            return off(Label::MenuOffRunAgain, Notice::new(Label::EditConnectionChanged, Level::Info));
+            // A new run drops the changes that wait: first how to keep them.
+            let why = match rs.edit.batch.is_empty() {
+                true => Notice::new(Label::EditConnectionChanged, Level::Info),
+                false => {
+                    let key = self.key_for(Action::Edit(EditAction::Preview), Ctx::Grid);
+                    let copy = self.key_for(Action::Changes(ChangesAction::CopySql), Ctx::Changes);
+                    Notice::new(Msg::EditConnectionChangedPending { key, copy }, Level::Info)
+                }
+            };
+            return off(Label::MenuOffRunAgain, why);
         };
         Ok((pid, format, bound))
     }

@@ -15,6 +15,7 @@
 "edit.shown_stays" = "A cell that shows this very text holds another kind of value (bytes, or text that spells them): it stays as it is"
 "edit.shown_back" = "The change is gone (undo brings it back): the stored value shows as this very text but is of another kind (bytes, or text that spells them)"
 "edit.connection_changed" = "The connection changed since these rows were read; run the query again"
+"edit.connection_changed_pending" = "Connection changed: copy the changes as SQL ({key}, then {copy}), then run the query again"
 "edit.why.not_connected" = "the tab's connection is not open"
 "edit.why.read_only" = "the connection's environment is read-only"
 "edit.why.no_format" = "this connection type can't edit data"
@@ -219,6 +220,7 @@
 "changes.unchecked_parts" = "Checked for a newer value in parts only: {columns} (too long)"
 "changes.unchecked_masked" = "Not checked for a newer value: {columns} (the server shows a mask)"
 "changes.unchecked_not_whole" = "Not checked for a newer value: {columns} (not read whole)"
+"changes.copy_not_countable" = "Not copied: these rows can only be counted on the session that read them, which is gone"
 "changes.copy_counting" = "Not copied: the SQL is not final yet: the rows are still being counted"
 
 # Asking for an Apply

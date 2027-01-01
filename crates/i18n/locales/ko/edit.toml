@@ -13,6 +13,7 @@
 "edit.shown_stays" = "입력한 텍스트와 똑같이 표시되는 셀에 다른 종류의 값(바이트, 또는 바이트처럼 보이는 텍스트)이 있어 그대로 둡니다"
 "edit.shown_back" = "적용 전 변경이 사라졌습니다(되돌리기로 복구). 저장된 값은 입력한 텍스트와 똑같이 표시되지만 다른 종류의 값(바이트, 또는 바이트처럼 보이는 텍스트)입니다"
 "edit.connection_changed" = "이 행을 읽은 뒤 연결이 바뀌었습니다. 쿼리를 다시 실행하세요"
+"edit.connection_changed_pending" = "연결이 바뀌었습니다: 변경 사항을 SQL로 복사한 뒤({key}, 그다음 {copy}) 쿼리를 다시 실행하세요"
 "edit.why.not_connected" = "탭의 연결이 열려 있지 않습니다"
 "edit.why.read_only" = "이 연결 환경은 읽기 전용입니다"
 "edit.why.no_format" = "이 연결 유형에서는 데이터를 편집할 수 없습니다"
@@ -217,6 +218,7 @@
 "changes.unchecked_parts" = "새 값이 있는지 일부만 검사함: {columns} (너무 김)"
 "changes.unchecked_masked" = "새 값이 있는지 검사하지 않음: {columns} (서버가 가려서 보여 줌)"
 "changes.unchecked_not_whole" = "새 값이 있는지 검사하지 않음: {columns} (전부 읽지 않음)"
+"changes.copy_not_countable" = "복사하지 않았습니다: 이 행들은 읽은 세션에서만 셀 수 있는데, 그 세션이 끝났습니다"
 "changes.copy_counting" = "복사하지 않았습니다: SQL이 아직 확정되지 않았습니다 (행 수를 세는 중)"
 
 # Asking for an Apply
