@@ -4,11 +4,13 @@
 //! too), text compares exactly (case, trailing spaces), one of identical rows changes just one,
 //! a failed step leaves nothing behind, and manual commit keeps the transaction open. A range
 //! pasted into a result goes through the same pipeline. Tables are `shop.zz_it_apply_*` of this
-//! process, dropped when each test ends.
+//! process, dropped when each test ends; what a run that was killed left behind goes at the start of the
+//! next one.
 
 use datarig_core::driver::{
     AppliedStep, ApplyError, ApplyFailure, ApplyTx, Cell, ColumnMeta, ConnectOptions, DbCommand, DbError, DbEvent,
-    Driver, EditFormat, KeyCatalog, MySqlEdit, PagingMode, Session, SessionRole, SessionValues, TxRule, TxStep,
+    Driver, EditFormat, KeyCatalog, MySqlEdit, PagingMode, ServerEnd, Session, SessionRole, SessionValues, TxRule,
+    TxStep,
 };
 use datarig_core::edit::{self, Choice, EditBatch, EditTarget, Expect, Facts, Plan, PlanError, Value};
 use datarig_core::engine::{Fact, ServerFacts};
@@ -65,13 +67,17 @@ async fn side(url: &str) -> mysql_async::Conn {
 }
 /// Runs the drop `sql` on a connection of its own to `url` (the server that made the object), on
 /// a thread of its own (the test's runtime may be shutting down), and writes a warning on stderr
-/// when it fails, also when the connection does not open.
+/// when it fails, also when the connection does not open. In any order: a table that others refer to
+/// goes too. A session that failed in the middle may still hold the table, which is not waited for for ever.
 fn drop_or_warn(url: &str, sql: &str) {
     let (url, owned) = (url.to_string(), sql.to_string());
     let done = std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
         rt.block_on(async move {
             let mut c = side(&url).await;
+            c.query_drop("SET SESSION foreign_key_checks = 0, lock_wait_timeout = 20")
+                .await
+                .map_err(|e| e.to_string())?;
             c.query_drop(owned).await.map_err(|e| e.to_string())?;
             c.disconnect().await.map_err(|e| e.to_string())
         })
@@ -82,6 +88,27 @@ fn drop_or_warn(url: &str, sql: &str) {
     }
 }
 
+/// Drops the tables that an earlier run left, once per process: those of this file that are older than two hours, so
+/// that none of a run that goes on at the same time is taken.
+async fn sweep(url: &str) {
+    static SWEPT: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+    SWEPT
+        .get_or_init(|| async {
+            let old: Vec<String> = side(url)
+                .await
+                .query(
+                    "SELECT table_name FROM information_schema.tables WHERE table_schema = 'shop' \
+                     AND table_name LIKE 'zz\\_it\\_apply\\_%' AND create_time < NOW() - INTERVAL 2 HOUR",
+                )
+                .await
+                .unwrap();
+            for name in old {
+                drop_or_warn(url, &format!("DROP TABLE IF EXISTS shop.`{name}`"));
+            }
+        })
+        .await;
+}
+
 /// `shop.zz_it_apply_<name>_<pid>`, made on a side connection, dropped with the guard.
 struct Table {
     url: String,
@@ -90,6 +117,7 @@ struct Table {
 
 impl Table {
     async fn make(url: &str, name: &str, ddl: &[&str]) -> Table {
+        sweep(url).await;
         let name = format!("zz_it_apply_{name}_{}", std::process::id());
         let mut c = side(url).await;
         c.query_drop(format!("DROP TABLE IF EXISTS shop.{name}")).await.unwrap();
@@ -1850,6 +1878,69 @@ async fn a_deadlock_among_the_checks_leaves_no_write_outside_a_transaction() {
     }
 }
 
+/// The same with `LOCK TABLES` of another session, which waits for the user's transaction and then stands in the way of
+/// the Apply: nothing is written, the deadlock is said, and so is that the user's transaction is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deadlock_with_lock_tables_writes_nothing_and_says_the_transaction_is_gone() {
+    let Some(url) = url("a_deadlock_with_lock_tables_writes_nothing_and_says_the_transaction_is_gone") else { return };
+    for deletes in [true, false] {
+        let ddl = "CREATE TABLE {t} (id INT PRIMARY KEY, v VARCHAR(9))";
+        let t = Table::make(&url, "tables_a", &[ddl, "INSERT INTO {t} VALUES (1,'v'),(2,'v'),(3,'v'),(4,'v')"]).await;
+        let held = Table::make(&url, "tables_b", &[ddl, "INSERT INTO {t} VALUES (1,'v')"]).await;
+        let mut c = Conn::open(&url, SessionRole::Query, false).await;
+        let select = format!("SELECT * FROM {} ORDER BY id", t.q());
+        let e = Editing::new(&url, &mut c, &t, &select).await;
+        let mut b = EditBatch::new();
+        if deletes {
+            b.delete(&[0, 1, 2], e.orig());
+        } else {
+            for row in 0..3 {
+                b.set(&[(row, 1)], &text("new"), e.orig());
+            }
+        }
+        let steps = e.plan(&mut c, &b, &[]).await.steps;
+        c.ok("START TRANSACTION").await;
+        c.ok(&format!("UPDATE {} SET v = 'mine'", held.q())).await;
+        c.rows(&select).await;
+        c.settle(100).await;
+        let mut other = side(&url).await;
+        let lock = format!("LOCK TABLES {} WRITE, {} WRITE", t.q(), held.q());
+        let locks = tokio::spawn(async move {
+            other.query_drop(lock).await.unwrap();
+            other.query_drop("DO SLEEP(2)").await.unwrap();
+            other.query_drop("UNLOCK TABLES").await.unwrap();
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        c.id += 1;
+        let id = c.id;
+        c.session.send(DbCommand::ApplyEdits { id, steps, tx: ApplyTx::Commit });
+        let mut seen = c.collect(|e| matches!(e, DbEvent::Applied { id: i, .. } if *i == id), 30).await;
+        seen.extend(c.settle(300).await);
+        let said = seen.iter().find_map(|e| match e {
+            DbEvent::Applied { result, .. } => Some(result.as_ref().expect_err("the table is not to be had")),
+            _ => None,
+        });
+        let why = &said.expect("an answer").why;
+        let gone = seen.iter().any(|e| matches!(e, DbEvent::TxClosedBy { how: ServerEnd::RolledBack, .. }));
+        if mariadb(&url).await {
+            // MariaDB waits for no lock of the table either: there is no deadlock, and the transaction goes on.
+            assert!(matches!(why, ApplyError::Db(DbError::LockBusy(_))), "deletes {deletes}: {why:?}");
+            assert!(!gone, "deletes {deletes}: {seen:?}");
+            assert_eq!(c.rows(&format!("SELECT v FROM {}", held.q())).await[0][0].as_deref(), Some("mine"));
+            c.ok("ROLLBACK").await;
+        } else {
+            assert!(format!("{why:?}").contains("1213"), "deletes {deletes}: {why:?}");
+            assert!(gone, "deletes {deletes}: {seen:?}");
+        }
+        tokio::time::timeout(Duration::from_secs(20), locks).await.expect("the tables are free").unwrap();
+        let mut look = side(&url).await;
+        for (table, rows) in [(&t, 4_u64), (&held, 1)] {
+            let sql = format!("SELECT COUNT(*) FROM {} WHERE v = 'v'", table.q());
+            assert_eq!(look.query_first(sql).await.unwrap(), Some(rows), "deletes {deletes}: {}", table.name);
+        }
+    }
+}
+
 /// `n` rows, and a table whose one row keeps row `kept` from being deleted.
 async fn kept_row(url: &str, name: &str, n: usize, kept: usize) -> (Table, Table) {
     let t = Table::make(url, name, &["CREATE TABLE {t} (id INT PRIMARY KEY, v VARCHAR(9))"]).await;
@@ -1857,7 +1948,6 @@ async fn kept_row(url: &str, name: &str, n: usize, kept: usize) -> (Table, Table
     let ddl = format!("CREATE TABLE {{t}} (id INT PRIMARY KEY, p INT, FOREIGN KEY (p) REFERENCES {} (id))", t.q());
     let child =
         Table::make(url, &format!("{name}_child"), &[&ddl, &format!("INSERT INTO {{t}} VALUES (1, {kept})")]).await;
-    // In the order that they are dropped the other way round.
     (t, child)
 }
 
