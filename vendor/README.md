@@ -444,7 +444,8 @@ Every change in the source is marked with a `datarig:` comment.
   ENVCHANGE token the token stream reads, in order; the PRELOGIN's encryption answer and the
   level taken (`src/client/connection.rs` records them).
 - `src/client.rs`: `Client::take_transaction_events`, `Client::in_transaction`,
-  `Client::server_encryption` and `Client::negotiated_encryption`.
+  `Client::server_encryption` and `Client::negotiated_encryption`; `Client::transaction_over`, for a
+  transaction that the server ended in an answer that was dropped.
 
 **Cancel**:
 

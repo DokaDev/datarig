@@ -367,6 +367,31 @@ async fn a_cancelled_opening_statement_leaves_no_transaction() {
     admin.close();
 }
 
+/// Under `XACT_ABORT ON` the server ends the transaction as it takes a cancel: that is said, and the session goes on.
+#[tokio::test]
+async fn a_cancel_that_ends_the_transaction_leaves_the_session_usable() {
+    let Some(env) = env("a_cancel_that_ends_the_transaction_leaves_the_session_usable") else { return };
+    let (session, mut rx) = open(&env.url).await;
+    let (admin, mut arx) = open(&env.admin).await;
+    let t = table("cancel_abort");
+    made(&admin, &mut arx, &t).await;
+    assert_eq!(said(&auto(&session, &mut rx, 1, &["SET XACT_ABORT ON"]).await), ["answer"]);
+    let events = manual(&session, &mut rx, 2, &[&format!("INSERT INTO {t} VALUES (1)")]).await;
+    assert_eq!(said(&events), ["begun 0", "block true", "answer"]);
+    send(&session, 3, &["WAITFOR DELAY '00:00:20'"], TxRule::Auto);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    session.cancel();
+    let mut events = answer(&mut rx, 3).await;
+    events.extend(idle(&session, &mut rx).await);
+    assert!(events.iter().any(|e| matches!(e, DbEvent::Failed { cancelled: true, .. })), "{events:?}");
+    assert!(!events.iter().any(|e| matches!(e, DbEvent::Lost { .. })), "{events:?}");
+    assert!(said(&events).iter().any(|s| s == "block false"), "{events:?}");
+    assert_eq!(trancount(&session, &mut rx).await, "0");
+    assert_eq!(committed(&admin, &mut arx, &t).await, "0");
+    session.close();
+    admin.close();
+}
+
 #[tokio::test]
 async fn levels_a_held_result_changed_are_said_once_it_ends() {
     let Some(env) = env("levels_a_held_result_changed_are_said_once_it_ends") else { return };

@@ -227,6 +227,8 @@ impl App {
             }
             DbError::ApplyNotUndone => Label::DbApplyNotUndone,
             DbError::ApplyKept => Label::DbApplyKept,
+            DbError::ApplyTxEnded => Label::DbApplyTxEnded,
+            DbError::ApplyCommitted => Label::DbApplyCommitted,
             DbError::ApplyNotesOff => Label::DbApplyNotesOff,
             DbError::ApplyAnsiWarningsOff => Label::DbApplyAnsiWarningsOff,
             DbError::ApplyTriggers => Label::DbApplyTriggers,

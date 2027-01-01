@@ -63,6 +63,9 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 /// How long the server may take to acknowledge a cancel.
 const CANCEL_ACK_WAIT: Duration = Duration::from_secs(30);
 
+/// "The server failed to resume the transaction."
+const TRANSACTION_GONE: u32 = 3971;
+
 /// Stops the run a session is at. The app's side holds the only strong reference: the session's
 /// task holds a weak one, so it sees when the app dropped the session (dropping it wakes the
 /// task).
@@ -433,7 +436,7 @@ impl Served {
         self.settle(id).await
     }
 
-    /// The attention signal, read to its acknowledgement, and nothing asked after it: a session
+    /// The attention signal, read to its acknowledgement, and no number asked after it: a session
     /// still planning (`SHOWPLAN_XML`) would answer a question with a plan, so its option goes off
     /// first and [`Served::settle`] comes after. Why the session is lost, when it is.
     pub(crate) async fn attend(&mut self) -> Result<(), DbError> {
@@ -442,13 +445,32 @@ impl Served {
 
     /// [`Served::attend`], the acknowledgement waited for no longer than `limit`.
     pub(crate) async fn attend_within(&mut self, limit: Duration) -> Result<(), DbError> {
-        let acknowledged = tokio::time::timeout(limit, self.conn.cancel_query()).await;
+        let acknowledged = tokio::time::timeout(limit, async {
+            self.conn.cancel_query().await?;
+            self.know_transaction().await
+        });
+        let acknowledged = acknowledged.await;
         let _ = self.conn.take_transaction_events();
         match acknowledged {
             Ok(Ok(())) => Ok(()),
             Ok(Err(e)) => Err(db_error(&e)),
             Err(_) => Err(DbError::NoAnswer(limit)),
         }
+    }
+
+    /// After a cancel: the server may have ended the transaction with it (`XACT_ABORT ON`), and that answer is not
+    /// read. It refuses whatever is sent for a transaction that is gone, until the connection knows. A session that is
+    /// still planning answers with a plan, which says as much.
+    async fn know_transaction(&mut self) -> Result<(), tiberius::error::Error> {
+        if !self.conn.in_transaction() {
+            return Ok(());
+        }
+        let asked = async { self.conn.simple_query("SELECT 1").await?.into_results().await }.await;
+        match asked {
+            Err(e) if e.code() == Some(TRANSACTION_GONE) => self.conn.transaction_over(),
+            asked => drop(asked?),
+        }
+        Ok(())
     }
 
     /// Whether a transaction is still open, as the server says (`@@TRANCOUNT`), said for run `id`

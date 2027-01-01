@@ -67,7 +67,7 @@ async fn next(rx: &mut UnboundedReceiver<DbEvent>) -> DbEvent {
 /// A session of `role`, opened: the events after `Connected` stay in the channel.
 async fn open(url: &str, role: SessionRole) -> (Session, UnboundedReceiver<DbEvent>) {
     let (events, mut rx) = unbounded_channel();
-    let opts = ConnectOptions::new(100, role, "zz-edit");
+    let opts = ConnectOptions::new(1_000, role, "zz-edit");
     let session = MssqlDriver.connect(&profile(url), role, opts, events);
     loop {
         match next(&mut rx).await {
@@ -269,7 +269,7 @@ const DROP: &str = "IF OBJECT_ID(N'zz_edit.zz_hist', N'U') IS NOT NULL \
      DROP TABLE IF EXISTS zz_edit.zz_keyed, zz_edit.zz_unique, zz_edit.zz_nullable, zz_edit.zz_loose, zz_edit.zz_twins, \
          zz_edit.zz_audited, zz_edit.zz_log, zz_edit.zz_hist, zz_edit.zz_hist_history, zz_edit.zz_pages, \
          zz_edit.zz_sized, zz_edit.zz_dated, zz_edit.zz_coded, zz_edit.zz_coded_key, zz_edit.zz_server_pages, zz_edit.zz_twin, zz_edit.zz_moment, zz_edit.zz_moments, zz_edit.zz_anew, zz_edit.zz_masked, zz_edit.zz_any, zz_edit.zz_vector, \
-         zz_edit.zz_tpl_keyed, zz_edit.zz_tpl_loose; \
+         zz_edit.zz_many_child, zz_edit.zz_many, zz_edit.zz_tpl_keyed, zz_edit.zz_tpl_loose; \
      DROP TYPE IF EXISTS zz_edit.zz_code; \
      DROP TYPE IF EXISTS zz_edit.zz_short; \
      IF SCHEMA_ID(N'zz_edit') IS NOT NULL EXEC (N'DROP SCHEMA zz_edit')";
@@ -1640,6 +1640,419 @@ async fn a_text_too_long_for_a_statement_is_read_again() {
                 assert_eq!(got, if change { Err(changed) } else { Ok(()) }, "{length} {delete} {change}");
             }
         }
+    })
+    .await;
+}
+
+/// A way to the server with a long round trip, which counts how often the client waited for an answer before it
+/// sent more.
+struct Far {
+    addr: std::net::SocketAddr,
+    waited: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Far {
+    async fn start(upstream: String) -> Far {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let waited = std::sync::Arc::new(AtomicUsize::new(0));
+        let count = waited.clone();
+        tokio::spawn(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                let server = tokio::net::TcpStream::connect(&upstream).await.unwrap();
+                let ((from_client, to_client), (from_server, to_server)) = (client.into_split(), server.into_split());
+                let answered = std::sync::Arc::new(AtomicBool::new(false));
+                let (count, sent) = (count.clone(), answered.clone());
+                tokio::spawn(later(from_client, to_server, move || {
+                    if sent.swap(false, Ordering::SeqCst) {
+                        count.fetch_add(1, Ordering::SeqCst);
+                    }
+                }));
+                tokio::spawn(later(from_server, to_client, move || answered.store(true, Ordering::SeqCst)));
+            }
+        });
+        Far { addr, waited }
+    }
+
+    /// `url` on this way.
+    async fn to(url: &str) -> (Far, String) {
+        let (head, rest) = url.split_once("://").unwrap();
+        let (login, rest) = rest.rsplit_once('@').unwrap();
+        let end = rest.find(['/', '?', ';']).unwrap_or(rest.len());
+        let far = Far::start(rest[..end].to_string()).await;
+        let there = format!("{head}://{login}@{}{}", far.addr, &rest[end..]);
+        (far, there)
+    }
+
+    fn waited(&self) -> usize {
+        self.waited.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// Passes on what comes in, 20 ms later (`seen` once it came).
+async fn later(
+    mut from: tokio::net::tcp::OwnedReadHalf,
+    mut to: tokio::net::tcp::OwnedWriteHalf,
+    seen: impl Fn() + Send + 'static,
+) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (tx, mut rx) = unbounded_channel::<(tokio::time::Instant, Vec<u8>)>();
+    tokio::spawn(async move {
+        while let Some((at, bytes)) = rx.recv().await {
+            tokio::time::sleep_until(at).await;
+            if to.write_all(&bytes).await.is_err() {
+                return;
+            }
+        }
+    });
+    let mut buf = vec![0; 64 * 1024];
+    while let Ok(n @ 1..) = from.read(&mut buf).await {
+        seen();
+        if tx.send((tokio::time::Instant::now() + Duration::from_millis(20), buf[..n].to_vec())).is_err() {
+            return;
+        }
+    }
+}
+
+/// `zz_many`: 250 rows, with a float that is read again. What its rows are, and how to change them.
+const MANY: &[&str] = &[
+    "CREATE TABLE zz_edit.zz_many (id int NOT NULL CONSTRAINT zz_many_pk PRIMARY KEY, \
+         v nvarchar(40) NULL CONSTRAINT zz_many_ck CHECK (v <> N'never'), f float NULL DEFAULT 0.1)",
+    "INSERT INTO zz_edit.zz_many (id, v) SELECT TOP 250 ROW_NUMBER() OVER (ORDER BY (SELECT 1)), N'v' FROM sys.all_objects",
+];
+const MANY_ROWS: &str = "SELECT id, v, f FROM zz_edit.zz_many ORDER BY id";
+
+/// How many rows `zz_many` has, and the session's transactions and settings that an Apply sets for itself.
+const MANY_LEFT: &str = "SELECT CONCAT((SELECT COUNT(*) FROM zz_edit.zz_many), N' ', @@TRANCOUNT, N' ', @@LOCK_TIMEOUT, \
+     N' ', @@OPTIONS & 16384)";
+
+/// The time of an Apply does not come from one round trip for each row, and the session is as it was after it,
+/// whether an error ended its transactions before or not.
+#[tokio::test]
+async fn many_rows_take_few_round_trips() {
+    with_fixture("many_rows_take_few_round_trips", async |e, url| {
+        let (far, there) = Far::to(url).await;
+        for abort in ["OFF", "ON"] {
+            e.q.run("DROP TABLE IF EXISTS zz_edit.zz_many").await;
+            for sql in MANY {
+                e.q.run(sql).await;
+            }
+            let mut slow = Edits::on(&there).await;
+            slow.q.run(&format!("SET XACT_ABORT {abort}")).await;
+            let (t, rows) = slow.target("zz_many", MANY_ROWS).await.unwrap();
+            let orig = |r: usize| rows[r].clone();
+            let mut b = EditBatch::new();
+            b.delete(&(0..125).collect::<Vec<_>>(), orig);
+            for r in 125..250 {
+                b.set(&[(r, 1)], &text(&format!("new\n{r}")), orig);
+            }
+            for i in 0..50 {
+                b.add(i, None, vec![text(&(1000 + i).to_string()), text("added"), Value::Default]);
+            }
+            let steps = slow.steps(&t, &b).await.unwrap();
+            assert_eq!(steps.len(), 250 + 1 + 250 + 50);
+            let before = far.waited();
+            let applied = slow.q.apply(steps.clone()).await.expect("applied");
+            let waited = far.waited() - before;
+            assert!(waited < 30, "{waited} round trips for {} statements", steps.len());
+            assert!(counted(&steps, &applied).iter().all(|n| *n == 1));
+            let on = if abort == "ON" { 16384 } else { 0 };
+            assert_eq!(slow.q.one(MANY_LEFT).await, Some(format!("175 0 -1 {on}")));
+            let new = "SELECT CAST(COUNT(*) AS nvarchar(9)) FROM zz_edit.zz_many WHERE v LIKE N'new%'";
+            assert_eq!(slow.q.one(new).await.as_deref(), Some("125"));
+        }
+    })
+    .await;
+}
+
+/// Of many rows in one batch the first that does not do what it must is named, and nothing is kept: one that was
+/// changed, one that is locked, one whose value read again was changed, one that the server refuses to write.
+#[tokio::test]
+async fn the_row_that_does_not_match_is_named_among_many() {
+    with_fixture("the_row_that_does_not_match_is_named_among_many", async |e, url| {
+        for sql in MANY {
+            e.q.run(sql).await;
+        }
+        // Its key is read anew.
+        *e = Edits::on(url).await;
+        let (t, rows) = e.target("zz_many", MANY_ROWS).await.unwrap();
+        let orig = |r: usize| rows[r].clone();
+        let mut b = EditBatch::new();
+        b.delete(&(0..250).collect::<Vec<_>>(), orig);
+        let steps = e.steps(&t, &b).await.unwrap();
+        let count = |step: usize, got: u64| ApplyFailure { step: Some(step), why: ApplyError::Count { got } };
+        let (mut side, mut lock) = (Query::open(url).await, Query::open(url).await);
+        // Row 131 is changed, and the later 171 locked: the first is said.
+        side.run("UPDATE zz_edit.zz_many SET v = N'theirs' WHERE id = 131").await;
+        lock.run("BEGIN TRANSACTION").await;
+        lock.run("UPDATE zz_edit.zz_many SET v = v WHERE id = 171").await;
+        assert_eq!(e.q.apply(steps.clone()).await.unwrap_err(), count(130, 0));
+        side.run("UPDATE zz_edit.zz_many SET v = N'v' WHERE id = 131").await;
+        let failed = e.q.apply(steps.clone()).await.unwrap_err();
+        assert!(
+            matches!(failed, ApplyFailure { step: Some(170), why: ApplyError::Db(DbError::LockBusy(_)) }),
+            "{failed:?}"
+        );
+        lock.run("ROLLBACK").await;
+        side.run("UPDATE zz_edit.zz_many SET f = 0.2 WHERE id = 205").await;
+        assert_eq!(e.q.apply(steps.clone()).await.unwrap_err(), count(204, 0));
+        side.run("DELETE FROM zz_edit.zz_many WHERE id = 205").await;
+        assert_eq!(e.q.apply(steps).await.unwrap_err(), count(204, 0));
+        assert_eq!(e.q.one(MANY_LEFT).await.as_deref(), Some("249 0 -1 0"));
+        // A write that the server refuses: after the checks of 150 rows and the read of the triggers.
+        let mut b = EditBatch::new();
+        for r in 0..150 {
+            b.set(&[(r, 1)], &text(if r == 120 { "never" } else { "mine" }), orig);
+        }
+        let steps = e.steps(&t, &b).await.unwrap();
+        let failed = e.q.apply(steps).await.unwrap_err();
+        assert_eq!(failed.step, Some(150 + 1 + 120), "{failed:?}");
+        assert!(matches!(&failed.why, ApplyError::Db(DbError::Server(s)) if s.contains("zz_many_ck")), "{failed:?}");
+        let mine = "SELECT CAST(COUNT(*) AS nvarchar(9)) FROM zz_edit.zz_many WHERE v = N'mine'";
+        assert_eq!(e.q.one(mine).await.as_deref(), Some("0"));
+        assert_eq!(e.q.one(MANY_LEFT).await.as_deref(), Some("249 0 -1 0"));
+    })
+    .await;
+}
+
+/// A statement that the server cannot read makes it refuse the whole batch: the line says which one it is.
+#[tokio::test]
+async fn a_statement_that_cannot_be_read_is_named_among_many() {
+    with_fixture("a_statement_that_cannot_be_read_is_named_among_many", async |e, _| {
+        for sql in MANY {
+            e.q.run(sql).await;
+        }
+        let step = |sql: String, expect| Step {
+            sql: sql.into(),
+            expect,
+            origin: Origin::Row(0),
+            one: false,
+            alone: false,
+            joins: None,
+        };
+        for write in [false, true] {
+            let one = |i: usize| match write {
+                false => step(format!("SELECT 1 FROM zz_edit.zz_many\nWHERE id = {i}"), Expect::Rows(1)),
+                true => step(format!("UPDATE zz_edit.zz_many\nSET v = N'a\nb' WHERE id = {i}"), Expect::Affected(1)),
+            };
+            let mut steps: Vec<Step> = (1..=80).map(one).collect();
+            steps[47].sql = steps[47].sql.replace("WHERE id", "WHERE nope").into();
+            let failed = e.q.apply(steps).await.unwrap_err();
+            assert_eq!(failed.step, Some(47), "{failed:?}");
+            assert!(matches!(&failed.why, ApplyError::Db(DbError::Server(s)) if s.contains("nope")), "{failed:?}");
+            assert_eq!(e.q.one(MANY_LEFT).await.as_deref(), Some("250 0 -1 0"));
+        }
+    })
+    .await;
+}
+
+/// Whatever a trigger adds to the answer of a batch (rows, counts, messages, errors) or does to the rows of a later
+/// statement, no answer is taken for that of another statement: either all is applied as it was asked, or nothing is
+/// and the right row is named. The trigger is on a table that a delete cascades to, or on one that such a trigger
+/// writes to.
+#[tokio::test]
+async fn an_answer_of_a_trigger_is_never_taken_for_a_statements_own() {
+    with_fixture("an_answer_of_a_trigger_is_never_taken_for_a_statements_own", async |e, url| {
+        /// What an Apply comes to: applied, or the step that fails with what its reason has in it.
+        enum Comes {
+            Applied,
+            Fails(usize, &'static str),
+        }
+        use Comes::{Applied, Fails};
+        // Rows 1 to 90 are deleted, row 42 has a row of the other table; row 95 is changed. The checks, the read of the
+        // triggers, then the writes.
+        let (fires, last) = (91 + 1 + 41, 91 + 1 + 90);
+        let late = "DELETE FROM zz_edit.zz_many WHERE id = 95";
+        let cases: Vec<(String, Comes)> = vec![
+            (format!("{late}; SELECT 1 AS a"), Fails(fires, "Count")),
+            (format!("{late}; SELECT 1 AS a; SELECT 2 AS a"), Fails(fires, "Count")),
+            (format!("SET NOCOUNT ON; {late}; SELECT 1 AS a"), Fails(last, "Count { got: 0 }")),
+            (format!("SET NOCOUNT ON; {late}"), Fails(last, "Count { got: 0 }")),
+            (format!("SET NOCOUNT ON; {late}; PRINT 'x'"), Fails(last, "Count { got: 0 }")),
+            ("SELECT 1 AS a".into(), Fails(fires, "Count")),
+            ("SELECT 1 AS a WHERE 1 = 0".into(), Fails(fires, "Count")),
+            ("UPDATE zz_edit.zz_many SET f = 1 WHERE id IN (100, 101)".into(), Fails(fires, "Count { got: 3 }")),
+            ("SET NOCOUNT ON; SELECT 1 AS a".into(), Applied),
+            ("SET NOCOUNT ON; SELECT 1 AS a; SELECT 2 AS a; PRINT 'x'; SELECT 3 AS a".into(), Applied),
+            ("SET NOCOUNT ON; SELECT 1 AS a, 2 AS b, 1 AS c, 1 AS d".into(), Applied),
+            ("PRINT 'x'".into(), Applied),
+            ("RAISERROR('ten', 10, 1)".into(), Applied),
+            ("SET NOCOUNT ON; RAISERROR('ten', 10, 1); SELECT 1 AS a".into(), Applied),
+            ("RAISERROR('sixteen', 16, 1)".into(), Fails(fires, "sixteen")),
+            ("SELECT 1 AS a; RAISERROR('sixteen', 16, 1)".into(), Fails(fires, "sixteen")),
+            (format!("{late}; RAISERROR('sixteen', 16, 1)"), Fails(fires, "sixteen")),
+            ("THROW 50001, 'thrown', 1".into(), Fails(fires, "thrown")),
+            ("ROLLBACK TRANSACTION".into(), Fails(fires, "3609")),
+            ("ROLLBACK TRANSACTION; BEGIN TRANSACTION".into(), Fails(fires, "ApplyTxEnded")),
+        ];
+        for nested in [false, true] {
+            for (body, comes) in &cases {
+                e.q.run("DROP TABLE IF EXISTS zz_edit.zz_many_child, zz_edit.zz_many, zz_edit.zz_log").await;
+                for sql in MANY {
+                    e.q.run(sql).await;
+                }
+                e.q.run("CREATE TABLE zz_edit.zz_log (n int)").await;
+                e.q.run("INSERT INTO zz_edit.zz_log VALUES (1)").await;
+                e.q.run(
+                    "CREATE TABLE zz_edit.zz_many_child (id int NOT NULL PRIMARY KEY, \
+                         many int NOT NULL REFERENCES zz_edit.zz_many (id) ON DELETE CASCADE)",
+                )
+                .await;
+                e.q.run("INSERT INTO zz_edit.zz_many_child VALUES (1, 42)").await;
+                // A delete fires a trigger of the other table also when none of its rows go.
+                let guard = "IF NOT EXISTS (SELECT 1 FROM deleted) RETURN;";
+                let (on, fire) = if nested { ("zz_log", "UPDATE") } else { ("zz_many_child", "DELETE") };
+                e.q.run(&format!("CREATE TRIGGER zz_edit.{on}_t ON zz_edit.{on} AFTER {fire} AS {guard} {body}")).await;
+                if nested {
+                    e.q.run(&format!(
+                        "CREATE TRIGGER zz_edit.zz_many_child_t ON zz_edit.zz_many_child AFTER DELETE AS \
+                         {guard} SET NOCOUNT ON; UPDATE zz_edit.zz_log SET n = n + 1"
+                    ))
+                    .await;
+                }
+                *e = Edits::on(url).await;
+                let (t, rows) = e.target("zz_many", MANY_ROWS).await.unwrap();
+                let orig = |r: usize| rows[r].clone();
+                let mut b = EditBatch::new();
+                b.delete(&(0..90).collect::<Vec<_>>(), orig);
+                b.set(&[(94, 1)], &text("edited"), orig);
+                let steps = e.steps(&t, &b).await.unwrap();
+                let result = e.q.apply(steps.clone()).await;
+                let what = format!("nested {nested}, {body}: {result:?}");
+                let left = "SELECT CONCAT(COUNT(*), N' ', COUNT(CASE WHEN v = N'edited' THEN 1 END), N' ', \
+                            (SELECT COUNT(*) FROM zz_edit.zz_many_child), N' ', @@TRANCOUNT, N' ', @@OPTIONS & 16384) \
+                            FROM zz_edit.zz_many";
+                let left = e.q.one(left).await.unwrap();
+                // The first trigger counts nothing, and so does the one that it fires: what remains to be seen is that
+                // the row of the later change is gone.
+                let gone = Fails(last, "Count { got: 0 }");
+                let comes = match comes {
+                    Fails(_, why) if nested && why.starts_with("Count") => {
+                        if body.contains(late) {
+                            &gone
+                        } else {
+                            &Applied
+                        }
+                    }
+                    comes => comes,
+                };
+                match comes {
+                    Applied => {
+                        assert!(result.is_ok(), "{what}");
+                        assert_eq!(left, "160 1 0 0 0", "{what}");
+                    }
+                    Fails(step, why) => {
+                        let failed = result.as_ref().expect_err(&what);
+                        assert_eq!(failed.step, Some(*step), "{what}");
+                        assert!(format!("{:?}", failed.why).contains(why), "{what}");
+                        assert_eq!(left, "250 0 1 0 0", "{what}");
+                    }
+                }
+            }
+        }
+    })
+    .await;
+}
+
+/// A trigger that commits keeps what came before it: that is said, not that nothing was applied, and it is not tried
+/// again.
+#[tokio::test]
+async fn what_a_trigger_committed_is_said_to_be_kept() {
+    with_fixture("what_a_trigger_committed_is_said_to_be_kept", async |e, url| {
+        for body in ["COMMIT TRANSACTION", "COMMIT TRANSACTION; BEGIN TRANSACTION", "SELECT 1 AS a; COMMIT TRANSACTION"]
+        {
+            e.q.run("DROP TABLE IF EXISTS zz_edit.zz_many_child, zz_edit.zz_many").await;
+            for sql in MANY {
+                e.q.run(sql).await;
+            }
+            e.q.run(
+                "CREATE TABLE zz_edit.zz_many_child (id int NOT NULL PRIMARY KEY, \
+                     many int NOT NULL REFERENCES zz_edit.zz_many (id) ON DELETE CASCADE)",
+            )
+            .await;
+            e.q.run("INSERT INTO zz_edit.zz_many_child VALUES (1, 42)").await;
+            e.q.run(&format!(
+                "CREATE TRIGGER zz_edit.zz_many_child_t ON zz_edit.zz_many_child AFTER DELETE AS \
+                 IF EXISTS (SELECT 1 FROM deleted) BEGIN {body} END"
+            ))
+            .await;
+            *e = Edits::on(url).await;
+            let (t, rows) = e.target("zz_many", MANY_ROWS).await.unwrap();
+            let mut b = EditBatch::new();
+            b.delete(&(0..90).collect::<Vec<_>>(), |r| rows[r].clone());
+            let steps = e.steps(&t, &b).await.unwrap();
+            let failed = e.q.apply(steps).await.unwrap_err();
+            assert_eq!(failed.why, ApplyError::Db(DbError::ApplyCommitted), "{body}");
+            let left = e.q.one(MANY_LEFT).await.unwrap();
+            assert!(left.starts_with("208 0 "), "{body}: {left}");
+        }
+    })
+    .await;
+}
+
+/// A trigger of the table itself, made after its structure was read, whatever it answers: nothing is written.
+#[tokio::test]
+async fn a_trigger_of_the_table_itself_undoes_many_changes() {
+    with_fixture("a_trigger_of_the_table_itself_undoes_many_changes", async |e, url| {
+        for sql in MANY {
+            e.q.run(sql).await;
+        }
+        *e = Edits::on(url).await;
+        for body in [
+            "AFTER DELETE, UPDATE AS SELECT 1 AS a; SELECT 2 AS a",
+            "INSTEAD OF DELETE AS SET NOCOUNT ON; SELECT 1 AS a",
+            "INSTEAD OF DELETE AS SET NOCOUNT ON",
+            "AFTER DELETE AS PRINT 'x'; ROLLBACK TRANSACTION; BEGIN TRANSACTION",
+        ] {
+            let (t, rows) = e.target("zz_many", MANY_ROWS).await.unwrap();
+            let orig = |r: usize| rows[r].clone();
+            let mut b = EditBatch::new();
+            b.delete(&(0..90).collect::<Vec<_>>(), orig);
+            b.set(&[(94, 1)], &text("edited"), orig);
+            let steps = e.steps(&t, &b).await.unwrap();
+            e.q.run(&format!("CREATE TRIGGER zz_edit.zz_many_t ON zz_edit.zz_many {body}")).await;
+            let failed = e.q.apply(steps).await.unwrap_err();
+            assert_eq!(failed, ApplyFailure { step: None, why: ApplyError::Db(DbError::ApplyTriggers) }, "{body}");
+            assert_eq!(e.q.one(MANY_LEFT).await.as_deref(), Some("250 0 -1 0"), "{body}");
+            e.q.run("DROP TRIGGER zz_edit.zz_many_t").await;
+        }
+    })
+    .await;
+}
+
+/// A cancel among many steps stops them, nothing is kept, and the session goes on.
+#[tokio::test]
+async fn a_cancel_among_many_steps_keeps_nothing() {
+    with_fixture("a_cancel_among_many_steps_keeps_nothing", async |e, _| {
+        for sql in MANY {
+            e.q.run(sql).await;
+        }
+        let step = |sql: &str, expect| Step {
+            sql: sql.into(),
+            expect,
+            origin: Origin::Row(0),
+            one: false,
+            alone: false,
+            joins: None,
+        };
+        let mut steps = vec![step("DELETE FROM zz_edit.zz_many WHERE id = 1", Expect::Affected(1))];
+        steps.resize(91, step("WAITFOR DELAY '00:00:00.050'; SELECT 1", Expect::Rows(1)));
+        let id = e.q.id();
+        e.q.session.send(DbCommand::ApplyEdits { id, steps, tx: ApplyTx::Commit });
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        e.q.session.cancel();
+        let start = Instant::now();
+        let result = loop {
+            if let DbEvent::Applied { result, .. } = next(&mut e.q.rx).await {
+                break result;
+            }
+        };
+        assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+        let failed = result.unwrap_err();
+        assert_eq!(failed.why, ApplyError::Db(DbError::Cancelled));
+        assert!(failed.step.is_some(), "{failed:?}");
+        assert_eq!(e.q.one(MANY_LEFT).await.as_deref(), Some("250 0 -1 0"));
     })
     .await;
 }
