@@ -693,7 +693,8 @@ whole.
 Every check is answered before the first write is sent. On PostgreSQL up to 100 checks are sent without
 waiting for each answer, and then up to 100 writes, so that many rows do not take long over a slow
 connection. In a table with a trigger, a rule or partitions, and in one that others inherit from, each
-write waits for the answer of the one before, as a trigger may do something that no rollback undoes.
+write waits for the answer of the one before, as a trigger may do something that no rollback undoes. So it
+is in a transaction at `REPEATABLE READ` or `SERIALIZABLE`, which does not see a trigger made meanwhile.
 
 `c` copies every statement exactly as it is sent, each followed by `;` and a line break (through
 the `clipboard` setting), in both views. While the statements are not final it copies nothing

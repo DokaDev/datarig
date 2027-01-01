@@ -716,9 +716,9 @@ async fn cells_copied_in_the_grid_paste_back_exactly() {
 /// far more than the other tests' wait.
 const PASTE_1K_SECS: u64 = 180;
 
-/// 1,000 keyed updates from one paste: a check and a write each, between `BEGIN` and `COMMIT`,
-/// so at most 2 + 2 × 1,000 statements go to the server (counted at the wire, as `Parse` and
-/// simple `Query` messages: each one is waited for).
+/// 1,000 keyed updates from one paste: a check and a write each, between `BEGIN` and `COMMIT`, and one look for
+/// triggers, so at most 3 + 2 × 1,000 statements go to the server (counted at the wire, as `Parse` and simple `Query`
+/// messages).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_paste_of_a_thousand_keyed_updates_stays_within_its_statements() {
     let Some(url) = pg_url("a_paste_of_a_thousand_keyed_updates_stays_within_its_statements") else {
@@ -745,7 +745,7 @@ async fn a_paste_of_a_thousand_keyed_updates_stays_within_its_statements() {
     let (_, result) = c.apply_within(plan.steps, ApplyTx::Commit, PASTE_1K_SECS).await;
     assert_eq!(result.expect("applied").len(), 2_000);
     let sent = proxy.sent().len() - before;
-    assert!(sent <= 2 + 2 * 1_000, "{sent} statements sent");
+    assert!(sent <= 3 + 2 * 1_000, "{sent} statements sent");
     let rows = c.rows(&format!("SELECT count(*) FROM public.{name} WHERE v LIKE 'new %'")).await;
     assert_eq!(rows[0][0].as_deref(), Some("1000"));
 }
@@ -1513,20 +1513,38 @@ async fn the_writes_of_a_table_with_a_trigger_wait_for_each_other() {
     c.ok(&format!("CREATE TABLE public.{name} (id int PRIMARY KEY, v text)")).await;
     c.ok(&format!("INSERT INTO public.{name} SELECT g, 'a' FROM generate_series(1, 5) g")).await;
     c.ok(&format!("CREATE SEQUENCE public.{name}_s")).await;
-    // What a sequence counted stays counted. Row 2 is kept as it is.
-    c.ok(&format!(
-        "CREATE FUNCTION public.{name}_f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+    let trigger = async |c: &mut Conn| {
+        // What a sequence counted stays counted. Row 2 is kept as it is.
+        c.ok(&format!(
+            "CREATE OR REPLACE FUNCTION public.{name}_f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
          PERFORM nextval('public.{name}_s'); RETURN CASE WHEN OLD.id = 2 THEN NULL ELSE OLD END; END $$"
-    ))
-    .await;
-    c.ok(&format!("CREATE TRIGGER t BEFORE DELETE ON public.{name} FOR EACH ROW EXECUTE FUNCTION public.{name}_f()"))
+        ))
         .await;
-    let e = Editing::new(&url, &mut c, &name, &format!("SELECT id, v FROM public.{name} ORDER BY id")).await;
-    let mut b = EditBatch::new();
-    b.delete(&[0, 1, 2, 3, 4], e.orig());
-    let steps = e.plan(&mut c, &b, &[]).await.steps;
-    assert!(steps[5..].iter().all(|s| s.alone), "the writes: {steps:?}");
-    assert_eq!(c.apply(steps, ApplyTx::Commit).await.1.unwrap_err(), count_failure(6, 0));
-    assert_eq!(c.rows(&format!("SELECT last_value FROM public.{name}_s")).await[0][0].as_deref(), Some("2"));
-    assert_eq!(c.rows(&format!("SELECT count(*) FROM public.{name}")).await[0][0].as_deref(), Some("5"));
+        c.ok(&format!(
+            "CREATE TRIGGER t BEFORE DELETE ON public.{name} FOR EACH ROW EXECUTE FUNCTION public.{name}_f()"
+        ))
+        .await;
+    };
+    // Made before the rows are read, or after the changes were planned.
+    for (before, level) in
+        [(true, "READ COMMITTED"), (false, "READ COMMITTED"), (false, "REPEATABLE READ"), (false, "SERIALIZABLE")]
+    {
+        c.ok(&format!("DROP TRIGGER IF EXISTS t ON public.{name}")).await;
+        c.ok(&format!("ALTER SEQUENCE public.{name}_s RESTART")).await;
+        if before {
+            trigger(&mut c).await;
+        }
+        let e = Editing::new(&url, &mut c, &name, &format!("SELECT id, v FROM public.{name} ORDER BY id")).await;
+        let mut b = EditBatch::new();
+        b.delete(&[0, 1, 2, 3, 4], e.orig());
+        let steps = e.plan(&mut c, &b, &[]).await.steps;
+        assert_eq!(steps[5..].iter().all(|s| s.alone), before, "the writes: {steps:?}");
+        if !before {
+            trigger(&mut c).await;
+        }
+        c.ok(&format!("SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL {level}")).await;
+        assert_eq!(c.apply(steps, ApplyTx::Commit).await.1.unwrap_err(), count_failure(6, 0));
+        assert_eq!(c.rows(&format!("SELECT last_value FROM public.{name}_s")).await[0][0].as_deref(), Some("2"));
+        assert_eq!(c.rows(&format!("SELECT count(*) FROM public.{name}")).await[0][0].as_deref(), Some("5"));
+    }
 }

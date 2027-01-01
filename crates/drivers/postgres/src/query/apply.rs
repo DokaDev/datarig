@@ -4,7 +4,9 @@
 //! columns a read of the table's columns lists with those it must list. The steps of a group
 //! ([`together`]: checks, or writes of a table without triggers) are on their way at once, so a
 //! group costs one round trip: the answers of all of them are looked at before the next group goes
-//! out. After an error the server does nothing more in the block. The transaction's start and its
+//! out. Whether a table has triggers is known from before, so it is looked at again ([`RUNS_MORE`])
+//! after the first write, whose lock keeps others from making one until the transaction ends. After
+//! an error the server does nothing more in the block. The transaction's start and its
 //! end are one round trip more each.
 //!
 //! Inside a block (the user's, or one opened for manual commit) the steps run under the driver's
@@ -23,7 +25,8 @@ use datarig_core::driver::{AppliedStep, ApplyError, ApplyFailure, ApplyTx, DbErr
 use datarig_core::edit::{Expect, Same, Step, WrittenIn, together};
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::ops::Range;
 use std::sync::atomic::Ordering;
 use std::task::Poll;
 use std::time::Duration;
@@ -127,6 +130,16 @@ const LOWERED: &str = "SELECT setting FROM pg_catalog.pg_settings \
 const UNREPORTED: &str = "SELECT name FROM pg_catalog.pg_settings \
      WHERE name OPERATOR(pg_catalog.=) ANY (ARRAY['extra_float_digits', 'bytea_output', 'lc_monetary', 'search_path']) \
      AND setting IS DISTINCT FROM reset_val ORDER BY name";
+
+/// Whether the writes of this transaction run more than themselves, or it can't be known: a table that it writes to has
+/// a trigger or a rule. The lock of a write keeps others from making one. Where the transaction sees the catalogue as
+/// it was at its start, a newer trigger would not be seen.
+const RUNS_MORE: &str = "SELECT pg_catalog.current_setting('transaction_isolation') \
+     OPERATOR(pg_catalog.=) ANY (ARRAY['repeatable read', 'serializable']) OR EXISTS (\
+     SELECT FROM pg_catalog.pg_locks l WHERE l.pid OPERATOR(pg_catalog.=) pg_catalog.pg_backend_pid() \
+     AND l.locktype OPERATOR(pg_catalog.=) 'relation' AND l.mode OPERATOR(pg_catalog.=) 'RowExclusiveLock' AND (\
+     EXISTS (SELECT FROM pg_catalog.pg_trigger g WHERE g.tgrelid OPERATOR(pg_catalog.=) l.relation AND NOT g.tgisinternal) \
+     OR EXISTS (SELECT FROM pg_catalog.pg_rewrite r WHERE r.ev_class OPERATOR(pg_catalog.=) l.relation)))";
 
 /// The statements that write dates and intervals in `s` until the transaction ends.
 fn set_style(s: &TextStyle) -> String {
@@ -482,8 +495,20 @@ pub(super) async fn apply(
     let mut done = Vec::with_capacity(steps.len());
     let mut failure = None;
     let mut reading = Reading::default();
-    for group in together(steps) {
+    let mut groups: VecDeque<Range<usize>> = together(steps).into();
+    // Whether the writes may go together: not known before the first one.
+    let mut joined: Option<bool> = None;
+    while let Some(group) = groups.pop_front() {
         let first = group.start;
+        let writes = group.len() > 1 && matches!(steps[first].expect, Expect::Affected(_));
+        // The first write goes by itself, or every one.
+        let group = if writes && joined != Some(true) {
+            groups.push_front(first + 1..group.end);
+            first..first + 1
+        } else {
+            group
+        };
+        let ask = writes && joined.is_none();
         hooks.before_step(first);
         if env.cancel.asked() {
             failure = Some(fail(Some(first), DbError::Cancelled));
@@ -497,7 +522,23 @@ pub(super) async fn apply(
             held.hold().await;
             break;
         }
-        let ran = link.guard(Some(env.token), run_group(client, env, &mut reading, &steps[group])).await;
+        let run = async {
+            let ran = run_group(client, env, &mut reading, &steps[group]);
+            if !ask {
+                return (ran.await, None);
+            }
+            // On their way together: this costs no round trip of its own.
+            let (ran, more) = futures::join!(ran, client.simple_query(RUNS_MORE));
+            (ran, Some(more))
+        };
+        let (ran, more) = match link.guard(Some(env.token), run).await {
+            Ok((ran, more)) => (Ok(ran), more),
+            Err(closed) => (Err(closed), None),
+        };
+        if let Some(more) = more {
+            // Not answered: as if there were one.
+            joined = Some(more.is_ok_and(|m| firsts(&m) == ["f"]));
+        }
         held.hold().await;
         if cache_off {
             // A type lookup's statements go with the transaction too.
