@@ -2623,6 +2623,96 @@ fn a_pg_type_whose_kind_is_not_known_takes_no_text() {
     }
 }
 
+/// A statement that calls a function may have changed the settings that dates are written in. Then the text of a range
+/// may stand for other dates in a check: said to be not fully checked, unless the session writes dates in a form that
+/// is read the same everywhere.
+#[test]
+fn a_range_read_in_settings_not_known_is_said_to_be_checked_in_part() {
+    for (style, sql, said) in [
+        ("SQL, DMY", "SELECT id, email, nickname FROM shop.users WHERE f(id)", true),
+        ("ISO, MDY", "SELECT id, email, nickname FROM shop.users WHERE f(id)", false),
+        ("SQL, DMY", "SELECT id, email, nickname FROM shop.users", false),
+    ] {
+        let mut h = Harness::connected(Lang::En);
+        h.db(DbEvent::Keys(Ok(shop_keys())));
+        h.db(DbEvent::TextStyle(Some(pg_style(style))));
+        let mut columns = users_columns();
+        columns[2] =
+            ColumnMeta { kind: ValueKind::Other, styled: true, ..meta_from("nickname", "daterange", false, USERS, 4) };
+        answer(&mut h, sql, columns, vec![vec![s("1"), s("a@x"), s("[02/01/2026,05/01/2026)")]]);
+        h.sent();
+        let mut st = users_structure();
+        st.columns[2].default = Some("''::text".into());
+        st.columns[3].type_name = "daterange".into();
+        h.keys("D");
+        structure(&mut h, Ok(st));
+        if edits(&h).batch.is_empty() {
+            h.keys("D");
+        }
+        h.app.transient = None;
+        h.keys(" da");
+        let question = h.app.status_ask_line().and_then(|(forms, _)| forms.first().cloned()).expect("asked");
+        assert_eq!(question.starts_with("Not fully checked: 1 column"), said, "{style} {sql}: {question}");
+    }
+}
+
+/// A check reads a value again in the settings that the page came in. Also when the server runs code of an extension
+/// for a value, so that it does not vouch for them; not once a page came under others.
+#[test]
+fn a_check_reads_values_again_in_the_settings_they_came_in() {
+    use datarig_core::edit::Expect;
+    for other_page in [false, true] {
+        let mut h = Harness::connected(Lang::En);
+        h.db(DbEvent::Keys(Ok(shop_keys())));
+        h.db(DbEvent::TextStyle(Some(pg_style("ISO, MDY"))));
+        let mut columns = users_columns();
+        columns[2] =
+            ColumnMeta { kind: ValueKind::Other, styled: true, ..meta_from("nickname", "hstore", false, USERS, 4) };
+        h.app.run(vec!["SELECT id, email, nickname FROM shop.users".to_string()]);
+        let id = h.app.tab().exec.query_id;
+        let page = |columns, n: &str| DbEvent::Page {
+            id,
+            columns,
+            rows: vec![vec![s(n), s("a@x"), s("a")]],
+            more: n == "1",
+            elapsed: std::time::Duration::ZERO,
+        };
+        h.db(page(Some(columns), "1"));
+        let check = h.sent().into_iter().find_map(|c| match c {
+            DbCommand::CheckRepeat { id, .. } => Some(id),
+            _ => None,
+        });
+        h.db(DbEvent::RepeatChecked {
+            id: check.expect("asked"),
+            result: Err(DbError::NotRepeatable(NotRepeatable::NotATable("v".into()))),
+        });
+        if other_page {
+            h.db(DbEvent::TextStyle(Some(pg_style("SQL, DMY"))));
+        }
+        h.db(page(None, "2"));
+        h.app.focus = Focus::Results;
+        let mut st = users_structure();
+        st.columns[2].default = Some("''::text".into());
+        st.columns[3].type_name = "hstore".into();
+        h.keys("D");
+        structure(&mut h, Ok(st));
+        if edits(&h).batch.is_empty() {
+            h.keys("D");
+        }
+        h.app.transient = None;
+        h.keys(" da");
+        h.key(KeyCode::Char('y'));
+        let steps = h.sent().into_iter().find_map(|c| match c {
+            DbCommand::ApplyEdits { steps, .. } => Some(steps),
+            _ => None,
+        });
+        let steps = steps.expect("an Apply");
+        let Expect::Same(same) = &steps[0].expect else { panic!("{steps:?}") };
+        assert_eq!(same.columns, ["nickname"]);
+        assert_eq!(same.text_in, (!other_page).then(|| pg_style("ISO, MDY")), "another page: {other_page}");
+    }
+}
+
 /// A result read in `SQL, MDY`, its range pending as an ISO value typed then; the session reads
 /// `SQL, DMY` now. Text put into the cell by any path is compared with the cell's text as read
 /// to tell whether it changes anything, so the same bytes meant as other dates are refused.

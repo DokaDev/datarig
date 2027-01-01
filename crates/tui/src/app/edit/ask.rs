@@ -278,6 +278,13 @@ impl App {
             (Some(deletes), Some(tx)) => Msg::EditAskApplyShortDeletesTx { count, deletes, tx },
         };
         forms.push(i18n.msg(&short).to_string());
+        // Before each of them, so that no width cuts it: a newer value in these columns is not noticed.
+        let (count, in_part) = m.unchecked_columns();
+        if count > 0 {
+            let said = if in_part { Msg::EditAskUncheckedPart { count } } else { Msg::EditAskUnchecked { count } };
+            let said = i18n.msg(&said).to_string();
+            forms.iter_mut().for_each(|f| *f = format!("{said} · {f}"));
+        }
         forms
     }
 

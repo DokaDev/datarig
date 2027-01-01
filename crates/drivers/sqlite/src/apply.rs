@@ -38,7 +38,7 @@ fn fail(step: Option<usize>, error: DbError) -> ApplyFailure {
 fn run_step(conn: &Connection, step: &Step) -> rusqlite::Result<(u64, Vec<String>)> {
     let mut stmt = conn.prepare(&step.sql)?;
     match step.expect {
-        Expect::Rows(_) | Expect::Columns(_) | Expect::Zone(_) | Expect::Triggers => {
+        Expect::Rows(_) | Expect::Same(_) | Expect::Columns(_) | Expect::Zone(_) | Expect::Triggers => {
             // The table's own name of each column (its origin), not the session's label of it
             // (`full_column_names` writes `t.k`); none where the library does not tell it.
             let names = stmt.columns_with_metadata().map(|m| m.origin_name().unwrap_or_default().to_string()).collect();
@@ -65,6 +65,12 @@ pub(crate) fn apply(s: &mut Served<'_>, id: u64, steps: &[Step], rule: ApplyTx) 
     let keep = !savepoint && matches!(rule, ApplyTx::Keep { .. });
     // One of several identical rows is never written (the writer has no form for it).
     if steps.iter().any(|st| st.one) {
+        answer(s, Err(fail(None, DbError::NotSupported)));
+        return Next::Wait;
+    }
+    // Never written for this engine ([`EditSql::reads_again`](datarig_core::edit::EditSql::reads_again)): its rows
+    // alone would be counted, and a changed value taken for the one read.
+    if steps.iter().any(|s| matches!(s.expect, Expect::Same(_))) {
         answer(s, Err(fail(None, DbError::NotSupported)));
         return Next::Wait;
     }

@@ -31,6 +31,7 @@ fn users_structure() -> TableStructure {
         money: None,
         unpadded: false,
         inherited_default: None,
+        reads: Default::default(),
     };
     let mut st = TableStructure::new(RelationKind::Table);
     st.columns = vec![col("id"), col("email")];

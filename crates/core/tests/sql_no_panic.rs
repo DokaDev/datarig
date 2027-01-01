@@ -590,6 +590,7 @@ fn table_column(name: &str, kind: ValueKind) -> Option<TableColumn> {
         money: None,
         unpadded: false,
         inherited_default: None,
+        reads: Default::default(),
     };
     Some(TableColumn { column, kind, exact: Exactness::Exact, repeated: false })
 }
@@ -621,6 +622,7 @@ fn plan_edits(src: &str, f: &dyn EditSql) -> Option<Plan> {
         matches: &BTreeMap::new(),
         choices: &BTreeMap::new(),
         invalid: &BTreeSet::new(),
+        text_in: None,
         invalid_for: b.revision(),
         zone: None,
     };

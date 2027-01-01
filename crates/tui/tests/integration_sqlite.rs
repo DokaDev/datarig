@@ -1633,6 +1633,7 @@ fn a_text_column_by_another_name_is_judged_as_the_library_stores_it() {
         money: None,
         unpadded: false,
         inherited_default: None,
+        reads: Default::default(),
     };
     let column = TableColumn { column, kind: ValueKind::Other, exact: Exactness::Exact, repeated: false };
     let mut state = 1080u64;

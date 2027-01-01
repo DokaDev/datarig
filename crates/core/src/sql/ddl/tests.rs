@@ -19,6 +19,7 @@ fn col(name: &str, type_name: &str, not_null: bool, default: Option<&str>) -> St
         money: None,
         unpadded: false,
         inherited_default: None,
+        reads: Default::default(),
     }
 }
 

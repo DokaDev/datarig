@@ -423,6 +423,7 @@ pub(crate) fn structure(conn: &Connection, schema: &str, table: &str) -> Result<
                 money: None,
                 unpadded: false,
                 inherited_default: None,
+                reads: Default::default(),
             }
         })
         .collect();

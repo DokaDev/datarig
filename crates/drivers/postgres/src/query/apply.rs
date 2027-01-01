@@ -11,15 +11,17 @@
 //! behind a pooler go in it, nothing is left on the server connection), committed after the
 //! last step, or left open for manual commit; rolled back when a step fails.
 
-use super::{Closed, Env, Link, Tx, columns_of, decode, idle_limit, probe};
+use super::{Closed, Env, Link, Tx, columns_of, decode, formats_of, idle_limit, probe};
 use crate::connect::{db_error, is_cancel};
+use crate::engine::DIALECT;
 use crate::route::Held;
-use crate::values::text_as_shown;
-use datarig_core::driver::{AppliedStep, ApplyError, ApplyFailure, ApplyTx, DbError, DbEvent};
-use datarig_core::edit::{Expect, Step};
+use crate::values::{styled_in, text_as_shown};
+use datarig_core::driver::{AppliedStep, ApplyError, ApplyFailure, ApplyTx, DbError, DbEvent, TextStyle};
+use datarig_core::edit::{Expect, Same, Step};
+use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use tokio_postgres::Client;
+use tokio_postgres::{Client, SimpleQueryMessage};
 
 /// The savepoint an Apply runs under inside a block.
 const SAVEPOINT: &str = "datarig_apply";
@@ -88,6 +90,118 @@ async fn undo(client: &Client, link: &mut Link, sql: &str, _hooks: &Hooks<'_>) -
         }
     }
     Ok(false)
+}
+
+/// What the checks of an Apply that read values again know from the ones before.
+#[derive(Default)]
+struct Reading {
+    /// The formats a result has the columns of a check in, by the columns' names: the same columns of the same
+    /// table in every check, and the locks of the first keep their types.
+    formats: BTreeMap<Vec<String>, Vec<i16>>,
+    /// The session's `extra_float_digits` where the user lowered it so that two numbers may be written alike, once
+    /// it was asked.
+    digits: Option<Option<String>>,
+}
+
+/// `extra_float_digits` where it was changed in the session to less than what writes each number as itself.
+const LOWERED: &str = "SELECT setting FROM pg_catalog.pg_settings \
+     WHERE name OPERATOR(pg_catalog.=) 'extra_float_digits' AND setting IS DISTINCT FROM reset_val \
+     AND setting::pg_catalog.int4 OPERATOR(pg_catalog.<) 1";
+
+/// The settings that decide how the server writes a value of a type it writes itself, and that it does not
+/// report: digits of numbers, bytes, money, the name of a table that another schema hides.
+const UNREPORTED: &str = "SELECT name FROM pg_catalog.pg_settings \
+     WHERE name OPERATOR(pg_catalog.=) ANY (ARRAY['extra_float_digits', 'bytea_output', 'lc_monetary', 'search_path']) \
+     AND setting IS DISTINCT FROM reset_val ORDER BY name";
+
+/// The statements that write dates and intervals in `s` until the transaction ends.
+fn set_style(s: &TextStyle) -> String {
+    let lit = |v: &str| DIALECT.quote_literal(v);
+    format!(
+        "SET LOCAL DateStyle = {}; SET LOCAL IntervalStyle = {}; SET LOCAL TimeZone = {}",
+        lit(&s.date_style),
+        lit(&s.interval_style),
+        lit(&s.time_zone)
+    )
+}
+
+/// Runs check `sql`, which reads values again, in the formats and the settings that a result has them in, and
+/// compares each row with `same`: `None` when all are as they were read.
+async fn read_again(
+    client: &Client,
+    env: &Env<'_>,
+    reading: &mut Reading,
+    sql: &str,
+    same: &Same,
+) -> Result<Option<ApplyError>, tokio_postgres::Error> {
+    let asked = match reading.formats.get(&same.columns) {
+        Some(f) => f.clone(),
+        None => {
+            let f = formats_of(&client.prepare_unnamed_wrapped(sql, &[], None).await?);
+            reading.formats.insert(same.columns.clone(), f.clone());
+            f
+        }
+    };
+    // Only what the server writes itself is written by its settings.
+    let now = env.events.style();
+    let other = same.text_in.as_ref().filter(|read| asked.contains(&0) && now.as_ref().is_some_and(|now| now != *read));
+    if asked.contains(&0) && reading.digits.is_none() {
+        let rows = client.simple_query(LOWERED).await?;
+        let value = |m: &SimpleQueryMessage| match m {
+            SimpleQueryMessage::Row(r) => r.get(0).map(String::from),
+            _ => None,
+        };
+        reading.digits = Some(rows.iter().find_map(value));
+    }
+    // With all digits a number that was changed looks other. One that was read without them may, too: then it is
+    // said that the setting was changed.
+    let digits = reading.digits.as_ref().and_then(Option::as_ref).filter(|_| asked.contains(&0));
+    let digits_to = |v: &str| format!("SET LOCAL extra_float_digits = {}", DIALECT.quote_literal(v));
+    if digits.is_some() {
+        client.batch_execute(&digits_to("1")).await?;
+    }
+    if let Some(read) = other {
+        client.batch_execute(&set_style(read)).await?;
+    }
+    let ran = client.execute_pipelined_in(sql, &asked).await?;
+    if let (Some(_), Some(now)) = (other, &now) {
+        client.batch_execute(&set_style(now)).await?;
+    }
+    if let Some(v) = digits {
+        client.batch_execute(&digits_to(v)).await?;
+    }
+    let got = ran.rows.len() as u64;
+    if got != same.rows {
+        return Ok(Some(ApplyError::Count { got }));
+    }
+    let rows = decode(&ran.rows, &asked);
+    let differ = |c: usize| rows.iter().any(|r| r.get(c) != same.cells.get(c));
+    let differing: Vec<usize> = (0..same.cells.len()).filter(|c| differ(*c)).collect();
+    if differing.is_empty() {
+        return Ok(None);
+    }
+    // One that no setting touches was changed, and so was one that is NULL on one side alone.
+    let null = |c: usize| rows.iter().any(|r| r[c].is_none() != same.cells[c].is_none());
+    if differing.iter().any(|&c| asked.get(c) != Some(&0) || null(c)) {
+        return Ok(Some(ApplyError::Count { got: 0 }));
+    }
+    let mut settings: Vec<String> = Vec::new();
+    for m in client.simple_query(UNREPORTED).await? {
+        if let SimpleQueryMessage::Row(r) = m {
+            settings.extend(r.get(0).map(String::from));
+        }
+    }
+    let dated = |c: &usize| {
+        let stmt = ran.statement.as_ref();
+        stmt.and_then(|s| s.columns().get(*c)).is_some_and(|col| styled_in(col.type_(), 0))
+    };
+    if (same.text_in.is_none() || now.is_none()) && differing.iter().any(dated) {
+        settings.extend(["DateStyle", "IntervalStyle", "TimeZone"].map(String::from));
+    }
+    Ok(Some(match settings.is_empty() {
+        true => ApplyError::Count { got: 0 },
+        false => ApplyError::Settings { settings },
+    }))
 }
 
 /// Apply `steps` for request `id` and answer with exactly one `Applied`, then the state. A
@@ -179,6 +293,7 @@ pub(super) async fn apply(
     }
     let mut done = Vec::with_capacity(steps.len());
     let mut failure = None;
+    let mut reading = Reading::default();
     for (i, step) in steps.iter().enumerate() {
         hooks.before_step(i);
         if env.cancel.asked() {
@@ -191,6 +306,22 @@ pub(super) async fn apply(
         if env.cancel.asked() {
             failure = Some(fail(Some(i), DbError::Cancelled));
             held.hold().await;
+            break;
+        }
+        if let Expect::Same(same) = &step.expect {
+            let read = link.guard(Some(env.token), read_again(client, env, &mut reading, &step.sql, same)).await;
+            held.hold().await;
+            if cache_off {
+                client.forget_typeinfo_statements();
+            }
+            match read? {
+                Ok(None) => {
+                    done.push(AppliedStep { count: same.rows, returned: None, unshown: Vec::new(), insert_id: None });
+                    continue;
+                }
+                Ok(Some(why)) => failure = Some(ApplyFailure { step: Some(i), why }),
+                Err(e) => failure = Some(fail(Some(i), step_error(&e))),
+            }
             break;
         }
         let ran = link.guard(Some(env.token), client.execute_pipelined_wrapped(&step.sql, 0, &[], None)).await;

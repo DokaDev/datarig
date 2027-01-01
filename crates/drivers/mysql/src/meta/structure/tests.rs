@@ -728,3 +728,33 @@ fn constraints_kept_from_the_user_are_read_elsewhere_or_unknown() {
     assert!(!document(&doc(serde_json::json!({}))).unwrap().keeps_constraints());
     assert!(!document(&doc(serde_json::json!({"kind": "VIEW", "checks_listed": 0}))).unwrap().keeps_constraints());
 }
+
+/// MariaDB takes a virtual column of the time or a random number: only an expression known to give the same at
+/// each read is read as what is stored.
+#[test]
+fn a_virtual_column_that_changes_by_itself_is_told() {
+    let d = Dialect::MariaDb(datarig_core::sql::dialect::MySqlMode::default());
+    for e in [
+        "`a` + 1",
+        "(`a` + `b`) * 2",
+        "lcase(`name`)",
+        "concat(`a`,'now()')",
+        "case when (`a` in (1,2)) then 1 end",
+        "`rand`",
+    ] {
+        assert!(steady(e, d), "{e}");
+    }
+    for e in [
+        "current_timestamp()",
+        "now()",
+        "rand()",
+        "`a` + rand()",
+        "uuid()",
+        "current_date",
+        "concat(`a`,user())",
+        "of_the_user(`a`)",
+        "@v",
+    ] {
+        assert!(!steady(e, d), "{e}");
+    }
+}

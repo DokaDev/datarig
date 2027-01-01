@@ -83,6 +83,11 @@ impl Family for MariaDb {
         (bound(Some(10), 2), String::new())
     }
 
+    /// `NOW()` and the like are taken, but for a stored column.
+    fn virtual_may_vary(&self) -> bool {
+        true
+    }
+
     /// `SET STATEMENT … FOR` before it; no hints.
     fn bounded_select(&self, sql: &str, statement: Duration, lock: Option<u64>, _: &str) -> Option<(String, Duration)> {
         select_rest(sql)?;

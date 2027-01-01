@@ -20,6 +20,7 @@ fn scol(name: &str, ty: &str) -> StructureColumn {
         money: None,
         unpadded: false,
         inherited_default: None,
+        reads: Default::default(),
     }
 }
 
@@ -101,6 +102,13 @@ fn orig(r: usize) -> Vec<Cell> {
     ]
 }
 
+/// [`orig`] with nothing in the columns that do not compare exactly: a row found by its values is changed only then.
+fn known(r: usize) -> Vec<Cell> {
+    let mut o = orig(r);
+    (o[7], o[8]) = (None, None);
+    o
+}
+
 fn text(s: &str) -> Value {
     Value::Text(s.into())
 }
@@ -112,7 +120,8 @@ fn facts<'a>(
     choices: &'a BTreeMap<usize, crate::edit::Choice>,
     invalid: &'a BTreeSet<(crate::edit::Origin, usize)>,
 ) -> Facts<'a> {
-    Facts { class: &|_, _, _| None, whole, matches, choices, invalid, invalid_for: b.revision(), zone: None }
+    let invalid_for = b.revision();
+    Facts { class: &|_, _, _| None, whole, matches, choices, invalid, text_in: None, invalid_for, zone: None }
 }
 
 fn run(t: &EditTarget, b: &EditBatch, matches: &[(usize, u64)]) -> Result<Vec<String>, PlanError> {
@@ -160,8 +169,8 @@ fn writer_statements() -> String {
     }
     let values = target(Identity::Values { columns: vec![1, 2, 3, 4, 5, 6], duplicates: Duplicates::Refuse });
     let mut b = EditBatch::new();
-    b.delete(&[2], orig);
-    b.set(&[(3, 1)], &text("z"), orig);
+    b.delete(&[2], known);
+    b.set(&[(3, 1)], &text("z"), known);
     for s in run(&values, &b, &[(2, 1), (3, 1)]).unwrap() {
         let _ = writeln!(out, "values: {s}");
     }
@@ -347,7 +356,7 @@ fn one_of_several_identical_rows_is_not_written() {
     let mut t = target(Identity::Values { columns: vec![0, 1], duplicates: Duplicates::Choose });
     t.choice_on(crate::engine::Fact::Known(()), Mssql.edit_format());
     let mut b = EditBatch::new();
-    b.set(&[(3, 1)], &text("z"), orig);
+    b.set(&[(3, 1)], &text("z"), known);
     let matches: BTreeMap<usize, u64> = [(3, 2)].into_iter().collect();
     let choices: BTreeMap<usize, crate::edit::Choice> = [(3, crate::edit::Choice::One)].into_iter().collect();
     let whole = |_: usize, _: usize| true;
@@ -362,7 +371,7 @@ fn one_of_several_identical_rows_is_not_written() {
 fn the_count_is_a_plain_read_and_the_check_locks() {
     let t = target(Identity::Values { columns: vec![1, 2], duplicates: Duplicates::Refuse });
     let mut b = EditBatch::new();
-    b.set(&[(0, 8)], &text("1"), orig);
+    b.set(&[(0, 8)], &text("1"), known);
     let whole = |_: usize, _: usize| true;
     let counts = count_statements(&t, &b, &Mssql, &whole).unwrap();
     let r = crate::sql::risk::mssql::classify(&counts[0].1);

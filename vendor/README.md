@@ -84,7 +84,8 @@ trip per step. These additions put the steps of one request into one write with 
     Sync` of the unnamed statement (every column in text), for a statement expected to return
     no rows (`Executed`: rows affected, and the rows and description if it returned some after
     all). `before` and `after` are statements without rows sent as Parse/Bind/Execute in the
-    same write (a read-only session's `BEGIN READ ONLY` and `COMMIT`).
+    same write (a read-only session's `BEGIN READ ONLY` and `COMMIT`). It takes the result
+    columns' formats too (`Client::execute_pipelined_in`), for rows that are wanted.
   - The pipelined `BEGIN` of `encode_first_page` may be any statements without rows, sent in
     order (`BEGIN READ ONLY`, then `SET LOCAL search_path …`; or `SET TRANSACTION READ ONLY`
     first in the caller's block), and `FirstPage` carries the rows affected from the command
@@ -115,7 +116,8 @@ trip per step. These additions put the steps of one request into one write with 
   its first page) and `transaction_pipelined_with` (other statements as its `BEGIN`, e.g.
   `BEGIN READ ONLY` and `SET LOCAL …`), `Client::transaction_in_block` (a handle on the
   caller's open block that never commits or rolls it back) and `transaction_in_block_with`
-  (with statements to send first in the block), `Client::execute_pipelined` and
+  (with statements to send first in the block), `Client::execute_pipelined`,
+  `execute_pipelined_in` (with the formats of the result columns) and
   `execute_pipelined_wrapped` (with statements before and after it), `Client::prepare_wrapped`.
 - `src/prepare.rs`: `next_name`, the next statement name, shared with
   `pipeline::prepare_wrapped` (`s<prefix>_<n>` with a random prefix per process,

@@ -139,6 +139,8 @@ pub enum ListEntry {
     Line(usize),
     /// The name of a row with problems and no changed cell listed.
     Row(RowAt, Pointer),
+    /// Line `k` of what is not checked ([`ChangesModel::unchecked`]).
+    Unchecked(usize),
 }
 
 /// One changed cell (a whole row for a delete and a new row).
@@ -170,6 +172,9 @@ pub struct ChangesModel {
     pub list: Vec<ListLine>,
     /// The lines of the list, in order ([`entries`]).
     pub entries: Vec<ListEntry>,
+    /// The columns in which a newer value would be overwritten or deleted unseen, a line for each reason
+    /// ([`edit::Unchecked`]).
+    pub unchecked: Vec<String>,
     /// The statements as the preview shows them, or why there are none yet.
     pub sql: Vec<PreviewLine>,
     /// The statements' dialect (their colors).
@@ -177,6 +182,16 @@ pub struct ChangesModel {
     pub(super) planned: Planned,
     /// Why the changes cannot be applied now, in words (`None`: they can).
     pub(super) why_not: Option<String>,
+}
+
+impl ChangesModel {
+    /// How many columns the Apply overwrites or deletes values of without a look whether all of them are newer, and
+    /// whether some of those are looked at in part.
+    pub(super) fn unchecked_columns(&self) -> (u64, bool) {
+        let Planned::Ready(plan) = &self.planned else { return (0, false) };
+        let columns: BTreeSet<usize> = plan.unchecked.iter().map(|(c, _)| *c).collect();
+        (columns.len() as u64, plan.unchecked.iter().any(|(_, why)| why.in_part()))
+    }
 }
 
 /// What a model was made for: the result, the revision of its changes, of what was counted, and
@@ -202,6 +217,8 @@ struct ModelKey {
     /// How the session writes dates as text now (a pasted value of a `styled` column is judged
     /// by it).
     text: Option<datarig_core::driver::TextStyle>,
+    /// How the rows' own were written: a check reads them again so.
+    came_in: Option<datarig_core::driver::TextStyle>,
     styled: Vec<super::PastedStyle>,
     dated: Vec<datarig_core::driver::Dated>,
     /// The NULL token a paste reads (an empty pasted value's problem names it).
@@ -224,14 +241,22 @@ impl ModelCache {
     }
 }
 
-/// The cells (row, column) of `rs`'s changed rows whose value as read is not shown whole.
-fn not_whole(d: Dialect, rs: &ResultSet, zone: Option<&str>) -> BTreeSet<(usize, usize)> {
+/// The cells (row, column) of `rs`'s changed rows whose value as read is not shown whole; `now`: the settings the
+/// session writes dates in. Where those that `rs` was read in are not known, the same text may be another date now,
+/// but for text that every session reads the same.
+fn not_whole(
+    d: Dialect,
+    rs: &ResultSet,
+    zone: Option<&str>,
+    now: Option<&datarig_core::driver::TextStyle>,
+) -> BTreeSet<(usize, usize)> {
     let mut out = BTreeSet::new();
+    let unsure = rs.text_came_in.is_none() && !now.is_some_and(|now| now.reads_anywhere());
     for (row, e) in rs.edit.batch.rows() {
         for (c, v) in e.orig.iter().enumerate() {
             if let Some(v) = v
                 && c < rs.columns.len()
-                && !shown_whole(d, rs, c, v, zone)
+                && (unsure && rs.columns[c].meta.styled || !shown_whole(d, rs, c, v, zone))
             {
                 out.insert((row, c));
             }
@@ -440,6 +465,7 @@ impl App {
             dialect: self.tab_dialect(t.id),
             read_in: rs.read_in.clone(),
             text: t.exec.text.clone(),
+            came_in: rs.text_came_in.clone(),
             styled: rs.edit.styled.clone(),
             dated: rs.columns.iter().map(|c| c.meta.dated).collect(),
             null: self.prefs.paste_null,
@@ -461,7 +487,7 @@ impl App {
     /// not shown whole.
     pub(super) fn cells_not_whole(&self, t: &Tab, rs: &ResultSet) -> BTreeSet<(usize, usize)> {
         let zone = self.tab_keys(t).catalog().and_then(|k| k.server_zone());
-        not_whole(self.tab_dialect(t.id), rs, zone)
+        not_whole(self.tab_dialect(t.id), rs, zone, t.exec.text.as_ref())
     }
 
     fn make_changes(
@@ -499,7 +525,18 @@ impl App {
             let sql = self.step_lines(&a.steps, dialect);
             let planned = Planned::Sent(a.steps.clone());
             let problems = Vec::new();
-            return ChangesModel { title, summary, problems, list, entries, sql, dialect, planned, why_not: None };
+            return ChangesModel {
+                title,
+                summary,
+                problems,
+                list,
+                entries,
+                unchecked: Vec::new(),
+                sql,
+                dialect,
+                planned,
+                why_not: None,
+            };
         }
         if let Some(a) = applied {
             let list = list_lines(target, batch, &names);
@@ -508,9 +545,20 @@ impl App {
             let planned = Planned::Sent(a.sent.clone());
             let why_not = Some(i18n.label(Label::EditWhyApplied).to_string());
             let problems = Vec::new();
-            return ChangesModel { title, summary, problems, list, entries, sql, dialect, planned, why_not };
+            return ChangesModel {
+                title,
+                summary,
+                problems,
+                list,
+                entries,
+                unchecked: Vec::new(),
+                sql,
+                dialect,
+                planned,
+                why_not,
+            };
         }
-        let not_whole = not_whole(self.tab_dialect(t.id), rs, zone);
+        let not_whole = not_whole(self.tab_dialect(t.id), rs, zone, t.exec.text.as_ref());
         let whole = |r: usize, c: usize| !not_whole.contains(&(r, c));
         let class = |r: usize, c: usize, v: &str| rs.class_read(r, c, v);
         // What was counted for other changes is not theirs.
@@ -524,6 +572,7 @@ impl App {
             matches: &checks.matches,
             choices: &checks.choices,
             invalid: &invalid.set,
+            text_in: rs.text_came_in.as_ref(),
             invalid_for: invalid.revision,
             zone: zone_read(rs),
         };
@@ -548,7 +597,7 @@ impl App {
             problems.push(Problem { text, bare, at: problem_at(e), choice });
         }
         let list = list_lines(target, batch, &names);
-        let entries = entries(&problems, &list, |at| or_unknown(row_pointer(Some(target), batch, &names, at)));
+        let mut entries = entries(&problems, &list, |at| or_unknown(row_pointer(Some(target), batch, &names, at)));
         let mut sql = Vec::new();
         let why_not = match &planned {
             Planned::Counting => Some(i18n.label(Label::EditPreviewCounting).to_string()),
@@ -575,7 +624,35 @@ impl App {
             Planned::Ready(plan) => sql = self.step_lines(&plan.steps, dialect),
             Planned::Sent(steps) => sql = self.step_lines(steps, dialect),
         }
-        ChangesModel { title, summary, problems, list, entries, sql, dialect, planned, why_not }
+        let unchecked = match &planned {
+            Planned::Ready(plan) => self.unchecked_lines(plan, &names),
+            _ => Vec::new(),
+        };
+        // First: what is not said by any line of the changes themselves.
+        entries.splice(0..0, (0..unchecked.len()).map(ListEntry::Unchecked));
+        sql.splice(0..0, unchecked.iter().cloned().map(PreviewLine::Note));
+        ChangesModel { title, summary, problems, list, entries, unchecked, sql, dialect, planned, why_not }
+    }
+
+    /// The columns of `plan` (`names`: the result's) that it does not check, a line for each reason.
+    fn unchecked_lines(&self, plan: &Plan, names: &[String]) -> Vec<String> {
+        let mut by_reason: BTreeMap<edit::Unchecked, Vec<String>> = BTreeMap::new();
+        for (c, why) in &plan.unchecked {
+            by_reason.entry(*why).or_default().push(column_name(names, *c));
+        }
+        let line = |(why, columns): (edit::Unchecked, Vec<String>)| {
+            let columns = columns.join(", ");
+            self.i18n.msg(&match why {
+                edit::Unchecked::Anew => Msg::ChangesUncheckedAnew { columns },
+                edit::Unchecked::Masked => Msg::ChangesUncheckedMasked { columns },
+                edit::Unchecked::NotWhole => Msg::ChangesUncheckedNotWhole { columns },
+                edit::Unchecked::Long => Msg::ChangesUncheckedLong { columns },
+                edit::Unchecked::Parts => Msg::ChangesUncheckedParts { columns },
+                edit::Unchecked::AsShown => Msg::ChangesUncheckedAsShown { columns },
+                edit::Unchecked::Kind => Msg::ChangesUncheckedKind { columns },
+            })
+        };
+        by_reason.into_iter().map(|e| line(e).to_string()).collect()
     }
 
     /// Statements `steps` (in dialect `dialect`) as the preview shows them: the row checks (and
@@ -584,7 +661,8 @@ impl App {
     fn step_lines(&self, steps: &[edit::Step], dialect: Dialect) -> Vec<PreviewLine> {
         let i18n = &self.i18n;
         let mut sql = Vec::new();
-        let checks: Vec<&edit::Step> = steps.iter().filter(|s| matches!(s.expect, Expect::Rows(_))).collect();
+        let checks: Vec<&edit::Step> =
+            steps.iter().filter(|s| matches!(s.expect, Expect::Rows(_) | Expect::Same(_))).collect();
         if !checks.is_empty() {
             let nowait = checks.iter().all(|s| s.sql.ends_with(" NOWAIT"));
             let head = if nowait { Label::EditPreviewChecks } else { Label::EditPreviewChecksWait };
@@ -594,6 +672,7 @@ impl App {
         for s in steps {
             let n = match &s.expect {
                 Expect::Rows(n) => *n,
+                Expect::Same(same) => same.rows,
                 // How many columns it must list, the names under it (they may be long).
                 Expect::Columns(names) => {
                     sql.push(PreviewLine::Head(i18n.label(Label::EditPreviewColumns).to_string()));
@@ -631,6 +710,16 @@ impl App {
                 expect: i18n.msg(&Msg::EditPreviewExpect { count: n }).to_string(),
                 risky: delete || n > 1,
             });
+            // What the values it reads again are compared with.
+            if let Expect::Same(same) = &s.expect {
+                let value = |(c, v): (&String, &Option<String>)| {
+                    let v = v.clone().map_or(Value::Null, Value::Text);
+                    format!("{} = {}", crate::text::sanitize_cell(c), literal(&v))
+                };
+                let values: Vec<String> = same.columns.iter().zip(&same.cells).map(value).collect();
+                let label = i18n.label(Label::EditPreviewPartRead);
+                sql.push(PreviewLine::Values(format!("{label} {}", values.join(", "))));
+            }
             if let Some(text) = self.read_back(&s.sql, dialect) {
                 sql.push(PreviewLine::Values(text));
             }
@@ -691,6 +780,7 @@ impl App {
             PlanError::NotWhole { column: c, .. } => Msg::EditPreviewNotWhole { column: column(*c) },
             PlanError::NotCounted { .. } => Label::EditPreviewNotCounted.into(),
             PlanError::Gone { .. } => Label::EditPreviewGone.into(),
+            PlanError::Doubt { column: c, .. } => Msg::EditPreviewDoubt { column: column(*c) },
             PlanError::Ambiguous { matches, .. } => Msg::EditPreviewAmbiguous { count: *matches },
             PlanError::Unseen { matches, .. } => Msg::EditPreviewUnseen { count: *matches },
             PlanError::Choose { matches, .. } => Msg::EditPreviewChoose { count: *matches },
@@ -826,6 +916,7 @@ fn problem_at(e: &PlanError) -> Option<(RowAt, Option<usize>)> {
         PlanError::NotWhole { row, column } => Some((RowAt::Read(*row), Some(*column))),
         PlanError::NotCounted { row }
         | PlanError::Gone { row }
+        | PlanError::Doubt { row, .. }
         | PlanError::Ambiguous { row, .. }
         | PlanError::Unseen { row, .. }
         | PlanError::Choose { row, .. }

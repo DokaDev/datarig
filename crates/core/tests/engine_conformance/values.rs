@@ -38,6 +38,7 @@ pub fn input_in(d: Dialect, t: &Typed) -> String {
             money: None,
             unpadded: false,
             inherited_default: None,
+            reads: Default::default(),
         },
         kind: t.kind,
         exact: Exactness::Exact,

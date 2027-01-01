@@ -167,7 +167,9 @@ rules on SQL Server:
   `ntext`, `image`, a CLR type and a `sql_variant` do not. Text is compared under a binary
   collation and by its length, since `=` alone ignores trailing spaces. An update also checks
   that each changed column that compares exactly still holds the value read, and a delete every
-  column that compares exactly.
+  column that compares exactly. **A newer value in another column is overwritten**, and datarig
+  says before the changes are applied which columns are not checked
+  ([What is checked before a change](editing.md#what-is-checked-before-a-change)).
 - **Locks.** Each row is read again by its key under an update lock before it changes, and the
   Apply never waits for another session's lock: a locked row fails it, and nothing is applied.
 - **Counts.** Each statement must touch exactly one row. A table with triggers is refused, since

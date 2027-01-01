@@ -8,8 +8,8 @@ key: UPDATE "main"."items" SET "raw" = X'00FF', "any" = '7' WHERE "id" = 2
 key: UPDATE "main"."items" SET "name" = NULL, "price" = (0.5) WHERE "id" = 3 AND "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY
 key: INSERT INTO "main"."items" DEFAULT VALUES
 key: INSERT INTO "main"."items" ("id", "name", "raw", "price", "score") VALUES (7, 'q', X'00', '1', NULL)
-values: SELECT 1 FROM "main"."items" WHERE "id" = 2 AND "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY
-values: SELECT 1 FROM "main"."items" WHERE "id" = 3 AND "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY
+values: SELECT 1 FROM "main"."items" WHERE "id" = 2 AND "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY AND "raw" IS NULL AND "score" IS NULL AND "any" IS NULL
+values: SELECT 1 FROM "main"."items" WHERE "id" = 3 AND "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY AND "raw" IS NULL AND "score" IS NULL AND "any" IS NULL
 values: SELECT * FROM "main"."items" WHERE 0
 values: DELETE FROM "main"."items" WHERE "id" = 2 AND "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY
 values: UPDATE "main"."items" SET "name" = 'z' WHERE "id" = 3 AND "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY

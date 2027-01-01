@@ -51,11 +51,12 @@ use super::show_create::{self, Shown, ShownRules};
 use crate::engine::Family;
 use datarig_core::driver::DbError;
 use datarig_core::driver::structure::{
-    CheckConstraint, Collation, ColumnFill, FkAction, ForeignKey, Index, KeyConstraint, RelationKind, StructureColumn,
-    StructureGroup, TableStructure, Trigger, TriggerEvent, TriggerTiming,
+    CheckConstraint, Collation, ColumnFill, FkAction, ForeignKey, Index, KeyConstraint, Reads, RelationKind,
+    StructureColumn, StructureGroup, TableStructure, Trigger, TriggerEvent, TriggerTiming,
 };
 use datarig_core::engine::Version;
 use datarig_core::sql::dialect::Dialect;
+use datarig_core::sql::lexer::lex_in;
 use mysql_async::Conn;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -634,6 +635,10 @@ fn column(c: RawColumn, f: &dyn Family, d: Dialect) -> StructureColumn {
     } else {
         ColumnFill::Default
     };
+    let reads = match &fill {
+        ColumnFill::Virtual(e) if f.virtual_may_vary() && !steady(e, d) => Reads::Anew,
+        _ => Reads::Stored,
+    };
     let default = match fill {
         ColumnFill::Default => default_text(c.default, &c.data_type, &extra, f, d),
         _ => None,
@@ -652,7 +657,66 @@ fn column(c: RawColumn, f: &dyn Family, d: Dialect) -> StructureColumn {
         money: None,
         unpadded: false,
         inherited_default: None,
+        reads,
     }
+}
+
+/// Whether expression `e` of a generated column is known to give the same at each read of the same row: it calls
+/// no function, or only ones listed here.
+fn steady(e: &str, d: Dialect) -> bool {
+    const SAME: &[&str] = &[
+        "abs",
+        "cast",
+        "ceiling",
+        "char_length",
+        "coalesce",
+        "concat",
+        "concat_ws",
+        "floor",
+        "greatest",
+        "hex",
+        "if",
+        "ifnull",
+        "json_extract",
+        "json_unquote",
+        "json_value",
+        "lcase",
+        "least",
+        "left",
+        "length",
+        "lower",
+        "lpad",
+        "ltrim",
+        "md5",
+        "mod",
+        "month",
+        "nullif",
+        "octet_length",
+        "replace",
+        "right",
+        "round",
+        "rpad",
+        "rtrim",
+        "sha2",
+        "substr",
+        "substring",
+        "trim",
+        "truncate",
+        "ucase",
+        "upper",
+        "year",
+    ];
+    // Words that a parenthesis follows without a call.
+    const WORDS: &[&str] = &["and", "or", "not", "in", "is", "between", "like", "when", "then", "else", "case", "as"];
+    let tokens: Vec<_> = lex_in(e, d).into_iter().filter(|t| !t.is_trivia()).collect();
+    tokens.windows(2).all(|t| {
+        let name = t[0].text(e).to_ascii_lowercase();
+        let call = t[1].text(e) == "(" && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '`' || c == '_');
+        !call || SAME.contains(&name.as_str()) || WORDS.contains(&name.as_str())
+    }) && !tokens.iter().any(|t| {
+        let word = t.text(e).to_ascii_lowercase();
+        word.starts_with("current_") || word.starts_with('@') || matches!(word.as_str(), "localtime" | "localtimestamp")
+    })
 }
 
 /// Collation `name` takes two strings for equal only when their bytes are: a binary one that

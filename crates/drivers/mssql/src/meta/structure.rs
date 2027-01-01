@@ -33,8 +33,8 @@ use crate::connect::Conn;
 use datarig_core::driver::DbError;
 use datarig_core::driver::keys::{CatalogColumn, OrderKeys};
 use datarig_core::driver::structure::{
-    CheckConstraint, Collation, ColumnFill, FkAction, ForeignKey, Index, KeyConstraint, RelationKind, StructureColumn,
-    StructureGroup, TableStructure, Trigger, TriggerEvent, TriggerTiming,
+    CheckConstraint, Collation, ColumnFill, FkAction, ForeignKey, Index, KeyConstraint, Reads, RelationKind,
+    StructureColumn, StructureGroup, TableStructure, Trigger, TriggerEvent, TriggerTiming,
 };
 use datarig_core::sql::ident::mssql::quote_ident;
 use datarig_core::sql::lexer::mssql::lex;
@@ -113,6 +113,8 @@ pub(crate) struct Column {
     pub(crate) hidden: bool,
     /// [`StructureColumn::unpadded`].
     pub(crate) unpadded: bool,
+    /// [`StructureColumn::reads`].
+    pub(crate) reads: Reads,
 }
 
 /// The columns of object `id`, in order.
@@ -128,7 +130,13 @@ pub(crate) async fn columns(conn: &mut Conn, id: i32) -> Result<Vec<Column>, DbE
              CASE WHEN c.is_ansi_padded = 0 AND c.max_length > 0 AND (TYPE_NAME(c.system_type_id) IN ('varchar', 'varbinary') \
                  OR TYPE_NAME(c.system_type_id) IN ('char', 'binary') AND c.is_nullable = 1) THEN 1 ELSE 0 END, \
              CASE WHEN dc.object_id IS NULL AND c.default_object_id <> 0 \
-                 THEN COALESCE(OBJECT_DEFINITION(c.default_object_id), OBJECT_NAME(c.default_object_id), '?') END \
+                 THEN COALESCE(OBJECT_DEFINITION(c.default_object_id), OBJECT_NAME(c.default_object_id), '?') END, \
+             CASE WHEN cc.object_id IS NOT NULL AND ISNULL(COLUMNPROPERTY(c.object_id, c.name, 'IsDeterministic'), 0) = 0 \
+                 THEN 1 ELSE 0 END, \
+             CASE WHEN (c.is_masked = 1 OR cc.object_id IS NOT NULL AND EXISTS (SELECT 1 FROM sys.columns m \
+                 WHERE m.object_id = c.object_id AND m.is_masked = 1)) AND ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(OBJECT_SCHEMA_NAME(c.object_id)) + '.' \
+                 + QUOTENAME(OBJECT_NAME(c.object_id)), 'OBJECT', 'UNMASK', c.name, 'COLUMN'), \
+                 HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'UNMASK')) = 0 THEN 1 ELSE 0 END \
          FROM sys.columns c JOIN sys.types t ON t.user_type_id = c.user_type_id \
              LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id \
              LEFT JOIN sys.identity_columns ic ON ic.object_id = c.object_id AND ic.column_id = c.column_id \
@@ -163,6 +171,11 @@ fn column_of(r: &Row) -> Column {
         },
         hidden: flag(r, 15),
         unpadded: flag(r, ty + 8),
+        reads: match (flag(r, ty + 11), flag(r, ty + 10)) {
+            (true, _) => Reads::Masked,
+            (_, true) => Reads::Anew,
+            _ => Reads::Stored,
+        },
         bound_default: text(r, ty + 9).map(|d| bound(&d)),
     }
 }
@@ -512,6 +525,7 @@ fn structure_column(c: &Column) -> StructureColumn {
         money: None,
         unpadded: c.unpadded,
         inherited_default: c.bound_default.clone(),
+        reads: c.reads,
     }
 }
 

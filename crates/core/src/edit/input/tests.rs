@@ -28,6 +28,7 @@ fn column(type_name: &str, kind: ValueKind, labels: &[&str]) -> TableColumn {
             money: None,
             unpadded: false,
             inherited_default: None,
+            reads: Default::default(),
         },
         kind,
         exact: Exactness::Exact,

@@ -16,7 +16,7 @@ pub use sqlite::Sqlite;
 
 use super::plan::Where;
 use super::target::{TableColumn, TableRef};
-use crate::driver::structure::{RelationKind, StructureColumn};
+use crate::driver::structure::{Reads, RelationKind, StructureColumn};
 use crate::driver::{StorageClass, ValueKind};
 use crate::sql::dialect::Language;
 
@@ -56,6 +56,10 @@ pub enum Inexact {
     /// value (SQL Server's CLR types, shown as their bytes; a `sql_variant`, whose value would
     /// be written as text): it is neither compared nor set ([`super::ColumnReason::Opaque`]).
     Opaque,
+    /// Another value at each read ([`Reads::Anew`]).
+    Anew,
+    /// A mask in place of the value ([`Reads::Masked`]).
+    Masked,
 }
 
 /// A table column a result column comes from, as a format judges it.
@@ -67,6 +71,18 @@ pub struct ColumnInfo<'a> {
     pub result_type: &'a str,
     /// The table's column.
     pub column: &'a StructureColumn,
+}
+
+impl ColumnInfo<'_> {
+    /// Whether its values compare exactly for `f` ([`EditSql::exactness`]). Never one whose read gives something
+    /// else than what is stored, whatever its type.
+    pub fn exactness(&self, f: &dyn EditSql) -> Exactness {
+        match self.column.reads {
+            Reads::Stored => f.exactness(self),
+            Reads::Anew => Exactness::Inexact(Inexact::Anew),
+            Reads::Masked => Exactness::Inexact(Inexact::Masked),
+        }
+    }
 }
 
 /// What a cell of a change is set to.
@@ -142,6 +158,11 @@ pub trait EditSql {
     /// value as the result read it: NULL-safe, and byte for byte for an exact column.
     fn eq_exact(&self, c: &TableColumn, v: Option<&str>) -> String;
 
+    /// A condition true exactly for the rows whose column `c`, of any type, holds NULL.
+    fn is_null(&self, c: &TableColumn) -> String {
+        self.eq_exact(c, None)
+    }
+
     /// Conditions that are all true for the rows whose column `c` holds `v` (`None`: NULL) of storage class
     /// `class`, for a value [`EditSql::eq_exact`] does not compare: the column's type or the shown text
     /// does not tell which value it is, or it is long, and each condition has a piece of it. None where the
@@ -150,12 +171,34 @@ pub trait EditSql {
         Vec::new()
     }
 
+    /// Whether the conditions of [`EditSql::eq_class`] for value `v` of storage class `class` leave a part of it
+    /// out: it is that long. A change of that part is not seen.
+    fn in_part(&self, _v: &str, _class: StorageClass) -> bool {
+        false
+    }
+
     /// How many rows of `t` match `w`: a plain read, which locks no row.
     fn count(&self, t: &TableRef, w: &Where) -> String;
 
     /// A read of the rows of `t` that match `w`, one row each, that locks them, failing at once
     /// when another session holds one.
     fn check(&self, t: &TableRef, w: &Where) -> String;
+
+    /// Whether its driver reads values again in a check ([`EditSql::check_reading`]) and compares them with the
+    /// ones that were read ([`super::Expect::Same`]): how a value is compared that no condition does.
+    fn reads_again(&self) -> bool {
+        false
+    }
+
+    /// [`EditSql::check`], returning `columns` of each row (one at least).
+    fn check_reading(&self, t: &TableRef, w: &Where, columns: &[&TableColumn]) -> String {
+        let one = self.check(t, w);
+        let names: Vec<String> = columns.iter().map(|c| self.column(&c.column.name)).collect();
+        match one.strip_prefix("SELECT 1 ") {
+            Some(rest) => format!("SELECT {} {rest}", names.join(", ")),
+            None => one,
+        }
+    }
 
     /// What a check names right after the table, exactly: a table hint that locks the rows it
     /// reads (SQL Server's `WITH (UPDLOCK, ROWLOCK)`), or nothing.

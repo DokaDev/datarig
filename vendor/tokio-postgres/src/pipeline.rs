@@ -62,7 +62,7 @@ pub struct FirstPage {
 pub struct Executed {
     /// The statement's description (`columns()`), when it returned rows after all.
     pub statement: Option<Statement>,
-    /// Up to `max_rows` rows (text format), when it returned rows.
+    /// Up to `max_rows` rows (in the formats asked for, else text), when it returned rows.
     pub rows: Vec<Row>,
     /// The rows affected, from the command tag (`None` for an empty query).
     pub rows_affected: Option<u64>,
@@ -254,6 +254,7 @@ pub(crate) async fn execute_pipelined(
     client: &Arc<InnerClient>,
     query: &str,
     max_rows: i32,
+    formats: &[i16],
     before: &[String],
     after: Option<&str>,
 ) -> Result<Executed, Error> {
@@ -269,8 +270,8 @@ pub(crate) async fn execute_pipelined(
             std::iter::empty::<i16>(),
             std::iter::empty::<()>(),
             |_: (), _: &mut BytesMut| Ok::<_, Box<dyn std::error::Error + Sync + Send>>(postgres_protocol::IsNull::No),
-            // No result format codes: every column in text.
-            std::iter::empty::<i16>(),
+            // None: every column in text.
+            formats.iter().copied(),
             buf,
         )
         .map_err(|_| Error::unexpected_message())?;

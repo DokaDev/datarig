@@ -782,7 +782,8 @@ the Apply stands to a transaction:
 
 A row read is found by the table's primary key, or a `NOT NULL` unique key, when the result
 shows all its columns and each of them compares exactly; else by the values of its columns that
-compare exactly. A table others inherit from is always found by values. Floating-point numbers,
+compare exactly. A table others inherit from is always found by values, and so is a row whose primary
+key is NULL, which SQLite allows. Floating-point numbers,
 JSON, XML, geometry and types the app does not know do not compare exactly, nor (PostgreSQL)
 arrays, intervals, a `numeric` without a scale, times with a time zone and network addresses,
 nor (MySQL) text in a character set that does not convert one to one, nor (SQL Server) a
@@ -790,14 +791,57 @@ nor (MySQL) text in a character set that does not convert one to one, nor (SQL S
 `sql_variant`. Values are compared byte for byte, never by the column's collation (SQL Server's
 text under a binary collation and by its length: `=` alone ignores trailing spaces; `char` and
 `varchar` text as Unicode, so a row is found by text of any code page, Korean, Cyrillic or a
-`_UTF8` collation's, without its characters outside code page 1252 turning to `?`). An update
-also checks that each changed column that compares exactly still holds the value read, and a
-delete every column that compares exactly: a row changed elsewhere in those columns since is
-not overwritten. On SQLite this check covers every column, whatever its type, and tells apart
-values that are shown alike, such as bytes and the text `0xC9A1`. Of bytes over 1 MiB, and of a text
-over 524,288 characters, it compares the length and 64 pieces spread over the value: a change between
-them that keeps the length is not noticed. Of a text over 32 KiB with a NUL character in it, it may
-compare only what is before the first one.
+`_UTF8` collation's, without its characters outside code page 1252 turning to `?`).
+
+### What is checked before a change
+
+A value that somebody changed since it was read is not overwritten. Before anything is written, an
+update checks that each column it changes still holds the value read, and a delete every column of
+the result. When one does not, or is NULL now or was NULL, nothing is applied and datarig says that
+the row was changed.
+
+| Database | What is checked |
+|---|---|
+| PostgreSQL | Every column, whatever its type. A type that does not compare exactly is read again, with the row locked, and compared with what the result shows. |
+| SQLite | Every column, whatever its type. Values that are shown alike are told apart, such as bytes and the text `0xC9A1`. |
+| MySQL, MariaDB, SQL Server | Columns that compare exactly (see above), and whether any other column became NULL or was it. **A newer value in one of the others is overwritten.** |
+
+What is not checked is said before the changes are applied: the question begins with "Not checked:
+2 columns", or "Not fully checked: 2 columns" if some are checked in part, and the Changes tab names the
+columns with the reason. Besides the types above these are:
+
+- A computed column that is another value at each read, such as one of the current time (SQL Server's
+  that are not deterministic, and MariaDB's virtual columns that call a function datarig does not
+  know to give the same each time).
+- A masked column of SQL Server, and a computed column of a table with one, when you may not see its
+  values.
+
+Some changes cannot be seen:
+
+- **A value that looks the same.** On PostgreSQL a changed value is noticed when the result would show
+  it in another way. One that would look the same is taken for the one you read.
+- **Long values on SQLite.** Of bytes over 1 MiB, and of a text over 524,288 characters, the length and
+  64 pieces spread over the value are compared: a change between them that keeps the length is not
+  noticed. Of a text over 32 KiB with a NUL character in it, only what is before the first one may be
+  compared. The Changes tab says which columns are checked in parts only.
+- **What a trigger does in the same Apply.** If changing one row makes a trigger write to another row
+  that you change in the same Apply, the trigger's value may be overwritten, or the Apply may say that
+  the row was changed since it was read. Apply such rows one after the other.
+
+#### Settings of a PostgreSQL session
+
+A few types are written by settings of the session, such as `money` or a range of times. If you changed
+one of these settings after the query ran, datarig may say that it cannot tell whether a value was
+changed. Nothing is applied then. Run the query again.
+
+- If the query calls a function, which may change `DateStyle` while it runs, and the session does not
+  write dates in ISO form, a range of dates and the like are checked only as they are shown. The question
+  says "Not fully checked".
+- Numbers in such types are read again with all their digits. If you set `extra_float_digits` to less
+  than 1 in the session, a row whose number has more digits than were shown cannot be applied: set it
+  back and run the query again.
+- A name such as a `regclass` is shown without its schema when `search_path` has it. If you changed
+  `search_path` after the query ran, a value that became the same name in another schema is not noticed.
 
 On MySQL and MariaDB a `TIMESTAMP` is shown in the session's time zone. When such a value finds the
 row, is compared, set or added, the Apply first reads the session's time zone. If it is another one than
@@ -805,6 +849,24 @@ when the rows were read, nothing is applied, as the same time would be another m
 again. A connection that was opened again starts with its own time zone. A query with a `SET_VAR` hint may
 show its values in another time zone than the session's, so a row of its result is not found by a
 `TIMESTAMP` or by text.
+
+#### Rows without a key
+
+A row that no key finds is only what its values say. If somebody deleted the row you read, another
+one with the same values may be there, and a change must not go to that one. So for such a row datarig
+checks every column of the result, also when you change just one of them, and applies nothing when:
+
+- no row has these values any more, or several rows have them (unless they are the same in every
+  column and you choose between them, see [the Apply dialog](#the-apply-dialog)). There is no choice
+  when a row holds a text or bytes too long to be sent with the statement (about 250 KB for all of its
+  values together);
+- you changed more rows that look the same than there are now: two changes would go to one row;
+- a column cannot be compared: "may be another row by now". On MySQL, MariaDB and SQL Server that is
+  every row with a value in a column that does not compare exactly, such as a floating-point number. On
+  SQL Server it is also a masked column, and on SQLite a value that is compared in parts only.
+
+Add the table's key to the `SELECT`, or write the `UPDATE` or `DELETE` yourself. A column that the
+result does not show cannot be checked: select every column to be sure that it is the row you mean.
 
 ### While it runs
 

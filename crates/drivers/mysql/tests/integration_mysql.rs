@@ -10820,6 +10820,7 @@ async fn float_m_d_values_typed_as_shown_are_stored_unchanged() {
                 money: None,
                 unpadded: false,
                 inherited_default: None,
+                reads: Default::default(),
             },
             kind: ValueKind::Float,
             exact: Exactness::Exact,

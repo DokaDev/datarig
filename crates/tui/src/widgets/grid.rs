@@ -103,6 +103,10 @@ pub struct ResultSet {
     /// that runs code (a function of the user's, `set_config`, a view's query) may change them
     /// and change them back within itself, which the server never reports.
     pub text_check: Option<(u64, datarig_core::driver::TextStyle)>,
+    /// The settings its pages came in, also where [`Self::text_in`] is not known because the server runs code for a
+    /// value (a type of an extension): what an Apply reads the values again in. `None` for a statement that calls
+    /// what may change them itself, and once a page came under others.
+    pub text_came_in: Option<datarig_core::driver::TextStyle>,
     /// The user's changes of its cells and what may change them: kept with the result, so a
     /// parked result keeps its own.
     pub edit: Box<crate::app::edit::EditState>,
@@ -144,6 +148,9 @@ impl ResultSet {
         if self.text_in.as_ref() != now {
             self.text_in = None;
         }
+        if self.text_came_in.as_ref() != now {
+            self.text_came_in = None;
+        }
         if self.text_check.as_ref().is_some_and(|(_, s)| Some(s) != now) {
             self.text_check = None;
         }
@@ -163,15 +170,18 @@ impl ResultSet {
         seq: &mut u64,
     ) -> Option<(u64, String)> {
         self.text_in = None;
+        self.text_came_in = None;
         self.text_check = None;
         let now = now?;
         if !self.columns.iter().any(|c| c.meta.styled) {
             self.text_in = Some(now.clone());
+            self.text_came_in = Some(now.clone());
             return None;
         }
         if risk.rerun_style(sql) != Some(true) {
             return None;
         }
+        self.text_came_in = Some(now.clone());
         *seq += 1;
         self.text_check = Some((*seq, now.clone()));
         Some((*seq, sql.to_string()))
@@ -256,6 +266,7 @@ impl ResultSet {
             offsets: datarig_core::engine::Fact::Unknown(datarig_core::engine::Why::NotChecked),
             text_in: None,
             text_check: None,
+            text_came_in: None,
             edit: Default::default(),
             classes: None,
         }

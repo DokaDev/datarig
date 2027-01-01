@@ -307,6 +307,7 @@ impl Editing {
                 matches: &matches,
                 choices: &choices,
                 invalid: &BTreeSet::new(),
+                text_in: None,
                 invalid_for: b.revision(),
                 zone: self.zone.as_deref(),
             },
@@ -1146,4 +1147,27 @@ async fn the_time_zone_is_asked_for_where_a_timestamp_takes_part() {
         let why = c.apply(steps, ApplyTx::Commit).await.unwrap_err().why;
         assert_eq!(why, ApplyError::Zone { got: "+05:30".into() });
     }
+}
+
+/// MariaDB takes a virtual column of the time or a random number (MySQL refuses it): it says nothing of a
+/// change, so a row with one is deleted, and the column named as not checked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_whose_virtual_column_changes_by_itself_is_deleted() {
+    let Some(url) = url("a_row_whose_virtual_column_changes_by_itself_is_deleted") else { return };
+    if !mariadb(&url).await {
+        return;
+    }
+    let ddl = "CREATE TABLE {t} (id INT PRIMARY KEY, a INT, twice INT AS (a * 2) VIRTUAL, \
+         seen DATETIME(6) AS (NOW(6)) VIRTUAL, r DOUBLE AS (RAND()) VIRTUAL)";
+    let t = Table::make(&url, "anew", &[ddl, "INSERT INTO {t} (id, a) VALUES (1, 5), (2, 6)"]).await;
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {} ORDER BY id", t.q())).await;
+    let mut b = EditBatch::new();
+    b.delete(&[0], e.orig());
+    let plan = e.plan(&mut c, &b, &[]).await;
+    use edit::Unchecked::Anew;
+    assert_eq!(plan.unchecked.iter().copied().collect::<Vec<_>>(), [(3, Anew), (4, Anew)]);
+    assert!(plan.steps[0].sql.contains("`twice`"), "{}", plan.steps[0].sql);
+    c.apply(plan.steps, ApplyTx::Commit).await.expect("nobody changed the row");
+    assert_eq!(cells(&c.rows(&format!("SELECT id FROM {}", t.q())).await), [[Some("2")]]);
 }

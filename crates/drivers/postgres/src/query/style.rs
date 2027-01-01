@@ -64,6 +64,11 @@ fn style_of(s: &Snapshot) -> Option<TextStyle> {
 }
 
 impl Events {
+    /// The settings now, as the server reported them; `None` when they are not known.
+    pub(crate) fn style(&self) -> Option<TextStyle> {
+        self.watch.as_ref().filter(|w| !w.blind).and_then(|w| style_of(&w.now()))
+    }
+
     /// Events of a session whose connection keeps `params`; `blind`: its settings are never
     /// known ([`Watch::blind`]).
     pub(crate) fn new(tx: UnboundedSender<DbEvent>, params: SharedParameters, blind: bool) -> Self {

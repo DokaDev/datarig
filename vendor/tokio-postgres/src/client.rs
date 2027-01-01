@@ -756,7 +756,14 @@ impl Client {
     /// Meant for a statement that returns no rows; one that does returns at most `max_rows` of
     /// them, and the rest are gone with the implicit transaction outside a block.
     pub async fn execute_pipelined(&self, query: &str, max_rows: i32) -> Result<crate::pipeline::Executed, Error> {
-        crate::pipeline::execute_pipelined(&self.inner, query, max_rows, &[], None).await
+        crate::pipeline::execute_pipelined(&self.inner, query, max_rows, &[], &[], None).await
+    }
+
+    /// datarig: `execute_pipelined` for a statement whose rows are wanted (all of them), with the format of each
+    /// result column (`0` text, `1` binary; none: every one in text): known from an earlier statement that
+    /// returns the same columns.
+    pub async fn execute_pipelined_in(&self, query: &str, formats: &[i16]) -> Result<crate::pipeline::Executed, Error> {
+        crate::pipeline::execute_pipelined(&self.inner, query, 0, formats, &[], None).await
     }
 
     /// datarig: `execute_pipelined` with statements run before `query` and one run after it
@@ -770,7 +777,7 @@ impl Client {
         before: &[String],
         after: Option<&str>,
     ) -> Result<crate::pipeline::Executed, Error> {
-        crate::pipeline::execute_pipelined(&self.inner, query, max_rows, before, after).await
+        crate::pipeline::execute_pipelined(&self.inner, query, max_rows, &[], before, after).await
     }
 
     /// datarig: `prepare` with statements run before the Parse and one after it (e.g. `BEGIN`,

@@ -108,6 +108,7 @@ fn tree() -> Tree {
         money: None,
         unpadded: false,
         inherited_default: None,
+        reads: Default::default(),
     };
     st.columns = vec![col("id"), col("email")];
     st.primary_key = Some(KeyConstraint {
