@@ -1649,6 +1649,8 @@ async fn a_text_too_long_for_a_statement_is_read_again() {
 struct Far {
     addr: std::net::SocketAddr,
     waited: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// What passes things on.
+    ways: std::sync::Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>,
 }
 
 impl Far {
@@ -1658,21 +1660,24 @@ impl Far {
         let addr = listener.local_addr().unwrap();
         let waited = std::sync::Arc::new(AtomicUsize::new(0));
         let count = waited.clone();
+        let ways = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let open = ways.clone();
         tokio::spawn(async move {
             while let Ok((client, _)) = listener.accept().await {
                 let server = tokio::net::TcpStream::connect(&upstream).await.unwrap();
                 let ((from_client, to_client), (from_server, to_server)) = (client.into_split(), server.into_split());
                 let answered = std::sync::Arc::new(AtomicBool::new(false));
                 let (count, sent) = (count.clone(), answered.clone());
-                tokio::spawn(later(from_client, to_server, move || {
+                let there = tokio::spawn(later(from_client, to_server, move || {
                     if sent.swap(false, Ordering::SeqCst) {
                         count.fetch_add(1, Ordering::SeqCst);
                     }
                 }));
-                tokio::spawn(later(from_server, to_client, move || answered.store(true, Ordering::SeqCst)));
+                let back = tokio::spawn(later(from_server, to_client, move || answered.store(true, Ordering::SeqCst)));
+                open.lock().unwrap().extend([there, back]);
             }
         });
-        Far { addr, waited }
+        Far { addr, waited, ways }
     }
 
     /// `url` on this way.
@@ -1683,6 +1688,11 @@ impl Far {
         let far = Far::start(rest[..end].to_string()).await;
         let there = format!("{head}://{login}@{}{}", far.addr, &rest[end..]);
         (far, there)
+    }
+
+    /// Ends every connection on it.
+    fn cut(&self) {
+        self.ways.lock().unwrap().drain(..).for_each(|w| w.abort());
     }
 
     fn waited(&self) -> usize {
@@ -1885,6 +1895,13 @@ async fn an_answer_of_a_trigger_is_never_taken_for_a_statements_own() {
             ("THROW 50001, 'thrown', 1".into(), Fails(fires, "thrown")),
             ("ROLLBACK TRANSACTION".into(), Fails(fires, "3609")),
             ("ROLLBACK TRANSACTION; BEGIN TRANSACTION".into(), Fails(fires, "ApplyTxEnded")),
+            // The commit would end only the trigger's.
+            ("BEGIN TRANSACTION".into(), Fails(fires, "ApplyTxLeftOpen")),
+            (
+                "SET NOCOUNT ON; BEGIN TRANSACTION; BEGIN TRANSACTION; SELECT 1 AS a".into(),
+                Fails(fires, "ApplyTxLeftOpen"),
+            ),
+            ("BEGIN TRANSACTION; COMMIT TRANSACTION".into(), Applied),
         ];
         for nested in [false, true] {
             for (body, comes) in &cases {
@@ -1986,6 +2003,74 @@ async fn what_a_trigger_committed_is_said_to_be_kept() {
             assert_eq!(failed.why, ApplyError::Db(DbError::ApplyCommitted), "{body}");
             let left = e.q.one(MANY_LEFT).await.unwrap();
             assert!(left.starts_with("208 0 "), "{body}: {left}");
+        }
+    })
+    .await;
+}
+
+/// An Apply stopped in the middle of a trigger says what the server said of the transaction: after a cancel, that the
+/// trigger committed a part, or that nothing was applied; while the connection is lost, that it is not known. One write
+/// alone goes another way than several.
+#[tokio::test]
+async fn an_apply_stopped_in_a_trigger_says_what_is_known_of_its_changes() {
+    with_fixture("an_apply_stopped_in_a_trigger_says_what_is_known_of_its_changes", async |e, url| {
+        for (commits, lose, several, abort) in (0..16).map(|i| (i & 1 > 0, i & 2 > 0, i & 4 > 0, i & 8 > 0)) {
+            let what = format!("commits {commits}, lose {lose}, several {several}, abort {abort}");
+            e.q.run("DROP TABLE IF EXISTS zz_edit.zz_many_child, zz_edit.zz_many").await;
+            for sql in MANY {
+                e.q.run(sql).await;
+            }
+            e.q.run(
+                "CREATE TABLE zz_edit.zz_many_child (id int NOT NULL PRIMARY KEY, \
+                     many int NOT NULL REFERENCES zz_edit.zz_many (id) ON DELETE CASCADE)",
+            )
+            .await;
+            e.q.run("INSERT INTO zz_edit.zz_many_child VALUES (1, 2)").await;
+            let commit = if commits { "COMMIT TRANSACTION; BEGIN TRANSACTION;" } else { "" };
+            e.q.run(&format!(
+                "CREATE TRIGGER zz_edit.zz_many_child_t ON zz_edit.zz_many_child AFTER DELETE AS SET NOCOUNT ON; \
+                 IF EXISTS (SELECT 1 FROM deleted) BEGIN {commit} WAITFOR DELAY '00:00:03' END"
+            ))
+            .await;
+            let (far, there) = Far::to(url).await;
+            *e = Edits::on(&there).await;
+            e.q.run(if abort { "SET XACT_ABORT ON" } else { "SET XACT_ABORT OFF" }).await;
+            let (t, rows) = e.target("zz_many", MANY_ROWS).await.unwrap();
+            let mut b = EditBatch::new();
+            let deleted = if several { 0..6 } else { 1..2 };
+            b.delete(&deleted.collect::<Vec<_>>(), |r| rows[r].clone());
+            let steps = e.steps(&t, &b).await.unwrap();
+            let id = e.q.id();
+            e.q.session.send(DbCommand::ApplyEdits { id, steps, tx: ApplyTx::Commit });
+            tokio::time::sleep(Duration::from_millis(1_500)).await;
+            if lose {
+                far.cut()
+            } else {
+                e.q.session.cancel()
+            }
+            let result = loop {
+                if let DbEvent::Applied { result, .. } = next(&mut e.q.rx).await {
+                    break result;
+                }
+            };
+            let want = match (lose, commits) {
+                (true, _) => DbError::CommitUnknown,
+                (false, true) => DbError::ApplyCommitted,
+                (false, false) => DbError::Cancelled,
+            };
+            assert_eq!(result.expect_err(&what).why, ApplyError::Db(want), "{what}");
+            // The server notices a lost connection as the trigger ends.
+            if lose {
+                tokio::time::sleep(Duration::from_secs(4)).await;
+                *e = Edits::on(url).await;
+            }
+            let left = e.q.one(MANY_LEFT).await.unwrap();
+            let gone = match (commits, several) {
+                (true, true) => 2,
+                (true, false) => 1,
+                (false, _) => 0,
+            };
+            assert!(left.starts_with(&format!("{} 0 ", 250 - gone)), "{what}: {left}");
         }
     })
     .await;

@@ -445,7 +445,7 @@ Every change in the source is marked with a `datarig:` comment.
   level taken (`src/client/connection.rs` records them).
 - `src/client.rs`: `Client::take_transaction_events`, `Client::in_transaction`,
   `Client::server_encryption` and `Client::negotiated_encryption`; `Client::transaction_over`, for a
-  transaction that the server ended in an answer that was dropped.
+  transaction that the server says is gone.
 
 **Cancel**:
 
@@ -456,7 +456,9 @@ Every change in the source is marked with a `datarig:` comment.
   stopped at the first end of a message, so against SQL Server 2022 and 2025 a cancel after the
   request's future was dropped failed ("Never got a DONE token acknowledging the Attention
   signal."), and a result stream dropped in the middle of a token would have left that read out
-  of step. A cancel whose future is dropped while it reads leaves the connection unusable. It
+  of step. The transaction changes in there are still found (`TransactionWatch`): an ENVCHANGE token
+  that ends a transaction holds its descriptor, so its bytes are told from any others. A cancel whose
+  future is dropped while it reads leaves the connection unusable. It
   returns `()`; `TokenStream::flush_done_attention` is removed and `TokenDone::is_attention`
   is unused.
 

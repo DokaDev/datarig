@@ -142,7 +142,8 @@ Per environment, in its form (Commit, Idle warning, Idle rollback) or in `[polic
   the statement that failed; with `XACT_ABORT ON`, a deadlock or an error that aborts the batch
   the server rolls back the whole transaction, and a transaction a `TRY` … `CATCH` left
   uncommittable is rolled back by the server as the batch ends. datarig asks the server after
-  each failure and says when the transaction is gone. A procedure or dynamic SQL that commits
+  each failure and each cancel, and says when the transaction is gone: with `XACT_ABORT ON` a cancel rolls
+  it back too. A procedure or dynamic SQL that commits
   the transaction is said too.
 - **SQLite**: each run in a transaction opened for manual commit goes under a savepoint, as on
   PostgreSQL, so a run that fails is undone and the earlier ones stay. Some failures end the whole

@@ -384,11 +384,55 @@ async fn a_cancel_that_ends_the_transaction_leaves_the_session_usable() {
     let mut events = answer(&mut rx, 3).await;
     events.extend(idle(&session, &mut rx).await);
     assert!(events.iter().any(|e| matches!(e, DbEvent::Failed { cancelled: true, .. })), "{events:?}");
-    assert!(!events.iter().any(|e| matches!(e, DbEvent::Lost { .. })), "{events:?}");
-    assert!(said(&events).iter().any(|s| s == "block false"), "{events:?}");
+    assert_eq!(said(&events), ["failed Cancelled", "closed RolledBack", "block false"]);
     assert_eq!(trancount(&session, &mut rx).await, "0");
     assert_eq!(committed(&admin, &mut arx, &t).await, "0");
     session.close();
+    admin.close();
+}
+
+/// What a cancel leaves of the transaction that was open is said as the server says it: rolled back with the cancel,
+/// or committed by the statement that it stopped, whatever that one did after. Where it goes on, nothing is said.
+#[tokio::test]
+async fn a_cancel_says_how_the_open_transaction_ended() {
+    let Some(env) = env("a_cancel_says_how_the_open_transaction_ended") else { return };
+    let (admin, mut arx) = open(&env.admin).await;
+    let t = table("cancel_says");
+    made(&admin, &mut arx, &t).await;
+    let wait = "WAITFOR DELAY '00:00:20'";
+    // The server does not come to what follows more rows than are read.
+    let (many, few) = ("SELECT TOP 20000 a.* FROM sys.all_columns a", "SELECT TOP 5 a.* FROM sys.all_columns a");
+    let cases = [
+        ("ON", wait.to_string(), Some("RolledBack"), 0),
+        ("OFF", wait.to_string(), None, 0),
+        ("ON", format!("COMMIT TRANSACTION; {wait}"), Some("Committed"), 1),
+        ("OFF", format!("COMMIT TRANSACTION; {wait}"), Some("Committed"), 1),
+        ("OFF", format!("ROLLBACK TRANSACTION; {wait}"), Some("RolledBack"), 0),
+        ("ON", format!("COMMIT TRANSACTION; BEGIN TRANSACTION; {wait}"), Some("Committed"), 1),
+        ("ON", format!("ROLLBACK TRANSACTION; BEGIN TRANSACTION; {wait}"), Some("RolledBack"), 0),
+        ("ON", format!("{few}; COMMIT TRANSACTION; BEGIN TRANSACTION; {wait}"), Some("Committed"), 1),
+        ("ON", format!("{many}; COMMIT TRANSACTION; BEGIN TRANSACTION; {wait}"), Some("RolledBack"), 0),
+    ];
+    for (i, (abort, sql, how, kept)) in cases.iter().enumerate() {
+        let (session, mut rx) = open(&env.url).await;
+        auto(&admin, &mut arx, 800, &[&format!("DELETE FROM {t}")]).await;
+        auto(&session, &mut rx, 1, &[&format!("SET XACT_ABORT {abort}")]).await;
+        manual(&session, &mut rx, 2, &[&format!("INSERT INTO {t} VALUES ({i})")]).await;
+        send(&session, 3, &[sql], TxRule::Auto);
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        session.cancel();
+        let mut events = answer(&mut rx, 3).await;
+        events.extend(idle(&session, &mut rx).await);
+        let after: Vec<String> = said(&events).into_iter().filter(|s| s != "answer").collect();
+        let want = match how {
+            Some(how) => vec!["failed Cancelled".to_string(), format!("closed {how}"), "block false".to_string()],
+            None => vec!["failed Cancelled".to_string()],
+        };
+        assert_eq!(after, want, "{abort} {sql}");
+        assert_eq!(trancount(&session, &mut rx).await, if how.is_some() { "0" } else { "1" }, "{abort} {sql}");
+        assert_eq!(committed(&admin, &mut arx, &t).await, kept.to_string(), "{abort} {sql}");
+        session.close();
+    }
     admin.close();
 }
 

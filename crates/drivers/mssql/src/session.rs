@@ -139,6 +139,9 @@ pub(crate) struct Io {
     /// The levels the transaction the session opened for manual commit has, to be said once it
     /// is said open.
     begun_levels: Option<u32>,
+    /// What the server said of the transaction as the last statement was stopped ([`Served::attend`]), until it is
+    /// said ([`Served::settle`]) or the next command.
+    pub(crate) stopped: Vec<tiberius::TransactionEvent>,
 }
 
 /// A run under manual commit: the transaction it opened.
@@ -286,6 +289,7 @@ impl Served {
             manual: None,
             levels: 0,
             begun_levels: None,
+            stopped: Vec::new(),
         };
         Self { conn, io, database, read_only: false, own: None }
     }
@@ -443,14 +447,15 @@ impl Served {
         self.attend_within(CANCEL_ACK_WAIT).await
     }
 
-    /// [`Served::attend`], the acknowledgement waited for no longer than `limit`.
+    /// [`Served::attend`], the acknowledgement waited for no longer than `limit`. What the server said of the
+    /// transaction meanwhile is kept ([`Io::stopped`]), also when the session is lost.
     pub(crate) async fn attend_within(&mut self, limit: Duration) -> Result<(), DbError> {
         let acknowledged = tokio::time::timeout(limit, async {
             self.conn.cancel_query().await?;
             self.know_transaction().await
         });
         let acknowledged = acknowledged.await;
-        let _ = self.conn.take_transaction_events();
+        self.io.stopped.extend(self.conn.take_transaction_events());
         match acknowledged {
             Ok(Ok(())) => Ok(()),
             Ok(Err(e)) => Err(db_error(&e)),
@@ -458,29 +463,57 @@ impl Served {
         }
     }
 
-    /// After a cancel: the server may have ended the transaction with it (`XACT_ABORT ON`), and that answer is not
-    /// read. It refuses whatever is sent for a transaction that is gone, until the connection knows. A session that is
-    /// still planning answers with a plan, which says as much.
+    /// After a cancel: the server may have ended the transaction with it (`XACT_ABORT ON`), which the rest of the
+    /// answer says. Should it not have been found there, the server refuses whatever is sent for a transaction that is
+    /// gone, until the connection knows. A session that is still planning answers with a plan, which says as much.
     async fn know_transaction(&mut self) -> Result<(), tiberius::error::Error> {
         if !self.conn.in_transaction() {
             return Ok(());
         }
         let asked = async { self.conn.simple_query("SELECT 1").await?.into_results().await }.await;
         match asked {
-            Err(e) if e.code() == Some(TRANSACTION_GONE) => self.conn.transaction_over(),
+            Err(e) if e.code() == Some(TRANSACTION_GONE) => {
+                self.conn.transaction_over();
+                // It is over, and the answer did not say how.
+                self.io.stopped.push(tiberius::TransactionEvent::Defect);
+            }
             asked => drop(asked?),
         }
         Ok(())
     }
 
     /// Whether a transaction is still open, as the server says (`@@TRANCOUNT`), said for run `id`
-    /// when it changed. Why the session is lost, when it is.
+    /// when it changed, with how it ended when a stop found it over. Why the session is lost, when it is.
     pub(crate) async fn settle(&mut self, id: u64) -> Result<(), DbError> {
         let n = query::trancount(&mut self.conn).await?;
-        let _ = self.conn.take_transaction_events();
-        self.tx_now(id, n > 0, None);
-        self.levels_now(u32::try_from(n).unwrap_or(0));
+        self.settled(id, n);
         Ok(())
+    }
+
+    /// [`Served::settle`], the server having `n` levels.
+    fn settled(&mut self, id: u64, n: i32) {
+        let _ = self.conn.take_transaction_events();
+        let stopped = std::mem::take(&mut self.io.stopped);
+        let ended = (!stopped.is_empty()).then(|| ended_as(&stopped, ServerEnd::Unknown));
+        self.tx_now(id, n > 0, ended);
+        self.levels_now(u32::try_from(n).unwrap_or(0));
+    }
+
+    /// Run `id` was cancelled (its result stream is dropped already): stopped, answered, and then what became of the
+    /// transaction that was open, as the server said it. `None` when the session is lost.
+    pub(crate) async fn cancelled(&mut self, id: u64) -> Option<()> {
+        let open = match self.attend().await {
+            Ok(()) => query::trancount(&mut self.conn).await,
+            Err(lost) => Err(lost),
+        };
+        match open {
+            Ok(n) => {
+                self.io.send(DbEvent::Failed { id, error: DbError::Cancelled, cancelled: true });
+                self.settled(id, n);
+                Some(())
+            }
+            Err(lost) => self.lost(id, DbError::Cancelled, lost),
+        }
     }
 
     /// Whether a transaction is open, as last said.
@@ -526,13 +559,7 @@ impl Served {
                 if let Some(m) = &self.io.manual {
                     m.failed.store(true, Ordering::Relaxed);
                 }
-                match self.stop(id, &DbError::Cancelled).await {
-                    Some(()) => {
-                        self.io.send(DbEvent::Failed { id, error: DbError::Cancelled, cancelled: true });
-                        Some(())
-                    }
-                    None => None,
-                }
+                self.cancelled(id).await
             }
             Some(Err(e)) => self.failed(id, &e, "BEGIN TRANSACTION").await,
         };
@@ -648,10 +675,13 @@ impl Served {
         if ends_session(e) {
             return self.lost(id, error.clone(), error);
         }
-        if !matches!(e, tiberius::error::Error::Server(_)) {
-            self.stop(id, &error).await?;
+        if !matches!(e, tiberius::error::Error::Server(_))
+            && let Err(lost) = self.attend().await
+        {
+            return self.lost(id, error, lost);
         }
-        let before = self.conn.take_transaction_events();
+        let mut before = std::mem::take(&mut self.io.stopped);
+        before.extend(self.conn.take_transaction_events());
         let open = match error {
             DbError::LockTimeout(_) => match query::trancount_and_wait(&mut self.conn).await {
                 Ok((open, wait)) => {
@@ -689,10 +719,10 @@ impl Served {
     }
 }
 
-/// How the server ended a transaction, as the last of `events` that is not a start says
-/// (`otherwise` when none says).
+/// How the server ended a transaction that was open, as the first of `events` that is not a start says
+/// (`otherwise` when none says): one after it is of a transaction begun since.
 fn ended_as(events: &[tiberius::TransactionEvent], otherwise: ServerEnd) -> ServerEnd {
-    match events.iter().rev().find(|e| !matches!(e, tiberius::TransactionEvent::Begin)) {
+    match events.iter().find(|e| !matches!(e, tiberius::TransactionEvent::Begin)) {
         Some(tiberius::TransactionEvent::Commit) => ServerEnd::Committed,
         Some(tiberius::TransactionEvent::Rollback) => ServerEnd::RolledBack,
         Some(_) => ServerEnd::Unknown,
@@ -807,6 +837,7 @@ pub(crate) async fn serve(mut s: Served, role: SessionRole) {
 /// not serve gets the protocol's "not supported" answer.
 async fn answer(s: &mut Served, role: SessionRole, home: &str, cmd: DbCommand) -> Next {
     let (_, cmd) = cmd.unwrap_judged();
+    s.io.stopped.clear();
     match (role, cmd) {
         (SessionRole::Query, DbCommand::Execute { id, statements, paging, tx, max_rows }) => {
             // Under manual commit: the statements before which a transaction opens when none is.

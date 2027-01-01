@@ -774,8 +774,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
         self.connection.context().transaction_descriptor() != [0; 8]
     }
 
-    /// datarig: the transaction last reported is over, though no answer that was read said so (the rest of a
-    /// cancelled one is dropped): the next request is sent outside of any.
+    /// datarig: the transaction last reported is over, though no answer that was read said so: the next request is
+    /// sent outside of any.
     pub fn transaction_over(&mut self) {
         self.connection.context_mut().set_transaction_descriptor([0; 8]);
     }

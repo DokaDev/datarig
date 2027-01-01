@@ -17,8 +17,13 @@
 //! more and no less ([`run_group`]). When it is not, all is rolled back, and the same is done with the
 //! steps of that group one by one, which say what there is to say. In a batch of writes an error ends
 //! the batch and the transaction (`XACT_ABORT ON`), and a write runs only while the transaction is
-//! open. A step that ends the Apply's transaction (a trigger) fails it ([`DbError::ApplyTxEnded`]), and
-//! once something was committed by it nothing is tried again ([`DbError::ApplyCommitted`]).
+//! open. A step that ends the Apply's transaction (a trigger) fails it ([`DbError::ApplyTxEnded`]), one
+//! that leaves another open in it does too ([`DbError::ApplyTxLeftOpen`]: the commit would end only that
+//! one), and once something was committed nothing is tried again ([`DbError::ApplyCommitted`]).
+//!
+//! What an Apply that failed left behind is said as the server said it of the transaction, whatever it
+//! failed for ([`came_to`]): also what it says as it takes a cancel, and while the connection is lost
+//! with a write not answered, that it is not known.
 //!
 //! The session's lock wait is set to none for the Apply (`SET LOCK_TIMEOUT 0`: a row another
 //! session holds fails the step at once, nothing waits), its counts on (`SET NOCOUNT OFF`) and its
@@ -45,6 +50,7 @@ use crate::query::{Item, Read, item};
 use crate::session::{Io, Next, Served, TextSize, Watched, ends_session};
 use datarig_core::driver::{AppliedStep, ApplyError, ApplyFailure, ApplyTx, DbError, DbEvent};
 use datarig_core::edit::{Expect, Same, Step, together};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasher, RandomState};
 use tiberius::TransactionEvent;
@@ -128,6 +134,8 @@ struct Ran {
     count: u64,
     /// The names of the first result set's columns (none for a write).
     names: Vec<String>,
+    /// The open transactions after a write.
+    levels: Option<String>,
     /// Of a check that reads values again, the columns with a value that looks other than it was read, each with
     /// whether one of the two is the beginning of the other.
     differ: BTreeMap<usize, bool>,
@@ -162,7 +170,12 @@ impl Ran {
 
 /// Runs one step, unless the run is stopped first.
 async fn run_step(conn: &mut Conn, io: &Io, step: &Step) -> Result<Ran, Stop> {
-    let mut stream = match io.watched(conn.simple_query_unlimited(&*step.sql)).await {
+    let write = is_write(step);
+    let sql = match write {
+        true => Cow::Owned(format!("{};\nSELECT @@TRANCOUNT", step.sql)),
+        false => Cow::Borrowed(&*step.sql),
+    };
+    let mut stream = match io.watched(conn.simple_query_unlimited(&*sql)).await {
         Watched::Done(Ok(stream)) => stream,
         Watched::Done(Err(e)) => return Err(Stop::Failed(e)),
         Watched::Stopped => return Err(Stop::Cancel),
@@ -170,6 +183,9 @@ async fn run_step(conn: &mut Conn, io: &Io, step: &Step) -> Result<Ran, Stop> {
     let (mut ran, mut sets) = (Ran::default(), 0u32);
     loop {
         match item(io, &mut stream).await {
+            // Of a write, the last set counts.
+            Read::Got(Item::Set(_)) if write => ran.levels = None,
+            Read::Got(Item::Row(row)) if write => ran.levels = row.into_iter().next().flatten(),
             Read::Got(Item::Set(columns)) => {
                 if sets == 0 {
                     ran.names = columns.into_iter().map(|c| c.name).collect();
@@ -190,9 +206,15 @@ async fn run_step(conn: &mut Conn, io: &Io, step: &Step) -> Result<Ran, Stop> {
     }
     match (&step.expect, stream.take_counts().as_slice()) {
         (Expect::Rows(_) | Expect::Same(_) | Expect::Columns(_) | Expect::Zone(_) | Expect::Triggers, _) => Ok(ran),
-        (Expect::Affected(_), [n]) => Ok(Ran { count: *n, ..Ran::default() }),
-        (Expect::Affected(_), counts) => Err(Stop::Counts(counts.to_vec())),
+        // The last one is of the open transactions.
+        (Expect::Affected(_), [n, _]) => Ok(Ran { count: *n, ..ran }),
+        (Expect::Affected(_), [counts @ .., _]) => Err(Stop::Counts(counts.to_vec())),
+        (Expect::Affected(_), []) => Err(Stop::Counts(Vec::new())),
     }
+}
+
+fn is_write(step: &Step) -> bool {
+    matches!(step.expect, Expect::Affected(_))
 }
 
 /// A group's steps as one batch. In front of the rows of a check is which one it is (from 0). A write runs only while
@@ -316,6 +338,18 @@ fn tx_ended(events: &[TransactionEvent]) -> Option<DbError> {
     }
 }
 
+/// What is said of an Apply that failed with `failure`, by what the server said of its transaction (`events`): a commit
+/// that it did not ask for keeps what came before it. `unanswered`: the connection was lost while a write had no whole
+/// answer, which may have held one.
+fn came_to(mut failure: ApplyFailure, events: &[TransactionEvent], unanswered: bool) -> ApplyFailure {
+    if events.contains(&TransactionEvent::Commit) {
+        failure.why = ApplyError::Db(DbError::ApplyCommitted);
+    } else if unanswered && failure.why != ApplyError::Db(DbError::ApplyCommitted) {
+        failure.why = ApplyError::Db(DbError::CommitUnknown);
+    }
+    failure
+}
+
 /// Apply `steps` for request `id` and answer with exactly one `Applied`, then the state of the
 /// transaction where it changed.
 pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx) -> Next {
@@ -352,6 +386,8 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
     let (mut done, mut failure);
     // The response of the step that stopped is not at its end: the attention signal first.
     let mut halt = false;
+    // What stopped is a write.
+    let mut write = false;
     'again: loop {
         (done, failure) = (Vec::with_capacity(steps.len()), None);
         if let Err(e) = batch(&mut s.conn, &start).await {
@@ -369,6 +405,7 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
                 break;
             }
             let (first, of) = (group.start, &steps[group.clone()]);
+            write = is_write(&of[0]);
             let sql = batch_of(of, mark, before.xact_abort()).filter(|_| of.len() > 1 && !single.contains(&first));
             if let Some(sql) = sql {
                 match run_group(&mut s.conn, &s.io, of, &sql, mark).await {
@@ -376,8 +413,9 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
                         done.extend(did);
                         continue;
                     }
-                    Ok(Group::Else(_, Some(e), _)) if ends_session(&e) => {
-                        return lost_or(s, id, fail(Some(first), db_error(&e)), &e);
+                    Ok(Group::Else(_, Some(e), events)) if ends_session(&e) => {
+                        let failure = came_to(fail(Some(first), db_error(&e)), &events, write);
+                        return lost_or(s, id, failure, &e);
                     }
                     Ok(Group::Else(did, error, mut events)) => {
                         events.extend(s.conn.take_transaction_events());
@@ -408,7 +446,8 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
                         break;
                     }
                     Err(Stop::Failed(e)) if ends_session(&e) => {
-                        return lost_or(s, id, fail(Some(first), db_error(&e)), &e);
+                        let events = s.conn.take_transaction_events();
+                        return lost_or(s, id, came_to(fail(Some(first), db_error(&e)), &events, write), &e);
                     }
                     Err(Stop::Failed(e)) => {
                         halt = true;
@@ -444,6 +483,12 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
                         };
                         failure = Some(ApplyFailure { step: Some(i), why });
                     }
+                    Ok(ran) if write && ran.levels.as_deref() != Some("1") => {
+                        // Ended, unless more than one is open: then the events say how.
+                        let open = ran.levels.as_deref().is_some_and(|n| n != "0");
+                        let why = if open { DbError::ApplyTxLeftOpen } else { DbError::ApplyTxEnded };
+                        failure = Some(fail(Some(i), why));
+                    }
                     // The table the name reaches here has other columns than the rows were found the
                     // same in.
                     Ok(ran) if matches!(step.expect, Expect::Columns(_)) && !step.expect.columns_are(&ran.names) => {
@@ -458,7 +503,10 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
                         halt = true;
                         failure = Some(fail(Some(i), DbError::Cancelled));
                     }
-                    Err(Stop::Failed(e)) if ends_session(&e) => return lost_or(s, id, fail(Some(i), db_error(&e)), &e),
+                    Err(Stop::Failed(e)) if ends_session(&e) => {
+                        let events = s.conn.take_transaction_events();
+                        return lost_or(s, id, came_to(fail(Some(i), db_error(&e)), &events, write), &e);
+                    }
                     Err(Stop::Failed(e)) => {
                         // The server's error ends its response; any other leaves it where it stopped.
                         halt = !matches!(e, tiberius::error::Error::Server(_));
@@ -467,11 +515,11 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
                 }
 
                 // Nothing of it is in the Apply's transaction any more.
-                if let Some(why) = tx_ended(&s.conn.take_transaction_events())
-                    && (why == DbError::ApplyCommitted || failure.is_none())
-                {
-                    failure = Some(fail(Some(i), why));
-                }
+                let events = s.conn.take_transaction_events();
+                failure = match failure {
+                    Some(f) => Some(came_to(f, &events, false)),
+                    None => tx_ended(&events).map(|why| fail(Some(i), why)),
+                };
                 if failure.is_some() {
                     break 'steps;
                 }
@@ -479,8 +527,13 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
         }
         break;
     }
-    if halt && let Err(reason) = s.attend().await {
-        return lost(s, id, failure, reason);
+    if halt {
+        let attended = s.attend().await;
+        let events = std::mem::take(&mut s.io.stopped);
+        failure = failure.map(|f| came_to(f, &events, write && attended.is_err()));
+        if let Err(reason) = attended {
+            return lost(s, id, failure, reason);
+        }
     }
     // A cancel asked for once the last step ran: nothing is kept.
     if failure.is_none() && s.io.stopping() {
@@ -491,7 +544,9 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
         s.io.manual = Some(crate::session::Manual { opening: Some(0), opened: Some(0), ..Default::default() });
     } else if failure.is_none() {
         match connect::end(&mut s.conn, "COMMIT TRANSACTION").await {
-            Ok(()) => {}
+            Ok(()) if !s.conn.in_transaction() => {}
+            // It ended another one than the Apply's.
+            Ok(()) => failure = Some(fail(None, DbError::ApplyTxLeftOpen)),
             Err(e) if ends_session(&e) => return lost_or(s, id, fail(None, DbError::CommitUnknown), &e),
             Err(e) => failure = Some(fail(None, db_error(&e))),
         }

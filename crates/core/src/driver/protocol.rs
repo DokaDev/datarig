@@ -523,6 +523,9 @@ pub enum DbError {
     /// [`DbCommand::ApplyEdits`]: a step ended the transaction that the Apply runs in (SQL Server: a trigger that
     /// rolls back and begins another one), so what came before it is gone. Nothing of it was kept.
     ApplyTxEnded,
+    /// [`DbCommand::ApplyEdits`]: a step left a transaction of its own open in the one that the Apply runs in (SQL
+    /// Server: a trigger), which the Apply's commit would end instead. Nothing was kept.
+    ApplyTxLeftOpen,
     /// [`DbCommand::ApplyEdits`]: a step committed the transaction that the Apply runs in (SQL Server: a trigger), so
     /// what came before it is kept, though not all was applied.
     ApplyCommitted,
@@ -712,6 +715,7 @@ impl DbError {
             | DbError::ApplyNotUndone
             | DbError::ApplyKept
             | DbError::ApplyTxEnded
+            | DbError::ApplyTxLeftOpen
             | DbError::ApplyCommitted
             | DbError::ApplyNotesOff
             | DbError::ApplyAnsiWarningsOff
