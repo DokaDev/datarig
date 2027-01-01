@@ -269,10 +269,11 @@ has them, and another session's may differ. `i` or `Esc` closes it.
 
 ## Cancelling and ending sessions
 
-In the Sessions view, `c` cancels the selected session's statement (the session stays) and `X`
-ends the session (its open transaction is rolled back); in the other views they ask you to
-select a session in the Sessions view first. The action menu (`Space Space`, a right click)
-lists both, dimmed with the reason when they cannot be sent:
+In the Sessions view and on a session's line in the Locks view, `c` cancels the selected
+session's statement (the session stays) and `X` ends the session (its open transaction is rolled
+back); the question names the session. In the other views they ask you to select a session first.
+The action menu (`Space Space`, a right click) lists both, dimmed with the reason when they
+cannot be sent:
 
 - the profile is read-only (or its environment cannot be read), or the row is the monitor's
   own connection;

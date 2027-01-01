@@ -2244,6 +2244,85 @@ fn x_opens_a_dialog_where_enter_keeps_the_session_and_y_ends_it() {
     assert_eq!(sent[0].2.key.id, 4211);
 }
 
+/// The Locks view of [`lock_rows`], on its first line: bob, whom the others wait for.
+fn locks_shown() -> Harness {
+    let mut h = sessions_on(Harness::connected(Lang::En), pg_format(), lock_rows());
+    h.keys("3");
+    let t = lock_asks(&mut h);
+    h.monitor_db(DbEvent::MonitorSnapshot { request: t[0].0, result: Ok(lock_snapshot(2.0, true, false)) });
+    h
+}
+
+/// In the Locks view too, on the session of the selected line and not the one selected in the Sessions view: the
+/// question names it, and only `y` ends it.
+#[test]
+fn x_ends_the_session_of_the_selected_line_of_the_locks() {
+    let mut h = locks_shown();
+    h.keys("2");
+    select(&mut h, 4500);
+    h.keys("3");
+    h.keys("X");
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::Confirm));
+    let screen = h.screen(120, 40);
+    for text in ["End the session?", "Session 3907: bob on shop", "Its open transaction is rolled back.", "Keep"] {
+        assert!(screen.contains(text), "{text}: {screen}");
+    }
+    h.key(KeyCode::Enter);
+    assert!(actions_sent(&mut h).is_empty(), "Enter keeps the session");
+    h.keys("X");
+    h.keys("y");
+    let sent = actions_sent(&mut h);
+    assert_eq!(sent.iter().map(|s| (s.1, s.2.key.id)).collect::<Vec<_>>(), [(ActionKind::Terminate, 3907)]);
+    // `c` the same, on the line of alice.
+    h.keys("jjj");
+    assert_eq!(monitor(&h).lock_view.selected, Some(Holder::Session(4211)));
+    h.keys("c");
+    assert!(asked(&h).is_some_and(|q| q.starts_with("Cancel the statement of session 4211 (alice, shop, ")));
+    h.keys("n");
+    h.keys("  ");
+    let live = h.app.menu_rows();
+    assert!(live.iter().any(|(l, _)| l.as_str() == "End session"), "{live:?}");
+}
+
+/// A line that is no session, and one whose session is not listed (any more): said, and nothing is asked. The
+/// session selected in the Sessions view is not taken for it.
+#[test]
+fn x_on_a_line_without_a_session_says_so() {
+    let mut h = locks_shown();
+    h.keys("jjjj");
+    assert!(matches!(monitor(&h).lock_view.selected, Some(Holder::Prepared(_))));
+    h.keys("X");
+    assert_eq!(said(&h), "This line is a transaction without a session, so there is no session to end");
+    assert_eq!(h.overlay_kind(), None);
+    h.keys("  ");
+    let live = h.app.menu_rows();
+    assert!(!live.iter().any(|(l, _)| l.as_str() == "End session"), "{live:?}");
+    h.key(KeyCode::Esc);
+    h.keys("gg");
+    h.advance(Duration::from_secs(2));
+    let t = lock_asks(&mut h);
+    let mut rows = lock_rows();
+    rows.retain(|r| r.key.id != 3907);
+    h.monitor_db(DbEvent::MonitorSnapshot { request: t[0].0, result: Ok(snapshot(4.0, 1000, rows, false)) });
+    assert_eq!(monitor(&h).lock_view.selected, Some(Holder::Session(3907)), "still named as a blocker");
+    h.keys("X");
+    assert_eq!(said(&h), "Session 3907 is not in the last read of the sessions");
+    assert!(actions_sent(&mut h).is_empty() && h.overlay_kind().is_none());
+}
+
+/// The hint line names `X end` only where the key does something.
+#[test]
+fn the_hints_name_the_end_only_in_the_views_with_sessions() {
+    let mut h = locks_shown();
+    for (view, named) in [("1", false), ("2", true), ("3", true), ("4", false)] {
+        h.keys(view);
+        let status = h.status(200, 40);
+        assert_eq!(status.contains("X end"), named, "view {view}: {status}");
+    }
+    h.keys("2i");
+    assert!(!h.status(200, 40).contains("X end"), "the server pane covers them");
+}
+
 /// On MySQL the end's dialog says what an end keeps in its own warning, and not that the open
 /// transaction is rolled back, as today.
 #[test]
@@ -2290,7 +2369,7 @@ fn the_monitors_own_connection_and_a_session_running_nothing_are_refused() {
     // The Overview acts on nothing.
     h.keys("1");
     h.keys("c");
-    assert_eq!(said(&h), "Select a session in the Sessions view");
+    assert_eq!(said(&h), "Select a session in the Sessions or Locks view");
     assert!(actions_sent(&mut h).is_empty());
 }
 
@@ -2665,9 +2744,9 @@ fn the_server_pane_over_the_sessions_hides_the_row_from_cancel_and_end() {
     h.keys("i");
     assert!(monitor(&h).server_info.is_some());
     h.keys("c");
-    assert_eq!(said(&h), "Select a session in the Sessions view");
+    assert_eq!(said(&h), "Select a session in the Sessions or Locks view");
     h.keys("X");
-    assert_eq!(said(&h), "Select a session in the Sessions view");
+    assert_eq!(said(&h), "Select a session in the Sessions or Locks view");
     assert!(asked(&h).is_none());
     assert_eq!(h.overlay_kind(), None);
     assert!(actions_sent(&mut h).is_empty());
@@ -2891,6 +2970,42 @@ fn a_right_click_on_a_session_acts_on_that_session() {
     let below = monitor(&h).hits.rows.y + monitor(&h).hits.rows.height - 1;
     h.mouse(MouseEventKind::Down(MouseButton::Right), x, below);
     assert_eq!(monitor(&h).selected_row().map(|r| r.key.id), Some(4302));
+}
+
+/// The same in the Locks view: the menu is about the line under the pointer, not about the one selected before.
+#[test]
+fn a_right_click_on_a_line_of_the_locks_acts_on_its_session() {
+    use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+    let mut h = locks_shown();
+    let at = |h: &mut Harness, text: &str| {
+        let screen = h.screen(120, 40);
+        let y = screen.lines().position(|l| l.contains(text)).unwrap_or_else(|| panic!("{text}: {screen}"));
+        (monitor(h).hits.rows.x + 3, y as u16)
+    };
+    assert_eq!(monitor(&h).lock_view.selected, Some(Holder::Session(3907)));
+    for (text, id, who) in [("4310 web", 4310, "web"), ("4211 alice", 4211, "alice"), ("3907 bob", 3907, "bob")] {
+        let (x, y) = at(&mut h, text);
+        h.mouse(MouseEventKind::Down(MouseButton::Right), x, y);
+        assert_eq!(h.overlay_kind(), Some(OverlayKind::ContextMenu));
+        assert_eq!(monitor(&h).lock_view.selected, Some(Holder::Session(id)), "the line under the pointer");
+        h.type_text("end the");
+        h.key(KeyCode::Enter);
+        assert!(h.screen(120, 40).contains(&format!("Session {id}: {who} on shop")));
+        h.keys("y");
+        let sent = actions_sent(&mut h);
+        assert_eq!(sent.iter().map(|s| (s.1, s.2.key.id)).collect::<Vec<_>>(), [(ActionKind::Terminate, id)]);
+    }
+    // A line that is no session: no session of another line is offered.
+    let (x, y) = at(&mut h, "prepared transaction batch-17");
+    h.mouse(MouseEventKind::Down(MouseButton::Right), x, y);
+    let live = h.app.menu_rows();
+    assert!(!live.iter().any(|(l, _)| l.as_str() == "End session"), "{live:?}");
+    h.key(KeyCode::Esc);
+    // Below the last line: the selection stays.
+    let selected = monitor(&h).lock_view.selected.clone();
+    let r = monitor(&h).hits.rows;
+    h.mouse(MouseEventKind::Down(MouseButton::Right), r.x + 3, r.y + r.height - 1);
+    assert_eq!(monitor(&h).lock_view.selected, selected);
 }
 
 #[test]

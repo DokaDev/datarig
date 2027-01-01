@@ -474,8 +474,11 @@ impl App {
             if !(spec.when)(self) {
                 return None;
             }
-            // Not where the engine has no such thing (`c` then says why).
-            if id == "monitor.cancel" && self.monitor_of(self.tab().id).is_some_and(|m| !m.cancels()) {
+            // Not where the engine has no such thing (`c` then says why), nor in a view without sessions.
+            if let Some(m) = self.monitor_of(self.tab().id)
+                && ((id == "monitor.cancel" && !(m.cancels() && m.acts_here()))
+                    || (id == "monitor.terminate" && !m.acts_here()))
+            {
                 return None;
             }
             let k = self.keymap.hint_keys(spec.action, ctx, self.enhanced_keys)?;

@@ -31,4 +31,4 @@ expression: short
 │                      ││                                                      │
 │                      ││                                                      │
 ╰──────────────────────╯╰──────────────────────────────────────────────────────╯
- local-pg │   │ v view · Enter detail · c cancel · X end · / filter · a idle EN
+ local-pg │            │ v view · Enter detail · / filter · a idle · p pause EN
