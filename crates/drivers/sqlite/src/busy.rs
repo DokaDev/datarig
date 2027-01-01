@@ -160,6 +160,15 @@ pub(crate) fn set(conn: &Connection, total: Duration) -> rusqlite::Result<()> {
     if own { Ok(()) } else { conn.busy_timeout(total) }
 }
 
+/// What `f` reads of `conn`, which waits for no lock meanwhile.
+pub(crate) fn at_once<T>(conn: &Connection, f: impl FnOnce() -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+    let usual = total(conn)?;
+    set(conn, Duration::ZERO)?;
+    let read = f();
+    set(conn, usual)?;
+    read
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

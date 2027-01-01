@@ -40,6 +40,12 @@ pub(super) trait Family {
     fn binary(&self) -> &'static str;
     /// Whether a locking read fails at once on a row another session holds (`NOWAIT`).
     fn nowait(&self) -> bool;
+    /// What tells its server from others, as a text.
+    fn server(&self) -> &'static str;
+    /// The sessions' settings that only its engine has and that a place has too.
+    fn settings(&self) -> &'static [&'static str];
+    /// A query of the session's user variables, a name with `@` and a value, where the user may read them.
+    fn variables(&self) -> &'static str;
     /// Its edit format.
     fn format(&self) -> crate::driver::EditFormat;
 }
@@ -55,6 +61,20 @@ impl Family for MySql {
 
     fn nowait(&self) -> bool {
         self.0.nowait
+    }
+
+    fn server(&self) -> &'static str {
+        "@@GLOBAL.server_uuid"
+    }
+
+    fn settings(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    fn variables(&self) -> &'static str {
+        "SELECT CONCAT('@', v.VARIABLE_NAME), CONVERT(v.VARIABLE_VALUE USING utf8mb4) FROM performance_schema.user_variables_by_thread v \
+         WHERE v.THREAD_ID = (SELECT h.THREAD_ID FROM performance_schema.threads h \
+         WHERE h.PROCESSLIST_ID = CONNECTION_ID())"
     }
 
     fn format(&self) -> crate::driver::EditFormat {
@@ -185,6 +205,54 @@ impl<F: Family> EditSql for F {
 
     fn triggers(&self, _: &TableRef) -> Option<String> {
         None
+    }
+
+    /// First with the user variables, which a trigger may use and few users may read. The server lists a table's
+    /// triggers only to some users, so whether it has any is what its structure said (`alone`), and a cascade fires
+    /// none. A temporary table is in no list: it is no table here. The time it was made is listed in the session's time
+    /// zone.
+    fn place(&self, t: &TableRef, alone: bool) -> Vec<String> {
+        let d = self.dialect();
+        let at = format!("TABLE_SCHEMA = {} AND TABLE_NAME = {}", d.quote_literal(&t.schema), d.quote_literal(&t.name));
+        // A sum of hashes: a list of them would be cut at `group_concat_max_len`.
+        let sum =
+            |of: &str| format!("HEX(BIT_XOR(CAST(CONV(LEFT(MD5(CONCAT_WS('|', {of})), 16), 16, 10) AS UNSIGNED)))");
+        let columns = sum("COLUMN_NAME, ORDINAL_POSITION, COLUMN_TYPE, IS_NULLABLE, IFNULL(COLUMN_DEFAULT, '-'), \
+                           EXTRA, IFNULL(COLLATION_NAME, '-'), IFNULL(GENERATION_EXPRESSION, '-')");
+        let keys = sum("INDEX_NAME, SEQ_IN_INDEX, NON_UNIQUE, IFNULL(COLUMN_NAME, '-'), IFNULL(SUB_PART, '-')");
+        let mut facts = vec![
+            ("server".to_string(), self.server().to_string()),
+            (
+                "table".into(),
+                format!(
+                    "(SELECT CONCAT(ENGINE, ' ', UNIX_TIMESTAMP(CREATE_TIME)) FROM information_schema.TABLES WHERE {at})"
+                ),
+            ),
+            ("columns".into(), format!("(SELECT {columns} FROM information_schema.COLUMNS WHERE {at})")),
+            ("keys".into(), format!("(SELECT {keys} FROM information_schema.STATISTICS WHERE {at})")),
+            ("user".into(), "CURRENT_USER()".into()),
+            ("roles".into(), "CURRENT_ROLE()".into()),
+            ("system_time_zone".into(), "@@GLOBAL.system_time_zone".into()),
+            ("read_only".into(), "@@GLOBAL.read_only".into()),
+        ];
+        let settings = ["time_zone", "character_set_client", "character_set_connection", "character_set_results"];
+        let more = ["collation_connection", "sql_mode", "foreign_key_checks", "unique_checks", "sql_auto_is_null"];
+        let steps = ["auto_increment_increment", "auto_increment_offset"];
+        let all = settings.iter().chain(&more).chain(&steps).chain(self.settings());
+        facts.extend(all.map(|s| (s.to_string(), format!("@@SESSION.{s}"))));
+        let one = |(name, value): &(String, String)| format!("SELECT '{name}', CONVERT({value} USING utf8mb4)");
+        let mut text = facts.iter().map(one).collect::<Vec<_>>().join(" UNION ALL ");
+        if alone {
+            text.push_str(" UNION ALL SELECT '?trigger', NULL");
+        }
+        // MariaDB takes one that reads a variable of the system's, and not all of those are compared.
+        text.push_str(&format!(
+            " UNION ALL SELECT '?default', NULL FROM information_schema.COLUMNS WHERE {at} AND COLUMN_DEFAULT LIKE '%@@%'"
+        ));
+        // Its own limit, as of [`EditSql::zone`].
+        let end = " LIMIT 100000";
+        let variables = format!("{text} UNION ALL SELECT '@', NULL UNION ALL {}{end}", self.variables());
+        vec![variables, format!("{text}{end}")]
     }
 
     /// A `TIMESTAMP` is shown and read in it. Its own `LIMIT` outranks the session's `sql_select_limit`.

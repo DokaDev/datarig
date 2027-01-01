@@ -703,6 +703,11 @@ impl App {
 
     /// The lines of statements `steps` that were sent, as the preview shows them.
     fn sent_lines(&self, rs: &ResultSet, steps: &[edit::Step], dialect: Dialect) -> Vec<PreviewLine> {
+        // Where the session stands is asked before them and not shown: the rest is what was written.
+        let steps = match steps {
+            [first, rest @ ..] if matches!(first.expect, Expect::Place(_)) => rest,
+            _ => steps,
+        };
         let (mut kept, lang) = (rs.edit.changes.lines.borrow_mut(), self.i18n.lang);
         if let Some(l) = kept.as_ref().filter(|l| l.are_of(steps, lang)) {
             return l.lines.clone();
@@ -1003,6 +1008,8 @@ fn step_lines(i18n: &I18n, steps: &[edit::Step], dialect: Dialect) -> Vec<Previe
                 sql.push(PreviewLine::Step { sql: s.sql.clone(), expect, risky: false });
                 continue;
             }
+            // No statement of the changes: it asks where the session stands.
+            Expect::Place(_) => continue,
             // None may be found; it may come after the writes (new rows only).
             Expect::Triggers => {
                 sql.push(PreviewLine::Head(i18n.label(Label::EditPreviewTriggers).to_string()));

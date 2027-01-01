@@ -866,6 +866,7 @@ impl App {
                 t.block_ended(end);
                 None
             }
+            DbEvent::Placed { id: qid, result } => return self.stand_came(id, qid, result.ok()),
             // A count the user asked for, or one of the preview of a result's changes.
             DbEvent::Counted { id: qid, result, snapshot } => {
                 if self.edit_preview_counted(id, qid, &result) {

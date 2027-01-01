@@ -550,6 +550,8 @@ pub struct App {
     pub ask: Option<edit::StatusAsk>,
     /// An Apply waiting for the counts of its rows found by their values.
     pub apply_wait: Option<edit::ApplyWait>,
+    /// An Apply waiting for its tab's session to open again.
+    pub apply_opens: Option<edit::ApplyOpens>,
     /// A question (or a waiting Apply) ended without its answer: until when its answer keys are
     /// ignored, and what it said.
     pub(crate) ask_gone: Option<(Instant, Msg)>,
@@ -922,6 +924,7 @@ impl App {
             changes_body: None,
             ask: None,
             apply_wait: None,
+            apply_opens: None,
             ask_gone: None,
             last_status: None,
             paste_in: None,

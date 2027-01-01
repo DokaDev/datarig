@@ -287,6 +287,16 @@ impl<'a> Sent<'a> {
                 None => Ok(AppliedStep { count: same.rows, ..AppliedStep::default() }),
             };
         }
+        if let Expect::Place(place) = &self.step.expect {
+            let facts = decode(&ran.rows, &[0, 0]).into_iter().filter_map(|row| match &row[..] {
+                [Some(name), value] => Some((name.clone(), value.clone())),
+                _ => None,
+            });
+            return match place.moved(&facts.collect()) {
+                Some(why) => Err(ApplyError::Moved(why)),
+                None => Ok(AppliedStep::default()),
+            };
+        }
         let count = ran.rows_affected.ok_or(ApplyError::Db(DbError::NoResult))?;
         if count != self.step.expect.count() {
             return Err(ApplyError::Count { got: count });

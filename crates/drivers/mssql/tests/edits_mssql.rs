@@ -148,6 +148,18 @@ impl Query {
         }
     }
 
+    /// Where the session stands for changes to `t`.
+    async fn place(&mut self, t: &EditTarget) -> Result<edit::Place, DbError> {
+        let id = self.id();
+        self.session.send(DbCommand::LoadPlace { id, asks: edit::place_of(t, &edit::Mssql) });
+        loop {
+            if let DbEvent::Placed { id: got, result } = next(&mut self.rx).await {
+                assert_eq!(got, id);
+                return result;
+            }
+        }
+    }
+
     async fn apply(&mut self, steps: Vec<Step>) -> Result<Vec<AppliedStep>, ApplyFailure> {
         let id = self.id();
         self.session.send(DbCommand::ApplyEdits { id, steps, tx: ApplyTx::Commit });
@@ -2138,6 +2150,101 @@ async fn a_cancel_among_many_steps_keeps_nothing() {
         assert_eq!(failed.why, ApplyError::Db(DbError::Cancelled));
         assert!(failed.step.is_some(), "{failed:?}");
         assert_eq!(e.q.one(MANY_LEFT).await.as_deref(), Some("250 0 -1 0"));
+    })
+    .await;
+}
+
+/// What an Apply on another session than the one that read the rows comes to.
+#[derive(Debug, PartialEq, Eq)]
+enum Comes {
+    Applied,
+    /// This fact is another one.
+    Other(&'static str),
+    Hidden(edit::Hidden),
+    NoTable,
+}
+
+impl Comes {
+    fn of(result: Result<Vec<AppliedStep>, ApplyFailure>, names: &[&'static str]) -> Comes {
+        match result {
+            Ok(_) => Comes::Applied,
+            Err(ApplyFailure { step: Some(0), why: ApplyError::Moved(why) }) => match why {
+                edit::Moved::NoTable => Comes::NoTable,
+                edit::Moved::Hidden(h) => Comes::Hidden(h),
+                edit::Moved::Other { name, was, now } => {
+                    let known = names.iter().find(|n| **n == name);
+                    Comes::Other(known.unwrap_or_else(|| panic!("{name}: {was:?}, {now:?}")))
+                }
+            },
+            Err(failed) => panic!("{failed:?}"),
+        }
+    }
+}
+
+/// Changes go out on another session only where it stands as the one did that read the rows.
+#[tokio::test]
+async fn another_session_applies_changes_only_where_it_stands_the_same() {
+    with_fixture("another_session_applies_changes_only_where_it_stands_the_same", async |e, url| {
+        use Comes::{Applied, Hidden, Other};
+        use edit::Hidden::{Default, Trigger};
+        let child = "CREATE TABLE zz_edit.zz_many_child (id int NOT NULL PRIMARY KEY, \
+                     many int NOT NULL REFERENCES zz_edit.zz_many (id) ON DELETE CASCADE)";
+        let fires = "CREATE TRIGGER zz_edit.zz_many_child_t ON zz_edit.zz_many_child AFTER DELETE AS SET NOCOUNT ON";
+        let uses = "ALTER TABLE zz_edit.zz_many ADD w nvarchar(40) NULL \
+                    DEFAULT CONVERT(nvarchar(40), SESSION_CONTEXT(N'who'))";
+        let defaults = ["SET DEFAULT", "CASCADE"].map(|action| {
+            format!(
+                "CREATE TABLE zz_edit.zz_many_child (id int NOT NULL PRIMARY KEY, many int NULL \
+                 DEFAULT CONVERT(int, SESSION_CONTEXT(N'who')) REFERENCES zz_edit.zz_many (id) ON DELETE {action})"
+            )
+        });
+        // What is made, what the other session runs before, and what it comes to.
+        let cases: Vec<(Vec<&str>, &str, Comes)> = vec![
+            (vec![], "", Applied),
+            (vec![], "SET DATEFORMAT dmy", Other("DATEFORMAT")),
+            (vec![], "SET LANGUAGE Deutsch", Other("DATEFIRST")),
+            (vec![], "SET TEXTSIZE 100", Other("TEXTSIZE")),
+            (vec![], "SET ANSI_PADDING OFF", Other("@@OPTIONS")),
+            (vec![], "SET NOCOUNT ON", Applied),
+            (vec![], "SET XACT_ABORT ON", Applied),
+            (vec![], "SET CONTEXT_INFO 0x01", Other("CONTEXT_INFO")),
+            (vec![], "ALTER TABLE zz_edit.zz_many ADD w int NULL", Other("definition")),
+            (vec![], "DROP TABLE zz_edit.zz_many", Comes::NoTable),
+            (vec![child], "", Applied),
+            (vec![child, fires], "", Hidden(Trigger)),
+            (vec![uses], "", Hidden(Default)),
+            // A default that the change writes into another table.
+            (vec![&defaults[0]], "", Hidden(Default)),
+            (vec![&defaults[1]], "", Applied),
+        ];
+        for (made, before, comes) in cases {
+            e.q.run("DROP TABLE IF EXISTS zz_edit.zz_many_child, zz_edit.zz_many").await;
+            for sql in MANY.iter().chain(&made) {
+                e.q.run(sql).await;
+            }
+            *e = Edits::on(url).await;
+            let (t, rows) = e.target("zz_many", "SELECT * FROM zz_edit.zz_many ORDER BY id").await.unwrap();
+            let mut b = EditBatch::new();
+            b.delete(&[0], |r| rows[r].clone());
+            let steps = e.steps(&t, &b).await.unwrap();
+            let place = e.q.place(&t).await.expect("a place");
+            *e = Edits::on(url).await;
+            if !before.is_empty() {
+                e.q.run(before).await;
+            }
+            let all = [vec![std::sync::Arc::new(place).step(steps[0].origin)], steps].concat();
+            let names = ["DATEFORMAT", "DATEFIRST", "TEXTSIZE", "@@OPTIONS", "CONTEXT_INFO", "definition"];
+            assert_eq!(Comes::of(e.q.apply(all).await, &names), comes, "{made:?}, {before}");
+            if comes != Comes::NoTable {
+                let left = e.q.one("SELECT CONVERT(varchar(9), COUNT(*)) FROM zz_edit.zz_many WHERE id = 1").await;
+                assert_eq!(left.as_deref(), Some(if comes == Applied { "0" } else { "1" }), "{made:?}, {before}");
+            }
+        }
+        // Not asked in a transaction: an error would roll it back.
+        let (t, _) = e.target("zz_keyed", "SELECT * FROM zz_edit.zz_keyed").await.unwrap();
+        e.q.run("BEGIN TRANSACTION").await;
+        assert_eq!(e.q.place(&t).await, Err(DbError::TxWouldRollBack));
+        e.q.run("ROLLBACK TRANSACTION").await;
     })
     .await;
 }

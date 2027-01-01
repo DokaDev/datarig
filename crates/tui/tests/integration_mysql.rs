@@ -3224,3 +3224,28 @@ async fn an_import_asks_for_a_key_as_its_index_does() {
     im.sql(&format!("CREATE TRIGGER {s}.g BEFORE INSERT ON {s}.k FOR EACH ROW SET NEW.a = NEW.a + 1")).await;
     assert_eq!(im.asked_keys("k", &[0, 1, 2]).await[1..], ["Trigger"; 3]);
 }
+
+/// A change that waits while the connection is lost goes out on the next session, unless the table is another one by
+/// then. Makes `shop.zz_it_overcut_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_waits_is_applied_after_the_connection_was_lost() {
+    let Some((url, admin)) = urls("a_change_that_waits_is_applied_after_the_connection_was_lost") else { return };
+    let t = format!("shop.zz_it_overcut_{}", std::process::id());
+    let made =
+        [format!("CREATE TABLE {t} (id INT PRIMARY KEY, v VARCHAR(9))"), format!("INSERT INTO {t} VALUES (1, 'a')")];
+    let _made = Made::make(&admin, &made, &[format!("DROP TABLE IF EXISTS {t}")]).await;
+    for (alter, to, says) in [(false, "b", "Applied 1 change"), (true, "c", "is another one now")] {
+        let line = import_live::run::Proxy::to(lost_live::address(&url)).await;
+        let (mut app, mut rx) = app_on(&lost_live::through(&url, &line), "overcut", None).await;
+        let select = format!("SELECT id, v FROM {t}");
+        let meanwhile = async || {
+            if alter {
+                side(&url).await.query_drop(format!("ALTER TABLE {t} ADD COLUMN w INT")).await.unwrap();
+            }
+        };
+        let said = lost_live::an_edit_over_a_cut(&mut app, &mut rx, &line, (&select, to), meanwhile).await;
+        assert!(said.contains(says), "{said}");
+        let now: Option<String> = side(&url).await.query_first(format!("SELECT v FROM {t}")).await.unwrap();
+        assert_eq!(now.as_deref(), Some("b"), "{said}");
+    }
+}

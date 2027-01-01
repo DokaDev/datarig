@@ -605,6 +605,7 @@ impl DbCommand {
                 | DbCommand::Peek { .. }
                 | DbCommand::Estimate { .. }
                 | DbCommand::CheckRepeat { .. }
+                | DbCommand::LoadPlace { .. }
                 | DbCommand::Export { .. }
                 | DbCommand::ApplyEdits { .. }
                 | DbCommand::PrepareImport { .. }
@@ -631,6 +632,7 @@ impl DbCommand {
             DbCommand::Peek { id, .. } => DbEvent::Peeked { id: *id, result: Err(error) },
             DbCommand::Estimate { id, .. } => DbEvent::Estimated { id: *id, result: Err(error) },
             DbCommand::CheckRepeat { id, .. } => DbEvent::RepeatChecked { id: *id, result: Err(error) },
+            DbCommand::LoadPlace { id, .. } => DbEvent::Placed { id: *id, result: Err(error) },
             DbCommand::Export { id, .. } => DbEvent::Exported { id: *id, result: Err(error), cancelled },
             DbCommand::ApplyEdits { id, .. } => {
                 DbEvent::Applied { id: *id, result: Err(ApplyFailure { step: None, why: ApplyError::Db(error) }) }

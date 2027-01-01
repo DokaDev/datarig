@@ -139,6 +139,8 @@ struct Ran {
     /// Of a check that reads values again, the columns with a value that looks other than it was read, each with
     /// whether one of the two is the beginning of the other.
     differ: BTreeMap<usize, bool>,
+    /// The rows of a read of where the session stands.
+    facts: Vec<Vec<Option<String>>>,
 }
 
 impl Ran {
@@ -192,6 +194,7 @@ async fn run_step(conn: &mut Conn, io: &Io, step: &Step) -> Result<Ran, Stop> {
                 }
                 sets += 1;
             }
+            Read::Got(Item::Row(row)) if matches!(step.expect, Expect::Place(_)) => ran.facts.push(row),
             Read::Got(Item::Row(row)) if sets == 1 => {
                 ran.count += 1;
                 if let Expect::Same(same) = &step.expect {
@@ -205,7 +208,15 @@ async fn run_step(conn: &mut Conn, io: &Io, step: &Step) -> Result<Ran, Stop> {
         }
     }
     match (&step.expect, stream.take_counts().as_slice()) {
-        (Expect::Rows(_) | Expect::Same(_) | Expect::Columns(_) | Expect::Zone(_) | Expect::Triggers, _) => Ok(ran),
+        (
+            Expect::Rows(_)
+            | Expect::Same(_)
+            | Expect::Columns(_)
+            | Expect::Zone(_)
+            | Expect::Place(_)
+            | Expect::Triggers,
+            _,
+        ) => Ok(ran),
         // The last one is of the open transactions.
         (Expect::Affected(_), [n, _]) => Ok(Ran { count: *n, ..ran }),
         (Expect::Affected(_), [counts @ .., _]) => Err(Stop::Counts(counts.to_vec())),
@@ -470,6 +481,16 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
                     break 'steps;
                 }
                 match run_step(&mut s.conn, &s.io, step).await {
+                    Ok(mut ran) if matches!(step.expect, Expect::Place(_)) => {
+                        let now = crate::own::facts(std::mem::take(&mut ran.facts));
+                        let Expect::Place(place) = &step.expect else { continue };
+                        match place.moved(&now) {
+                            Some(why) => {
+                                failure = Some(ApplyFailure { step: Some(i), why: ApplyError::Moved(why) });
+                            }
+                            None => done.push(AppliedStep::default()),
+                        }
+                    }
                     Ok(ran) if step.expect == Expect::Triggers && ran.count > 0 => {
                         failure = Some(fail(None, DbError::ApplyTriggers));
                     }

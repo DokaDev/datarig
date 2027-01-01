@@ -38,7 +38,12 @@ fn fail(step: Option<usize>, error: DbError) -> ApplyFailure {
 fn run_step(conn: &Connection, step: &Step) -> rusqlite::Result<(u64, Vec<String>)> {
     let mut stmt = conn.prepare(&step.sql)?;
     match step.expect {
-        Expect::Rows(_) | Expect::Same(_) | Expect::Columns(_) | Expect::Zone(_) | Expect::Triggers => {
+        Expect::Rows(_)
+        | Expect::Same(_)
+        | Expect::Columns(_)
+        | Expect::Zone(_)
+        | Expect::Place(_)
+        | Expect::Triggers => {
             // The table's own name of each column (its origin), not the session's label of it
             // (`full_column_names` writes `t.k`); none where the library does not tell it.
             let names = stmt.columns_with_metadata().map(|m| m.origin_name().unwrap_or_default().to_string()).collect();
@@ -95,6 +100,18 @@ pub(crate) fn apply(s: &mut Served<'_>, id: u64, steps: &[Step], rule: ApplyTx) 
         if s.mark.asked() {
             failed = Some(fail(Some(i), DbError::Cancelled));
             break;
+        }
+        if let Expect::Place(place) = &step.expect {
+            let why = match crate::own::facts(s, &step.sql, false) {
+                Ok(now) => place.moved(&now).map(ApplyError::Moved),
+                Err(e) => Some(ApplyError::Db(s.or_cancelled(e))),
+            };
+            if let Some(why) = why {
+                failed = Some(ApplyFailure { step: Some(i), why });
+                break;
+            }
+            done.push(AppliedStep::default());
+            continue;
         }
         match run_step(s.conn, step) {
             Ok((count, _)) if count != step.expect.count() => {

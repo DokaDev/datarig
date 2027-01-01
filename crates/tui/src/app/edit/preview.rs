@@ -267,6 +267,9 @@ impl App {
             }
             apply &= p.again;
         }
+        if rs.is_some_and(|rs| rs.edit.moved()) {
+            first.push(PreviewLine::Note(i18n.label(Label::EditPreviewOtherSession).to_string()));
+        }
         first.extend(m.sql.iter().cloned());
         let read = self.apply_only_read(p.tab, p.result);
         let footer = match read {
@@ -458,6 +461,7 @@ impl App {
         };
         let session = t.exec.generation;
         let Some(rs) = rows_of_mut(t).filter(|rs| rs.id == result) else { return };
+        let steps = rs.edit.with_place(steps);
         let batch = rs.edit.batch.clone();
         let changes = (super::ask::edited_table(rs), batch.counts().total() as u64);
         rs.edit.failed = None;

@@ -31,8 +31,11 @@ use datarig_core::driver::{
     COUNT_LOCK_WAIT, Cell, DbError, DbEvent, ESTIMATE_LIMIT, EXPORT_BATCH_BYTES, ExportBatch, ExportGuard, ExportRead,
     ExportSink, GroupCounts, PeekedRows,
 };
+use datarig_core::edit::Place;
 use datarig_core::export::keyset::LOCK_WAIT_SECS;
 use datarig_core::sql::risk::{Class, mssql};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Why an own read has no answer of rows.
@@ -117,6 +120,31 @@ pub(crate) async fn peek(s: &mut Served, id: u64, sql: &str, max_rows: usize) ->
         },
     };
     answer(s, id, read, |result, _| DbEvent::Peeked { id, result })
+}
+
+/// `DbCommand::LoadPlace`: where the session stands, asked with the first of `asks` that the server does not refuse,
+/// while no transaction is open.
+pub(crate) async fn place(s: &mut Served, id: u64, asks: &[Arc<str>]) -> Next {
+    if s.tx_open() {
+        return answer(s, id, Err(Own::refused(DbError::TxWouldRollBack)), |result, _| DbEvent::Placed { id, result });
+    }
+    let mut place = Err(Own::refused(DbError::NotSupported));
+    for ask in asks {
+        place = rows(s, id, ask, COUNT_LOCK_WAIT, None).await.map(|(rows, _)| Place::new(ask.clone(), facts(rows)));
+        if !matches!(&place, Err(Own { cancelled: false, lost: None, .. })) {
+            break;
+        }
+    }
+    answer(s, id, place, |result, _| DbEvent::Placed { id, result })
+}
+
+/// The name and the value in each of `rows`.
+pub(crate) fn facts(rows: Vec<Vec<Cell>>) -> BTreeMap<String, Option<String>> {
+    let fact = |row: Vec<Cell>| match <[Cell; 2]>::try_from(row) {
+        Ok([Some(name), value]) => Some((name, value)),
+        _ => None,
+    };
+    rows.into_iter().filter_map(fact).collect()
 }
 
 /// `DbCommand::Estimate`: the rows the planner expects `sql` (the app's read of a table) to

@@ -1100,6 +1100,14 @@ pub enum DbCommand {
         sink: ExportSink,
         batch: usize,
     },
+    /// Ask where the session stands ([`EditSql::place`](crate::edit::EditSql::place)): `asks`, statements of the
+    /// app's own that read only the catalog and the session, the first that the server does not refuse. Answered with
+    /// exactly one [`DbEvent::Placed`] of the same `id`. Inside a transaction it leaves nothing behind and does not
+    /// fail it, or answers an error without asking. A cancel stops it.
+    LoadPlace {
+        id: u64,
+        asks: Vec<std::sync::Arc<str>>,
+    },
     /// Apply a result's changes: run `steps` (an `edit::Plan`'s, written and checked by `edit`)
     /// in order, in one transaction, each one's count compared with what it must give
     /// ([`Expect`](crate::edit::Expect)), stopping at the first that fails or gives another
@@ -1296,6 +1304,9 @@ pub enum ApplyError {
     /// The session's time zone is `got` ([`Expect::Zone`](crate::edit::Expect::Zone)), another one than the rows were
     /// read in; empty when it was not said.
     Zone { got: String },
+    /// The session stands elsewhere than the one that read the rows
+    /// ([`Expect::Place`](crate::edit::Expect::Place)).
+    Moved(crate::edit::Moved),
     /// A value read again ([`Expect::Same`](crate::edit::Expect::Same)) is written in another way than it was,
     /// and settings of the session decide how: `settings`, other now than when the session started, or not known
     /// to be those that the value was read in. Whether the value changed is not known.
@@ -1567,6 +1578,7 @@ impl DbCommand {
             DbCommand::Peek { id, .. } => DbEvent::Peeked { id: *id, result: Err(error) },
             DbCommand::Estimate { id, .. } => DbEvent::Estimated { id: *id, result: Err(error) },
             DbCommand::CheckRepeat { id, .. } => DbEvent::RepeatChecked { id: *id, result: Err(error) },
+            DbCommand::LoadPlace { id, .. } => DbEvent::Placed { id: *id, result: Err(error) },
             DbCommand::Export { id, .. } => DbEvent::Exported { id: *id, result: Err(error), cancelled: false },
             DbCommand::ApplyEdits { id, .. } => {
                 DbEvent::Applied { id: *id, result: Err(ApplyFailure { step: None, why: ApplyError::Db(error) }) }
@@ -2340,6 +2352,11 @@ pub enum DbEvent {
     Estimated {
         id: u64,
         result: Result<u64, DbError>,
+    },
+    /// The answer to [`DbCommand::LoadPlace`] `id`.
+    Placed {
+        id: u64,
+        result: Result<crate::edit::Place, DbError>,
     },
     /// The answer to [`DbCommand::CheckRepeat`] `id`: `Ok` when the server has nothing against
     /// running the statement again.

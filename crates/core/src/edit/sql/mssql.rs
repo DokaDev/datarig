@@ -121,6 +121,39 @@ impl Mssql {
     }
 }
 
+/// [`EditSql::place`], `{name}` the table as a text.
+const PLACE: &str = "\
+WITH reach AS (\
+SELECT OBJECT_ID({name}) AS id UNION ALL \
+SELECT k.parent_object_id FROM reach JOIN sys.foreign_keys k ON k.referenced_object_id = reach.id \
+AND k.parent_object_id <> reach.id AND (k.delete_referential_action <> 0 OR k.update_referential_action <> 0)\
+) \
+SELECT N'server' AS name, CONVERT(nvarchar(max), @@SERVERNAME) AS value \
+UNION ALL SELECT N'database', (SELECT CONCAT(d.database_id, N' ', CONVERT(nvarchar(40), d.create_date, 126)) \
+FROM sys.databases d WHERE d.database_id = DB_ID()) \
+UNION ALL SELECT N'table', (SELECT CONCAT(o.object_id, N' ', CONVERT(nvarchar(40), o.create_date, 126)) \
+FROM sys.objects o WHERE o.object_id = OBJECT_ID({name})) \
+UNION ALL SELECT N'definition', (SELECT CONVERT(nvarchar(40), o.modify_date, 126) \
+FROM sys.objects o WHERE o.object_id = OBJECT_ID({name})) \
+UNION ALL SELECT N'login', CONCAT(ORIGINAL_LOGIN(), N' ', SUSER_SNAME()) \
+UNION ALL SELECT N'user', USER_NAME() \
+UNION ALL SELECT N'CONTEXT_INFO', CONVERT(nvarchar(300), CONTEXT_INFO(), 1) \
+UNION ALL SELECT N'@@OPTIONS', CONVERT(nvarchar(20), @@OPTIONS & ~16898) \
+UNION ALL SELECT v.name, v.value FROM sys.dm_exec_sessions s CROSS APPLY (VALUES \
+(N'LANGUAGE', CONVERT(nvarchar(max), s.language)), (N'DATEFORMAT', s.date_format), \
+(N'DATEFIRST', CONVERT(nvarchar(20), s.date_first)), (N'TEXTSIZE', CONVERT(nvarchar(20), s.text_size))\
+) v (name, value) WHERE s.session_id = @@SPID \
+UNION ALL SELECT N'?temporary', NULL WHERE PARSENAME({name}, 1) LIKE N'#%' \
+UNION ALL SELECT N'?row_security', NULL WHERE EXISTS (SELECT 1 FROM sys.security_predicates p \
+WHERE p.target_object_id = OBJECT_ID({name})) \
+UNION ALL SELECT N'?trigger', NULL WHERE {alone} OR EXISTS (SELECT 1 FROM reach \
+JOIN sys.triggers g ON g.parent_id = reach.id) \
+UNION ALL SELECT N'?default', NULL WHERE EXISTS (SELECT 1 FROM sys.default_constraints c \
+WHERE (c.parent_object_id = OBJECT_ID({name}) OR c.parent_object_id IN (SELECT k.parent_object_id FROM reach \
+JOIN sys.foreign_keys k ON k.referenced_object_id = reach.id \
+AND 3 IN (k.delete_referential_action, k.update_referential_action))) AND (c.definition IS NULL \
+OR LOWER(c.definition) LIKE N'%session_context%' OR c.definition LIKE N'%].[[]%'))";
+
 impl EditSql for Mssql {
     fn offers(&self) -> &'static [Offer] {
         &[Offer::Primary, Offer::Unique, Offer::Values]
@@ -165,6 +198,13 @@ impl EditSql for Mssql {
 
     /// A row for each trigger of the table (on or off, `INSTEAD OF` or `AFTER`) and one when the
     /// name reaches no table the session may see (`OBJECT_ID` is NULL then).
+    /// `@@OPTIONS` without the three that an Apply sets for itself. `SESSION_CONTEXT` can't be listed: a table that may
+    /// use it is told apart. Who may not see a default's text is not told what it uses.
+    fn place(&self, t: &TableRef, alone: bool) -> Vec<String> {
+        let name = D.quote_literal(&self.table(t));
+        vec![PLACE.replace("{name}", &name).replace("{alone}", if alone { "1 = 1" } else { "1 = 0" })]
+    }
+
     fn triggers(&self, t: &TableRef) -> Option<String> {
         let name = D.quote_literal(&self.table(t));
         Some(format!(

@@ -37,6 +37,7 @@ mod flows_edit_format;
 mod flows_edit_paste;
 mod flows_edit_popup;
 mod flows_edit_preview;
+mod flows_edit_reconnect;
 mod flows_edit_rows;
 mod flows_editor;
 mod flows_engine_seam;

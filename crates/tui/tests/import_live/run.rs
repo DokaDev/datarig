@@ -352,6 +352,8 @@ pub struct Proxy {
     /// The last that came on the way was from the server.
     answered: Arc<AtomicBool>,
     cut: watch::Sender<bool>,
+    /// Set: a cut ends only the connections there are.
+    again: Arc<AtomicBool>,
 }
 
 impl Proxy {
@@ -376,6 +378,8 @@ impl Proxy {
         let lost = loses.clone();
         let answered = Arc::new(AtomicBool::new(false));
         let answers = answered.clone();
+        let again = Arc::new(AtomicBool::new(false));
+        let opens = again.clone();
         tokio::spawn(async move {
             while let Ok((client, _)) = listener.accept().await {
                 let there = tokio::net::TcpStream::connect(&server).await.unwrap();
@@ -387,11 +391,30 @@ impl Proxy {
                 let ends = Ends { first, slow, at_commit: commit.clone(), open: count.clone(), last: said.clone() };
                 let ways = [(there, lost.clone(), answers.clone()), (back, lost.clone(), answers.clone())];
                 let [there, back] = ways;
+                let mut cutting = cutting.clone();
+                if opens.load(Ordering::SeqCst) {
+                    cutting.mark_unchanged();
+                }
                 tokio::spawn(forward(cr, sw, there, Some(ends), cutting.clone()));
                 tokio::spawn(forward(sr, cw, back, None, cutting.clone()));
             }
         });
-        Self { port, to_server, to_client, at_commit, slow, open, opened, first, ways, loses, last, answered, cut }
+        Self {
+            port,
+            to_server,
+            to_client,
+            at_commit,
+            slow,
+            open,
+            opened,
+            first,
+            ways,
+            loses,
+            last,
+            answered,
+            cut,
+            again,
+        }
     }
 
     /// The line lets nothing through any more, or everything again, what it held first.
@@ -419,6 +442,12 @@ impl Proxy {
 
     pub fn last(&self) -> Vec<u8> {
         self.last.lock().unwrap().clone()
+    }
+
+    /// Ends the connections there are; new ones pass.
+    pub fn cut_these(&self) {
+        self.again.store(true, Ordering::SeqCst);
+        self.cut();
     }
 
     pub fn cut(&self) {

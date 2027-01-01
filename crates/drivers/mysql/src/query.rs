@@ -115,6 +115,7 @@ use datarig_core::driver::{
     CancelFailure, CancelMark, Cell, ColumnMeta, DbCommand, DbError, DbEvent, ESTIMATE_LIMIT, Isolation, Outcome,
     OwnSession, PagingMode, PeekedRows, ServerEnd, SessionValues, StatementInfo, TxOutcome, TxRule, TxStep,
 };
+use datarig_core::edit::Place;
 use datarig_core::engine::ServerFacts;
 use datarig_core::sql::dialect::{Dialect, DollarQuotes};
 use datarig_core::sql::lexer::mysql::{has_dollar_opener, has_m_bang};
@@ -126,6 +127,7 @@ use futures::future::BoxFuture;
 use mysql_async::consts::StatusFlags;
 use mysql_async::prelude::Queryable;
 use mysql_async::{Column, Conn, QueryResult, Row, TextProtocol};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -735,6 +737,14 @@ pub(crate) async fn query_loop(
                     let _ = events.send(DbEvent::RepeatChecked { id, result });
                 })
             }
+            Next::Command(DbCommand::LoadPlace { id, asks }) => {
+                link.serving(&events, id);
+                s.request = id;
+                killer.clear();
+                place(&mut conn, &mut link, &env, &mut s, &asks).await.map(|result| {
+                    let _ = events.send(DbEvent::Placed { id, result });
+                })
+            }
             // Answered once, after its last batch; a session the UI closed meanwhile answers
             // nothing, a lost one answers what waited for it.
             Next::Command(DbCommand::Export { id, sql, guard, sink, batch }) => {
@@ -833,6 +843,7 @@ fn user_text(cmd: &DbCommand) -> Vec<&str> {
         | DbCommand::CheckRepeat { sql, .. }
         | DbCommand::Export { sql, .. } => vec![sql.as_str()],
         DbCommand::ApplyEdits { steps, .. } => steps.iter().map(|s| &*s.sql).collect(),
+        DbCommand::LoadPlace { asks, .. } => asks.iter().map(|s| &**s).collect(),
         // The statements of an import come later: it looks at each.
         DbCommand::PrepareImport { .. }
         | DbCommand::AskKeys { .. }
@@ -876,6 +887,7 @@ fn user_written(cmd: &DbCommand) -> Vec<&str> {
         | DbCommand::Peek { .. }
         | DbCommand::Estimate { .. }
         | DbCommand::Export { .. }
+        | DbCommand::LoadPlace { .. }
         | DbCommand::ApplyEdits { .. }
         | DbCommand::PrepareImport { .. }
         | DbCommand::AskKeys { .. }
@@ -941,6 +953,7 @@ fn sends_first(cmd: &DbCommand) -> bool {
             | DbCommand::Peek { .. }
             | DbCommand::Estimate { .. }
             | DbCommand::CheckRepeat { .. }
+            | DbCommand::LoadPlace { .. }
             | DbCommand::Export { .. }
             | DbCommand::ApplyEdits { .. }
             | DbCommand::ServerSession { .. }
@@ -958,6 +971,7 @@ fn unanswered(events: &UnboundedSender<DbEvent>, c: DbCommand, error: &DbError) 
         DbCommand::Peek { id, .. } => DbEvent::Peeked { id, result: Err(error.clone()) },
         DbCommand::Estimate { id, .. } => DbEvent::Estimated { id, result: Err(error.clone()) },
         DbCommand::CheckRepeat { id, .. } => DbEvent::RepeatChecked { id, result: Err(error.clone()) },
+        DbCommand::LoadPlace { id, .. } => DbEvent::Placed { id, result: Err(error.clone()) },
         DbCommand::Export { id, .. } => DbEvent::Exported { id, result: Err(error.clone()), cancelled: false },
         DbCommand::ApplyEdits { id, .. } => {
             let why = datarig_core::driver::ApplyError::Db(error.clone());
@@ -2170,7 +2184,8 @@ async fn hold_on(
                 | DbCommand::GroupCount { .. }
                 | DbCommand::Peek { .. }
                 | DbCommand::Estimate { .. }
-                | DbCommand::CheckRepeat { .. }),
+                | DbCommand::CheckRepeat { .. }
+                | DbCommand::LoadPlace { .. }),
             ) => held.waiting.push(kept(c)),
             // Answered from what is known (nothing is sent while the result is read): it goes on.
             Next::Command(DbCommand::ServerSession { request }) => {
@@ -3394,6 +3409,40 @@ async fn check_repeat(
         }
     }
     Ok(answer)
+}
+
+/// Where the session stands ([`Place`]), asked with the first of `asks` that the server does not refuse
+/// (`DbCommand::LoadPlace`): they read the session and the catalog, and lock nothing of a table.
+async fn place(
+    conn: &mut Conn,
+    link: &mut Link,
+    env: &Env<'_>,
+    s: &mut State,
+    asks: &[Arc<str>],
+) -> Result<Result<Place, DbError>, Stop> {
+    let was_open = open_before(conn, link, s).await?;
+    if let Err(why) = keeps_next(s, was_open) {
+        return Ok(Err(why));
+    }
+    let mut refused = DbError::NotSupported;
+    for ask in asks {
+        match read_own_as(conn, link, env, s, ask, was_open, None, OwnWant::Peek(usize::MAX)).await? {
+            Ok(OwnGot::Peek(got)) => return Ok(Ok(Place::new(ask.clone(), facts(got.rows)))),
+            Ok(OwnGot::First(_) | OwnGot::Rows(_)) => return Ok(Err(DbError::NoResult)),
+            Err(DbError::Cancelled) => return Ok(Err(DbError::Cancelled)),
+            Err(why) => refused = why,
+        }
+    }
+    Ok(Err(refused))
+}
+
+/// The name and the value in each of `rows`.
+fn facts(rows: Vec<Vec<Cell>>) -> BTreeMap<String, Option<String>> {
+    let fact = |row: Vec<Cell>| match <[Cell; 2]>::try_from(row) {
+        Ok([Some(name), value]) => Some((name, value)),
+        _ => None,
+    };
+    rows.into_iter().filter_map(fact).collect()
 }
 
 mod apply;

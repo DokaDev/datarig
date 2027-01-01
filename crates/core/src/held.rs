@@ -356,6 +356,12 @@ impl Hold {
         }
     }
 
+    /// What tells the file from any other, also from one that took its place, as a text.
+    pub fn file(&self) -> String {
+        let born = held().iter().find(|h| h.id == self.id && h.live()).and_then(|h| h.born);
+        format!("{:?} {born:?}", self.id)
+    }
+
     /// Whether the path the session named leads to another file now, or to none.
     pub fn astray(&self) -> Option<Astray> {
         held().iter_mut().find(|h| h.id == self.id && h.live())?.astray(&self.named)

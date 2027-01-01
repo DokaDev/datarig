@@ -3545,3 +3545,37 @@ async fn the_monitor_names_this_windows_own_tab_and_the_permission_a_login_needs
     let text = screen(&mut app, 300, 40);
     assert!(text.contains("it needs VIEW SERVER PERFORMANCE STATE"), "{text}");
 }
+
+/// A change that waits while the connection is lost goes out on the next session, unless the table is another one by
+/// then. Makes `dbo.zz_overcut`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_waits_is_applied_after_the_connection_was_lost() {
+    let Some(url) = url("a_change_that_waits_is_applied_after_the_connection_was_lost") else { return };
+    let _schema = SCHEMA.write().await;
+    let drop = "DROP TABLE IF EXISTS dbo.zz_overcut";
+    let _undo = Undo(url.clone(), vec![drop.into()]);
+    let make = "CREATE TABLE dbo.zz_overcut (id int NOT NULL PRIMARY KEY, v nvarchar(9))";
+    setup(&url, &[drop, make, "INSERT INTO dbo.zz_overcut VALUES (1, N'a')"]).await;
+    for (alter, to, says) in [(false, "b", "Applied 1 change"), (true, "c", "the table's definition is another one")] {
+        let line = import_live::run::Proxy::to(lost_live::address(&url)).await;
+        let (mut app, mut rx) = app_with(ConnectionConfig {
+            name: "it-mssql".into(),
+            driver: "sqlserver".into(),
+            dsn: Some(lost_live::through(&url, &line)),
+            sslmode: "require".into(),
+            ..ConnectionConfig::default()
+        });
+        let id = first(&app);
+        key(&mut app, KeyCode::Enter);
+        pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+        let meanwhile = async || {
+            if alter {
+                setup(&url, &["ALTER TABLE dbo.zz_overcut ADD w int NULL"]).await;
+            }
+        };
+        let select = ("SELECT id, v FROM dbo.zz_overcut", to);
+        let said = lost_live::an_edit_over_a_cut(&mut app, &mut rx, &line, select, meanwhile).await;
+        assert!(said.contains(says), "{said}");
+        assert_eq!(first_value(&url, "SELECT v FROM dbo.zz_overcut").await, Ok(Some("b".into())), "{said}");
+    }
+}

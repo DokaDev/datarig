@@ -253,6 +253,17 @@ impl Conn {
         }
     }
 
+    /// Where the session stands for the changes of `e`.
+    async fn place(&mut self, e: &Editing) -> Result<edit::Place, DbError> {
+        self.id += 1;
+        let id = self.id;
+        self.session.send(DbCommand::LoadPlace { id, asks: edit::place_of(&e.target, &*e.format) });
+        match self.wait(|e| matches!(e, DbEvent::Placed { id: i, .. } if *i == id), 20).await {
+            DbEvent::Placed { result, .. } => result,
+            _ => unreachable!(),
+        }
+    }
+
     async fn settle(&mut self, ms: u64) -> Vec<DbEvent> {
         let mut seen = Vec::new();
         while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(ms), self.rx.recv()).await {
@@ -2048,5 +2059,134 @@ async fn a_trigger_made_after_the_plan_keeps_the_deletes_single() {
         c.apply_within(steps, ApplyTx::Commit, 60).await.expect("applied");
         let waited = far.waited() - before;
         assert!(waited >= 60, "own {own}: {waited} round trips for 60 deletes");
+    }
+}
+
+/// What an Apply on another session than the one that read the rows comes to.
+#[derive(Debug, PartialEq, Eq)]
+enum Comes {
+    Applied,
+    /// This fact is another one.
+    Other(&'static str),
+    Hidden(edit::Hidden),
+    NoTable,
+}
+
+impl Comes {
+    fn of(result: Result<Vec<AppliedStep>, ApplyFailure>, names: &[&'static str]) -> Comes {
+        match result {
+            Ok(_) => Comes::Applied,
+            Err(ApplyFailure { step: Some(0), why: ApplyError::Moved(why) }) => match why {
+                edit::Moved::NoTable => Comes::NoTable,
+                edit::Moved::Hidden(h) => Comes::Hidden(h),
+                edit::Moved::Other { name, was, now } => {
+                    let known = names.iter().find(|n| **n == name);
+                    Comes::Other(known.unwrap_or_else(|| panic!("{name}: {was:?}, {now:?}")))
+                }
+            },
+            Err(failed) => panic!("{failed:?}"),
+        }
+    }
+}
+
+/// Changes go out on another session only where it stands as the one did that read the rows. A trigger may use the
+/// session's variables: where these can be read they are compared, else a table with one is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_session_applies_changes_only_where_it_stands_the_same() {
+    use Comes::{Applied, Other};
+    let Some(url) = url("another_session_applies_changes_only_where_it_stands_the_same") else { return };
+    let admin = std::env::var("DATARIG_TEST_MYSQL_ADMIN_URL").ok();
+    let trigger = Comes::Hidden(edit::Hidden::Trigger);
+    let maria = mariadb(&url).await;
+    // Whether the table has a trigger, what the first session and the other one run before, and what it comes to.
+    let cases = [
+        (false, "", "", Applied),
+        (false, "", "SET SESSION time_zone = '+09:00'", Other("time_zone")),
+        (false, "", "SET SESSION sql_mode = ''", Other("sql_mode")),
+        (false, "", "SET SESSION foreign_key_checks = 0", Other("foreign_key_checks")),
+        (false, "", "SET SESSION lock_wait_timeout = 30", Applied),
+        // Nothing uses them, but it is not known: refused, where they can be read.
+        (false, "SET @zz_who = 'me'", "SET @zz_who = 'me'", Applied),
+        (false, "", "ALTER TABLE {t} ADD COLUMN w INT", Other("columns")),
+        (false, "", "ALTER TABLE {t} ADD INDEX (v)", Other("keys")),
+        (false, "", "DROP TABLE {t}", Comes::NoTable),
+        // The time it was made tells it, in whole seconds.
+        (
+            false,
+            "",
+            "DO SLEEP(1.1); DROP TABLE {t}; CREATE TABLE {t} (id INT PRIMARY KEY, v VARCHAR(9)); \
+             INSERT INTO {t} VALUES (1, 'v'), (2, 'v')",
+            Other("table"),
+        ),
+        (true, "", "", if maria { Applied } else { trigger }),
+    ];
+    let mut i = 0;
+    for (with_trigger, first, before, comes) in cases {
+        i += 1;
+        let ddl = ["CREATE TABLE {t} (id INT PRIMARY KEY, v VARCHAR(9))", "INSERT INTO {t} VALUES (1, 'v'), (2, 'v')"];
+        let t = Table::make(&url, &format!("place{i}"), &ddl).await;
+        if with_trigger {
+            let Some(admin) = &admin else { continue };
+            let sql =
+                format!("CREATE TRIGGER shop.{}_g AFTER DELETE ON {} FOR EACH ROW SET @zz_g = @zz_who", t.name, t.q());
+            side(admin).await.query_drop(sql).await.unwrap();
+        }
+        let named = |sql: &str| sql.replace("{t}", &t.q());
+        let mut c = Conn::open(&url, SessionRole::Query, false).await;
+        if !first.is_empty() {
+            c.ok(first).await;
+        }
+        let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {} ORDER BY id", t.q())).await;
+        let place = c.place(&e).await.expect("a place");
+        c.ok("START TRANSACTION").await;
+        c.ok(&format!("UPDATE {} SET v = 'w' WHERE id = 2", t.q())).await;
+        assert_eq!(c.place(&e).await.as_ref(), Ok(&place));
+        c.ok("ROLLBACK").await;
+
+        let mut other = Conn::open(&url, SessionRole::Query, false).await;
+        let mut b = EditBatch::new();
+        b.delete(&[0], e.orig());
+        let steps = e.plan(&mut other, &b, &[]).await.steps;
+        for sql in named(before).split("; ").filter(|sql| !sql.is_empty()) {
+            other.ok(sql).await;
+        }
+        let all = [vec![std::sync::Arc::new(place).step(steps[0].origin)], steps].concat();
+        let result = other.apply(all, ApplyTx::Commit).await;
+        let names = ["time_zone", "sql_mode", "foreign_key_checks", "columns", "keys", "table"];
+        // An `ALTER TABLE` gives the table a new time at which it was made, in whole seconds: then that is said first.
+        let came = match Comes::of(result, &names) {
+            Other("table") if before.starts_with("ALTER") => {
+                Other(if before.contains("INDEX") { "keys" } else { "columns" })
+            }
+            came => came,
+        };
+        assert_eq!(came, comes, "trigger {with_trigger}, {first}, {before}");
+        if comes != Comes::NoTable {
+            let left = other.rows(&format!("SELECT COUNT(*) FROM {} WHERE id = 1", t.q())).await;
+            assert_eq!(left[0][0].as_deref(), Some(if comes == Applied { "0" } else { "1" }), "{before}");
+        }
+    }
+    // Where the variables can be read, one that differs is named.
+    if maria {
+        let t =
+            Table::make(&url, "place_var", &["CREATE TABLE {t} (id INT PRIMARY KEY)", "INSERT INTO {t} VALUES (1)"])
+                .await;
+        let mut c = Conn::open(&url, SessionRole::Query, false).await;
+        c.ok("SET @zz_who = 'me'").await;
+        let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {}", t.q())).await;
+        let place = c.place(&e).await.expect("a place");
+        let now = Conn::open(&url, SessionRole::Query, false).await.place(&e).await.expect("a place");
+        let other = edit::Moved::Other { name: "@zz_who".into(), was: Some("me".into()), now: None };
+        assert_eq!(place.moved(&now.facts), Some(other));
+        // A default there may read a variable: one of the user's is compared, of the system's not each.
+        for (default, hidden) in [("@zz_who", false), ("@@SESSION.tx_isolation", true)] {
+            let ddl = [&*format!("CREATE TABLE {{t}} (id INT PRIMARY KEY, v VARCHAR(40) DEFAULT ({default}))")];
+            let t = Table::make(&url, "place_default", &ddl).await;
+            let mut c = Conn::open(&url, SessionRole::Query, false).await;
+            let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {}", t.q())).await;
+            let place = c.place(&e).await.expect("a place");
+            let want = hidden.then_some(edit::Moved::Hidden(edit::Hidden::Default));
+            assert_eq!(place.moved(&place.facts), want, "{default}");
+        }
     }
 }

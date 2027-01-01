@@ -27,7 +27,9 @@
 //! is kept. An undo that itself warns (a table that does not take part in transactions kept its
 //! changes) answers [`DbError::ApplyKept`].
 
-use super::{COMMIT, Closed, Env, Link, ROLLBACK, START, State, Stop, after, cells, drain, failure, idle, rest};
+use super::{
+    COMMIT, Closed, Env, Link, ROLLBACK, START, State, Stop, after, cells, drain, facts, failure, idle, peek_rows, rest,
+};
 use crate::session::my_error;
 use crate::values::value_kind;
 use datarig_core::driver::{
@@ -405,7 +407,12 @@ pub(super) async fn apply(
                 env.busy.store(true, Ordering::SeqCst);
                 let listing = matches!(step.expect, Expect::Columns(_) | Expect::Zone(_));
                 let mut differ = Vec::new();
+                let mut moved = None;
                 let run = async {
+                    if let Expect::Place(place) = &step.expect {
+                        moved = place.moved(&facts(peek_rows(conn, &step.sql, usize::MAX).await?.rows));
+                        return Ok(Ran { count: 0, insert_id: None, warnings: 0, columns: Vec::new() });
+                    }
                     let Expect::Same(same) = &step.expect else { return run_step(conn, &step.sql, listing).await };
                     let (ran, others) = read_again(conn, &step.sql, same).await?;
                     differ = others;
@@ -423,6 +430,11 @@ pub(super) async fn apply(
                 };
                 idle(env, link).await;
                 match ran {
+                    Ok(_) if moved.is_some() => {
+                        let why = moved.take().map_or(ApplyError::Db(DbError::NoResult), ApplyError::Moved);
+                        failed = Some((ApplyFailure { step: Some(i), why }, None));
+                        break 'steps;
+                    }
                     // The server changed or dropped what was sent (a text cut to the column's length,
                     // a character the column cannot hold, a date it made zero, a member of a SET it
                     // dropped: what a server without strict mode does, saying so only in a warning),

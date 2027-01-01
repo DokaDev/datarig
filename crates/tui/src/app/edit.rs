@@ -51,6 +51,7 @@ mod changes;
 mod lines;
 mod paste;
 mod preview;
+mod stand;
 mod tab;
 
 pub use applied::{Applied, ApplyFailed, Applying};
@@ -65,6 +66,7 @@ pub use paste::{
 };
 pub(crate) use preview::PreviewBody;
 pub use preview::{EditPreview, PreviewLine, PreviewView};
+pub use stand::{ApplyOpens, Stand};
 pub(crate) use tab::Seen;
 pub use tab::{COUNT_SETTLE, ChangesAction, ChangesCursor};
 
@@ -149,6 +151,8 @@ pub struct EditState {
     pub target: Target,
     /// What the rows were read under: changes are taken only while it holds.
     bound: Option<Bound>,
+    /// Where the session stood that read them, for the changes that wait.
+    pub stand: Stand,
     /// The Apply of the changes sent and not answered yet.
     pub applying: Option<Box<Applying>>,
     /// What an Apply changed, shown over the rows as read.
@@ -890,8 +894,7 @@ impl App {
             let why = match rs.edit.batch.is_empty() {
                 true => Notice::new(Label::EditConnectionChanged, Level::Info),
                 false => {
-                    let key = self.key_for(Action::Edit(EditAction::Preview), Ctx::Grid);
-                    let copy = self.key_for(Action::Changes(ChangesAction::CopySql), Ctx::Changes);
+                    let (key, copy) = self.keys_to_copy();
                     Notice::new(Msg::EditConnectionChangedPending { key, copy }, Level::Info)
                 }
             };
@@ -1891,6 +1894,8 @@ impl App {
             self.overlays.close(OverlayKind::Picker);
         }
         self.sweep_peek();
+        self.sweep_stand();
+        self.sweep_apply_opens();
         self.sweep_edit_preview();
         self.sweep_status_ask();
         self.sweep_changes();

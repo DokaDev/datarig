@@ -215,6 +215,7 @@ impl App {
                 });
                 rs.edit.applied = Some(Box::new(applied));
                 rs.edit.batch.clear();
+                rs.edit.stand = Stand::default();
             }
             Err(_) => {}
         }
@@ -340,6 +341,7 @@ impl App {
                 };
                 Msg::EditFailedColumns { row, more: list(more), missing: list(missing) }
             }
+            (ApplyError::Moved(why), _) => self.moved_text(why),
             (ApplyError::Zone { got }, _) => {
                 let read = match step.map(|s| &s.expect) {
                     Some(Expect::Zone(read)) => read.as_str(),
