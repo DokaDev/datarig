@@ -849,7 +849,9 @@ impl App {
         let t = self.tab();
         let rs = rows_of(t).ok_or(None)?;
         let off = |short: Label, n: Notice| Err(Some(Box::new(Off::new(short, n))));
-        let Some(pid) = t.profile.filter(|p| self.conns.is_connected(*p)) else {
+        // The changes go out on the tab's session: whether the explorer has its own does not matter.
+        let here = t.exec.session.is_some() && t.exec.state == SessionState::Ready;
+        let Some(pid) = t.profile.filter(|p| here || self.conns.is_connected(*p)) else {
             return off(Label::MenuOffNotConnected, self.read_only_notice(Label::EditWhyNotConnected));
         };
         if let Err(e) = self.policy_of(pid) {
@@ -1046,7 +1048,7 @@ impl App {
                     None => self.conns.get(pid).and_then(|c| c.meta.as_ref()),
                     Some(db) => self.conns.aux(pid, db).and_then(|a| a.session.as_ref()),
                 };
-                let Some(session) = session else { return self.say_edit_read_only(Label::EditWhyNotConnected) };
+                let Some(session) = session else { return self.say_edit_read_only(Label::EditWhyExplorerGone) };
                 session.send(cmd);
                 let ticket = session.structures_asked();
                 self.touch_profile(pid);

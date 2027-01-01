@@ -18,6 +18,7 @@
 "edit.connection_changed_pending" = "Connection changed: copy the changes as SQL ({key}, then {copy}), then run the query again"
 "edit.connection_changed_pending_short" = "Copy the changes first: {key}, then {copy}"
 "edit.why.not_connected" = "the tab's connection is not open"
+"edit.why.explorer_gone" = "the explorer's session reads the table's details first, and it has ended: connect it again (Enter in the explorer)"
 "edit.why.read_only" = "the connection's environment is read-only"
 "edit.why.no_format" = "this connection type can't edit data"
 "edit.why.no_table_column" = "no column of the result is a column of the table"
