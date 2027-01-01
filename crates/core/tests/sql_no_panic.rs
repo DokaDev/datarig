@@ -608,6 +608,7 @@ fn plan_edits(src: &str, f: &dyn EditSql) -> Option<Plan> {
         all_columns_shown: true,
         unshown_required: Vec::new(),
         rules: Vec::new(),
+        alone: false,
         withheld: None,
         choice_format: None,
     };

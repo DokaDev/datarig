@@ -716,9 +716,9 @@ async fn cells_copied_in_the_grid_paste_back_exactly() {
 /// far more than the other tests' wait.
 const PASTE_1K_SECS: u64 = 180;
 
-/// 1,000 keyed updates from one paste: a check and a write each, between `BEGIN` and `COMMIT`,
-/// so at most 2 + 2 × 1,000 statements go to the server (counted at the wire, as `Parse` and
-/// simple `Query` messages: each one is waited for).
+/// 1,000 keyed updates from one paste: a check and a write each, between `BEGIN` and `COMMIT`, and one look for
+/// triggers, so at most 3 + 2 × 1,000 statements go to the server (counted at the wire, as `Parse` and simple `Query`
+/// messages).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_paste_of_a_thousand_keyed_updates_stays_within_its_statements() {
     let Some(url) = pg_url("a_paste_of_a_thousand_keyed_updates_stays_within_its_statements") else {
@@ -745,7 +745,7 @@ async fn a_paste_of_a_thousand_keyed_updates_stays_within_its_statements() {
     let (_, result) = c.apply_within(plan.steps, ApplyTx::Commit, PASTE_1K_SECS).await;
     assert_eq!(result.expect("applied").len(), 2_000);
     let sent = proxy.sent().len() - before;
-    assert!(sent <= 2 + 2 * 1_000, "{sent} statements sent");
+    assert!(sent <= 3 + 2 * 1_000, "{sent} statements sent");
     let rows = c.rows(&format!("SELECT count(*) FROM public.{name} WHERE v LIKE 'new %'")).await;
     assert_eq!(rows[0][0].as_deref(), Some("1000"));
 }
@@ -1310,4 +1310,241 @@ async fn no_unchanged_value_is_refused() {
     let plan = e.plan(&mut c, &b, &[]).await;
     c.apply_within(plan.steps, ApplyTx::Commit, 120).await.1.expect("nobody changed them");
     assert_eq!(c.rows(&format!("SELECT count(*) FROM public.{t}")).await, [[Some("0".to_string())]]);
+}
+
+/// A way to the server with a long round trip, which counts how often the client waited for an answer before it
+/// sent more.
+struct Far {
+    addr: String,
+    waited: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Far {
+    async fn start(upstream: String) -> Far {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let waited = std::sync::Arc::new(AtomicUsize::new(0));
+        let count = waited.clone();
+        tokio::spawn(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                let server = tokio::net::TcpStream::connect(&upstream).await.unwrap();
+                let ((from_client, to_client), (from_server, to_server)) = (client.into_split(), server.into_split());
+                let answered = std::sync::Arc::new(AtomicBool::new(false));
+                let (count, sent) = (count.clone(), answered.clone());
+                tokio::spawn(later(from_client, to_server, move || {
+                    if sent.swap(false, Ordering::SeqCst) {
+                        count.fetch_add(1, Ordering::SeqCst);
+                    }
+                }));
+                tokio::spawn(later(from_server, to_client, move || answered.store(true, Ordering::SeqCst)));
+            }
+        });
+        Far { addr, waited }
+    }
+
+    fn url(&self, url: &str) -> String {
+        url.replacen(&pg_proxy::upstream(url), &self.addr, 1)
+    }
+
+    fn waited(&self) -> usize {
+        self.waited.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// Passes on what comes in, 20 ms later (`seen` once it came).
+async fn later(
+    mut from: tokio::net::tcp::OwnedReadHalf,
+    mut to: tokio::net::tcp::OwnedWriteHalf,
+    seen: impl Fn() + Send + 'static,
+) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (tx, mut rx) = unbounded_channel::<(tokio::time::Instant, Vec<u8>)>();
+    tokio::spawn(async move {
+        while let Some((at, bytes)) = rx.recv().await {
+            tokio::time::sleep_until(at).await;
+            if to.write_all(&bytes).await.is_err() {
+                return;
+            }
+        }
+    });
+    let mut buf = vec![0; 64 * 1024];
+    while let Ok(n @ 1..) = from.read(&mut buf).await {
+        seen();
+        if tx.send((tokio::time::Instant::now() + Duration::from_millis(20), buf[..n].to_vec())).is_err() {
+            return;
+        }
+    }
+}
+
+/// A table of `n` rows (`id`, `v`, and the columns `more`), and the result of its rows on a far server.
+async fn far_rows(url: &str, far: &Far, name: &str, n: usize, more: &str) -> (Conn, Editing) {
+    let mut side = Conn::open(url, SessionRole::Query, false).await;
+    side.ok(&format!("CREATE TABLE public.{name} (id int PRIMARY KEY, v text{more})")).await;
+    side.ok(&format!("INSERT INTO public.{name} (id, v) SELECT g, 'v' || g FROM generate_series(1, {n}) g")).await;
+    let mut c = Conn::open_paged(&far.url(url), SessionRole::Query, false, 5_000).await;
+    let e = Editing::new(url, &mut c, name, &format!("SELECT * FROM public.{name} ORDER BY id")).await;
+    (c, e)
+}
+
+/// The time of an Apply does not come from one round trip for each row: changed, deleted and new rows, with values
+/// that are read again, also where they were read in other settings than the session has now.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_rows_take_few_round_trips() {
+    let Some(url) = pg_url("many_rows_take_few_round_trips") else { return };
+    let far = Far::start(pg_proxy::upstream(&url)).await;
+    let more = ", j json DEFAULT '{\"a\": 1}', at timestamptz DEFAULT '2024-01-02 03:04:05+00', f float8 DEFAULT 0.1";
+    for (test, more, settings) in [
+        ("far", "", ""),
+        ("far_more", more, ""),
+        ("far_style", more, "SET DateStyle = 'German'; SET extra_float_digits = 0"),
+    ] {
+        let name = table(test);
+        let _g = Guard(url.clone(), format!("DROP TABLE IF EXISTS public.{name}"));
+        let (mut c, e) = far_rows(&url, &far, &name, 300, more).await;
+        let mut b = EditBatch::new();
+        b.delete(&(0..150).collect::<Vec<_>>(), e.orig());
+        for r in 150..300 {
+            b.set(&[(r, 1)], &text(&format!("new {r}")), e.orig());
+        }
+        for i in 0..50 {
+            let mut cells = vec![text(&(1000 + i).to_string()), text("added")];
+            cells.resize(e.rows[0].len(), Value::Default);
+            b.add(i, None, cells);
+        }
+        let plan = e.plan(&mut c, &b, &[]).await;
+        for s in settings.split("; ").filter(|s| !s.is_empty()) {
+            c.ok(s).await;
+        }
+        let (steps, before) = (plan.steps.len(), far.waited());
+        assert_eq!(steps, 300 + 300 + 50);
+        let (events, result) = c.apply_within(plan.steps, ApplyTx::Commit, 60).await;
+        assert_eq!(result.expect("applied").len(), steps, "{test}: {events:?}");
+        let waited = far.waited() - before;
+        assert!(waited < 30, "{test}: {waited} round trips for {steps} statements");
+        let rows = c.rows(&format!("SELECT count(*), count(*) FILTER (WHERE v LIKE 'new %') FROM public.{name}")).await;
+        assert_eq!(rows, [[Some("200".to_string()), Some("150".to_string())]], "{test}");
+        if !settings.is_empty() {
+            let now = c.rows("SHOW DateStyle").await[0][0].clone().unwrap_or_default();
+            assert!(now.starts_with("German"), "set back: {now}");
+            assert_eq!(c.rows("SHOW extra_float_digits").await[0][0].as_deref(), Some("0"), "set back");
+        }
+    }
+}
+
+/// Of rows that are checked at once, the first that does not match is named, whatever comes after it, and nothing
+/// is written: one that was changed, one that is locked, one whose value read again was changed.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_row_that_does_not_match_is_named_among_many() {
+    let Some(url) = pg_url("the_row_that_does_not_match_is_named_among_many") else { return };
+    let name = table("among");
+    let _g = Guard(url.clone(), format!("DROP TABLE IF EXISTS public.{name}"));
+    let far = Far::start(pg_proxy::upstream(&url)).await;
+    let (mut c, e) = far_rows(&url, &far, &name, 250, ", j json DEFAULT '{\"a\": 1}'").await;
+    let mut b = EditBatch::new();
+    b.delete(&(0..250).collect::<Vec<_>>(), e.orig());
+    let steps = e.plan(&mut c, &b, &[]).await.steps;
+    let mut side = Conn::open(&url, SessionRole::Query, false).await;
+    // Row 131 is changed, and the later 171 locked: the first is said.
+    side.ok(&format!("UPDATE public.{name} SET v = 'theirs' WHERE id = 131")).await;
+    let mut lock = Conn::open(&url, SessionRole::Query, false).await;
+    lock.ok("BEGIN").await;
+    lock.ok(&format!("SELECT 1 FROM public.{name} WHERE id = 171 FOR UPDATE")).await;
+    assert_eq!(c.apply(steps.clone(), ApplyTx::Commit).await.1.unwrap_err(), count_failure(130, 0));
+    // Only the lock is left.
+    side.ok(&format!("UPDATE public.{name} SET v = 'v131' WHERE id = 131")).await;
+    let failure = c.apply(steps.clone(), ApplyTx::Commit).await.1.unwrap_err();
+    assert_eq!(failure.step, Some(170));
+    assert!(matches!(failure.why, ApplyError::Db(DbError::LockBusy(_))), "{failure:?}");
+    lock.ok("ROLLBACK").await;
+    // A value that is read again.
+    side.ok(&format!("UPDATE public.{name} SET j = '{{\"a\": 2}}' WHERE id = 205")).await;
+    assert_eq!(c.apply(steps.clone(), ApplyTx::Commit).await.1.unwrap_err(), count_failure(204, 0));
+    let count = format!("SELECT count(*) FROM public.{name}");
+    assert_eq!(side.rows(&count).await[0][0].as_deref(), Some("250"), "nothing was deleted");
+    side.ok(&format!("UPDATE public.{name} SET j = '{{\"a\": 1}}' WHERE id = 205")).await;
+    c.apply(steps, ApplyTx::Commit).await.1.expect("applied");
+    assert_eq!(side.rows(&count).await[0][0].as_deref(), Some("0"));
+}
+
+/// A write that the server refuses among many is named, and nothing of the others is kept. Its rows have a type
+/// that is looked up once the answer is there, which an aborted block refuses: that is not what is said.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_refused_among_many_is_named_and_nothing_is_kept() {
+    let Some(url) = pg_url("a_write_refused_among_many_is_named_and_nothing_is_kept") else { return };
+    let name = table("refused_write");
+    let _type = Guard(url.clone(), format!("DROP TYPE IF EXISTS public.{name}_mood"));
+    let _g = Guard(url.clone(), format!("DROP TABLE IF EXISTS public.{name}"));
+    let mut side = Conn::open(&url, SessionRole::Query, false).await;
+    side.ok(&format!("CREATE TYPE public.{name}_mood AS ENUM ('fine', 'bad')")).await;
+    side.ok(&format!("CREATE TABLE public.{name} (id int PRIMARY KEY, mood public.{name}_mood DEFAULT 'fine')")).await;
+    side.ok(&format!("INSERT INTO public.{name} VALUES (150)")).await;
+    let far = Far::start(pg_proxy::upstream(&url)).await;
+    let mut c = Conn::open(&far.url(&url), SessionRole::Query, false).await;
+    let insert = |i: usize| edit::Step {
+        sql: format!("INSERT INTO public.{name} (id) VALUES ({i}) RETURNING *").into(),
+        expect: Expect::Affected(1),
+        origin: edit::Origin::New(i as u64),
+        one: false,
+        alone: false,
+    };
+    // In the user's own block, which goes on.
+    c.ok("BEGIN").await;
+    c.ok(&format!("INSERT INTO public.{name} VALUES (1000)")).await;
+    let failure = c.apply((101..=180).map(insert).collect(), ApplyTx::Commit).await.1.unwrap_err();
+    assert_eq!(failure.step, Some(49), "{failure:?}");
+    assert!(matches!(&failure.why, ApplyError::Db(DbError::Server(s)) if s.contains("duplicate key")), "{failure:?}");
+    assert_eq!(c.rows(&format!("SELECT id FROM public.{name} ORDER BY id")).await.len(), 2);
+    c.ok("COMMIT").await;
+    let left = side.rows(&format!("SELECT id FROM public.{name} ORDER BY id")).await;
+    assert_eq!(left, [[Some("150".to_string())], [Some("1000".to_string())]]);
+}
+
+/// A trigger may do what no rollback undoes, so the writes of its table wait for each other: after one that did not
+/// do what it must, no other trigger runs. A table without one sends them together.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_writes_of_a_table_with_a_trigger_wait_for_each_other() {
+    let Some(url) = pg_url("the_writes_of_a_table_with_a_trigger_wait_for_each_other") else { return };
+    let name = table("trigger_waits");
+    let _counter = Guard(url.clone(), format!("DROP SEQUENCE IF EXISTS public.{name}_s"));
+    let _f = Guard(url.clone(), format!("DROP FUNCTION IF EXISTS public.{name}_f()"));
+    let _g = Guard(url.clone(), format!("DROP TABLE IF EXISTS public.{name}"));
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    c.ok(&format!("CREATE TABLE public.{name} (id int PRIMARY KEY, v text)")).await;
+    c.ok(&format!("INSERT INTO public.{name} SELECT g, 'a' FROM generate_series(1, 5) g")).await;
+    c.ok(&format!("CREATE SEQUENCE public.{name}_s")).await;
+    let trigger = async |c: &mut Conn| {
+        // What a sequence counted stays counted. Row 2 is kept as it is.
+        c.ok(&format!(
+            "CREATE OR REPLACE FUNCTION public.{name}_f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+         PERFORM nextval('public.{name}_s'); RETURN CASE WHEN OLD.id = 2 THEN NULL ELSE OLD END; END $$"
+        ))
+        .await;
+        c.ok(&format!(
+            "CREATE TRIGGER t BEFORE DELETE ON public.{name} FOR EACH ROW EXECUTE FUNCTION public.{name}_f()"
+        ))
+        .await;
+    };
+    // Made before the rows are read, or after the changes were planned.
+    for (before, level) in
+        [(true, "READ COMMITTED"), (false, "READ COMMITTED"), (false, "REPEATABLE READ"), (false, "SERIALIZABLE")]
+    {
+        c.ok(&format!("DROP TRIGGER IF EXISTS t ON public.{name}")).await;
+        c.ok(&format!("ALTER SEQUENCE public.{name}_s RESTART")).await;
+        if before {
+            trigger(&mut c).await;
+        }
+        let e = Editing::new(&url, &mut c, &name, &format!("SELECT id, v FROM public.{name} ORDER BY id")).await;
+        let mut b = EditBatch::new();
+        b.delete(&[0, 1, 2, 3, 4], e.orig());
+        let steps = e.plan(&mut c, &b, &[]).await.steps;
+        assert_eq!(steps[5..].iter().all(|s| s.alone), before, "the writes: {steps:?}");
+        if !before {
+            trigger(&mut c).await;
+        }
+        c.ok(&format!("SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL {level}")).await;
+        assert_eq!(c.apply(steps, ApplyTx::Commit).await.1.unwrap_err(), count_failure(6, 0));
+        assert_eq!(c.rows(&format!("SELECT last_value FROM public.{name}_s")).await[0][0].as_deref(), Some("2"));
+        assert_eq!(c.rows(&format!("SELECT count(*) FROM public.{name}")).await[0][0].as_deref(), Some("5"));
+    }
 }

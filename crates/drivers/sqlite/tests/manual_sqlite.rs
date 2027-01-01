@@ -405,8 +405,13 @@ async fn a_result_held_in_it_ends_with_it() {
 async fn an_apply_opens_it_and_leaves_it_open() {
     for mode in ["DELETE", "WAL"] {
         let mut db = Db::new("apply", mode).await;
-        let step =
-            |sql: &str, n| Step { sql: sql.into(), expect: Expect::Affected(n), origin: Origin::Row(0), one: false };
+        let step = |sql: &str, n| Step {
+            sql: sql.into(),
+            expect: Expect::Affected(n),
+            origin: Origin::Row(0),
+            one: false,
+            alone: false,
+        };
         let keep = ApplyTx::Keep { idle_timeout: None };
         let apply = |id, steps| DbCommand::ApplyEdits { id, steps, tx: keep };
         db.session.send(apply(1001, vec![step("UPDATE t SET v = 'z' WHERE id = 1", 1)]));

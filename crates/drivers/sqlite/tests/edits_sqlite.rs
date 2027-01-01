@@ -803,6 +803,7 @@ async fn a_busy_file_writes_nothing() {
         expect: Expect::Affected(1),
         origin: Origin::Row(0),
         one: false,
+        alone: false,
     };
     let failed = r.apply(vec![step]).await.unwrap_err();
     assert!(matches!(failed, ApplyFailure { step: None, why: ApplyError::Db(DbError::LockTimeout(_)) }), "{failed:?}");
@@ -811,7 +812,7 @@ async fn a_busy_file_writes_nothing() {
 }
 
 fn write(sql: &str, n: u64) -> Step {
-    Step { sql: sql.into(), expect: Expect::Affected(n), origin: Origin::Row(0), one: false }
+    Step { sql: sql.into(), expect: Expect::Affected(n), origin: Origin::Row(0), one: false, alone: false }
 }
 
 /// A step that gives another count than it must rolls back every step before it; inside the

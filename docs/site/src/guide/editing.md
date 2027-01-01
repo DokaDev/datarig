@@ -692,6 +692,12 @@ whole.
 - **Writes**: the deletes, then the updates, then the inserts. A `DELETE` and a statement that
   expects more than one row are marked `!`, their count in the warning colour.
 
+Every check is answered before the first write is sent. On PostgreSQL up to 100 checks are sent without
+waiting for each answer, and then up to 100 writes, so that many rows do not take long over a slow
+connection. In a table with a trigger, a rule or partitions, and in one that others inherit from, each
+write waits for the answer of the one before, as a trigger may do something that no rollback undoes. So it
+is in a transaction at `REPEATABLE READ` or `SERIALIZABLE`, which does not see a trigger made meanwhile.
+
 `c` copies every statement exactly as it is sent, each followed by `;` and a line break (through
 the `clipboard` setting), in both views. While the statements are not final it copies nothing
 and says why: "Not copied: the SQL is not final yet: 2 problems", or "…: the rows are still
@@ -828,7 +834,8 @@ Some changes cannot be seen:
 - **Values that are not shown whole.** On MySQL and MariaDB these are text that was read in another
   character set (`SET NAMES latin1`), and a `TIMESTAMP` in a time zone with daylight saving. On SQL Server
   they are long values that `SET TEXTSIZE` cut, a `sql_variant`, whose type is not shown, a `vector`, whose
-  numbers are shown with eight digits, and text that its character set cannot decode. What is shown is compared, and the Changes tab names these columns too.
+  numbers are shown with eight digits, and text that its character set cannot decode. What is shown is
+  compared, and the Changes tab names these columns too.
 - **Long values on SQLite.** Of bytes over 1 MiB, and of a text over 524,288 characters, the length and
   64 pieces spread over the value are compared: a change between them that keeps the length is not
   noticed. Of a text over 32 KiB with a NUL character in it, only what is before the first one may be

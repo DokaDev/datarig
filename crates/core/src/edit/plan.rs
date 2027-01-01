@@ -145,6 +145,8 @@ pub struct Step {
     /// driver whose server may log the statement as it is (MySQL `binlog_format = STATEMENT`)
     /// refuses the Apply before sending anything.
     pub one: bool,
+    /// A write that is sent only once the one before was answered ([`EditTarget::alone`]).
+    pub alone: bool,
 }
 
 /// The statements of one Apply, in the order they run.
@@ -599,7 +601,7 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
                 (f.check_reading(&t.table, w, &columns), Expect::Same(Box::new(same)))
             };
             verify(f, &t.table, &check, Kind::Check(w))?;
-            checks.push(Step { sql: check.into(), expect, origin, one: false });
+            checks.push(Step { sql: check.into(), expect, origin, one: false, alone: false });
         }
         // Several rows matched: the user chose one or all of rows the same in every column
         // ([`row_checks`]). Once for the Apply, after the checks (whose locks keep the table as
@@ -607,20 +609,27 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
         if n > 1 && columns.is_none() {
             let sql = f.columns(&t.table);
             verify(f, &t.table, &sql, Kind::Columns)?;
-            columns = Some(Step { sql: sql.into(), expect: Expect::Columns(listed(t)), origin, one: false });
+            columns =
+                Some(Step { sql: sql.into(), expect: Expect::Columns(listed(t)), origin, one: false, alone: false });
         }
         let affected = Expect::Affected(if scope == Scope::One { 1 } else { n });
         let sql = write_sql(t, row, e, f, &w, scope)?;
         let kind = if e.delete { Kind::Delete(&w, scope) } else { Kind::Update(&w, scope) };
         verify(f, &t.table, &sql, kind)?;
-        let step = Step { sql: sql.into(), expect: affected, origin, one: scope == Scope::One };
+        let step = Step { sql: sql.into(), expect: affected, origin, one: scope == Scope::One, alone: t.alone };
         if e.delete { deletes.push(step) } else { updates.push(step) }
     }
     for d in b.drafts() {
         let cells = insert_cells(t, d)?.into_iter().map(|(col, v)| (col, f.value(col, v))).collect::<Vec<_>>();
         let sql = f.insert(&t.table, &cells);
         verify(f, &t.table, &sql, Kind::Insert)?;
-        inserts.push(Step { sql: sql.into(), expect: Expect::Affected(1), origin: Origin::New(d.id), one: false });
+        inserts.push(Step {
+            sql: sql.into(),
+            expect: Expect::Affected(1),
+            origin: Origin::New(d.id),
+            one: false,
+            alone: t.alone,
+        });
     }
     let triggers = match f.triggers(&t.table) {
         Some(sql) => {
@@ -629,7 +638,8 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
         }
         None => None,
     };
-    let triggers = |origin| triggers.clone().map(|sql| Step { sql, expect: Expect::Triggers, origin, one: false });
+    let triggers =
+        |origin| triggers.clone().map(|sql| Step { sql, expect: Expect::Triggers, origin, one: false, alone: false });
     // Read once a lock of the Apply's holds the table to its end, so that no trigger is made,
     // changed or dropped until then: a check's row locks, or else an insert's.
     let mut steps: Vec<Step> = checks.into_iter().chain(columns).collect();
@@ -643,7 +653,7 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
     // First of all, in the Apply's transaction: behind a proxy it is the session that the others run on.
     if let (Some(origin), Some(sql), Some(zone)) = (zoned(t, b), f.zone(), facts.zone) {
         verify(f, &t.table, sql, Kind::Zone)?;
-        steps.insert(0, Step { sql: sql.into(), expect: Expect::Zone(zone.into()), origin, one: false });
+        steps.insert(0, Step { sql: sql.into(), expect: Expect::Zone(zone.into()), origin, one: false, alone: false });
     }
     Ok(Plan { steps, counts: b.counts(), unchecked })
 }
