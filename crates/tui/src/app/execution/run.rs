@@ -326,6 +326,9 @@ impl App {
                 let m = Notice::new(Msg::QueryImplicitCommit { step: (i + 1).to_string() }, Level::Warning);
                 t.exec.run.notes.push(m);
             }
+            if std::mem::take(&mut t.exec.tx_gone) {
+                t.exec.run.notes.push(Notice::new(Label::QueryReconnectedTx, Level::Error));
+            }
             t.exec.run.notes.extend(undone);
             t.exec.run.notes.extend(check.notes);
             // The statements of the run run in the open transaction from the first on.
@@ -412,8 +415,9 @@ impl App {
         }
         t.exec.lost_tx = false;
         if lost {
-            let label = if lost_tx { Label::QueryReconnectedTx } else { Label::QueryReconnected };
-            // Said once it is open.
+            // Said once it is open: that a transaction is gone also when the try before this one failed.
+            let gone = lost_tx || t.exec.reconnects == Some(Label::QueryReconnectedTx);
+            let label = if gone { Label::QueryReconnectedTx } else { Label::QueryReconnected };
             t.exec.reconnects = Some(label);
         }
         true

@@ -7,7 +7,7 @@ use crate::common;
 
 use common::*;
 use datarig_core::driver::{DbCommand, DbEvent, Outcome, SessionRole};
-use datarig_i18n::Lang;
+use datarig_i18n::{Label, Lang};
 use datarig_tui::app::overlay::OverlayKind;
 use datarig_tui::app::{AppEvent, EventTarget, Focus, SessionState};
 use datarig_tui::widgets::tabbar::State;
@@ -612,4 +612,122 @@ fn a_tab_is_in_its_profiles_language() {
     assert_eq!(h.app.tab_language(id), Language::default());
     assert_eq!(h.app.tab().editor.language(), Language::default());
     assert_eq!(h.app.tab().exec.prepared.language(), Language::default());
+}
+
+/// A console whose connection was lost with its transaction open, before its next run.
+fn lost_with_a_transaction() -> Harness {
+    let mut h = Harness::connected(Lang::En);
+    h.ctrl('e');
+    let id = last_query_id(&h, 0);
+    h.tab_db(0, DbEvent::Block(true));
+    h.tab_db(0, DbEvent::TxOpen(true));
+    h.tab_db(0, DbEvent::Done { id, outcome: Outcome::Affected(1), elapsed: Duration::ZERO });
+    h
+}
+
+/// The short notice shown has had its time.
+fn fade(h: &mut Harness) {
+    let (_, at) = h.app.transient.as_mut().expect("a notice is shown");
+    *at -= Duration::from_secs(3);
+}
+
+const GONE: &str = "Reconnected; the transaction that was open is gone";
+const HINT: &str = "No message yet";
+
+/// Press a key that is only answered with a hint.
+fn hint(h: &mut Harness) {
+    h.app.last_status = None;
+    h.command("msg");
+}
+
+#[test]
+fn a_lost_connection_is_shown_at_once_over_a_hint() {
+    for tree in [false, true] {
+        let mut h = lost_with_a_transaction();
+        if tree {
+            h.app.focus = Focus::Tree;
+        }
+        hint(&mut h);
+        assert!(h.status(200, 45).contains(HINT), "{}", h.status(200, 45));
+        h.tab_db(0, DbEvent::Lost { error: "server closed the connection".into() });
+        assert!(h.status(200, 45).contains("This tab's connection was lost"), "{}", h.status(200, 45));
+        // The next key is answered as ever: the loss was shown, and is there again after.
+        hint(&mut h);
+        assert!(h.status(200, 45).contains(HINT), "{}", h.status(200, 45));
+        h.app.focus = Focus::Editor;
+        fade(&mut h);
+        assert!(h.status(200, 45).contains("This tab's connection was lost"), "{}", h.status(200, 45));
+    }
+}
+
+/// An error that came over a hint is over with the status it is from: a new run, its answer and another tab are
+/// shown at once.
+#[test]
+fn an_error_shown_over_a_hint_ends_with_its_status() {
+    let failed = || {
+        let mut h = Harness::connected(Lang::En);
+        h.ctrl('e');
+        hint(&mut h);
+        let id = last_query_id(&h, 0);
+        h.tab_db(0, DbEvent::Failed { id, error: "no such column".into(), cancelled: false });
+        assert!(h.status(200, 45).contains("no such column"), "{}", h.status(200, 45));
+        h
+    };
+    let mut h = failed();
+    h.ctrl('e');
+    assert!(h.status(200, 45).contains("Running"), "{}", h.status(200, 45));
+    let id = last_query_id(&h, 0);
+    h.tab_db(0, DbEvent::Done { id, outcome: Outcome::Affected(1), elapsed: Duration::ZERO });
+    assert!(!h.status(200, 45).contains("no such column"), "{}", h.status(200, 45));
+    let mut h = failed();
+    h.ctrl('t');
+    assert!(!h.status(200, 45).contains("no such column"), "{}", h.status(200, 45));
+}
+
+#[test]
+fn a_hint_does_not_hide_that_the_transaction_is_gone() {
+    let mut h = lost_with_a_transaction();
+    h.tab_db(0, DbEvent::Lost { error: "server closed the connection".into() });
+    h.ctrl('e');
+    h.tab_db(0, DbEvent::Connected);
+    assert!(h.status(200, 45).contains(GONE), "{}", h.status(200, 45));
+    hint(&mut h);
+    assert!(h.status(200, 45).contains(GONE), "{}", h.status(200, 45));
+    // The hint comes after it, for its own time.
+    fade(&mut h);
+    assert!(h.status(200, 45).contains(HINT), "{}", h.status(200, 45));
+    fade(&mut h);
+    let bar = h.status(200, 45);
+    assert!(!bar.contains(HINT) && !bar.contains(GONE), "{bar}");
+}
+
+#[test]
+fn the_messages_of_the_next_run_say_that_the_transaction_is_gone() {
+    let gone =
+        |h: &Harness| h.app.tab().exec.run.notes.iter().filter(|n| n.msg == Label::QueryReconnectedTx.into()).count();
+    let mut h = lost_with_a_transaction();
+    h.tab_db(0, DbEvent::Lost { error: "server closed the connection".into() });
+    assert_eq!(gone(&h), 0);
+    h.ctrl('e');
+    assert_eq!(gone(&h), 0, "not before it is open");
+    h.tab_db(0, DbEvent::Connected);
+    assert_eq!(gone(&h), 1);
+    let id = last_query_id(&h, 0);
+    h.tab_db(0, DbEvent::Done { id, outcome: Outcome::Affected(1), elapsed: Duration::ZERO });
+    assert_eq!(gone(&h), 1, "it stays when the run ended");
+    h.ctrl('e');
+    assert_eq!(gone(&h), 0, "said once");
+}
+
+/// The first try to connect again fails: the next one that works still says that the transaction is gone.
+#[test]
+fn a_failed_reconnect_does_not_forget_the_transaction() {
+    let mut h = lost_with_a_transaction();
+    h.tab_db(0, DbEvent::Lost { error: "server closed the connection".into() });
+    h.ctrl('e');
+    h.tab_db(0, DbEvent::ConnectFailed { error: "connection refused".into(), auth: false });
+    assert!(!h.status(200, 45).contains(GONE), "{}", h.status(200, 45));
+    h.ctrl('e');
+    h.tab_db(0, DbEvent::Connected);
+    assert!(h.status(200, 45).contains(GONE), "{}", h.status(200, 45));
 }

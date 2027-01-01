@@ -427,9 +427,7 @@ impl App {
             Err(ClipFail::Slow) => return self.flash(Notice::new(Label::EditPasteReadSlow, Level::Warning)),
             Err(ClipFail::Error(e)) => return self.clip_failed(e),
         };
-        if self.transient.as_ref().is_some_and(|(n, _)| n.msg == Label::EditPasteReading.into()) {
-            self.transient = None;
-        }
+        self.unflash(|n| n.msg == Label::EditPasteReading.into());
         let still = !self.tabs.is_empty()
             && !self.modal_open()
             && self.focus == Focus::Results

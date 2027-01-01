@@ -117,7 +117,7 @@ impl App {
         let f = self.closings.farewells.remove(i);
         self.unsay(&f.still);
         if f.say.level != Level::Info && f.say.level != Level::Success {
-            self.flash(f.say);
+            self.flash_lost(f.say);
         }
     }
 
@@ -127,9 +127,7 @@ impl App {
         if there {
             self.status = None;
         }
-        if self.transient.as_ref().is_some_and(|(m, _)| m == still) {
-            self.transient = None;
-        }
+        self.unflash(|n| n == still);
         there
     }
 

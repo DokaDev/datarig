@@ -228,6 +228,18 @@ pub enum Level {
     Error,
 }
 
+impl Level {
+    /// This matters more to the user than `other`: an error, then a warning, then the rest.
+    pub fn outranks(self, other: Level) -> bool {
+        let rank = |l| match l {
+            Level::Info | Level::Success => 0,
+            Level::Warning => 1,
+            Level::Error => 2,
+        };
+        rank(self) > rank(other)
+    }
+}
+
 /// A catalog message with a severity. It keeps the message (not its text), so a language
 /// switch re-renders it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -510,6 +522,15 @@ pub struct App {
     pub transient: Option<(Notice, Instant)>,
     /// Shorter forms of the notice `transient` holds when it is this message.
     pub(crate) transient_shorter: Option<(Msg, Vec<Msg>)>,
+    /// What [`App::status`] was when `transient` was said: another one since may matter more.
+    transient_over: Option<Notice>,
+    /// `transient` is a copy of [`App::status`], made when this was the last query id: it is over with that
+    /// status, or once another query is sent.
+    transient_copy: Option<u64>,
+    /// `transient` says that something of the user's is gone ([`App::flash_lost`]).
+    transient_stays: bool,
+    /// What was said while such a one was shown, in order: each is shown after it, for its own time.
+    transient_next: VecDeque<status::Waiting>,
     pub quit: bool,
     /// What is said once the terminal is given back ([`App::commits_left`]); what stays beside a file
     /// is looked at only then ([`file_gone::parting_words`]).
@@ -903,6 +924,10 @@ impl App {
             status: status.clone(),
             transient: None,
             transient_shorter: None,
+            transient_over: None,
+            transient_copy: None,
+            transient_stays: false,
+            transient_next: VecDeque::new(),
             quit: false,
             parting: Vec::new(),
             wal_looks: Vec::new(),

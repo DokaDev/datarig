@@ -290,12 +290,12 @@ impl App {
         }
         // What the run says while the dialog covers the status line is said in the dialog.
         self.status = None;
-        self.transient = None;
+        let kept = self.set_aside();
         self.table_run(tab, q);
-        if self.filter_dialog().is_none_or(|d| d.tab != tab) {
-            return;
+        if self.filter_dialog().is_some_and(|d| d.tab == tab) {
+            self.filter_dialog_told(tab);
         }
-        self.filter_dialog_told(tab);
+        self.put_back(kept);
     }
 
     /// The draft as the query it sends, of the tab's table; a `LIMIT` field that is no cap is
@@ -324,7 +324,7 @@ impl App {
         let said = refusal
             .as_ref()
             .map(|r| r.notice.clone())
-            .or_else(|| self.transient.as_ref().map(|(n, _)| n.clone()))
+            .or_else(|| self.last_said().cloned())
             .or_else(|| self.status.clone());
         let asked = self.overlays.top().is_some_and(|o| o.kind() != OverlayKind::FilterDialog);
         let Some(d) = self.filter_dialog_mut() else { return };
@@ -361,11 +361,12 @@ impl App {
             tq.refusal = None;
         }
         self.status = None;
-        self.transient = None;
+        let kept = self.set_aside();
         match self.table_query_sql_to_open(tab, q, table_query::OpenIn::Dialog) {
             Some(sql) => self.filter_dialog_opened(tab, &sql),
             None => self.filter_dialog_told(tab),
         }
+        self.put_back(kept);
     }
 
     /// The statement `sql` of table tab `tab`'s dialog's draft, checked: the dialog closes

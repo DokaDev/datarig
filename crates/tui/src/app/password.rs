@@ -190,7 +190,7 @@ impl App {
     /// there may have come back late.
     pub(super) fn undo_failed(&mut self, to: SourceKind, account: &str, replaced: bool, e: &SourceError) {
         // Why the change was not saved goes to Messages, as this takes its place in the status bar.
-        if let Some((n, _)) = self.transient.as_ref().filter(|(n, _)| n.level == Level::Error) {
+        if let Some(n) = self.last_said().filter(|n| n.level == Level::Error) {
             self.notices.push(n.clone());
         }
         if !replaced {

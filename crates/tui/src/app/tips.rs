@@ -241,7 +241,13 @@ impl App {
             return self.dispatch(a);
         }
         let ctx = self.key_context();
-        let said = |app: &App| (app.transient.as_ref().map(|t| t.1), app.status.as_ref().map(|s| s.msg.clone()));
+        let said = |app: &App| {
+            (
+                app.transient.as_ref().map(|t| t.1),
+                app.transient_next.clone(),
+                app.status.as_ref().map(|s| s.msg.clone()),
+            )
+        };
         let before = (via != Via::Key).then(|| said(self));
         self.dispatch(a);
         let n = self.count_use(spec.id, via);

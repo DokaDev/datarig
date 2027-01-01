@@ -50,10 +50,8 @@ impl App {
             return;
         }
         // The answer to a commit or rollback: that it cannot be cancelled is no news any more.
-        if matches!(ev, DbEvent::TxEnded { .. } | DbEvent::Failed { .. } | DbEvent::Lost { .. })
-            && self.transient.as_ref().is_some_and(|(n, _)| n.msg == Msg::Label(Label::TxEndWaits))
-        {
-            self.transient = None;
+        if matches!(ev, DbEvent::TxEnded { .. } | DbEvent::Failed { .. } | DbEvent::Lost { .. }) {
+            self.unflash(|n| n.msg == Msg::Label(Label::TxEndWaits));
         }
         // A cancel the server did not confirm may still stop what runs next: said in the Messages
         // of the run it was for (the last one), whatever that run answered.
@@ -379,6 +377,12 @@ impl App {
             DbEvent::Page { columns: Some(_), more: true, .. } => self.may_write_held(id),
             _ => None,
         };
+        // A finished query makes a busy/no-statement notice obsolete: its result is shown instead.
+        if let DbEvent::Page { id: q, .. } | DbEvent::Done { id: q, .. } | DbEvent::Failed { id: q, .. } = &ev
+            && *q == current
+        {
+            self.unflash(|n| matches!(n.msg, Msg::QueryBusy { .. } | Msg::Label(Label::QueryNoStatement)));
+        }
         // The statement that runs as its connection is lost: its failure comes first, then
         // `Lost`, or `Lost` alone.
         let lost_run = match &ev {
@@ -1154,15 +1158,6 @@ impl App {
                 t.statement_done(index);
                 None
             }
-            ev @ (DbEvent::Page { .. } | DbEvent::Done { .. } | DbEvent::Failed { .. })
-                if self.transient.as_ref().is_some_and(|(m, _)| {
-                    matches!(m.msg, Msg::QueryBusy { .. } | Msg::Label(Label::QueryNoStatement))
-                }) =>
-            {
-                // A finished query makes a busy/no-statement flash obsolete; show the result instead.
-                self.transient = None;
-                return self.tab_event(id, ev);
-            }
             // The statement ran again past its closed portal: its next page
             // goes after the rows the result has, when its columns are the same.
             DbEvent::Page { columns: Some(cols), mut rows, mut more, elapsed, .. } if t.exec.resuming.is_some() => {
@@ -1732,9 +1727,7 @@ impl App {
         }
         self.keys_after_ddl(id, profile, run_ended, tx_ended);
         if connected {
-            if let Some(label) = self.tabs.get_mut(id).and_then(|t| t.exec.reconnects.take()) {
-                self.flash(Notice::new(label, Level::Warning));
-            }
+            self.say_reconnected(id);
             self.table_session_ready(id);
             self.send_held(id);
         }
@@ -1743,6 +1736,24 @@ impl App {
         }
         if failed {
             self.table_session_failed(id);
+        }
+    }
+
+    /// The session that takes the place of tab `id`'s lost one is open: said, and that a transaction is gone with
+    /// the old one also in the Messages of the run that waits for it (held still: once it is sent).
+    fn say_reconnected(&mut self, id: TabId) {
+        let Some(t) = self.tabs.get_mut(id) else { return };
+        match t.exec.reconnects.take() {
+            Some(Label::QueryReconnectedTx) => {
+                let gone = Notice::new(Label::QueryReconnectedTx, Level::Error);
+                match t.exec.running {
+                    Some(_) => t.exec.run.notes.push(gone.clone()),
+                    None => t.exec.tx_gone = true,
+                }
+                self.flash_lost(gone);
+            }
+            Some(label) => self.flash(Notice::new(label, Level::Warning)),
+            None => {}
         }
     }
 

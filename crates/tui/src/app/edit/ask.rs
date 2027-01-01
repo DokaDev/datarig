@@ -179,7 +179,7 @@ impl App {
             let (revision, writing) = (rs.edit.batch.revision(), Some(rs.edit.batch.counts().total() as u64));
             self.apply_wait = Some(ApplyWait { tab, result, bound, revision, format, rows: 0, writing });
             // What was said before is over: the status bar says what is waited for.
-            self.transient = None;
+            self.unflash_said();
             return;
         }
         let count = m.problems.iter().filter(|p| !p.choice).count() as u64;

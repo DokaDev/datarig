@@ -818,6 +818,7 @@ impl App {
             // Closed by the user, who was told: the next run does not say it again.
             t.exec.lost_tx = false;
             t.exec.reconnects = None;
+            t.exec.tx_gone = false;
             t.exec.paging = Paging::None;
             // A run that was refused for it says it already.
             if !left.as_ref().is_some_and(|n| t.exec.run.notes.contains(n)) {

@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// A notice that waits for the one shown ([`App::flash_lost`]) to have its time.
+#[derive(Clone, PartialEq)]
+pub(super) struct Waiting {
+    notice: Notice,
+    /// Its shorter forms, longest first.
+    shorter: Vec<Msg>,
+    /// It is a loss too: it stays its time.
+    stays: bool,
+}
+
 impl App {
     /// `:message`: the last message the status bar showed ([`App::last_status`]), whole, in a
     /// view that wraps it by words (`j`/`k` scroll, `Esc` closes); without one, a line says so.
@@ -49,6 +59,28 @@ impl App {
             && at.elapsed() >= TRANSIENT
         {
             self.transient = None;
+        }
+        // What a copied status said is over.
+        if let (Some((n, _)), Some(query)) = (&self.transient, self.transient_copy)
+            && (self.status.as_ref() != Some(n) || self.query_seq != query)
+        {
+            self.transient = None;
+        }
+        // The status got something that matters more than the notice over it: that is shown now.
+        if let (Some((n, _)), Some(s)) = (&self.transient, &self.status)
+            && s.level.outranks(n.level)
+            && self.transient_over.as_ref() != Some(s)
+        {
+            let s = s.clone();
+            self.drop_waiting_answers();
+            self.show_notice(s, Vec::new());
+            self.transient_copy = Some(self.query_seq);
+        }
+        if self.transient.is_none()
+            && let Some(w) = self.transient_next.pop_front()
+        {
+            self.show_notice(w.notice, w.shorter);
+            self.transient_stays = w.stays;
         }
         if let Some((m, _)) = &self.transient {
             let shown = m.render(&self.i18n);
@@ -237,19 +269,97 @@ impl App {
         (self.i18n.msg(&host_key).to_string(), login)
     }
 
+    /// Say `m` in the status bar for a moment: the answer to a key takes the place of the one before.
     pub(super) fn flash(&mut self, m: Notice) {
-        // Said from many places, and it names keys that a narrow bar would cut.
-        if let Msg::EditConnectionChangedPending { key, copy } = &m.msg {
-            let short = Msg::EditConnectionChangedPendingShort { key: key.clone(), copy: copy.clone() };
-            self.transient_shorter = Some((m.msg.clone(), vec![short]));
-        }
-        self.transient = Some((m, Instant::now()));
+        self.flash_shorter(m, Vec::new());
     }
 
     /// [`App::flash`] `m`, with forms of it for a status bar too narrow for it, longest first.
     pub(super) fn flash_shorter(&mut self, m: Notice, shorter: Vec<Msg>) {
-        self.transient_shorter = Some((m.msg.clone(), shorter));
-        self.flash(m);
+        self.drop_waiting_answers();
+        if self.loss_shown().is_some_and(|n| *n != m) || !self.transient_next.is_empty() {
+            self.say_after(Waiting { notice: m, shorter, stays: false });
+        } else {
+            self.show_notice(m, shorter);
+        }
+    }
+
+    /// [`App::flash`] `m`, that something of the user's is gone: it stays its time, and the answer to a
+    /// key comes after it.
+    pub(super) fn flash_lost(&mut self, m: Notice) {
+        self.drop_waiting_answers();
+        if self.loss_shown().is_some_and(|n| *n != m) {
+            return self.say_after(Waiting { notice: m, shorter: Vec::new(), stays: true });
+        }
+        self.show_notice(m, Vec::new());
+        self.transient_stays = true;
+    }
+
+    /// The notice of [`App::flash_lost`] that is shown and has not had its time.
+    fn loss_shown(&self) -> Option<&Notice> {
+        let (n, at) = self.transient.as_ref().filter(|_| self.transient_stays)?;
+        (at.elapsed() < TRANSIENT).then_some(n)
+    }
+
+    /// `w` comes after all that waits; the same said before is not shown twice.
+    fn say_after(&mut self, w: Waiting) {
+        self.transient_next.retain(|o| o.notice != w.notice);
+        self.transient_next.push_back(w);
+    }
+
+    /// Something newer was said: what waits goes, but never a warning or an error, which nobody has
+    /// seen yet.
+    fn drop_waiting_answers(&mut self) {
+        self.transient_next.retain(|w| w.notice.level.outranks(Level::Info));
+    }
+
+    /// What was said before is over, as something else is to be read now. A loss that has not had its
+    /// time, and the warnings and errors that wait, are still shown.
+    pub(super) fn unflash_said(&mut self) {
+        if self.loss_shown().is_none() {
+            self.transient = None;
+        }
+        self.drop_waiting_answers();
+    }
+
+    /// As [`App::unflash_said`], and what is still to be shown is taken out, so that
+    /// [`App::last_said`] is only what is said from now on: [`App::put_back`] it after.
+    pub(super) fn set_aside(&mut self) -> VecDeque<Waiting> {
+        self.unflash_said();
+        let mut kept = std::mem::take(&mut self.transient_next);
+        if let Some((notice, _)) = self.transient.take() {
+            kept.push_front(Waiting { notice, shorter: Vec::new(), stays: true });
+        }
+        kept
+    }
+
+    /// What [`App::set_aside`] took comes next, before what was said since and waits.
+    pub(super) fn put_back(&mut self, mut kept: VecDeque<Waiting>) {
+        kept.append(&mut self.transient_next);
+        self.transient_next = kept;
+    }
+
+    /// The notice said last, shown or still to come.
+    pub(super) fn last_said(&self) -> Option<&Notice> {
+        self.transient_next.back().map(|w| &w.notice).or_else(|| self.transient.as_ref().map(|(n, _)| n))
+    }
+
+    fn show_notice(&mut self, m: Notice, mut shorter: Vec<Msg>) {
+        // Said from many places, and it names keys that a narrow bar would cut.
+        if let Msg::EditConnectionChangedPending { key, copy } = &m.msg {
+            shorter = vec![Msg::EditConnectionChangedPendingShort { key: key.clone(), copy: copy.clone() }];
+        }
+        self.transient_shorter = (!shorter.is_empty()).then(|| (m.msg.clone(), shorter));
+        self.transient_over = self.status.clone();
+        self.transient_stays = false;
+        self.transient_copy = None;
+        self.transient = Some((m, Instant::now()));
+    }
+
+    /// What a notice said is over: one that `over` names is taken back, shown or still to come.
+    pub(super) fn unflash(&mut self, over: impl Fn(&Notice) -> bool) {
+        self.transient.take_if(|(n, _)| over(n));
+        self.transient_next.retain(|w| !over(&w.notice));
     }
 
     /// Show `m` in the status bar, unless the active tab's own warning is there and `m` is less
@@ -267,5 +377,76 @@ impl App {
         } else {
             self.status = Some(m);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn notice(text: &str, level: Level) -> Notice {
+        Notice::new(Msg::EditPasteRefused { reason: text.into() }, level)
+    }
+
+    /// The bar at each turn until nothing is said any more.
+    fn turns(app: &mut App) -> Vec<String> {
+        let mut all = Vec::new();
+        while let Some((text, ..)) = app.status_line() {
+            if app.transient.is_none() {
+                break;
+            }
+            assert_eq!(app.last_status.as_deref(), Some(&*text));
+            let Some((Notice { msg: Msg::EditPasteRefused { reason }, .. }, _)) = &app.transient else {
+                panic!("{text}")
+            };
+            all.push(reason.clone());
+            app.transient.as_mut().unwrap().1 -= TRANSIENT;
+        }
+        all
+    }
+
+    /// Only an answer that says nothing went wrong gives way to the next one.
+    #[test]
+    fn what_waits_is_shown_in_order_and_no_failure_is_dropped() {
+        let mut app = App::new(&Config::default(), None, Lang::En);
+        app.flash_lost(notice("lost", Level::Error));
+        app.flash(notice("hint", Level::Info));
+        app.flash(notice("failed", Level::Error));
+        app.flash(notice("saved", Level::Success));
+        app.flash(notice("careful", Level::Warning));
+        app.flash_lost(notice("lost too", Level::Error));
+        app.flash(notice("failed", Level::Error));
+        app.flash(notice("last", Level::Info));
+        assert_eq!(turns(&mut app), ["lost", "careful", "lost too", "failed", "last"]);
+    }
+
+    /// The time of the loss is over, and the bar was not drawn since: what waits still comes first.
+    #[test]
+    fn a_failure_that_waits_comes_before_the_answer_to_the_next_key() {
+        let mut app = App::new(&Config::default(), None, Lang::En);
+        app.flash_lost(notice("lost", Level::Error));
+        app.flash(notice("failed", Level::Error));
+        app.transient.as_mut().unwrap().1 -= TRANSIENT;
+        app.flash(notice("hint", Level::Info));
+        assert_eq!(turns(&mut app), ["failed", "hint"]);
+    }
+
+    /// Something else is to be read now: the answers go, a loss and the failures stay.
+    #[test]
+    fn what_is_over_is_never_a_loss_or_a_failure_that_waits() {
+        let mut app = App::new(&Config::default(), None, Lang::En);
+        app.flash(notice("hint", Level::Info));
+        app.unflash_said();
+        assert!(turns(&mut app).is_empty());
+        app.flash_lost(notice("lost", Level::Error));
+        app.flash(notice("failed", Level::Error));
+        app.flash(notice("hint", Level::Info));
+        app.unflash_said();
+        let kept = app.set_aside();
+        assert!(app.last_said().is_none());
+        app.flash(notice("run", Level::Info));
+        assert_eq!(app.last_said(), Some(&notice("run", Level::Info)));
+        app.put_back(kept);
+        assert_eq!(turns(&mut app), ["run", "lost", "failed"]);
     }
 }

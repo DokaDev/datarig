@@ -427,9 +427,7 @@ impl App {
     /// Why the changes couldn't be applied, in the status bar, is over: a choice was made or
     /// the Apply sent.
     fn clear_cant_apply(&mut self) {
-        if self.transient.as_ref().is_some_and(|(n, _)| matches!(n.msg, Msg::EditPreviewCantApply { .. })) {
-            self.transient = None;
-        }
+        self.unflash(|n| matches!(n.msg, Msg::EditPreviewCantApply { .. }));
     }
 
     /// The Apply of `steps` (the changes of tab `tab`'s result `result`) on the tab's session,

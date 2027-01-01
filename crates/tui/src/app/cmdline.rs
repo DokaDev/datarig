@@ -285,9 +285,7 @@ impl App {
             }
             Ok(()) => {
                 // "Asking the server again" is over.
-                if self.transient.as_ref().is_some_and(|(n, _)| matches!(n.msg, Msg::ContextChecking { .. })) {
-                    self.transient = None;
-                }
+                self.unflash(|n| matches!(n.msg, Msg::ContextChecking { .. }));
                 let ctx = self.session_context(p, pending.database.clone(), pending.schema.clone());
                 self.request_set_context(Some(ctx));
             }
