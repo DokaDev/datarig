@@ -323,6 +323,57 @@ fn a_folder_that_cannot_be_written_refuses_the_save_in_words() {
     assert!(screen.contains("Not saved: the folder cannot be written · :w <path> saves elsewhere"), "{screen}");
 }
 
+/// What is said while the status bar says that a transaction is gone waits, and none of it that failed is lost:
+/// each is shown in its turn, and `:msg` has it then.
+#[cfg(unix)]
+#[test]
+fn a_save_that_failed_is_shown_after_the_transaction_that_is_gone() {
+    use datarig_core::driver::Outcome;
+    use std::time::Duration;
+    const GONE: &str = "Reconnected; the transaction that was open is gone";
+    const FAILED: &str = "Not saved: the folder cannot be written";
+    let fade = |h: &mut Harness| h.app.transient.as_mut().unwrap().1 -= Duration::from_secs(3);
+    for works_then in [false, true] {
+        let dirs = Dirs::new("waits");
+        std::fs::create_dir_all(dirs.work("locked")).unwrap();
+        dirs.put("locked/query.sql", b"select 1;\n");
+        let mut h = connected(&dirs);
+        h.command("e ~/work/locked/query.sql");
+        append(&mut h, "select 2;");
+        let tab = h.app.tabs.active_index();
+        h.tab_db(tab, DbEvent::Connected);
+        h.ctrl('e');
+        let id = h.app.tab().exec.query_id;
+        h.tab_db(tab, DbEvent::Block(true));
+        h.tab_db(tab, DbEvent::TxOpen(true));
+        h.tab_db(tab, DbEvent::Done { id, outcome: Outcome::Affected(1), elapsed: Duration::ZERO });
+        h.tab_db(tab, DbEvent::Lost { error: "server closed the connection".into() });
+        h.ctrl('e');
+        h.tab_db(tab, DbEvent::Connected);
+        assert!(h.status(200, 45).contains(GONE), "{}", h.status(200, 45));
+        set_mode(&dirs.work("locked"), 0o555);
+        h.ctrl('s');
+        set_mode(&dirs.work("locked"), 0o755);
+        // The answer to the next key does not take its place: a save that works, or a hint.
+        let last = match works_then {
+            true => {
+                h.ctrl('s');
+                "Saved query.sql"
+            }
+            false => {
+                h.command("commit");
+                "No transaction is open in this tab"
+            }
+        };
+        assert!(h.status(200, 45).contains(GONE), "{}", h.status(200, 45));
+        fade(&mut h);
+        assert!(h.status(200, 45).contains(FAILED), "{}", h.status(200, 45));
+        assert!(h.app.last_status.as_ref().is_some_and(|m| m.contains(FAILED)), "{:?}", h.app.last_status);
+        fade(&mut h);
+        assert!(h.status(200, 45).contains(last), "{}", h.status(200, 45));
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn the_same_file_through_a_link_focuses_its_tab() {

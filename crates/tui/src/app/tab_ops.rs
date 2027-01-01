@@ -103,6 +103,7 @@ impl App {
         t.tx_reset();
         t.exec.lost_tx = false;
         t.exec.reconnects = None;
+        t.exec.tx_gone = false;
         t.exec.paging = Paging::None;
         t.exec.context = None;
         t.exec.path_per_transaction = false;

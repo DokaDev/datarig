@@ -637,7 +637,7 @@ impl App {
             follow_request: None,
         });
         // What was said before it is over: the status bar says what is waited for.
-        self.transient = None;
+        self.unflash_said();
     }
 
     /// The answer to action `request` of Monitor tab `tab`: said and kept; an answer that says

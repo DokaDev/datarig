@@ -2012,9 +2012,7 @@ impl App {
         }
         let Some(((a, cursor, anchor, vis), why)) = came else { return };
         // The details came: the press is done or refused now, no longer loading.
-        if self.transient.as_ref().is_some_and(|(n, _)| n.msg == Label::EditLoading.into()) {
-            self.transient = None;
-        }
+        self.unflash(|n| n.msg == Label::EditLoading.into());
         let t = self.tab();
         let still = (t.grid.row, t.grid.col) == cursor && t.grid.anchor == anchor;
         if !still || self.focus != Focus::Results || self.modal_open() {

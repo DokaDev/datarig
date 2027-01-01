@@ -397,9 +397,7 @@ impl App {
 
     /// The selection was dropped: its "Selecting…" notice goes with it.
     pub(super) fn selecting_done(&mut self) {
-        if self.transient.as_ref().is_some_and(|(m, _)| matches!(m.msg, Msg::CopySelecting { .. })) {
-            self.transient = None;
-        }
+        self.unflash(|n| matches!(n.msg, Msg::CopySelecting { .. }));
     }
 
     /// The cursor or the selection is on a new row (shown after the rows read): what it holds

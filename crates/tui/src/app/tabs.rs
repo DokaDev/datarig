@@ -328,6 +328,8 @@ pub struct TabSession {
     pub lost_tx: bool,
     /// What is said once the session that takes the place of a lost one is open.
     pub reconnects: Option<datarig_i18n::Label>,
+    /// It was said that the transaction is gone: the next run that starts says so in its Messages.
+    pub tx_gone: bool,
     /// When the tab's session was last used (a run, an answer of its), by the app's clock and
     /// the wall clock: idle since ([`super::idle`]).
     pub used: Option<(std::time::Instant, std::time::SystemTime)>,
@@ -570,6 +572,7 @@ impl TabSession {
             ddl_in_tx: false,
             lost_tx: false,
             reconnects: None,
+            tx_gone: false,
             used: None,
             idle_warned: false,
             lock_wait: None,
