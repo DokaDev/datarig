@@ -2894,3 +2894,46 @@ fn an_apply_behind_another_tabs_lock_names_the_tab() {
         assert!(said.contains(&want) && !said.contains("server"), "{said}");
     }
 }
+
+/// Only the explorer's session has ended: the changes of a tab go out on the tab's own, which is there. What has to be
+/// read by the explorer's says so. With the tab's session gone as well nothing is sent.
+#[test]
+fn changes_are_applied_while_only_the_explorers_session_is_gone() {
+    let gone = || DbEvent::Lost { error: DbError::Connection(datarig_core::fault::Fault::other("closed")) };
+    for both in [false, true] {
+        let mut h = ready(Lang::En);
+        h.tab_db(0, DbEvent::Connected);
+        let name = h.app.profiles[0].name.clone();
+        type_cell(&mut h, "z@x");
+        h.meta_db(&name, gone());
+        assert!(!h.app.conns.is_connected(h.app.profiles[0].id));
+        if both {
+            h.tab_db(0, gone());
+        } else {
+            // Another cell of the table can still be changed.
+            h.keys("j");
+            type_cell(&mut h, "y@x");
+        }
+        h.sent();
+        h.app.transient = None;
+        h.command("apply");
+        h.key(KeyCode::Char('y'));
+        if both {
+            assert!(no_apply_sent(&mut h));
+            continue;
+        }
+        let (_, steps, _) = applies(&mut h);
+        assert_eq!(steps.len(), 4, "two checks and two writes: {steps:?}");
+    }
+    // The table's details were not read yet.
+    let mut h = connected(Lang::En);
+    h.db(DbEvent::Keys(Ok(shop_keys())));
+    answer(&mut h, "SELECT id, email, nickname FROM shop.users", users_columns(), users_rows());
+    h.tab_db(0, DbEvent::Connected);
+    let name = h.app.profiles[0].name.clone();
+    h.meta_db(&name, gone());
+    h.app.transient = None;
+    h.keys("le");
+    let said = said_text(&mut h);
+    assert!(said.contains("the explorer's session reads the table's details first"), "{said}");
+}
