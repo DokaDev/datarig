@@ -203,6 +203,8 @@ fn writer_statements() -> String {
         "real",
         "datetimeoffset(7)",
         "xml",
+        "json",
+        "vector(3)",
         "text",
         "ntext",
         "image",
@@ -379,7 +381,8 @@ fn the_count_is_a_plain_read_and_the_check_locks() {
     assert!(crate::sql::risk::mssql::repeatable(&counts[0].1).is_ok(), "{}", counts[0].1);
     let steps = run(&t, &b, &[(0, 1)]).unwrap();
     let check = crate::sql::risk::mssql::classify(&steps[0]);
-    assert!(steps[0].starts_with("SELECT 1 FROM [dbo].[orders] WITH (UPDLOCK, ROWLOCK) WHERE "), "{}", steps[0]);
+    let head = "SELECT [shape], [score] FROM [dbo].[orders] WITH (UPDLOCK, ROWLOCK) WHERE ";
+    assert!(steps[0].starts_with(head), "{}", steps[0]);
     assert_eq!(check.class, crate::sql::risk::Class::Write);
     assert!(!check.writes);
 }
@@ -398,7 +401,9 @@ fn the_triggers_are_read_once_a_lock_holds_the_table() {
     b.add(4, None, vec![Value::Default; 9]);
     let steps = run(&key, &b, &[]).unwrap();
     assert_eq!(steps.len(), 6, "{steps:#?}");
-    assert!(steps[..2].iter().all(|s| s.starts_with("SELECT 1 FROM [dbo].[orders] WITH (UPDLOCK, ROWLOCK) WHERE ")));
+    let hint = "FROM [dbo].[orders] WITH (UPDLOCK, ROWLOCK) WHERE ";
+    assert!(steps[0].starts_with(&format!("SELECT 1 {hint}")), "{}", steps[0]);
+    assert!(steps[1].starts_with(&format!("SELECT [shape], [score] {hint}")), "{}", steps[1]);
     assert_eq!(steps[2], read);
     assert!(steps[3].starts_with("DELETE ") && steps[4].starts_with("UPDATE ") && steps[5].starts_with("INSERT "));
     let mut b = EditBatch::new();

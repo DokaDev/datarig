@@ -132,7 +132,7 @@ impl EditSql for Mssql {
 
     /// The types of [`EXACT`] and [`TEXT`] (`binary`, `varbinary` and `timestamp`, the
     /// `rowversion`, as their bytes); a value the result reads as a CLR type (the wire's UDT: no
-    /// type name) or a `sql_variant` is [`Inexact::Opaque`]; floats, `xml`, `datetimeoffset`,
+    /// type name) or a `sql_variant` is [`Inexact::Opaque`]; floats, `xml`, `json`, `vector`, `datetimeoffset`,
     /// `text`, `ntext`, `image` (which `=` does not take) and any other type (a type of the
     /// user's) are not.
     fn exactness(&self, c: &ColumnInfo) -> Exactness {
@@ -146,7 +146,8 @@ impl EditSql for Mssql {
         }
         let inexact = match base.as_str() {
             "float" | "real" => Inexact::Approximate,
-            "xml" => Inexact::Document,
+            "xml" | "json" => Inexact::Document,
+            "vector" => Inexact::InPart,
             "geography" | "geometry" => Inexact::Geometry,
             _ => Inexact::Unknown,
         };
@@ -208,6 +209,10 @@ impl EditSql for Mssql {
             return format!("{col} = {lit} AND DATALENGTH({col}) = DATALENGTH({lit})");
         }
         format!("{col} = {lit}")
+    }
+
+    fn reads_again(&self) -> bool {
+        true
     }
 
     fn count(&self, t: &TableRef, w: &Where) -> String {

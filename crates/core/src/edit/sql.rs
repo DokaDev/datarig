@@ -50,6 +50,9 @@ pub enum Inexact {
     Document,
     /// A geometric or spatial value.
     Geometry,
+    /// The server shows less of it than it holds, whatever its value (SQL Server's `vector`: eight digits of each
+    /// number, where telling two apart takes nine): what is shown is compared, and that is said.
+    InPart,
     /// A type the format does not know compares exactly.
     Unknown,
     /// A value the result shows in a form of its own, not one the format writes back as the

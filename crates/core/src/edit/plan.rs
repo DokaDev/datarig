@@ -108,6 +108,8 @@ pub struct Same {
     pub columns: Vec<String>,
     /// The value of each as the result read it.
     pub cells: Vec<Cell>,
+    /// Which of `cells` were not read whole ([`Unchecked::AsShown`]).
+    pub as_shown: BTreeSet<usize>,
     /// The settings that the values were written in ([`Facts::text_in`]).
     pub text_in: Option<WrittenIn>,
 }
@@ -224,6 +226,7 @@ fn compared(
     match by_class.is_empty() {
         false => Compared::By(by_class),
         true if f.reads_again() => Compared::Again(match c.exact {
+            Exactness::Inexact(Inexact::InPart) if v.is_some() => Some(Unchecked::AsShown),
             _ if whole => None,
             Exactness::Inexact(Inexact::Approximate) => Some(Unchecked::Rounded),
             _ => Some(Unchecked::AsShown),
@@ -576,6 +579,8 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
         let origin = Origin::Row(row);
         let (Located { find: w, checks: all, again, unchecked: not, .. }, n, scope) =
             row_checks(t, row, e, f, facts, &twins)?;
+        let as_shown = |c: usize| not.contains(&(c, Unchecked::AsShown));
+        let as_shown: BTreeSet<usize> = (0..again.len()).filter(|&i| as_shown(again[i])).collect();
         unchecked.extend(not);
         for (i, w) in all.iter().enumerate() {
             let read: Vec<(usize, &TableColumn)> =
@@ -588,6 +593,7 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
                     rows: n,
                     columns: columns.iter().map(|c| c.column.name.clone()).collect(),
                     cells: read.iter().map(|(c, _)| e.orig[*c].clone()).collect(),
+                    as_shown: as_shown.clone(),
                     text_in: facts.text_in.clone(),
                 };
                 (f.check_reading(&t.table, w, &columns), Expect::Same(Box::new(same)))

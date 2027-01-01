@@ -31,9 +31,10 @@
 
 use crate::connect::{self, Conn, db_error, not_waited};
 use crate::query::{Item, Read, item};
-use crate::session::{Io, Next, Served, Watched, ends_session};
+use crate::session::{Io, Next, Served, TextSize, Watched, ends_session};
 use datarig_core::driver::{AppliedStep, ApplyError, ApplyFailure, ApplyTx, DbError, DbEvent};
-use datarig_core::edit::{Expect, Step};
+use datarig_core::edit::{Expect, Same, Step};
+use std::collections::BTreeMap;
 
 /// The session's transactions, lock wait, counts, implicit transactions and `ANSI_WARNINGS`,
 /// read before an Apply.
@@ -96,25 +97,68 @@ async fn before(conn: &mut Conn) -> Result<Before, tiberius::error::Error> {
     })
 }
 
-/// Runs one step, unless the run is stopped first: the rows of its first result set (a check,
-/// a read of the table's columns), or the one count the server gave (a write); with the names
-/// of the first result set's columns (none for a write).
-async fn run_step(conn: &mut Conn, io: &Io, step: &Step) -> Result<(u64, Vec<String>), Stop> {
+/// What one step came to.
+#[derive(Default)]
+struct Ran {
+    /// The rows of its first result set (a check, a read of the table's columns), or the one count the server gave
+    /// (a write).
+    count: u64,
+    /// The names of the first result set's columns (none for a write).
+    names: Vec<String>,
+    /// Of a check that reads values again, the columns with a value that looks other than it was read, each with
+    /// whether one of the two is the beginning of the other.
+    differ: BTreeMap<usize, bool>,
+}
+
+impl Ran {
+    /// A row of a check that reads values again.
+    fn compare(&mut self, same: &Same, row: &[Option<String>]) {
+        for i in 0..same.cells.len().max(row.len()) {
+            let (read, now) = (same.cells.get(i), row.get(i));
+            if read == now {
+                continue;
+            }
+            let begins = match (read, now) {
+                (Some(Some(read)), Some(Some(now))) => now.starts_with(&**read) || read.starts_with(&**now),
+                _ => false,
+            };
+            *self.differ.entry(i).or_insert(true) &= begins;
+        }
+    }
+
+    /// Why the values that [`Ran::differ`] names look other than those of `same`, in a session that sends as much
+    /// of a value as `size` says: changed, unless each may be only cut.
+    fn looks_other(&self, same: &Same, size: TextSize) -> ApplyError {
+        let cut = |(i, begins): (&usize, &bool)| *begins && (size != TextSize::Whole || same.as_shown.contains(i));
+        match self.differ.iter().all(cut) {
+            true => ApplyError::Settings { settings: vec!["TEXTSIZE".into()] },
+            false => ApplyError::Count { got: 0 },
+        }
+    }
+}
+
+/// Runs one step, unless the run is stopped first.
+async fn run_step(conn: &mut Conn, io: &Io, step: &Step) -> Result<Ran, Stop> {
     let mut stream = match io.watched(conn.simple_query_unlimited(&*step.sql)).await {
         Watched::Done(Ok(stream)) => stream,
         Watched::Done(Err(e)) => return Err(Stop::Failed(e)),
         Watched::Stopped => return Err(Stop::Cancel),
     };
-    let (mut rows, mut sets, mut names) = (0u64, 0u32, Vec::new());
+    let (mut ran, mut sets) = (Ran::default(), 0u32);
     loop {
         match item(io, &mut stream).await {
             Read::Got(Item::Set(columns)) => {
                 if sets == 0 {
-                    names = columns.into_iter().map(|c| c.name).collect();
+                    ran.names = columns.into_iter().map(|c| c.name).collect();
                 }
                 sets += 1;
             }
-            Read::Got(Item::Row(_)) if sets == 1 => rows += 1,
+            Read::Got(Item::Row(row)) if sets == 1 => {
+                ran.count += 1;
+                if let Expect::Same(same) = &step.expect {
+                    ran.compare(same, &row);
+                }
+            }
             Read::Got(Item::Row(_)) => {}
             Read::Got(Item::End) => break,
             Read::Stopped => return Err(Stop::Cancel),
@@ -122,10 +166,8 @@ async fn run_step(conn: &mut Conn, io: &Io, step: &Step) -> Result<(u64, Vec<Str
         }
     }
     match (&step.expect, stream.take_counts().as_slice()) {
-        (Expect::Rows(_) | Expect::Same(_) | Expect::Columns(_) | Expect::Zone(_) | Expect::Triggers, _) => {
-            Ok((rows, names))
-        }
-        (Expect::Affected(_), [n]) => Ok((*n, Vec::new())),
+        (Expect::Rows(_) | Expect::Same(_) | Expect::Columns(_) | Expect::Zone(_) | Expect::Triggers, _) => Ok(ran),
+        (Expect::Affected(_), [n]) => Ok(Ran { count: *n, ..Ran::default() }),
         (Expect::Affected(_), counts) => Err(Stop::Counts(counts.to_vec())),
     }
 }
@@ -141,12 +183,6 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
     }
     if s.tx_open() {
         answer(s, Err(fail(None, DbError::TxWouldRollBack)));
-        return Next::Wait;
-    }
-    // Never written for this engine ([`EditSql::reads_again`](datarig_core::edit::EditSql::reads_again)): its rows
-    // alone would be counted, and a changed value taken for the one read.
-    if steps.iter().any(|s| matches!(s.expect, Expect::Same(_))) {
-        answer(s, Err(fail(None, DbError::NotSupported)));
         return Next::Wait;
     }
     if steps.is_empty() {
@@ -184,18 +220,25 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
             break;
         }
         match run_step(&mut s.conn, &s.io, step).await {
-            Ok((count, _)) if step.expect == Expect::Triggers && count > 0 => {
+            Ok(ran) if step.expect == Expect::Triggers && ran.count > 0 => {
                 failure = Some(fail(None, DbError::ApplyTriggers));
             }
-            Ok((count, _)) if count != step.expect.count() => {
-                failure = Some(ApplyFailure { step: Some(i), why: ApplyError::Count { got: count } });
+            Ok(ran) if ran.count != step.expect.count() => {
+                failure = Some(ApplyFailure { step: Some(i), why: ApplyError::Count { got: ran.count } });
+            }
+            Ok(ran) if !ran.differ.is_empty() => {
+                let why = match &step.expect {
+                    Expect::Same(same) => ran.looks_other(same, s.io.textsize),
+                    _ => ApplyError::Count { got: 0 },
+                };
+                failure = Some(ApplyFailure { step: Some(i), why });
             }
             // The table the name reaches here has other columns than the rows were found the
             // same in.
-            Ok((_, got)) if matches!(step.expect, Expect::Columns(_)) && !step.expect.columns_are(&got) => {
-                failure = Some(ApplyFailure { step: Some(i), why: ApplyError::Columns { got } });
+            Ok(ran) if matches!(step.expect, Expect::Columns(_)) && !step.expect.columns_are(&ran.names) => {
+                failure = Some(ApplyFailure { step: Some(i), why: ApplyError::Columns { got: ran.names } });
             }
-            Ok((count, _)) => done.push(AppliedStep { count, ..AppliedStep::default() }),
+            Ok(ran) => done.push(AppliedStep { count: ran.count, ..AppliedStep::default() }),
             Err(Stop::Counts(counts)) => {
                 failure = Some(ApplyFailure { step: Some(i), why: ApplyError::Count { got: counts.iter().sum() } });
             }

@@ -1014,7 +1014,7 @@ fn the_time_zone_is_read_first_where_a_moment_takes_part() {
 #[test]
 fn each_value_is_compared_or_named() {
     use Inexact::*;
-    let kinds = [Approximate, Document, Geometry, Unknown, Opaque, Anew, Masked].map(Exactness::Inexact);
+    let kinds = [Approximate, Document, Geometry, InPart, Unknown, Opaque, Anew, Masked].map(Exactness::Inexact);
     for exact in kinds.into_iter().chain([Exactness::Exact]) {
         for (value, whole) in [(Some("1.5"), true), (Some("1.5"), false), (None, true)] {
             for delete in [false, true] {
@@ -1095,7 +1095,7 @@ fn plan_of_one(
 #[test]
 fn a_row_found_by_its_values_is_changed_only_when_every_value_is_compared() {
     use Inexact::*;
-    for exact in [Approximate, Document, Geometry, Unknown, Opaque, Anew, Masked].map(Exactness::Inexact) {
+    for exact in [Approximate, Document, Geometry, InPart, Unknown, Opaque, Anew, Masked].map(Exactness::Inexact) {
         for (value, whole) in [(Some("1.5"), true), (Some("1.5"), false), (None, true)] {
             // An edit of another column, and a delete.
             for set in [Some(1), None] {
@@ -1165,6 +1165,7 @@ fn a_value_read_again_in_part_is_named() {
     let kinds = [
         (Exactness::Inexact(Inexact::Approximate), Unchecked::Rounded),
         (Exactness::Inexact(Inexact::Unknown), Unchecked::AsShown),
+        (Exactness::Inexact(Inexact::InPart), Unchecked::AsShown),
     ];
     for (exact, why) in kinds {
         for whole in [true, false] {
@@ -1183,6 +1184,8 @@ fn a_value_read_again_in_part_is_named() {
                     zone: None,
                 };
                 let got = plan(&t, &b, &again, &facts);
+                // Of a type that is never shown whole that holds for each value.
+                let whole = whole && exact != Exactness::Inexact(Inexact::InPart);
                 if !whole && !key && why == Unchecked::AsShown {
                     assert_eq!(got, Err(PlanError::Doubt { row: 4, column: 2, why }));
                     continue;
