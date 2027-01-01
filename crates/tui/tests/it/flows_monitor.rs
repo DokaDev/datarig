@@ -2152,7 +2152,7 @@ fn select(h: &mut Harness, id: i64) {
 }
 
 /// The usual PostgreSQL sessions in the Sessions view, session `id` selected.
-fn pg_selected(id: i64) -> Harness {
+pub(crate) fn pg_selected(id: i64) -> Harness {
     let mut h = sessions_on(Harness::connected(Lang::En), pg_format(), rows());
     select(&mut h, id);
     h

@@ -1097,8 +1097,12 @@ impl GridState {
         if x < self.gutter_x.0 || x >= self.gutter_x.1 {
             return None;
         }
-        let r = self.row_at(y)?;
-        (r < self.window(total).end).then_some(r)
+        self.drawn_row(y, total)
+    }
+
+    /// The row on screen line `y`, as drawn last, whatever stands there.
+    pub fn drawn_row(&self, y: u16, total: usize) -> Option<usize> {
+        self.row_at(y).filter(|r| *r < self.window(total).end)
     }
 
     /// The column whose sort zone is at (x, y), as drawn last (only a table tab's grid has
