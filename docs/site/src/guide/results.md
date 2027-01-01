@@ -280,9 +280,10 @@ the pointer as the grid's do, and the inspector shows its row. It is read only a
 deep: a key that changes a row, or `K` again, says how to open it in a tab instead. The leader keys
 and the command line copy its cell as TSV (`Space r y t`, `:copy tsv selection`) and say so for any
 other copy; what acts on the outer rows (their filter, sort, columns, pages, export or changes, the
-action menu) says to close the peek first. A right click on the results closes it and opens the
-outer grid's menu. It also closes when the focus leaves the grid, another tab is shown, the outer
-rows change, or the results pane no longer has room for it.
+action menu) says to close the peek first. A right click in the peek opens a menu for the row there:
+view or copy it, open the peek's rows in a tab, read them again, close the peek. A right click on the
+results outside of it closes it and opens the outer grid's menu. It also closes when the focus leaves
+the grid, another tab is shown, the outer rows change, or the results pane no longer has room for it.
 
 The rows are read on the tab's own session, as a count is, never as a run: the tab's result and its
 pages stay as they are, and inside the tab's transaction the peek sees its changes. The read goes
