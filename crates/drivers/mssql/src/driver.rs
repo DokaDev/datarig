@@ -77,7 +77,7 @@ impl Driver for MssqlDriver {
             let target = Target::of(&cfg).map_err(PingError::Failed)?;
             let start = Instant::now();
             let attempt = async {
-                let LoggedIn { mut conn, encryption } =
+                let LoggedIn { mut conn, encryption, .. } =
                     connect::login(&target, dialer.as_ref(), "datarig-test").await.map_err(|(e, _)| e)?;
                 let read = connect::facts(&mut conn).await;
                 let _ = conn.close().await;
@@ -129,7 +129,7 @@ async fn run_session(
         target.database = db;
     }
     let open = async {
-        let LoggedIn { mut conn, encryption } =
+        let LoggedIn { mut conn, wire, encryption } =
             connect::login(&target, opts.dialer.as_ref(), &opts.application_name).await?;
         let settled = async {
             let (facts, _, own) = connect::facts(&mut conn).await?;
@@ -152,14 +152,14 @@ async fn run_session(
             Ok::<_, DbError>((facts, context, own))
         };
         match settled.await {
-            Ok((facts, context, own)) => Ok((conn, encryption, facts, context, own)),
+            Ok((facts, context, own)) => Ok((conn, wire, encryption, facts, context, own)),
             Err(error) => {
                 let _ = conn.close().await;
                 Err((error, false))
             }
         }
     };
-    let (conn, encryption, facts, context, own) = match tokio::time::timeout(CONNECT_GUARD, open).await {
+    let (conn, wire, encryption, facts, context, own) = match tokio::time::timeout(CONNECT_GUARD, open).await {
         Ok(Ok(opened)) => opened,
         Ok(Err((error, auth))) => return failed(error, auth),
         Err(_) => return failed(DbError::NoAnswer(CONNECT_GUARD), false),
@@ -182,7 +182,7 @@ async fn run_session(
         let _ = events.send(DbEvent::ValuesAsOpened(true));
         let _ = events.send(DbEvent::SessionQuery { request: None, sql: own.there });
     }
-    let mut served = Served::new(conn, events, rx, opts.page_size, &canceller, target.database.clone());
+    let mut served = Served::new(conn, wire, events, rx, opts.page_size, &canceller, target.database.clone());
     served.read_only = opts.read_only;
     served.own = own.session;
     drop(canceller);

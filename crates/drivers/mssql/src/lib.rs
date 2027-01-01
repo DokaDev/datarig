@@ -29,5 +29,6 @@ mod session;
 mod target;
 pub mod tls;
 mod values;
+mod wire;
 
 pub use driver::MssqlDriver;

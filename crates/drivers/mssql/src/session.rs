@@ -47,6 +47,7 @@
 
 use crate::connect::{Conn, db_error, not_waited};
 use crate::engine::capabilities;
+use crate::wire::Wire;
 use crate::{apply, import, meta, own, query};
 use datarig_core::driver::{
     CancelMark, Canceller, DbCommand, DbError, DbEvent, OwnSession, ServerEnd, Session, SessionRole, TxOutcome,
@@ -100,6 +101,8 @@ pub(crate) fn session(role: SessionRole, tx: UnboundedSender<DbCommand>, cancell
 /// result stream borrowing the connection leaves the rest usable.
 pub(crate) struct Served {
     pub(crate) conn: Conn,
+    /// The stream under it.
+    pub(crate) wire: Wire,
     pub(crate) io: Io,
     /// The database the profile names (empty: the login's default one).
     pub(crate) database: String,
@@ -261,6 +264,7 @@ impl Io {
 impl Served {
     pub(crate) fn new(
         conn: Conn,
+        wire: Wire,
         events: UnboundedSender<DbEvent>,
         rx: UnboundedReceiver<DbCommand>,
         page: usize,
@@ -284,7 +288,7 @@ impl Served {
             levels: 0,
             begun_levels: None,
         };
-        Self { conn, io, database, read_only: false, own: None }
+        Self { conn, wire, io, database, read_only: false, own: None }
     }
 
     /// Before statement `sql` of the user's is sent: the session's `TEXTSIZE` is not known from
@@ -767,9 +771,17 @@ pub(crate) async fn serve(mut s: Served, role: SessionRole) {
         let cmd = match std::mem::replace(&mut next, Next::Wait) {
             Next::Serve(cmd) => cmd,
             Next::End => break,
-            Next::Wait => match s.io.recv().await {
-                Some(cmd) => cmd,
-                None => break,
+            // Nothing is asked of the server now: when it closes the connection, that is said at once.
+            Next::Wait => tokio::select! {
+                biased;
+                () = s.wire.closed() => {
+                    s.io.send(DbEvent::Lost { error: DbError::Closed });
+                    break;
+                }
+                cmd = s.io.recv() => match cmd {
+                    Some(cmd) => cmd,
+                    None => break,
+                },
             },
         };
         if cmd.cancelled_before_start(&s.io.mark, &s.io.events) {

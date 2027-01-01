@@ -1,5 +1,5 @@
 use super::*;
-use crate::connect::{self, Conn};
+use crate::connect::{self, LoggedIn};
 use crate::session::MssqlCanceller;
 use crate::target::Target;
 use datarig_core::driver::SessionRole;
@@ -28,20 +28,20 @@ fn server(var: &str) -> Option<ConnectionConfig> {
     })
 }
 
-async fn login(target: &Target, name: &str) -> Conn {
-    connect::login(target, None, name).await.map_err(|(e, _)| e).expect("a login").conn
+async fn login(target: &Target, name: &str) -> LoggedIn {
+    connect::login(target, None, name).await.map_err(|(e, _)| e).expect("a login")
 }
 
 /// A monitor session at `target`, and the ends of its channels, which keep it open.
 async fn monitor(
     target: &Target,
 ) -> (Served, UnboundedReceiver<DbEvent>, UnboundedSender<DbCommand>, Arc<MssqlCanceller>) {
-    let mut conn = login(target, "zz-mon-limit").await;
+    let LoggedIn { mut conn, wire, .. } = login(target, "zz-mon-limit").await;
     connect::settle(&mut conn, SessionRole::Monitor, None, &[]).await.expect("its options");
     let (events, seen) = unbounded_channel();
     let (commands, rx) = unbounded_channel();
     let canceller = Arc::new(MssqlCanceller::new());
-    (Served::new(conn, events, rx, 100, &canceller, String::new()), seen, commands, canceller)
+    (Served::new(conn, wire, events, rx, 100, &canceller, String::new()), seen, commands, canceller)
 }
 
 /// Against a real server (`DATARIG_TEST_MSSQL_URL`, see `tests/integration_mssql.rs`): no read of
@@ -119,13 +119,13 @@ async fn half_of_a_pair_in_another_sessions_statement_fails_no_read() {
     // `statement`, padded so that the first half of the pair after it is unit 257.
     let cut = |statement: &str| format!("{statement} /*{}\u{1F600}*/", "a".repeat(256 - statement.len() - 3));
     let idle_text = cut("SELECT 1");
-    let mut idle = login(&target, "zz-mon-idle").await;
+    let mut idle = login(&target, "zz-mon-idle").await.conn;
     idle.simple_query(idle_text.as_str()).await.expect("sent").into_results().await.expect("run");
     let running_text = cut("WAITFOR DELAY '00:00:30'");
     let broken = "DECLARE @s nvarchar(99) = N'WAITFOR DELAY ''00:00:30'' --' + NCHAR(55357) + N'z'; EXEC (@s)";
     let mut runs = Vec::new();
     for (name, sql) in [("zz-mon-running", running_text.clone()), ("zz-mon-broken", broken.to_string())] {
-        let mut conn = login(&target, name).await;
+        let mut conn = login(&target, name).await.conn;
         runs.push(tokio::spawn(async move {
             let _ = conn.simple_query(sql).await.expect("sent").into_results().await;
         }));
