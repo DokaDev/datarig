@@ -2033,7 +2033,7 @@ async fn manual_commit_keeps_a_write_to_itself_until_it_is_committed() {
         &format!("CREATE TABLE {t} (id int PRIMARY KEY) INSERT INTO {t} VALUES (1), (2), (3)"),
     )
     .await;
-    let committed = format!("SELECT COUNT(*) FROM {t} WITH (READPAST)");
+    let committed = format!("SELECT COUNT(*) FROM {t} WITH (READPAST, REPEATABLEREAD)");
     let profile = ConnectionConfig {
         name: "it-mssql-manual".into(),
         driver: "sqlserver".into(),
@@ -2663,7 +2663,8 @@ async fn a_write_whose_answer_is_lost_is_not_known() {
             key(&mut app, KeyCode::Enter);
             pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
             let written = async || {
-                let rows = format!("SELECT CAST(COUNT(*) AS varchar(9)) FROM dbo.{p}{t} WITH (READPAST)");
+                let rows =
+                    format!("SELECT CAST(COUNT(*) AS varchar(9)) FROM dbo.{p}{t} WITH (READPAST, REPEATABLEREAD)");
                 first_value(&url, &rows).await == Ok(Some("1".into()))
             };
             let sql = format!("WAITFOR DELAY '00:00:01.500'; INSERT INTO dbo.{p}{t} VALUES (1)");
