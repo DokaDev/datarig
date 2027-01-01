@@ -958,6 +958,10 @@ fn the_time_zone_is_read_first_where_a_moment_takes_part() {
     keyed_by.columns[0].as_mut().unwrap().kind = ValueKind::TimestampTz;
     let mut other = keyed();
     other.columns[1].as_mut().unwrap().kind = ValueKind::TimestampTz;
+    // Computed at each read, perhaps from a moment that the result does not show; not one that is stored.
+    let [mut computed, mut stored] = [keyed(), keyed()];
+    computed.columns[1].as_mut().unwrap().column.fill = ColumnFill::Virtual("ts".into());
+    stored.columns[1].as_mut().unwrap().column.fill = ColumnFill::Stored("ts".into());
     let edit = |c: usize| {
         let mut b = EditBatch::new();
         b.set(&[(4, c)], &text("2"), orig);
@@ -979,6 +983,9 @@ fn the_time_zone_is_read_first_where_a_moment_takes_part() {
         (&other, edit(1), true),
         (&other, edit(2), false),
         (&other, delete(), true),
+        (&computed, delete(), true),
+        (&computed, edit(2), false),
+        (&stored, delete(), false),
         (&other, add(text("a")), true),
         (&other, add(Value::Null), false),
     ];
@@ -1150,33 +1157,42 @@ fn a_row_whose_key_is_null_is_found_by_its_values() {
 }
 
 /// A format that reads values again compares what is shown of one that was not read whole, and says that it is less
-/// than the value. Without a key that is a doubt which row it is.
+/// than the value. Without a key that is a doubt which row it is; not for a number that the server rounds, as a row
+/// that differs in the digits left out is shown the same.
 #[test]
 fn a_value_read_again_in_part_is_named() {
-    for whole in [true, false] {
-        for (t, key) in [(keyed(), true), (by_values(Duplicates::Refuse), false)] {
-            let mut b = EditBatch::new();
-            b.delete(&[4], orig);
-            let facts = Facts {
-                class: &|_, _, _| None,
-                whole: &|_, c| whole || c != 2,
-                matches: &BTreeMap::from([(4, 1)]),
-                choices: &BTreeMap::new(),
-                invalid: &BTreeSet::new(),
-                text_in: None,
-                invalid_for: b.revision(),
-                zone: None,
-            };
-            let got = plan(&t, &b, &crate::edit::sql::Postgres, &facts);
-            if !whole && !key {
-                assert_eq!(got, Err(PlanError::Doubt { row: 4, column: 2, why: Unchecked::AsShown }));
-                continue;
+    let again = crate::edit::sql::MariaDb;
+    let kinds = [
+        (Exactness::Inexact(Inexact::Approximate), Unchecked::Rounded),
+        (Exactness::Inexact(Inexact::Unknown), Unchecked::AsShown),
+    ];
+    for (exact, why) in kinds {
+        for whole in [true, false] {
+            for (mut t, key) in [(keyed(), true), (by_values(Duplicates::Refuse), false)] {
+                t.columns[2].as_mut().unwrap().exact = exact;
+                let mut b = EditBatch::new();
+                b.delete(&[4], orig);
+                let facts = Facts {
+                    class: &|_, _, _| None,
+                    whole: &|_, c| whole || c != 2,
+                    matches: &BTreeMap::from([(4, 1)]),
+                    choices: &BTreeMap::new(),
+                    invalid: &BTreeSet::new(),
+                    text_in: None,
+                    invalid_for: b.revision(),
+                    zone: None,
+                };
+                let got = plan(&t, &b, &again, &facts);
+                if !whole && !key && why == Unchecked::AsShown {
+                    assert_eq!(got, Err(PlanError::Doubt { row: 4, column: 2, why }));
+                    continue;
+                }
+                let p = got.unwrap();
+                let Expect::Same(same) = &p.steps[0].expect else { panic!("{:?}", p.steps) };
+                assert_eq!(same.columns, ["score"]);
+                let want = if whole { BTreeSet::new() } else { BTreeSet::from([(2, why)]) };
+                assert_eq!(p.unchecked, want, "{exact:?} {whole} {key}");
             }
-            let p = got.unwrap();
-            let Expect::Same(same) = &p.steps[0].expect else { panic!("{:?}", p.steps) };
-            assert_eq!(same.columns, ["score"]);
-            let want = if whole { BTreeSet::new() } else { BTreeSet::from([(2, Unchecked::AsShown)]) };
-            assert_eq!(p.unchecked, want, "{whole} {key}");
         }
     }
 }

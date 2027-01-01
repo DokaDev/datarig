@@ -802,9 +802,9 @@ the row was changed.
 
 | Database | What is checked |
 |---|---|
-| PostgreSQL | Every column, whatever its type. A type that does not compare exactly is read again, with the row locked, and compared with what the result shows. |
+| PostgreSQL, MySQL, MariaDB | Every column, whatever its type. A type that does not compare exactly is read again, with the row locked, and compared with what the result shows. |
 | SQLite | Every column, whatever its type. Values that are shown alike are told apart, such as bytes and the text `0xC9A1`. |
-| MySQL, MariaDB, SQL Server | Columns that compare exactly (see above), and whether any other column became NULL or was it. **A newer value in one of the others is overwritten.** |
+| SQL Server | Columns that compare exactly (see above), and whether any other column became NULL or was it. **A newer value in one of the others is overwritten.** |
 
 What is not checked is said before the changes are applied: the question begins with "Not checked:
 2 columns", or "Not fully checked: 2 columns" if some are checked in part, and the Changes tab names the
@@ -818,8 +818,16 @@ columns with the reason. Besides the types above these are:
 
 Some changes cannot be seen:
 
-- **A value that looks the same.** On PostgreSQL a changed value is noticed when the result would show
-  it in another way. One that would look the same is taken for the one you read.
+- **A value that looks the same.** On PostgreSQL, MySQL and MariaDB a changed value of a type that does
+  not compare exactly is noticed when the result would show it in another way. One that would look the
+  same is taken for the one you read.
+- **`FLOAT` on MySQL and MariaDB.** The server shows about six digits of it: 1234567 and 1234569 are both
+  shown as 1234570, so a change from one to the other is not noticed. The Changes tab says so for each
+  `FLOAT` column.
+- **Values that are not shown whole on MySQL and MariaDB**, such as text that was read in another
+  character set (`SET NAMES latin1`), or a `TIMESTAMP` in a time zone with daylight saving. The same goes
+  for a `TIMESTAMP` when you changed the session's time zone after the query ran. What is shown is
+  compared, and the Changes tab names these columns too.
 - **Long values on SQLite.** Of bytes over 1 MiB, and of a text over 524,288 characters, the length and
   64 pieces spread over the value are compared: a change between them that keeps the length is not
   noticed. Of a text over 32 KiB with a NUL character in it, only what is before the first one may be
@@ -828,11 +836,14 @@ Some changes cannot be seen:
   that you change in the same Apply, the trigger's value may be overwritten, or the Apply may say that
   the row was changed since it was read. Apply such rows one after the other.
 
-#### Settings of a PostgreSQL session
+#### Settings of the session
 
-A few types are written by settings of the session, such as `money` or a range of times. If you changed
+On PostgreSQL a few types are written by settings of the session, such as `money` or a range of times. If you changed
 one of these settings after the query ran, datarig may say that it cannot tell whether a value was
-changed. Nothing is applied then. Run the query again.
+changed. Nothing is applied then. Run the query again. The same goes for the character set and the time
+zone of a MySQL or MariaDB session.
+
+On PostgreSQL also:
 
 - If the query calls a function, which may change `DateStyle` while it runs, and the session does not
   write dates in ISO form, a range of dates and the like are checked only as they are shown. The question
@@ -843,8 +854,9 @@ changed. Nothing is applied then. Run the query again.
 - A name such as a `regclass` is shown without its schema when `search_path` has it. If you changed
   `search_path` after the query ran, a value that became the same name in another schema is not noticed.
 
-On MySQL and MariaDB a `TIMESTAMP` is shown in the session's time zone. When such a value finds the
-row, is compared, set or added, the Apply first reads the session's time zone. If it is another one than
+On MySQL and MariaDB a `TIMESTAMP` is shown in the session's time zone, and so may be a virtual column that is
+computed from one. When such a value finds the row, is compared, set or added, the Apply first reads the
+session's time zone. If it is another one than
 when the rows were read, nothing is applied, as the same time would be another moment: run the query
 again. A connection that was opened again starts with its own time zone. A query with a `SET_VAR` hint may
 show its values in another time zone than the session's, so a row of its result is not found by a
@@ -861,9 +873,11 @@ checks every column of the result, also when you change just one of them, and ap
   when a row holds a text or bytes too long to be sent with the statement (about 250 KB for all of its
   values together);
 - you changed more rows that look the same than there are now: two changes would go to one row;
-- a column cannot be compared: "may be another row by now". On MySQL, MariaDB and SQL Server that is
-  every row with a value in a column that does not compare exactly, such as a floating-point number. On
-  SQL Server it is also a masked column, and on SQLite a value that is compared in parts only.
+- a column cannot be compared: "may be another row by now". On SQL Server that is every row with a
+  value in a column that does not compare exactly, such as a floating-point number, or with a masked
+  column. On SQLite it is a value that is compared in parts only, and on MySQL and MariaDB one that is
+  not shown whole. A `FLOAT` that is only rounded is no reason: a row that differs in nothing else is
+  shown just the same.
 
 Add the table's key to the `SELECT`, or write the `UPDATE` or `DELETE` yourself. A column that the
 result does not show cannot be checked: select every column to be sure that it is the row you mean.

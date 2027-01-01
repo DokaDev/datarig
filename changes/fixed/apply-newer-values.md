@@ -10,9 +10,9 @@
   datarig says why.
 - SQLite: a row whose primary key is NULL is checked in the same way, as several rows may have such a key. If a very
   long value is compared in parts only, the Changes tab now says so.
-- MySQL, MariaDB and SQL Server do not check some types yet, such as floating-point numbers and JSON. datarig now says
-  before the changes are applied how many columns are not checked, and the Changes tab names them. A value that became
-  NULL, or was NULL when it was read, is noticed on every database.
+- SQL Server does not check some types yet, such as floating-point numbers and XML. datarig now says before the changes
+  are applied how many columns are not checked, and the Changes tab names them. A value that became NULL, or was NULL
+  when it was read, is noticed on every database.
 - SQL Server and MariaDB: a row with a computed column such as `GETDATE()` or `NOW()` can be deleted. Before, datarig
   always said that the row had been changed.
 - SQL Server: a masked column no longer keeps you from changing or deleting a row.

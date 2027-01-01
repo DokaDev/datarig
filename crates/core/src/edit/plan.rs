@@ -20,7 +20,7 @@ use super::batch::{Counts, Draft, EditBatch, RowEdit};
 use super::sql::{EditSql, Exactness, Inexact, Scope, Value};
 use super::target::{ColumnReason, Duplicates, EditTarget, Identity, TableColumn, TableRef, Write};
 use crate::driver::structure::TriggerEvent;
-use crate::driver::{Cell, StorageClass, TextStyle};
+use crate::driver::{Cell, SessionValues, StorageClass, TextStyle};
 use crate::engine::Why;
 use crate::sql::dialect::Language;
 use crate::sql::lexer::{Tok, Token, lex_in};
@@ -108,9 +108,18 @@ pub struct Same {
     pub columns: Vec<String>,
     /// The value of each as the result read it.
     pub cells: Vec<Cell>,
-    /// The settings that the result's dates and intervals were written in, where the server writes them
-    /// ([`Facts::text_in`]): the values are read again in the same.
-    pub text_in: Option<TextStyle>,
+    /// The settings that the values were written in ([`Facts::text_in`]).
+    pub text_in: Option<WrittenIn>,
+}
+
+/// The settings of a session that decide how it writes a value, as they were when a result was read. A value that
+/// is read again under others may look different though nobody changed it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WrittenIn {
+    /// How a PostgreSQL server writes dates and intervals.
+    Style(TextStyle),
+    /// The time zone and the character set of a MySQL session's results.
+    Session(SessionValues),
 }
 
 /// What a statement is for.
@@ -158,6 +167,8 @@ pub enum Unchecked {
     NotWhole,
     /// It was not read whole; what is shown of it is compared.
     AsShown,
+    /// A floating-point number that the server rounds: what is shown is compared.
+    Rounded,
     /// It is too long for a statement.
     Long,
     /// It is that long that only parts of it are compared ([`EditSql::in_part`]).
@@ -169,13 +180,14 @@ pub enum Unchecked {
 impl Unchecked {
     /// Something of the value is compared, though not all of it.
     pub fn in_part(self) -> bool {
-        matches!(self, Self::Parts | Self::AsShown)
+        matches!(self, Self::Parts | Self::AsShown | Self::Rounded)
     }
 
     /// Whether it leaves a doubt which row it is that was found by its values. Not a value computed anew at each
-    /// read, which follows from the row's others.
+    /// read, which follows from the row's others, nor a rounded one: a row that differs in nothing but the digits
+    /// left out is shown the same.
     fn doubt(self) -> bool {
-        !matches!(self, Self::Anew)
+        !matches!(self, Self::Anew | Self::Rounded)
     }
 }
 
@@ -211,7 +223,11 @@ fn compared(
     let by_class = by_class();
     match by_class.is_empty() {
         false => Compared::By(by_class),
-        true if f.reads_again() => Compared::Again((!whole).then_some(Unchecked::AsShown)),
+        true if f.reads_again() => Compared::Again(match c.exact {
+            _ if whole => None,
+            Exactness::Inexact(Inexact::Approximate) => Some(Unchecked::Rounded),
+            _ => Some(Unchecked::AsShown),
+        }),
         true => Compared::Not(if whole { Unchecked::Kind } else { Unchecked::NotWhole }),
     }
 }
@@ -234,8 +250,8 @@ pub struct Facts<'a> {
     /// The storage class of the value as read of cell (row, column), shown as given, where the driver says it
     /// (SQLite): with it a value is compared that its text alone does not tell.
     pub class: &'a dyn Fn(usize, usize, &str) -> Option<StorageClass>,
-    /// The settings the server wrote the result's dates and intervals in, where it is known.
-    pub text_in: Option<&'a TextStyle>,
+    /// The settings the server wrote the result's values in, where it is known.
+    pub text_in: Option<WrittenIn>,
     /// For rows found by their values: how many rows of the table matched, as counted
     /// ([`count_statements`]).
     pub matches: &'a BTreeMap<usize, u64>,
@@ -572,7 +588,7 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
                     rows: n,
                     columns: columns.iter().map(|c| c.column.name.clone()).collect(),
                     cells: read.iter().map(|(c, _)| e.orig[*c].clone()).collect(),
-                    text_in: facts.text_in.cloned(),
+                    text_in: facts.text_in.clone(),
                 };
                 (f.check_reading(&t.table, w, &columns), Expect::Same(Box::new(same)))
             };
@@ -627,10 +643,14 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
 }
 
 /// The first change of `b` that finds, compares or sets a value which stands for a moment and is shown in the
-/// session's time zone.
+/// session's time zone. A column computed at each read may come from one, or from a number by the time zone
+/// (`FROM_UNIXTIME`), whatever its own type, and the result need not show that one.
 fn zoned(t: &EditTarget, b: &EditBatch) -> Option<Origin> {
     let zoned = |c: usize| {
-        t.columns.get(c).and_then(Option::as_ref).is_some_and(|c| c.kind == crate::driver::ValueKind::TimestampTz)
+        t.columns.get(c).and_then(Option::as_ref).is_some_and(|c| {
+            let computed = matches!(c.column.fill, crate::driver::structure::ColumnFill::Virtual(_));
+            c.kind == crate::driver::ValueKind::TimestampTz || computed
+        })
     };
     let (Identity::Key { columns: found, .. } | Identity::Values { columns: found, .. }) = &t.identity;
     let row = |e: &RowEdit| {

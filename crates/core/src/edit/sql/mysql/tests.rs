@@ -204,8 +204,9 @@ fn a_delete_inserts_and_one_of_several_rows() {
                 .to_string(),
         ]
     );
-    // The check has what does not compare exactly too, NULL here.
-    assert!(steps[0].ends_with(&format!("WHERE {} AND `w` <=> NULL FOR UPDATE NOWAIT", values(2))));
+    // The check reads what does not compare exactly.
+    assert!(steps[0].starts_with("SELECT `w` FROM "), "{}", steps[0]);
+    assert!(steps[0].ends_with(&format!("WHERE {} FOR UPDATE NOWAIT", values(2))));
 }
 
 #[test]

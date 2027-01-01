@@ -213,6 +213,7 @@
 "changes.unchecked_kind" = "새 값이 있는지 검사하지 않음: {columns} (이 타입의 값은 비교하지 않음)"
 "changes.unchecked_long" = "새 값이 있는지 검사하지 않음: {columns} (너무 김)"
 "changes.unchecked_as_shown" = "새 값이 있는지 보이는 만큼만 검사함: {columns} (전부 표시되지 않음)"
+"changes.unchecked_rounded" = "새 값이 있는지 보이는 만큼만 검사함: {columns} (서버가 반올림해서 보여 줌)"
 "changes.unchecked_parts" = "새 값이 있는지 일부만 검사함: {columns} (너무 김)"
 "changes.unchecked_masked" = "새 값이 있는지 검사하지 않음: {columns} (서버가 가려서 보여 줌)"
 "changes.unchecked_not_whole" = "새 값이 있는지 검사하지 않음: {columns} (전부 읽지 않음)"

@@ -8,7 +8,7 @@
 
 use datarig_core::driver::{
     AppliedStep, ApplyError, ApplyFailure, ApplyTx, Cell, ColumnMeta, ConnectOptions, DbCommand, DbError, DbEvent,
-    Driver, EditFormat, KeyCatalog, MySqlEdit, PagingMode, Session, SessionRole, TxRule, TxStep,
+    Driver, EditFormat, KeyCatalog, MySqlEdit, PagingMode, Session, SessionRole, SessionValues, TxRule, TxStep,
 };
 use datarig_core::edit::{self, Choice, EditBatch, EditTarget, Expect, Facts, Plan, PlanError, Value};
 use datarig_core::engine::{Fact, ServerFacts};
@@ -260,6 +260,8 @@ struct Editing {
     format: Box<dyn edit::EditSql>,
     /// The time zone the session read them in.
     zone: Option<String>,
+    /// What the session wrote the rows in.
+    text_in: Option<edit::WrittenIn>,
 }
 
 impl Editing {
@@ -274,8 +276,11 @@ impl Editing {
         // session and this one found their server to be.
         let Fact::Known(rules) = c.dialect.engine().spec().edit else { panic!("the engine takes edits") };
         target.choice_on(rules.duplicates_choice(structure_by.as_deref(), c.facts.as_deref(), f), f);
-        let zone = c.rows("SELECT @@SESSION.time_zone").await[0][0].clone();
-        Editing { target, rows, format, zone }
+        let written = c.rows("SELECT @@SESSION.time_zone, IFNULL(@@SESSION.character_set_results, 'binary')").await;
+        let [Some(time_zone), Some(charset)] = &written[0][..] else { panic!("{written:?}") };
+        let values = SessionValues { time_zone: time_zone.clone(), charset: charset.clone() };
+        let zone = Some(time_zone.clone());
+        Editing { target, rows, format, text_in: Some(edit::WrittenIn::Session(values)), zone }
     }
 
     fn orig(&self) -> impl Fn(usize) -> Vec<Cell> + '_ {
@@ -307,7 +312,7 @@ impl Editing {
                 matches: &matches,
                 choices: &choices,
                 invalid: &BTreeSet::new(),
-                text_in: None,
+                text_in: self.text_in.clone(),
                 invalid_for: b.revision(),
                 zone: self.zone.as_deref(),
             },
@@ -1167,7 +1172,340 @@ async fn a_row_whose_virtual_column_changes_by_itself_is_deleted() {
     let plan = e.plan(&mut c, &b, &[]).await;
     use edit::Unchecked::Anew;
     assert_eq!(plan.unchecked.iter().copied().collect::<Vec<_>>(), [(3, Anew), (4, Anew)]);
-    assert!(plan.steps[0].sql.contains("`twice`"), "{}", plan.steps[0].sql);
+    // After the time zone, on which such a column may depend.
+    assert!(matches!(plan.steps[0].expect, Expect::Zone(_)), "{}", plan.steps[0].sql);
+    assert!(plan.steps[1].sql.contains("`twice`"), "{}", plan.steps[1].sql);
     c.apply(plan.steps, ApplyTx::Commit).await.expect("nobody changed the row");
     assert_eq!(cells(&c.rows(&format!("SELECT id FROM {}", t.q())).await), [[Some("2")]]);
+}
+
+/// A type, a value of it, another one and one that only looks like it (or compares as equal to it), and whether
+/// MySQL and MariaDB have the type.
+type Sample = (&'static str, &'static str, &'static str, &'static str, bool, bool);
+
+const SAMPLES: &[Sample] = &[
+    ("INT", "7", "8", "8", true, true),
+    ("BIGINT UNSIGNED", "18446744073709551615", "1", "18446744073709551614", true, true),
+    ("DECIMAL(6,2)", "1.50", "2", "1.51", true, true),
+    ("FLOAT", "0.1", "0.2", "0.1001", true, true),
+    ("DOUBLE", "0.1e0 + 0.2e0", "0.3e0", "0.3e0", true, true),
+    ("BIT(3)", "b'101'", "b'1'", "b'100'", true, true),
+    ("YEAR", "2026", "2025", "2025", true, true),
+    ("DATE", "'2026-01-02'", "'2026-01-03'", "'2026-01-03'", true, true),
+    ("TIME(3)", "'-10:00:00.5'", "'10:00:00.5'", "'-10:00:00.501'", true, true),
+    ("DATETIME(6)", "'2026-01-02 03:04:05.6'", "'2026-01-02'", "'2026-01-02 03:04:05.600001'", true, true),
+    ("TIMESTAMP(6)", "'2026-01-02 03:04:05.6'", "'2026-01-02'", "'2026-01-02 03:04:05.600001'", true, true),
+    ("CHAR(5)", "'ab'", "'x'", "'AB'", true, true),
+    ("VARCHAR(20)", "'ab'", "'x'", "'ab '", true, true),
+    ("TINYTEXT", "'ab'", "'x'", "'AB'", true, true),
+    ("TEXT", "'ab'", "'x'", "'AB'", true, true),
+    ("MEDIUMTEXT", "'ab'", "'x'", "'AB'", true, true),
+    ("LONGTEXT", "'ab'", "'x'", "'AB'", true, true),
+    ("VARCHAR(20) CHARACTER SET sjis", "_utf8mb4 X'E38182'", "'x'", "_utf8mb4 X'E38184'", true, true),
+    ("VARCHAR(20) CHARACTER SET gbk", "_utf8mb4 X'E4B8AD'", "'x'", "_utf8mb4 X'E59BBD'", true, true),
+    ("VARCHAR(20) CHARACTER SET euckr", "_utf8mb4 X'EAB080'", "'x'", "_utf8mb4 X'EB8298'", true, true),
+    ("VARCHAR(20) CHARACTER SET latin2", "'a'", "'x'", "'A'", true, true),
+    ("BINARY(4)", "X'61'", "X'62'", "X'6100000A'", true, true),
+    ("VARBINARY(8)", "X'61'", "X'62'", "X'6100'", true, true),
+    ("TINYBLOB", "X'61'", "X'62'", "X'6100'", true, true),
+    ("BLOB", "X'61'", "X'62'", "X'6100'", true, true),
+    ("MEDIUMBLOB", "X'61'", "X'62'", "X'6100'", true, true),
+    ("LONGBLOB", "X'61'", "X'62'", "X'6100'", true, true),
+    ("ENUM('a','b')", "'a'", "'b'", "'b'", true, true),
+    ("SET('a','b')", "'a,b'", "'b'", "'a'", true, true),
+    ("JSON", "'{\"a\": 1}'", "'[]'", "'{\"a\": \"1\"}'", true, true),
+    (
+        "POINT",
+        "ST_GeomFromText('POINT(1 2)')",
+        "ST_GeomFromText('POINT(1 3)')",
+        "ST_GeomFromText('POINT(2 1)')",
+        true,
+        true,
+    ),
+    (
+        "GEOMETRY",
+        "ST_GeomFromText('LINESTRING(0 0, 1 1)')",
+        "ST_GeomFromText('POINT(1 3)')",
+        "ST_GeomFromText('LINESTRING(1 1, 0 0)')",
+        true,
+        true,
+    ),
+    ("UUID", "'6ccd780c-baba-1026-9564-5b8c656024db'", "UUID()", "UUID()", false, true),
+    ("INET4", "'10.0.0.1'", "'10.0.0.2'", "'10.0.0.2'", false, true),
+    ("INET6", "'::1'", "'::2'", "'::ffff:10.0.0.1'", false, true),
+];
+
+/// Whatever the type of a column: a value that nobody changed is overwritten and its row deleted, and one that was
+/// changed since it was read is not, also when it became NULL or was it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_value_of_any_type_changed_since_it_was_read_is_never_overwritten() {
+    let Some(url) = url("a_value_of_any_type_changed_since_it_was_read_is_never_overwritten") else { return };
+    let maria = mariadb(&url).await;
+    let mut side = side(&url).await;
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    let mut wrong = Vec::new();
+    for (i, (ty, value, other, alike, ..)) in SAMPLES.iter().enumerate().filter(|(_, s)| if maria { s.5 } else { s.4 })
+    {
+        let cases = [
+            ("same", *value, None),
+            ("other", *value, Some(*other)),
+            ("alike", *value, Some(*alike)),
+            ("gone", *value, Some("NULL")),
+            ("come", "NULL", Some(*value)),
+            ("still NULL", "NULL", None),
+        ];
+        let ddl = format!("CREATE TABLE {{t}} (id INT PRIMARY KEY, v {ty} NULL)");
+        let rows = cases.iter().enumerate().flat_map(|(i, (_, from, _))| [(i, *from), (i + 10, *from)]);
+        let rows = rows.map(|(id, from)| format!("({id}, {from})")).collect::<Vec<_>>().join(", ");
+        let t = Table::make(&url, &format!("any{i}"), &[&ddl, &format!("INSERT INTO {{t}} VALUES {rows}")]).await;
+        let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {} ORDER BY id", t.q())).await;
+        for (i, (_, _, to)) in cases.iter().enumerate() {
+            if let Some(to) = to {
+                let sql = format!("UPDATE {} SET v = {to} WHERE id IN ({i}, {})", t.q(), i + 10);
+                side.query_drop(sql).await.unwrap();
+            }
+        }
+        for (i, (what, _, to)) in cases.iter().enumerate() {
+            for delete in [false, true] {
+                let row = if delete { i + cases.len() } else { i };
+                let mut b = EditBatch::new();
+                if delete {
+                    b.delete(&[row], e.orig());
+                } else {
+                    let shown = e.rows[0][1].clone().expect("a value");
+                    let set = if e.rows[row][1].is_none() { text(&shown) } else { Value::Null };
+                    b.set(&[(row, 1)], &set, e.orig());
+                }
+                let plan = e.plan(&mut c, &b, &[]).await;
+                assert!(plan.unchecked.is_empty(), "{ty}: {:?}", plan.unchecked);
+                // After the time zone, where that is read.
+                let check = plan.steps.iter().position(|s| !matches!(s.expect, Expect::Zone(_)));
+                let got = c.apply(plan.steps, ApplyTx::Commit).await.map(drop);
+                let changed = ApplyFailure { step: check, why: ApplyError::Count { got: 0 } };
+                let want = if to.is_some() { Err(changed) } else { Ok(()) };
+                if got != want {
+                    wrong.push(format!("{ty} {what} delete={delete}: {got:?}"));
+                }
+            }
+        }
+    }
+    side.disconnect().await.unwrap();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A row that no key finds may be gone, and another one there with the same values in what compares exactly: an
+/// edit of any column does not go to that one, nor a delete.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_row_is_never_changed_in_place_of_the_one_read() {
+    let Some(url) = url("another_row_is_never_changed_in_place_of_the_one_read") else { return };
+    let mut side = side(&url).await;
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    for set in [Some(1), Some(2), None] {
+        for gone in [false, true] {
+            let ddl = "CREATE TABLE {t} (a INT, b INT, d DOUBLE)";
+            let t = Table::make(&url, "other", &[ddl, "INSERT INTO {t} VALUES (1, 1, 0.1)"]).await;
+            let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {}", t.q())).await;
+            let mut b = EditBatch::new();
+            match set {
+                Some(column) => b.set(&[(0, column)], &text("7"), e.orig()),
+                None => b.delete(&[0], e.orig()),
+            };
+            let plan = e.plan(&mut c, &b, &[]).await;
+            if gone {
+                side.query_drop(format!("DELETE FROM {}", t.q())).await.unwrap();
+                side.query_drop(format!("INSERT INTO {} VALUES (1, 1, 0.2)", t.q())).await.unwrap();
+            }
+            let got = c.apply(plan.steps, ApplyTx::Commit).await.map(drop);
+            let changed = ApplyFailure { step: Some(0), why: ApplyError::Count { got: 0 } };
+            assert_eq!(got, if gone { Err(changed) } else { Ok(()) }, "set: {set:?}, gone: {gone}");
+        }
+    }
+    side.disconnect().await.unwrap();
+}
+
+/// A column computed from a `TIMESTAMP` at each read is shown in the session's time zone as well, whatever its type,
+/// and the result need not show the `TIMESTAMP`: a row found by it is changed only in the zone it was read in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_found_by_a_column_computed_from_a_timestamp_is_changed_only_in_its_time_zone() {
+    let name = "a_row_found_by_a_column_computed_from_a_timestamp_is_changed_only_in_its_time_zone";
+    let Some(url) = url(name) else { return };
+    for (i, ty) in ["DATETIME", "VARCHAR(40)", "DATE", "BIGINT"].into_iter().enumerate() {
+        let of = match ty {
+            "BIGINT" => "HOUR(s)",
+            _ => "s",
+        };
+        let ddl = format!("CREATE TABLE {{t}} (s TIMESTAMP NOT NULL, d {ty} AS ({of}) VIRTUAL, x INT)");
+        let t = Table::make(&url, &format!("computed{i}"), &[&ddl]).await;
+        for delete in [true, false] {
+            let mut c = Conn::open(&url, SessionRole::Query, false).await;
+            c.ok("SET time_zone = '+00:00'").await;
+            c.ok(&format!("DELETE FROM {}", t.q())).await;
+            // Nine hours on, the second looks as the first did.
+            let rows = "('2026-01-02 20:00:00', 1), ('2026-01-01 11:00:00', 1), ('2026-01-02 11:00:00', 1)";
+            c.ok(&format!("INSERT INTO {} (s, x) VALUES {rows}", t.q())).await;
+            let e = Editing::new(&url, &mut c, &t, &format!("SELECT d, x FROM {} ORDER BY s DESC", t.q())).await;
+            let mut b = EditBatch::new();
+            match delete {
+                true => b.delete(&[0], e.orig()),
+                false => b.set(&[(0, 1)], &text("2"), e.orig()),
+            };
+            c.ok("SET time_zone = '+09:00'").await;
+            // Whether another row fits or none does: nothing is written.
+            if let Ok(plan) = e.try_plan(&mut c, &b, &[]).await {
+                let got = c.apply(plan.steps, ApplyTx::Commit).await.unwrap_err();
+                let want = ApplyFailure { step: Some(0), why: ApplyError::Zone { got: "+09:00".into() } };
+                assert_eq!(got, want, "{ty}, delete: {delete}");
+            }
+            let left = c.rows(&format!("SELECT COUNT(*), SUM(x) FROM {}", t.q())).await;
+            assert_eq!(cells(&left), [[Some("3"), Some("3")]], "{ty}, delete: {delete}");
+        }
+    }
+}
+
+/// Rows that no key finds, many of them the same, and random changes of them, each of just one: as many rows are
+/// changed as were asked for, each by the changes made to it, or none is. A text is short, long, or too long for a
+/// statement, and may differ in its last character alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_change_of_one_of_equal_rows_goes_to_a_row_of_its_own() {
+    let Some(url) = url("each_change_of_one_of_equal_rows_goes_to_a_row_of_its_own") else { return };
+    let t = Table::make(&url, "each", &["CREATE TABLE {t} (a INT, u LONGTEXT, w VARCHAR(20))"]).await;
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    let mut seed: u64 = 1326;
+    let mut random = |n: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize % n
+    };
+    let (mut applied, mut refused) = (0, 0);
+    for round in 0..60 {
+        let length = [5, 150_000, 300_000][round % 3];
+        c.ok(&format!("DELETE FROM {}", t.q())).await;
+        for _ in 0..2 + random(4) {
+            let (a, end) = (random(2), random(3).min(1));
+            c.ok(&format!("INSERT INTO {} VALUES ({a}, CONCAT(REPEAT('m', {length}), '{end}'), 'w')", t.q())).await;
+        }
+        let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {}", t.q())).await;
+        // What the table has to hold after it: each row with its own changes.
+        let mut want = e.rows.clone();
+        let mut b = EditBatch::new();
+        for (row, want) in want.iter_mut().enumerate() {
+            match random(4) {
+                0 => {}
+                1 => {
+                    b.delete(&[row], e.orig());
+                    want.clear();
+                }
+                n => {
+                    for _ in 0..n - 1 {
+                        let column = random(3);
+                        let new = (100 * round + 10 * row + column + 1000).to_string();
+                        b.set(&[(row, column)], &text(&new), e.orig());
+                        want[column] = Some(new);
+                    }
+                }
+            }
+        }
+        let choices: Vec<(usize, Choice)> = (0..e.rows.len()).map(|r| (r, Choice::One)).collect();
+        match e.try_plan(&mut c, &b, &choices).await {
+            Ok(plan) => {
+                c.apply(plan.steps, ApplyTx::Commit).await.unwrap_or_else(|f| panic!("round {round}: {f:?}"));
+                applied += 1;
+            }
+            Err(PlanError::Ambiguous { .. }) if length > 5 => {
+                want = e.rows.clone();
+                refused += 1;
+            }
+            Err(e) => panic!("round {round}: {e:?}"),
+        }
+        let mut left = c.rows(&format!("SELECT * FROM {}", t.q())).await;
+        want.retain(|r| !r.is_empty());
+        want.sort();
+        left.sort();
+        assert!(left == want, "round {round}, {length}: {:?}", b.counts());
+    }
+    assert!(applied > 20 && refused > 5, "{applied} applied, {refused} refused");
+}
+
+/// A text that the session writes in another character set than it was read in looks other though nobody changed
+/// it: that is said, and not that it was changed. A value that no such setting touches is told as changed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_character_set_changed_since_the_read_is_said() {
+    let Some(url) = url("a_character_set_changed_since_the_read_is_said") else { return };
+    let mut side = side(&url).await;
+    let ddl = "CREATE TABLE {t} (id INT PRIMARY KEY, s VARCHAR(20) CHARACTER SET sjis, d DOUBLE)";
+    let t = Table::make(&url, "charset", &[ddl, "INSERT INTO {t} VALUES (1, _utf8mb4 X'E38182', 1.5)"]).await;
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {}", t.q())).await;
+    let mut b = EditBatch::new();
+    b.delete(&[0], e.orig());
+    let steps = e.plan(&mut c, &b, &[]).await.steps;
+    c.ok("SET character_set_results = latin1").await;
+    let settings = vec!["character_set_results".to_string()];
+    let got = c.apply(steps.clone(), ApplyTx::Commit).await.unwrap_err();
+    assert_eq!(got, ApplyFailure { step: Some(0), why: ApplyError::Settings { settings } });
+    side.query_drop(format!("UPDATE {} SET d = 2", t.q())).await.unwrap();
+    let got = c.apply(steps.clone(), ApplyTx::Commit).await.unwrap_err();
+    assert_eq!(got, ApplyFailure { step: Some(0), why: ApplyError::Count { got: 0 } });
+    side.query_drop(format!("UPDATE {} SET d = 1.5", t.q())).await.unwrap();
+    c.ok("SET character_set_results = utf8mb4").await;
+    c.apply(steps, ApplyTx::Commit).await.expect("nobody changed it");
+    side.disconnect().await.unwrap();
+}
+
+/// A `TIMESTAMP` that is read again in another time zone than it was read in looks other though nobody changed it:
+/// the time zone is read first, and nothing after it. In the same one a change is seen.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_time_zone_changed_since_the_read_is_said() {
+    let Some(url) = url("a_time_zone_changed_since_the_read_is_said") else { return };
+    let ddl = "CREATE TABLE {t} (id INT PRIMARY KEY, ts TIMESTAMP NULL)";
+    let t = Table::make(&url, "zone", &[ddl, "INSERT INTO {t} VALUES (1, '2026-01-02 03:04:05')"]).await;
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    c.ok("SET time_zone = '+00:00'").await;
+    let mut e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {}", t.q())).await;
+    // Read again, as the app has it once the session's time zone is another one.
+    e.target.columns[1].as_mut().unwrap().exact = edit::Exactness::Inexact(edit::Inexact::Unknown);
+    let mut b = EditBatch::new();
+    b.delete(&[0], e.orig());
+    let steps = e.plan(&mut c, &b, &[]).await.steps;
+    c.ok("SET time_zone = '+09:00'").await;
+    let got = c.apply(steps.clone(), ApplyTx::Commit).await.unwrap_err();
+    assert_eq!(got, ApplyFailure { step: Some(0), why: ApplyError::Zone { got: "+09:00".into() } });
+    c.ok("SET time_zone = '+00:00'").await;
+    c.ok(&format!("UPDATE {} SET ts = '2026-01-02 03:04:06'", t.q())).await;
+    let got = c.apply(steps, ApplyTx::Commit).await.unwrap_err();
+    assert_eq!(got, ApplyFailure { step: Some(1), why: ApplyError::Count { got: 0 } });
+}
+
+/// A text too long for a statement is read again: it is edited and its row deleted, with a key and without one, and
+/// a change of one character is seen. The session's row limit does not cut the check.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_too_long_for_a_statement_is_read_again() {
+    let Some(url) = url("a_text_too_long_for_a_statement_is_read_again") else { return };
+    let mut side = side(&url).await;
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    for (key, length) in [("PRIMARY KEY", 300_000), ("", 300_000), ("PRIMARY KEY", 5_000_000)] {
+        for case in 0..4 {
+            let (delete, change) = (case & 1 != 0, case & 2 != 0);
+            let ddl = format!("CREATE TABLE {{t}} (id INT {key}, v LONGTEXT)");
+            let row = format!("INSERT INTO {{t}} VALUES (1, REPEAT('x', {length}))");
+            let t = Table::make(&url, "long", &[&ddl, &row]).await;
+            let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {}", t.q())).await;
+            assert_eq!(e.rows[0][1].as_ref().map(String::len), Some(length), "read whole");
+            let mut b = EditBatch::new();
+            match delete {
+                true => b.delete(&[0], e.orig()),
+                false => b.set(&[(0, 1)], &text("mine"), e.orig()),
+            };
+            let plan = e.plan(&mut c, &b, &[]).await;
+            assert!(plan.unchecked.is_empty(), "{:?}", plan.unchecked);
+            if change {
+                let sql = format!("UPDATE {} SET v = INSERT(v, {}, 1, 'y')", t.q(), length / 2);
+                side.query_drop(sql).await.unwrap();
+            }
+            c.ok("SET sql_select_limit = 1").await;
+            let got = c.apply(plan.steps, ApplyTx::Commit).await.map(drop);
+            let changed = ApplyFailure { step: Some(0), why: ApplyError::Count { got: 0 } };
+            assert_eq!(got, if change { Err(changed) } else { Ok(()) }, "{key} {length} {delete} {change}");
+        }
+    }
+    side.disconnect().await.unwrap();
 }
