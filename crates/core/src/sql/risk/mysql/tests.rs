@@ -1,6 +1,6 @@
 use super::*;
 use crate::sql::risk::mariadb::MARIADB_NOT_RESERVED;
-use crate::sql::risk::{Classifier, ReadOnlyBlock, TxStep, Why};
+use crate::sql::risk::{Classifier, MAX_BYTES, ReadOnlyBlock, TxStep, Why};
 
 include!("corpus.rs");
 

@@ -2108,6 +2108,8 @@ async fn a_value_a_column_without_padding_would_cut_is_said_at_the_cell() {
         case("binary(4) NOT NULL", "0x42", None),
         case("varbinary(max)", "0x4100", Some("0x4100")),
         case("image", "0x4100", Some("0x4100")),
+        stored_live::long("nvarchar(max)"),
+        stored_live::long_without_key("nvarchar(max)"),
     ];
     let prefix = "dbo.zz_unpadded_";
     let drops: Vec<String> =

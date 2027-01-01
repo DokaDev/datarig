@@ -138,7 +138,8 @@ impl App {
                 // Asked only of the values that find a row: one may be long.
                 let value = |r: usize, c: usize| batch.row(r).and_then(|e| e.orig.get(c)?.as_deref());
                 let whole = |r: usize, c: usize| value(r, c).is_none_or(|v| whole_as_read(c, v));
-                edit::count_statements(target, batch, &*edit::format(format), &whole).unwrap_or_default()
+                let class = |r: usize, c: usize, v: &str| rs.classes.as_ref().map(|k| k.of(r, c, v));
+                edit::count_statements(target, batch, &*edit::format(format), &whole, &class).unwrap_or_default()
             }
             false => Vec::new(),
         };

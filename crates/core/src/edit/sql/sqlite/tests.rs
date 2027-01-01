@@ -191,7 +191,7 @@ fn the_counts_of_rows_found_by_values_are_plain_reads() {
     let mut b = EditBatch::new();
     b.set(&[(0, 4)], &text("1"), orig);
     let whole = |_: usize, _: usize| true;
-    let counts = count_statements(&t, &b, &Sqlite, &whole).unwrap();
+    let counts = count_statements(&t, &b, &Sqlite, &whole, &|_, _, _| None).unwrap();
     assert_eq!(
         counts,
         [(

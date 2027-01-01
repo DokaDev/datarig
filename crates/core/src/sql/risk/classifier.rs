@@ -161,6 +161,20 @@ impl Classifier {
         Self::new(lang).classify(sql)
     }
 
+    /// [`Classifier::classify_once`] for a statement that datarig wrote itself, of up to
+    /// [`super::MAX_WRITTEN_BYTES`]. The cap of other texts bounds the time and the stack that any nesting
+    /// may take, and such a statement is long only for the values in it.
+    pub fn classify_written(lang: Language, sql: &str) -> Risk {
+        struct Back(usize);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                super::LONGEST.set(self.0);
+            }
+        }
+        let _back = Back(super::LONGEST.replace(super::MAX_WRITTEN_BYTES));
+        Self::classify_once(lang, sql)
+    }
+
     /// Forget every name `sql` may have prepared, deallocated or discarded, when whether it
     /// succeeded is unknown ([`Prepared::forget`]).
     pub fn forget(&mut self, sql: &str) {

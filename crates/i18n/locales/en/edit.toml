@@ -140,6 +140,7 @@
 "edit.preview.invalid" = "{column} holds a value its column does not take; fix it or revert it"
 "edit.preview.not_counted" = "was not counted"
 "edit.preview.no_one_of_k" = { one = "matches {count} identical row, and this database can't change just one", other = "matches {count} identical rows, and this database can't change just one" }
+"edit.preview.too_long" = "the statement for this row has {size}, and datarig sends {max} at most"
 "edit.preview.internal" = "A statement was not written as it must be; nothing can be applied"
 "edit.preview.choose" = { one = "matches {count} identical row", other = "matches {count} identical rows" }
 "edit.preview.unseen" = { one = "matches {count} row that looks the same, but the table may have columns this account is not shown (its own grants do not cover the whole table), so it may differ", other = "matches {count} rows that look the same, but the table may have columns this account is not shown (its own grants do not cover the whole table), so they may differ" }
@@ -226,6 +227,7 @@
 "changes.unchecked_not_whole" = "Not checked for a newer value: {columns} (not read whole)"
 "changes.copy_not_countable" = "Not copied: these rows can only be counted on the session that read them, which is gone"
 "changes.copy_counting" = "Not copied: the SQL is not final yet: the rows are still being counted"
+"changes.copy_preparing" = "Not copied: the SQL is not final yet: the statements are still being prepared"
 
 # Asking for an Apply
 "edit.ask.apply" = { one = "Apply {count} change to {table} ({summary})?", other = "Apply {count} changes to {table} ({summary})?" }

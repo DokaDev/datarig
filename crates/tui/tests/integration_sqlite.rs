@@ -1602,6 +1602,8 @@ async fn a_value_the_library_would_change_is_said_at_the_cell() {
         case("STRING", "1.5e-7", Some("1.5e-7")),
         case("STRING", "1.2345678901234567e19", Some("1.2345678901234567e19")),
         case("NUMERIC", "1.2345678901234567e19", Some("1.2345678901234567e19")),
+        stored_live::long("TEXT"),
+        stored_live::long_without_key("TEXT"),
     ];
     let path = dir.db(&format!("{};", stored_live::create("zz_kept_", &cases, |_| "NULL").join("; ")));
     let (mut app, mut rx) = app_with(profile(&path));

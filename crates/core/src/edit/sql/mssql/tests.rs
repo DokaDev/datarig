@@ -176,7 +176,7 @@ fn writer_statements() -> String {
         let _ = writeln!(out, "values: {s}");
     }
     let whole = |_: usize, _: usize| true;
-    for (_, s) in count_statements(&values, &b, &Mssql, &whole).unwrap() {
+    for (_, s) in count_statements(&values, &b, &Mssql, &whole, &|_, _, _| None).unwrap() {
         let _ = writeln!(out, "count: {s}");
     }
     let types = [
@@ -376,7 +376,7 @@ fn the_count_is_a_plain_read_and_the_check_locks() {
     let mut b = EditBatch::new();
     b.set(&[(0, 8)], &text("1"), known);
     let whole = |_: usize, _: usize| true;
-    let counts = count_statements(&t, &b, &Mssql, &whole).unwrap();
+    let counts = count_statements(&t, &b, &Mssql, &whole, &|_, _, _| None).unwrap();
     let r = crate::sql::risk::mssql::classify(&counts[0].1);
     assert_eq!(r.class, crate::sql::risk::Class::Read, "{}", counts[0].1);
     assert!(crate::sql::risk::mssql::repeatable(&counts[0].1).is_ok(), "{}", counts[0].1);

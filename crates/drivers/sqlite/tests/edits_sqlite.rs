@@ -262,7 +262,7 @@ async fn changes_by_key_and_by_values_are_written() {
     let (columns, _) = r.rows("SELECT * FROM notes").await;
     let mut b = EditBatch::new();
     b.set(&[(1, 0)], &text("deux"), |i| rows[i].clone());
-    let counts = count_statements(&t, &b, &edit::Sqlite, &|_, _| true).unwrap();
+    let counts = count_statements(&t, &b, &edit::Sqlite, &|_, _| true, &|_, _, _| None).unwrap();
     assert_eq!(counts.len(), 1);
     let applied = r.apply(steps(&t, &b, &columns, &[(1, 2)])).await.unwrap();
     // The check, the read of the table's columns, the write.

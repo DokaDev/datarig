@@ -958,6 +958,10 @@ impl App {
                 Msg::EditPreviewNotShown { column: crate::text::escape_controls(column) }
             }
             PlanError::Rule { name, .. } => Msg::EditWhyRule { name: crate::text::escape_controls(name) },
+            PlanError::TooLong { bytes, .. } => Msg::EditPreviewTooLong {
+                size: crate::text::human_bytes(*bytes as u64),
+                max: crate::text::human_bytes(datarig_core::sql::risk::MAX_WRITTEN_BYTES as u64),
+            },
             PlanError::Internal(_) => Label::EditPreviewInternal.into(),
         };
         let bare = self.i18n.msg(&msg).to_string();
@@ -1120,7 +1124,9 @@ fn problem_at(e: &PlanError) -> Option<(RowAt, Option<usize>)> {
         PlanError::Column { origin, column, .. }
         | PlanError::NoDefault { origin, column }
         | PlanError::Invalid { origin, column } => Some((at(origin), Some(*column))),
-        PlanError::NotShown { origin, .. } | PlanError::Rule { origin, .. } => Some((at(origin), None)),
+        PlanError::NotShown { origin, .. } | PlanError::Rule { origin, .. } | PlanError::TooLong { origin, .. } => {
+            Some((at(origin), None))
+        }
         PlanError::NotWhole { row, column } => Some((RowAt::Read(*row), Some(*column))),
         PlanError::NotCounted { row }
         | PlanError::Gone { row }

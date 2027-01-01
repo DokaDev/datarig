@@ -246,10 +246,14 @@ fn rows_found_by_their_values_are_counted_first_and_must_match_one() {
     let t = by_values(Duplicates::Refuse);
     let mut b = EditBatch::new();
     b.set(&[(3, 2)], &text("2"), known);
-    let counts = count_statements(&t, &b, &ALL, &all_whole).unwrap();
+    let counts = count_statements(&t, &b, &ALL, &all_whole, &|_, _, _| None).unwrap();
     let w = r#"id IS NOT DISTINCT FROM '3' AND name IS NOT DISTINCT FROM 'n3'"#;
     assert_eq!(counts, [(3, format!(r#"SELECT count(*) FROM app.t WHERE {w}"#))]);
-    assert_eq!(count_statements(&keyed(), &b, &ALL, &all_whole), Ok(Vec::new()), "a key needs no count");
+    assert_eq!(
+        count_statements(&keyed(), &b, &ALL, &all_whole, &|_, _, _| None),
+        Ok(Vec::new()),
+        "a key needs no count"
+    );
     assert_eq!(plan_with(&t, &b, &ALL, &[], &[]), Err(PlanError::NotCounted { row: 3 }));
     assert_eq!(plan_with(&t, &b, &ALL, &[(3, 0)], &[]), Err(PlanError::Gone { row: 3 }));
     assert_eq!(
@@ -374,7 +378,13 @@ fn a_statement_that_is_not_what_it_must_be_is_an_internal_error_and_nothing_is_p
     n.add(0, None, vec![Value::Default; 4]);
     let got = plan_with(&keyed(), &n, &Fake::broken(Broken::InsertDeletes), &[], &[]);
     assert!(matches!(got, Err(PlanError::Internal(_))), "{got:?}");
-    let got = count_statements(&by_values(Duplicates::Refuse), &b, &Fake::broken(Broken::DroppingCount), &all_whole);
+    let got = count_statements(
+        &by_values(Duplicates::Refuse),
+        &b,
+        &Fake::broken(Broken::DroppingCount),
+        &all_whole,
+        &|_, _, _| None,
+    );
     assert!(matches!(got, Err(PlanError::Internal(_))), "{got:?}");
     // One of several rows: the format's subquery form passes, the same shape widened does not.
     let t = by_values(Duplicates::Choose);
@@ -492,7 +502,7 @@ fn a_row_without_all_its_values_as_read_is_never_found_by_null() {
         b.set(&[(1, 1)], &text("x"), |_| vec![Some("1".into())]);
         let got = plan_with(&t, &b, &ALL, &[(1, 1)], &[]);
         assert!(matches!(got, Err(PlanError::Internal(_))), "{got:?}");
-        let got = count_statements(&t, &b, &ALL, &all_whole);
+        let got = count_statements(&t, &b, &ALL, &all_whole, &|_, _, _| None);
         assert!(matches!(got, Ok(ref v) if v.is_empty()) || matches!(got, Err(PlanError::Internal(_))), "{got:?}");
     }
 }
@@ -1269,5 +1279,61 @@ fn rows_with_a_value_that_no_write_has_are_no_choice() {
         }
         // One row alone is found, and only one of its changes goes to it.
         assert_eq!(with(1, &[]), Err(PlanError::Gone { row: 2 }), "{length}");
+    }
+}
+
+/// A row that only its values find is counted also when one of them is too long to be compared whole.
+#[test]
+fn a_row_with_a_long_value_and_no_key_is_counted() {
+    let t = by_values(Duplicates::Refuse);
+    for length in [50_000, 300_000] {
+        let mut o = known(1);
+        o[1] = Some("it's ".repeat(length / 5));
+        let mut b = EditBatch::new();
+        b.set(&[(1, 0)], &text("9"), |_| o.clone());
+        let class = |_: usize, c: usize, _: &str| Some(if c == 0 { StorageClass::Integer } else { StorageClass::Text });
+        let counts = count_statements(&t, &b, &super::super::Sqlite, &all_whole, &class).unwrap();
+        assert_eq!(counts.len(), 1);
+        // What is compared in pieces is left to the checks of the Apply.
+        assert_eq!(counts[0].1.len() > length, length == 50_000, "{length}");
+    }
+}
+
+/// A new value may be long, in a column of any kind and on every engine: its statement is checked as any other. Only
+/// one over the cap is refused, for that reason.
+#[test]
+fn a_long_new_value_is_written_on_every_engine() {
+    use crate::driver::{EditFormat as F, MySqlEdit};
+    let formats = [F::Postgres, F::MySql(MySqlEdit { nowait: true }), F::MariaDb, F::Sqlite, F::Mssql];
+    let long = "it's \\ long\n é; -- SELECT /* ".repeat(40_000);
+    assert!(long.len() > crate::sql::risk::MAX_BYTES);
+    for format in formats {
+        let f = super::super::format(format);
+        let mut b = EditBatch::new();
+        b.set(&[(1, 1)], &text(&long), |r| vec![Some(r.to_string()), Some("a".into()), None, None]);
+        let id = b.add(0, None, vec![text("9"), text(&long), Value::Default, Value::Default]);
+        let (none, no) = (BTreeMap::new(), BTreeMap::new());
+        let facts = Facts {
+            class: &|_, c, _| Some(if c == 0 { StorageClass::Integer } else { StorageClass::Text }),
+            whole: &all_whole,
+            matches: &none,
+            choices: &no,
+            invalid: &BTreeSet::new(),
+            text_in: None,
+            invalid_for: b.revision(),
+            zone: None,
+        };
+        let p = plan(&keyed(), &b, &*f, &facts).unwrap_or_else(|e| panic!("{format:?}: {}", &format!("{e:?}")[..200]));
+        let writes =
+            |verb: &str| p.steps.iter().filter(|s| s.sql.starts_with(verb) && s.sql.len() > long.len()).count();
+        assert_eq!((writes("UPDATE "), writes("INSERT ")), (1, 1), "{format:?}");
+        let refused = plan_within(&keyed(), &b, &*f, &facts, long.len());
+        assert!(matches!(refused, Err(PlanError::TooLong { origin: Origin::Row(1), bytes }) if bytes > long.len()));
+        b.undo();
+        b.undo();
+        b.add(0, None, vec![text("9"), text(&long), Value::Default, Value::Default]);
+        let facts = Facts { invalid_for: b.revision(), ..facts };
+        let refused = plan_within(&keyed(), &b, &*f, &facts, long.len());
+        assert!(matches!(refused, Err(PlanError::TooLong { origin: Origin::New(_), .. })), "{format:?}, {id}");
     }
 }

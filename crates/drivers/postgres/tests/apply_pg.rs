@@ -239,7 +239,9 @@ impl Editing {
     async fn try_plan(&self, c: &mut Conn, b: &EditBatch, choices: &[(usize, Choice)]) -> Result<Plan, PlanError> {
         let whole = |_: usize, _: usize| true;
         let mut matches = BTreeMap::new();
-        for (row, sql) in edit::count_statements(&self.target, b, &*self.format, &whole).expect("counts") {
+        for (row, sql) in
+            edit::count_statements(&self.target, b, &*self.format, &whole, &|_, _, _| None).expect("counts")
+        {
             let n: u64 = c.rows(&sql).await[0][0].as_deref().unwrap().parse().unwrap();
             matches.insert(row, n);
         }

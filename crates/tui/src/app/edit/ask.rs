@@ -95,6 +95,8 @@ pub struct ApplyWait {
     pub rows: u64,
     /// Every row is counted, and the statements of so many changes are being written.
     pub writing: Option<u64>,
+    /// Since when it waits.
+    pub started: Instant,
 }
 
 /// Whether `a` and `b` are the same statements. Those of one plan are the same texts in memory, which long ones are
@@ -149,7 +151,8 @@ impl App {
         self.send_counts(tab, format);
         let rows = rows_of(self.tab()).map_or(0, |rs| rs.edit.checks.asked().len() as u64);
         if rows > 0 {
-            self.apply_wait = Some(ApplyWait { tab, result, bound, revision, format, rows, writing: None });
+            self.apply_wait =
+                Some(ApplyWait { tab, result, bound, revision, format, rows, writing: None, started: self.now() });
             return;
         }
         self.apply_decide(tab, result, bound, format, false);
@@ -177,7 +180,8 @@ impl App {
         let Some(rs) = rows_of(t).filter(|rs| rs.id == result) else { return };
         if matches!(m.planned, Planned::Preparing) {
             let (revision, writing) = (rs.edit.batch.revision(), Some(rs.edit.batch.counts().total() as u64));
-            self.apply_wait = Some(ApplyWait { tab, result, bound, revision, format, rows: 0, writing });
+            self.apply_wait =
+                Some(ApplyWait { tab, result, bound, revision, format, rows: 0, writing, started: self.now() });
             // What was said before is over: the status bar says what is waited for.
             self.transient = None;
             return;
@@ -514,7 +518,12 @@ impl App {
             return;
         }
         let Some(w) = self.apply_wait.take() else { return };
+        let started = w.started;
         self.apply_decide(w.tab, w.result, w.bound, w.format, true);
+        // It waits on, for the statements: since the same time.
+        if let Some(w) = self.apply_wait.as_mut() {
+            w.started = started;
+        }
     }
 
     /// The keys of `edit.apply` in the grid, as the hints say them.
