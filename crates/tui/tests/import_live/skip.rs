@@ -1,7 +1,7 @@
 //! An import that leaves out the rows whose key is in the table already: a row that is not there always goes in, and
 //! when that is not certain none does.
 
-use super::run::{Imports, ROWS, Words, rows, text};
+use super::run::{Imports, MOST, ROWS, Words, ends, rows, text};
 use super::{Conn, TEXTS};
 use datarig_core::driver::{
     AskedRows, DbCommand, DbError, DbEvent, EditFormat, ImportError, ImportFailure, ImportPlan, KeyAsker, KeyRow,
@@ -32,6 +32,11 @@ struct Asking {
 }
 
 impl Asking {
+    /// What the session says to `question`; `None` once it takes none.
+    async fn ask(&self, question: KeyRows) -> Option<Vec<bool>> {
+        tokio::time::timeout(MOST, self.asker.ask(question)).await.expect("an answer to the question")
+    }
+
     /// The check's one answer; the session ends with it.
     async fn answer(mut self) -> Result<(), ImportFailure> {
         drop(self.asker);
@@ -90,7 +95,7 @@ impl Imports<'_> {
         let mut all = Vec::new();
         for part in by_key.chunks(AT_ONCE) {
             let question = plan.ask(part).expect("a question");
-            match asking.asker.ask(question.clone()).await {
+            match asking.ask(question.clone()).await {
                 Some(there) => all.push((question, there)),
                 None => break,
             }
@@ -149,6 +154,10 @@ pub async fn leaves_out_what_is_there(
     drop_index: &(dyn Fn(&str, &str) -> String + Sync),
     prefix: &str,
 ) {
+    ends("an import that leaves rows out", left_out(im, w, drop_index, prefix)).await
+}
+
+async fn left_out(im: &Imports<'_>, w: &Words<'_>, drop_index: &(dyn Fn(&str, &str) -> String + Sync), prefix: &str) {
     let file = rows(ROWS);
     let new_table = async |what: &str, there: &[std::ops::RangeInclusive<u64>]| {
         let t = format!("{prefix}{what}");
@@ -318,10 +327,10 @@ pub async fn leaves_out_what_is_there(
     // Between two questions, and while the import has only asked.
     let asking = im.asking(&plan).await;
     let (_, by_key) = im.plan_by(&t, &[0], &ten).await;
-    assert!(asking.asker.ask(plan.ask(&by_key).unwrap()).await.is_some());
+    assert!(asking.ask(plan.ask(&by_key).unwrap()).await.is_some());
     asking.conn.session.cancel();
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(asking.asker.ask(plan.ask(&by_key).unwrap()).await, None);
+    assert_eq!(asking.ask(plan.ask(&by_key).unwrap()).await, None);
     let why = asking.answer().await.expect_err("cancelled").why;
     assert_eq!(why, ImportError::Db(DbError::Cancelled));
     let mut going = im.start(plan.clone()).await;
@@ -335,13 +344,13 @@ pub async fn leaves_out_what_is_there(
     // A table no one can read: the question gives up after its wait, or is cancelled before.
     for cancel in [false, true] {
         let asking = im.asking(&plan).await;
-        assert!(asking.asker.ask(plan.ask(&by_key).unwrap()).await.is_some());
+        assert!(asking.ask(plan.ask(&by_key).unwrap()).await.is_some());
         let mut other = im.session().await;
         for sql in (w.hold)(&im.named(&t)) {
             other.must(&sql).await;
         }
         let start = Instant::now();
-        let said = asking.asker.ask(plan.ask(&by_key).unwrap());
+        let said = asking.ask(plan.ask(&by_key).unwrap());
         let said = if cancel {
             let stop = async {
                 tokio::time::sleep(Duration::from_millis(500)).await;
