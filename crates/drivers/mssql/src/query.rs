@@ -227,13 +227,7 @@ async fn broke(s: &mut Served, id: u64, sql: &str, read: Read<std::convert::Infa
         m.failed.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     let answered = match read {
-        Read::Stopped => match s.stop(id, &DbError::Cancelled).await {
-            Some(()) => {
-                s.io.send(DbEvent::Failed { id, error: DbError::Cancelled, cancelled: true });
-                Some(())
-            }
-            None => None,
-        },
+        Read::Stopped => s.cancelled(id).await,
         Read::Failed(e) => s.failed(id, &e, sql).await,
         Read::Got(never) => match never {},
     };

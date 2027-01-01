@@ -774,6 +774,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
         self.connection.context().transaction_descriptor() != [0; 8]
     }
 
+    /// datarig: the transaction last reported is over, though no answer that was read said so: the next request is
+    /// sent outside of any.
+    pub fn transaction_over(&mut self) {
+        self.connection.context_mut().set_transaction_descriptor([0; 8]);
+    }
+
     /// datarig: the server's answer to the prelogin's encryption option.
     pub fn server_encryption(&self) -> Option<crate::EncryptionLevel> {
         self.connection.context().server_encryption()

@@ -188,6 +188,7 @@
 "edit.failed.db" = "{row} · {error}. Nothing was applied. Statement: {sql}"
 "edit.failed.kept" = "{row} · the change failed, and undoing it left some changes in place: a table they changed does not take part in transactions. Re-run the query to see the current values."
 "edit.failed.kept_plain" = "The changes failed, and undoing them left some in place: a table they changed does not take part in transactions. Re-run the query to see the current values."
+"edit.failed.committed" = "The changes failed, but a trigger committed some of them before. Re-run the query to see the current values."
 "edit.failed.plain" = "{error}. Nothing was applied."
 "edit.failed.tx_gone" = { one = "The whole transaction was rolled back, and {count} earlier change with it. {why}", other = "The whole transaction was rolled back, and {count} earlier changes with it. {why}" }
 "edit.failed.cancelled" = "Apply cancelled; nothing was applied."

@@ -472,6 +472,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         // read of it is dropped, and packets are read until a message ends with the
         // acknowledging DONE (`DONE_ATTN`), which is always a message's last token. A future
         // dropped while it reads leaves the connection unusable (`poisoned`), never out of step.
+        // What the server says of the transaction in there is still taken ([`TransactionWatch`]).
+        let mut watch = TransactionWatch::default();
+        watch.read(&mut self.context, &self.buf);
         self.buf.truncate(0);
         self.poisoned = true;
         loop {
@@ -485,6 +488,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             };
             let last = packet.is_last();
             let (_, payload) = packet.into_parts();
+            watch.read(&mut self.context, &payload);
             if last && ends_with_attention_ack(&payload) {
                 self.buf.truncate(0);
                 self.flushed = true;
@@ -1236,6 +1240,46 @@ mod tests {
     }
 }
 
+/// datarig: finds the transaction changes in an answer that is dropped, in which the reader may be in the middle of a
+/// token: each is an ENVCHANGE token of 14 bytes with a fixed beginning, and the one that ends a transaction holds its
+/// descriptor, so that no other bytes are taken for it. A packet may end inside of one.
+#[derive(Default)]
+struct TransactionWatch {
+    /// The end of what was read, shorter than a token.
+    rest: Vec<u8>,
+}
+
+impl TransactionWatch {
+    const TOKEN: usize = 14;
+
+    fn read(&mut self, context: &mut Context, payload: &[u8]) {
+        self.rest.extend_from_slice(payload);
+        for token in self.rest.windows(Self::TOKEN) {
+            // The token, its length, its type, the new value's length, the old one's (or the new value).
+            let [0xe3, 11, 0, ty, value @ ..] = token else {
+                continue;
+            };
+            let now = context.transaction_descriptor();
+            match (ty, value) {
+                (8, [8, new @ .., 0]) if now == [0; 8] => {
+                    context.set_transaction_descriptor(new.try_into().expect("eight bytes"));
+                    context.push_transaction_event(crate::TransactionEvent::Begin);
+                }
+                (9 | 10, [0, 8, old @ ..]) if now != [0; 8] && old == now => {
+                    context.set_transaction_descriptor([0; 8]);
+                    context.push_transaction_event(match ty {
+                        9 => crate::TransactionEvent::Commit,
+                        _ => crate::TransactionEvent::Rollback,
+                    });
+                }
+                _ => {}
+            }
+        }
+        let keep = self.rest.len().min(Self::TOKEN - 1);
+        self.rest.drain(..self.rest.len() - keep);
+    }
+}
+
 /// datarig: whether a message's last packet ends with a DONE token (TDS 7.2 and later: type,
 /// status, current command, an 8-byte row count) whose status has `DONE_ATTN` (0x20): the
 /// server's acknowledgement of an Attention signal.
@@ -1322,6 +1366,31 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SqlReadBytes for Connection<S> {
     /// A mutable reference to the current execution context.
     fn context_mut(&mut self) -> &mut Context {
         &mut self.context
+    }
+}
+
+#[cfg(test)]
+mod transaction_watch_tests {
+    use super::*;
+    use crate::TransactionEvent::{Begin, Commit, Rollback};
+
+    fn ends(ty: u8, descriptor: u8) -> Vec<u8> {
+        [&[0xe3, 11, 0, ty, 0, 8][..], &[descriptor; 8]].concat()
+    }
+
+    /// Wherever the packets end, each change is found once, and only an end of the open transaction.
+    #[test]
+    fn the_changes_in_a_dropped_answer_are_found() {
+        let begins = [&[0xe3, 11, 0, 8, 8][..], &[2; 8], &[0]].concat();
+        let answer = [b"some rows".to_vec(), ends(10, 7), ends(9, 1), b"more".to_vec(), begins, ends(10, 2)].concat();
+        for packet in 1..=answer.len() {
+            let mut context = Context::new();
+            context.set_transaction_descriptor([1; 8]);
+            let mut watch = TransactionWatch::default();
+            answer.chunks(packet).for_each(|p| watch.read(&mut context, p));
+            assert_eq!(context.take_transaction_events(), [Commit, Begin, Rollback], "{packet}");
+            assert_eq!(context.transaction_descriptor(), [0; 8]);
+        }
     }
 }
 

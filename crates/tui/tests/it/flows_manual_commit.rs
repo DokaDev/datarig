@@ -765,6 +765,29 @@ fn a_refused_commit_names_no_deadlock() {
     assert!(notes(&h).iter().any(|m| matches!(m, Msg::TxServerRolledBack { .. })), "{:?}", notes(&h));
 }
 
+/// A cancel that took the open transaction with it (SQL Server under `XACT_ABORT ON`): the status says that its changes
+/// are gone, or that they were kept, not only that the query was cancelled. A later end names no cancel.
+#[test]
+fn a_cancel_that_ends_the_transaction_says_what_became_of_its_changes() {
+    for (how, want) in [
+        (ServerEnd::RolledBack, Msg::TxCancelRolledBack { count: 1 }),
+        (ServerEnd::Committed, Msg::TxCommittedImplicitly { step: "1".into(), count: 1 }),
+        (ServerEnd::Unknown, Msg::Label(Label::TxClosedUnknown)),
+    ] {
+        let mut h = connected("stg", true);
+        write(&mut h, "UPDATE users SET name = 'x' WHERE id < 4", 3, true);
+        let (id, ..) = sent_run(&mut h, "UPDATE users SET name = 'y' WHERE id = 9");
+        h.tab_db(0, DbEvent::Failed { id, error: DbError::Cancelled, cancelled: true });
+        h.tab_db(0, DbEvent::TxClosedBy { id, how });
+        end_block(&mut h);
+        assert!(notes(&h).contains(&want), "{:?}", notes(&h));
+        assert_eq!(status(&h), Some(want));
+        let id = write(&mut h, "UPDATE users SET name = 'z' WHERE id < 4", 3, true);
+        h.tab_db(0, DbEvent::TxClosedBy { id, how: ServerEnd::RolledBack });
+        assert!(notes(&h).iter().any(|m| matches!(m, Msg::TxServerRolledBack { .. })), "{:?}", notes(&h));
+    }
+}
+
 /// A commit stopped by a cancel did not run (PostgreSQL): the transaction is open, and nothing
 /// says that it was rolled back.
 #[test]

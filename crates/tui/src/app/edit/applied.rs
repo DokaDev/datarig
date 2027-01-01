@@ -188,7 +188,12 @@ impl App {
             Err(f)
                 if matches!(
                     f.why,
-                    ApplyError::Db(DbError::CommitUnknown | DbError::WriteUnknown(_) | DbError::ApplyKept)
+                    ApplyError::Db(
+                        DbError::CommitUnknown
+                            | DbError::WriteUnknown(_)
+                            | DbError::ApplyKept
+                            | DbError::ApplyCommitted
+                    )
                 ) =>
             {
                 rs.edit.apply_unknown = true
@@ -317,6 +322,7 @@ impl App {
             (ApplyError::Db(DbError::WriteUnknown(error)), _) => Msg::EditFailedFileUnknown { error: error.clone() },
             (ApplyError::Db(DbError::ApplyKept), Some(row)) => Msg::EditFailedKept { row },
             (ApplyError::Db(DbError::ApplyKept), None) => Label::EditFailedKeptPlain.into(),
+            (ApplyError::Db(DbError::ApplyCommitted), _) => Label::EditFailedCommitted.into(),
             (ApplyError::Count { got: 0 }, Some(row)) => Msg::EditFailedChanged { row },
             (ApplyError::Count { got }, Some(row)) => {
                 let expected = step.map(|s| s.expect.count().to_string()).unwrap_or_default();

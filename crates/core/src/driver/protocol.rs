@@ -520,6 +520,15 @@ pub enum DbError {
     /// table that does not take part in transactions, such as MyISAM, kept its changes): some
     /// of the changes may be in place.
     ApplyKept,
+    /// [`DbCommand::ApplyEdits`]: a step ended the transaction that the Apply runs in (SQL Server: a trigger that
+    /// rolls back and begins another one), so what came before it is gone. Nothing of it was kept.
+    ApplyTxEnded,
+    /// [`DbCommand::ApplyEdits`]: a step left a transaction of its own open in the one that the Apply runs in (SQL
+    /// Server: a trigger), which the Apply's commit would end instead. Nothing was kept.
+    ApplyTxLeftOpen,
+    /// [`DbCommand::ApplyEdits`]: a step committed the transaction that the Apply runs in (SQL Server: a trigger), so
+    /// what came before it is kept, though not all was applied.
+    ApplyCommitted,
     /// MySQL: the session's `sql_notes` is off (or could not be read), so the server would not
     /// count a note such as a value it rounded in an Apply's step's warnings
     /// ([`DbError::ApplyWarnings`]): the Apply was not sent.
@@ -705,6 +714,9 @@ impl DbError {
             | DbError::ReservedSavepoint
             | DbError::ApplyNotUndone
             | DbError::ApplyKept
+            | DbError::ApplyTxEnded
+            | DbError::ApplyTxLeftOpen
+            | DbError::ApplyCommitted
             | DbError::ApplyNotesOff
             | DbError::ApplyAnsiWarningsOff
             | DbError::ApplyTriggers

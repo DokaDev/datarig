@@ -30,6 +30,7 @@
 "tx.lost" = "The server rolls the transaction that was open back once it sees the connection end"
 "tx.file_lost" = "The transaction that was open is not committed: SQLite rolls it back as the session closes the file"
 "tx.server_rolled_back" = { one = "The server rolled back the whole transaction (a deadlock or a lock wait timeout): {count} change is gone", other = "The server rolled back the whole transaction (a deadlock or a lock wait timeout): {count} changes are gone" }
+"tx.cancel_rolled_back" = { one = "The server rolled back the whole transaction with the cancel: {count} change is gone", other = "The server rolled back the whole transaction with the cancel: {count} changes are gone" }
 "tx.file_rolled_back" = { one = "SQLite rolled back the whole transaction: {count} change is gone", other = "SQLite rolled back the whole transaction: {count} changes are gone" }
 "tx.committed_implicitly" = { one = "Statement {step} committed the open transaction implicitly: {count} change was kept", other = "Statement {step} committed the open transaction implicitly: {count} changes were kept" }
 "tx.closed_unknown" = "The transaction ended while server code failed: its changes may or may not have been kept, so check the data"

@@ -645,13 +645,18 @@ impl App {
             }
             // The server ended the open transaction by itself during the run (MySQL: a deadlock,
             // an implicit commit, a procedure that failed).
-            DbEvent::TxClosedBy { how, .. } => {
+            DbEvent::TxClosedBy { id: q, how } => {
                 // During an export (which reads, and is no run's statement) the run's log is
                 // booked already.
                 if t.exec.running.is_none_or(|r| !r.export) {
                     t.book_tx();
                 }
                 let count = t.exec.tx.as_ref().map_or(0, |x| x.changes);
+                // With a cancel of its run, whose answer says nothing of the transaction.
+                let cancelled = q == t.exec.run_id
+                    && t.exec.running.is_none()
+                    && t.exec.apply_failed.is_none()
+                    && t.exec.run.statements.iter().any(|s| s.outcome == StatementOutcome::Cancelled);
                 // An Apply that took it along said only that it applied nothing.
                 if matches!(how, ServerEnd::RolledBack)
                     && count > 0
@@ -662,7 +667,11 @@ impl App {
                 let step = (t.exec.run.current().or_else(|| t.ending_statement()).unwrap_or(0) + 1).to_string();
                 let (m, end) = match how {
                     ServerEnd::RolledBack => {
-                        let m = if file { Msg::TxFileRolledBack { count } } else { Msg::TxServerRolledBack { count } };
+                        let m = match (file, cancelled) {
+                            (true, _) => Msg::TxFileRolledBack { count },
+                            (false, true) => Msg::TxCancelRolledBack { count },
+                            (false, false) => Msg::TxServerRolledBack { count },
+                        };
                         (Notice::new(m, Level::Warning), TxEnd::RolledBack)
                     }
                     ServerEnd::Committed => {
@@ -678,9 +687,9 @@ impl App {
                 let said = t.exec.ending.is_some() || t.exec.closing.is_some();
                 t.exec.closing = t.exec.in_block.then_some(end);
                 if !said {
-                    t.exec.run.notes.push(m);
+                    t.exec.run.notes.push(m.clone());
                 }
-                None
+                cancelled.then_some(m)
             }
             DbEvent::Autocommit(on) => {
                 t.exec.autocommit_off = !on;
@@ -918,7 +927,10 @@ impl App {
                     t.block_ended(TxEnd::Unknown);
                 }
                 // An Apply whose result is not known says so on until the tab's next action.
-                let apply = t.status.clone().filter(|n| n.msg == Msg::Label(Label::EditFailedUnknown));
+                let apply = t
+                    .status
+                    .clone()
+                    .filter(|n| matches!(n.msg, Msg::Label(Label::EditFailedUnknown | Label::EditFailedCommitted)));
                 // Whether it is decided: the session, looked for on another connection.
                 let commit = t.exec.run.notes.last().is_some_and(|n| commit_unknown(&n.msg));
                 let there = match std::mem::take(&mut t.exec.there) {
