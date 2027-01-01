@@ -232,6 +232,11 @@ pub struct EditTarget {
     /// The table's rules that are on and may send a change elsewhere, though the server answers as if it
     /// had made it ([`EditTarget::ruled`]).
     pub rules: Vec<Rule>,
+    /// A write may run a trigger or a rule, or may go to a table that is not looked at here (a partition). What such
+    /// a one does elsewhere no rollback undoes, so each write waits for the answer of the one before ([`Step::alone`]).
+    ///
+    /// [`Step::alone`]: super::Step::alone
+    pub alone: bool,
     /// Why rows the same in every column are [`Duplicates::Withheld`].
     pub withheld: Option<Why>,
     /// The format the choice among rows the same in every column was checked for
@@ -420,6 +425,11 @@ impl EditSource {
             all_columns_shown,
             unshown_required,
             rules: s.rules.iter().flatten().filter(|r| r.enabled).cloned().collect(),
+            alone: s.inherited
+                || s.kind == RelationKind::PartitionedTable
+                || !s.triggers.is_empty()
+                || s.hidden.contains(&G::Triggers)
+                || s.rules.iter().flatten().any(|r| r.enabled),
             withheld: None,
             choice_format: None,
         })

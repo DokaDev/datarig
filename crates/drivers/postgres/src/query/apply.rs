@@ -1,8 +1,11 @@
 //! `DbCommand::ApplyEdits`: a result's changes, as the statements `edit` wrote for them, in one
-//! transaction. Each step is one round trip (the unnamed statement, every column in text), its
-//! count read from the server's command tag and compared with the one it must give before the
-//! next goes out, and the columns a read of the table's columns lists with those it must list;
-//! the transaction's start and its end are one more each.
+//! transaction. Each step is one request (the unnamed statement, every column in text), its
+//! count read from the server's command tag and compared with the one it must give, and the
+//! columns a read of the table's columns lists with those it must list. The steps of a group
+//! ([`together`]: checks, or writes of a table without triggers) are on their way at once, so a
+//! group costs one round trip: the answers of all of them are looked at before the next group goes
+//! out. After an error the server does nothing more in the block. The transaction's start and its
+//! end are one round trip more each.
 //!
 //! Inside a block (the user's, or one opened for manual commit) the steps run under the driver's
 //! savepoint [`SAVEPOINT`]: released when every step stood, rolled back to otherwise, so the
@@ -17,11 +20,15 @@ use crate::engine::DIALECT;
 use crate::route::Held;
 use crate::values::{styled_in, text_as_shown};
 use datarig_core::driver::{AppliedStep, ApplyError, ApplyFailure, ApplyTx, DbError, DbEvent, TextStyle};
-use datarig_core::edit::{Expect, Same, Step, WrittenIn};
+use datarig_core::edit::{Expect, Same, Step, WrittenIn, together};
+use futures::FutureExt;
+use futures::future::BoxFuture;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
+use std::task::Poll;
 use std::time::Duration;
-use tokio_postgres::{Client, SimpleQueryMessage};
+use tokio_postgres::error::SqlState;
+use tokio_postgres::{Client, Executed, SimpleQueryMessage};
 
 /// The savepoint an Apply runs under inside a block.
 const SAVEPOINT: &str = "datarig_apply";
@@ -98,9 +105,16 @@ struct Reading {
     /// The formats a result has the columns of a check in, by the columns' names: the same columns of the same
     /// table in every check, and the locks of the first keep their types.
     formats: BTreeMap<Vec<String>, Vec<i16>>,
-    /// The session's `extra_float_digits` where the user lowered it so that two numbers may be written alike, once
-    /// it was asked.
-    digits: Option<Option<String>>,
+    /// The settings that were asked, once one of the columns is written by the server.
+    asked: Option<Asked>,
+}
+
+/// The settings of the session that the server does not report ([`LOWERED`], [`UNREPORTED`]).
+struct Asked {
+    /// The session's `extra_float_digits` where the user lowered it so that two numbers may be written alike.
+    digits: Option<String>,
+    /// Those of [`UNREPORTED`] that were changed.
+    changed: Vec<String>,
 }
 
 /// `extra_float_digits` where it was changed in the session to less than what writes each number as itself.
@@ -125,87 +139,257 @@ fn set_style(s: &TextStyle) -> String {
     )
 }
 
-/// Runs check `sql`, which reads values again, in the formats and the settings that a result has them in, and
-/// compares each row with `same`: `None` when all are as they were read.
-async fn read_again(
-    client: &Client,
-    env: &Env<'_>,
-    reading: &mut Reading,
-    sql: &str,
-    same: &Same,
-) -> Result<Option<ApplyError>, tokio_postgres::Error> {
-    let asked = match reading.formats.get(&same.columns) {
-        Some(f) => f.clone(),
-        None => {
-            let f = formats_of(&client.prepare_unnamed_wrapped(sql, &[], None).await?);
-            reading.formats.insert(same.columns.clone(), f.clone());
-            f
+/// Runs `requests` with all of them on their way at once, in their order: the client sends a request the first time
+/// it is polled, and the server answers them one after the other. Each is answered, also after one that failed.
+async fn at_once<T>(requests: Vec<BoxFuture<'_, T>>) -> Vec<T> {
+    let mut answers: Vec<Option<T>> = requests.iter().map(|_| None).collect();
+    let mut waiting: Vec<_> = requests.into_iter().enumerate().collect();
+    std::future::poll_fn(move |cx| {
+        waiting.retain_mut(|(i, request)| match request.poll_unpin(cx) {
+            Poll::Ready(answer) => {
+                answers[*i] = Some(answer);
+                false
+            }
+            Poll::Pending => true,
+        });
+        match waiting.is_empty() {
+            true => Poll::Ready(std::mem::take(&mut answers).into_iter().flatten().collect()),
+            false => Poll::Pending,
         }
-    };
-    // Only what the server writes itself is written by its settings.
-    let now = env.events.style();
-    let text_in = match &same.text_in {
-        Some(WrittenIn::Style(read)) => Some(read),
+    })
+    .await
+}
+
+/// The first column of each row.
+fn firsts(messages: &[SimpleQueryMessage]) -> Vec<String> {
+    let first = |m: &SimpleQueryMessage| match m {
+        SimpleQueryMessage::Row(r) => r.get(0).map(String::from),
         _ => None,
     };
-    let other = text_in.filter(|read| asked.contains(&0) && now.as_ref().is_some_and(|now| now != *read));
-    if asked.contains(&0) && reading.digits.is_none() {
-        let rows = client.simple_query(LOWERED).await?;
-        let value = |m: &SimpleQueryMessage| match m {
-            SimpleQueryMessage::Row(r) => r.get(0).map(String::from),
-            _ => None,
+    messages.iter().filter_map(first).collect()
+}
+
+/// Asks what the checks of `steps` that read values again need to know before they are sent; else the step (from 0)
+/// that could not be asked about.
+async fn learn(client: &Client, reading: &mut Reading, steps: &[Step]) -> Result<(), (usize, tokio_postgres::Error)> {
+    let mut new: BTreeMap<&Vec<String>, usize> = BTreeMap::new();
+    for (i, step) in steps.iter().enumerate() {
+        if let Expect::Same(same) = &step.expect
+            && !reading.formats.contains_key(&same.columns)
+        {
+            new.entry(&same.columns).or_insert(i);
+        }
+    }
+    let described = new.values().map(|i| client.prepare_unnamed_wrapped(&steps[*i].sql, &[], None).boxed());
+    let described = root_cause(at_once(described.collect()).await);
+    let which: Vec<usize> = new.values().copied().collect();
+    for (columns, statement) in new.into_keys().zip(described.map_err(|(n, e)| (which[n], e))?) {
+        reading.formats.insert(columns.clone(), formats_of(&statement));
+    }
+    if reading.asked.is_none() && reading.formats.values().any(|f| f.contains(&0)) {
+        let asked = at_once(vec![client.simple_query(LOWERED).boxed(), client.simple_query(UNREPORTED).boxed()]);
+        let asked = root_cause(asked.await).map_err(|(_, e)| (0, e))?;
+        reading.asked = Some(Asked { digits: firsts(&asked[0]).pop(), changed: firsts(&asked[1]) });
+    }
+    Ok(())
+}
+
+/// Whether a statement was refused only because one before it had failed: the block is aborted.
+fn after_another(e: &tokio_postgres::Error) -> bool {
+    e.code() == Some(&SqlState::IN_FAILED_SQL_TRANSACTION)
+}
+
+/// The answers, or the error that made the others fail, with which one it is.
+fn root_cause<T>(answers: Vec<Result<T, tokio_postgres::Error>>) -> Result<Vec<T>, (usize, tokio_postgres::Error)> {
+    let mut all = Vec::with_capacity(answers.len());
+    let mut failed: Option<(usize, tokio_postgres::Error)> = None;
+    for (i, answer) in answers.into_iter().enumerate() {
+        match (answer, &failed) {
+            (Ok(v), _) => all.push(v),
+            (Err(e), None) => failed = Some((i, e)),
+            (Err(e), Some((_, before))) if after_another(before) && !after_another(&e) => failed = Some((i, e)),
+            (Err(_), Some(_)) => {}
+        }
+    }
+    failed.map_or(Ok(all), Err)
+}
+
+/// A step that runs, and how its values are read.
+struct Sent<'a> {
+    step: &'a Step,
+    /// The formats its values are read in, for a check that reads them again.
+    formats: Vec<i16>,
+    /// What is set for it alone, and set back: a result has its values in other settings than the session has now.
+    set: Option<(String, String)>,
+}
+
+impl<'a> Sent<'a> {
+    /// `now`: how the session writes dates and intervals.
+    fn new(step: &'a Step, reading: &Reading, now: Option<&TextStyle>) -> Self {
+        let Expect::Same(same) = &step.expect else { return Self { step, formats: Vec::new(), set: None } };
+        let formats = reading.formats.get(&same.columns).cloned().unwrap_or_default();
+        // Only what the server writes itself is written by its settings.
+        if !formats.contains(&0) {
+            return Self { step, formats, set: None };
+        }
+        let (mut set, mut back) = (Vec::new(), Vec::new());
+        // With all digits a number that was changed looks other. One that was read without them may, too: then it is
+        // said that the setting was changed.
+        if let Some(digits) = reading.asked.as_ref().and_then(|a| a.digits.as_ref()) {
+            let digits_to = |v: &str| format!("SET LOCAL extra_float_digits = {}", DIALECT.quote_literal(v));
+            set.push(digits_to("1"));
+            back.push(digits_to(digits));
+        }
+        if let (Some(WrittenIn::Style(read)), Some(now)) = (&same.text_in, now)
+            && read != now
+        {
+            set.push(set_style(read));
+            back.push(set_style(now));
+        }
+        Self { step, formats, set: (!set.is_empty()).then(|| (set.join("; "), back.join("; "))) }
+    }
+
+    /// The requests it is, in their order.
+    fn requests<'c>(
+        &'c self,
+        client: &'c Client,
+    ) -> Vec<BoxFuture<'c, Result<Option<Executed>, tokio_postgres::Error>>> {
+        let setting = |sql: &'c String| client.batch_execute(sql).map(|r| r.map(|()| None)).boxed();
+        let run = match &self.step.expect {
+            Expect::Same(_) => client.execute_pipelined_in(&self.step.sql, &self.formats).boxed(),
+            _ => client.execute_pipelined_wrapped(&self.step.sql, 0, &[], None).boxed(),
         };
-        reading.digits = Some(rows.iter().find_map(value));
+        let run = run.map(|r| r.map(Some)).boxed();
+        match &self.set {
+            Some((set, back)) => vec![setting(set), run, setting(back)],
+            None => vec![run],
+        }
     }
-    // With all digits a number that was changed looks other. One that was read without them may, too: then it is
-    // said that the setting was changed.
-    let digits = reading.digits.as_ref().and_then(Option::as_ref).filter(|_| asked.contains(&0));
-    let digits_to = |v: &str| format!("SET LOCAL extra_float_digits = {}", DIALECT.quote_literal(v));
-    if digits.is_some() {
-        client.batch_execute(&digits_to("1")).await?;
+
+    /// What its answer says: what it did, or why the changes cannot stand.
+    fn outcome(&self, ran: Executed, reading: &Reading, now: Option<&TextStyle>) -> Result<AppliedStep, ApplyError> {
+        if let Expect::Same(same) = &self.step.expect {
+            return match differs(same, &ran, &self.formats, reading, now) {
+                Some(why) => Err(why),
+                None => Ok(AppliedStep { count: same.rows, ..AppliedStep::default() }),
+            };
+        }
+        let count = ran.rows_affected.ok_or(ApplyError::Db(DbError::NoResult))?;
+        if count != self.step.expect.count() {
+            return Err(ApplyError::Count { got: count });
+        }
+        // The columns of the table the name reaches here, as the server describes the read's
+        // answer (none when it described none).
+        if let Expect::Columns(_) = &self.step.expect {
+            let got: Vec<String> = ran
+                .statement
+                .as_ref()
+                .map_or_else(Vec::new, |stmt| stmt.columns().iter().map(|c| c.name().to_string()).collect());
+            if !self.step.expect.columns_are(&got) {
+                return Err(ApplyError::Columns { got });
+            }
+        }
+        let (returned, unshown) = match (&self.step.expect, ran.statement) {
+            (Expect::Affected(_), Some(stmt)) => {
+                let text = vec![0; stmt.columns().len()];
+                let mut rows = decode(&ran.rows, &text);
+                // In the form a result shows them, else said to be in another.
+                let mut unshown = Vec::new();
+                for (c, col) in stmt.columns().iter().enumerate() {
+                    let mut alike = true;
+                    for v in rows.iter_mut().filter_map(|r| r.get_mut(c)?.as_mut()) {
+                        match text_as_shown(col.type_(), v) {
+                            Some(shown) => *v = shown,
+                            None => alike = false,
+                        }
+                    }
+                    if !alike {
+                        unshown.push(c);
+                    }
+                }
+                (Some((columns_of(stmt.columns(), &text), rows)), unshown)
+            }
+            _ => (None, Vec::new()),
+        };
+        Ok(AppliedStep { count, returned, unshown, insert_id: None })
     }
-    if let Some(read) = other {
-        client.batch_execute(&set_style(read)).await?;
-    }
-    let ran = client.execute_pipelined_in(sql, &asked).await?;
-    if let (Some(_), Some(now)) = (other, &now) {
-        client.batch_execute(&set_style(now)).await?;
-    }
-    if let Some(v) = digits {
-        client.batch_execute(&digits_to(v)).await?;
-    }
+}
+
+/// Compares the rows of a check that read values again, in the formats `asked`, with `same`: `None` when all are as
+/// they were read.
+fn differs(
+    same: &Same,
+    ran: &Executed,
+    asked: &[i16],
+    reading: &Reading,
+    now: Option<&TextStyle>,
+) -> Option<ApplyError> {
     let got = ran.rows.len() as u64;
     if got != same.rows {
-        return Ok(Some(ApplyError::Count { got }));
+        return Some(ApplyError::Count { got });
     }
-    let rows = decode(&ran.rows, &asked);
+    let rows = decode(&ran.rows, asked);
     let differ = |c: usize| rows.iter().any(|r| r.get(c) != same.cells.get(c));
     let differing: Vec<usize> = (0..same.cells.len()).filter(|c| differ(*c)).collect();
     if differing.is_empty() {
-        return Ok(None);
+        return None;
     }
     // One that no setting touches was changed, and so was one that is NULL on one side alone.
     let null = |c: usize| rows.iter().any(|r| r[c].is_none() != same.cells[c].is_none());
     if differing.iter().any(|&c| asked.get(c) != Some(&0) || null(c)) {
-        return Ok(Some(ApplyError::Count { got: 0 }));
+        return Some(ApplyError::Count { got: 0 });
     }
-    let mut settings: Vec<String> = Vec::new();
-    for m in client.simple_query(UNREPORTED).await? {
-        if let SimpleQueryMessage::Row(r) = m {
-            settings.extend(r.get(0).map(String::from));
-        }
-    }
+    let mut settings = reading.asked.as_ref().map_or_else(Vec::new, |a| a.changed.clone());
     let dated = |c: &usize| {
         let stmt = ran.statement.as_ref();
         stmt.and_then(|s| s.columns().get(*c)).is_some_and(|col| styled_in(col.type_(), 0))
     };
-    if (text_in.is_none() || now.is_none()) && differing.iter().any(dated) {
+    let text_in = matches!(same.text_in, Some(WrittenIn::Style(_)));
+    if (!text_in || now.is_none()) && differing.iter().any(dated) {
         settings.extend(["DateStyle", "IntervalStyle", "TimeZone"].map(String::from));
     }
-    Ok(Some(match settings.is_empty() {
+    Some(match settings.is_empty() {
         true => ApplyError::Count { got: 0 },
         false => ApplyError::Settings { settings },
-    }))
+    })
+}
+
+/// Runs `steps`, which [`together`] put in one group, all of them on their way at once. What each did, up to the
+/// first that failed, and that one (from 0) with why. In the block that an Apply runs in, the server does nothing of
+/// what comes after an error, and the undo takes back what came after another failure.
+async fn run_group(
+    client: &Client,
+    env: &Env<'_>,
+    reading: &mut Reading,
+    steps: &[Step],
+) -> Result<Vec<AppliedStep>, (usize, ApplyError)> {
+    learn(client, reading, steps).await.map_err(|(i, e)| (i, ApplyError::Db(step_error(&e))))?;
+    let now = env.events.style();
+    let sent: Vec<Sent<'_>> = steps.iter().map(|s| Sent::new(s, reading, now.as_ref())).collect();
+    let parts: Vec<_> = sent.iter().map(|s| s.requests(client)).collect();
+    let sizes: Vec<usize> = parts.iter().map(Vec::len).collect();
+    let mut answers = at_once(parts.into_iter().flatten().collect()).await.into_iter();
+    let (mut done, mut after) = (Vec::with_capacity(steps.len()), None);
+    for (i, (s, n)) in sent.iter().zip(sizes).enumerate() {
+        let ran = match root_cause(answers.by_ref().take(n).collect()) {
+            Ok(ran) => ran.into_iter().flatten().next(),
+            // The types of its answer could not be looked up any more: a later one failed first.
+            Err((_, e)) if after_another(&e) => {
+                after.get_or_insert((i, e));
+                continue;
+            }
+            Err((_, e)) => return Err((i, ApplyError::Db(step_error(&e)))),
+        };
+        if after.is_some() {
+            continue;
+        }
+        let ran = ran.ok_or((i, ApplyError::Db(DbError::NoResult)))?;
+        done.push(s.outcome(ran, reading, now.as_ref()).map_err(|why| (i, why))?);
+    }
+    match after {
+        Some((i, e)) => Err((i, ApplyError::Db(step_error(&e)))),
+        None => Ok(done),
+    }
 }
 
 /// Apply `steps` for request `id` and answer with exactly one `Applied`, then the state. A
@@ -298,93 +482,34 @@ pub(super) async fn apply(
     let mut done = Vec::with_capacity(steps.len());
     let mut failure = None;
     let mut reading = Reading::default();
-    for (i, step) in steps.iter().enumerate() {
-        hooks.before_step(i);
+    for group in together(steps) {
+        let first = group.start;
+        hooks.before_step(first);
         if env.cancel.asked() {
-            failure = Some(fail(Some(i), DbError::Cancelled));
+            failure = Some(fail(Some(first), DbError::Cancelled));
             break;
         }
         // Every row it matches (0: no limit), so a check locks them all.
         held.release();
         // Asked while held, after the check above: it was not sent.
         if env.cancel.asked() {
-            failure = Some(fail(Some(i), DbError::Cancelled));
+            failure = Some(fail(Some(first), DbError::Cancelled));
             held.hold().await;
             break;
         }
-        if let Expect::Same(same) = &step.expect {
-            let read = link.guard(Some(env.token), read_again(client, env, &mut reading, &step.sql, same)).await;
-            held.hold().await;
-            if cache_off {
-                client.forget_typeinfo_statements();
-            }
-            match read? {
-                Ok(None) => {
-                    done.push(AppliedStep { count: same.rows, returned: None, unshown: Vec::new(), insert_id: None });
-                    continue;
-                }
-                Ok(Some(why)) => failure = Some(ApplyFailure { step: Some(i), why }),
-                Err(e) => failure = Some(fail(Some(i), step_error(&e))),
-            }
-            break;
-        }
-        let ran = link.guard(Some(env.token), client.execute_pipelined_wrapped(&step.sql, 0, &[], None)).await;
+        let ran = link.guard(Some(env.token), run_group(client, env, &mut reading, &steps[group])).await;
         held.hold().await;
-        let ran = ran?;
         if cache_off {
             // A type lookup's statements go with the transaction too.
             client.forget_typeinfo_statements();
         }
-        let ran = match ran {
-            Ok(ran) => ran,
-            Err(e) => {
-                failure = Some(fail(Some(i), step_error(&e)));
-                break;
-            }
-        };
-        let Some(count) = ran.rows_affected else {
-            failure = Some(fail(Some(i), DbError::NoResult));
-            break;
-        };
-        if count != step.expect.count() {
-            failure = Some(ApplyFailure { step: Some(i), why: ApplyError::Count { got: count } });
-            break;
-        }
-        // The columns of the table the name reaches here, as the server describes the read's
-        // answer (none when it described none).
-        if let Expect::Columns(_) = &step.expect {
-            let got: Vec<String> = ran
-                .statement
-                .as_ref()
-                .map_or_else(Vec::new, |stmt| stmt.columns().iter().map(|c| c.name().to_string()).collect());
-            if !step.expect.columns_are(&got) {
-                failure = Some(ApplyFailure { step: Some(i), why: ApplyError::Columns { got } });
+        match ran? {
+            Ok(ran) => done.extend(ran),
+            Err((i, why)) => {
+                failure = Some(ApplyFailure { step: Some(first + i), why });
                 break;
             }
         }
-        let (returned, unshown) = match (&step.expect, ran.statement) {
-            (Expect::Affected(_), Some(stmt)) => {
-                let text = vec![0; stmt.columns().len()];
-                let mut rows = decode(&ran.rows, &text);
-                // In the form a result shows them, else said to be in another.
-                let mut unshown = Vec::new();
-                for (c, col) in stmt.columns().iter().enumerate() {
-                    let mut alike = true;
-                    for v in rows.iter_mut().filter_map(|r| r.get_mut(c)?.as_mut()) {
-                        match text_as_shown(col.type_(), v) {
-                            Some(shown) => *v = shown,
-                            None => alike = false,
-                        }
-                    }
-                    if !alike {
-                        unshown.push(c);
-                    }
-                }
-                (Some((columns_of(stmt.columns(), &text), rows)), unshown)
-            }
-            _ => (None, Vec::new()),
-        };
-        done.push(AppliedStep { count, returned, unshown, insert_id: None });
     }
     // A cancel asked for once the last step ran: nothing is kept.
     if failure.is_none() {

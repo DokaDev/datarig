@@ -1504,7 +1504,13 @@ mod terminal {
         use datarig_core::edit::{Expect, Origin, Step};
 
         fn steps(table: &str) -> Vec<Step> {
-            let step = |sql: String, expect| Step { sql: sql.into(), expect, origin: Origin::Row(0), one: false };
+            let step = |sql: String, expect| Step {
+                sql: sql.into(),
+                expect,
+                origin: Origin::Row(0),
+                one: false,
+                alone: false,
+            };
             vec![
                 step(format!("SELECT 1 FROM {table} WHERE id = 1 FOR UPDATE NOWAIT"), Expect::Rows(1)),
                 step(format!("UPDATE {table} SET v = 'applied' WHERE id = 1 AND v = 'a'"), Expect::Affected(1)),
@@ -1610,7 +1616,8 @@ mod terminal {
             let mut s = Session::open(&url).await;
             s.run_all(&["SET DateStyle = 'SQL, DMY'"], None).await;
             let sql = format!("UPDATE {table} SET v = 'b' WHERE id = 1 RETURNING id, d");
-            let step = Step { sql: sql.into(), expect: Expect::Affected(1), origin: Origin::Row(0), one: false };
+            let step =
+                Step { sql: sql.into(), expect: Expect::Affected(1), origin: Origin::Row(0), one: false, alone: false };
             let events = s.apply(&[step], ApplyTx::Commit, &Hooks::default()).await;
             let returned = events.iter().find_map(|e| match e {
                 DbEvent::Applied { result: Ok(steps), .. } => steps.first().and_then(|s| s.returned.clone()),
@@ -1747,6 +1754,43 @@ mod terminal {
             // Held between the steps (the hook runs before a step's own check), never after.
             assert_eq!(std::mem::take(&mut *seen.lock().unwrap()), [true, true], "the user's block");
             assert!(!s.token.hold.held(), "released once the Apply answered");
+            s.client.batch_execute("ROLLBACK").await.unwrap();
+        }
+
+        /// A cancel that the server gets while many steps are on their way at once stops all that comes after it.
+        /// In the user's block the earlier work stays, and the block goes on.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_cancel_among_many_steps_stops_the_rest_and_leaves_the_block_usable() {
+            let name = "a_cancel_among_many_steps_stops_the_rest_and_leaves_the_block_usable";
+            let Some(url) = pg_url(name) else { return };
+            let (table, _g) = table(&url, "cancel_among").await;
+            let mut s = Session::open(&url).await;
+            s.rule = manual(&[TxStep::Open]);
+            s.run_all(&[&format!("INSERT INTO {table} VALUES (2, 'earlier')")], None).await;
+            let write = |i: usize| Step {
+                sql: format!("INSERT INTO {table} SELECT {i}, 'x' FROM pg_catalog.pg_sleep(0.05)").into(),
+                expect: Expect::Affected(1),
+                origin: Origin::New(i as u64),
+                one: false,
+                alone: false,
+            };
+            let (flag, run, token) = (s.cancel.clone(), s.runs + 1, s.token.clone());
+            let asker = tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                assert!(flag.ask(run), "the Apply is the run asked");
+                let request = token.unsent.request();
+                token.ask(request, move || flag.stands(run)).await;
+            });
+            let steps: Vec<Step> = (10..110).map(write).collect();
+            let events = s.apply(&steps, ApplyTx::Commit, &Hooks::default()).await;
+            asker.await.expect("the cancel was asked");
+            let failure = answer(&events).unwrap_err();
+            assert_eq!(failure.why, ApplyError::Db(DbError::Cancelled));
+            assert!(failure.step.is_some_and(|i| (1..99).contains(&i)), "{failure:?}");
+            assert!(s.tx.block && !s.tx.aborted, "the block is open and usable");
+            let rows =
+                s.client.query(&format!("SELECT string_agg(v, ',' ORDER BY id) FROM {table}"), &[]).await.unwrap();
+            assert_eq!(rows[0].get::<_, String>(0), "a,earlier");
             s.client.batch_execute("ROLLBACK").await.unwrap();
         }
 

@@ -1606,7 +1606,7 @@ async fn a_typed_analyze_of_a_write_runs_in_a_transaction_it_rolls_back() {
 /// session sends, answered by the test.
 fn apply_command() -> datarig_core::driver::DbCommand {
     use datarig_core::edit::{Expect, Origin, Step};
-    let step = |sql: &str, expect| Step { sql: sql.into(), expect, origin: Origin::Row(0), one: false };
+    let step = |sql: &str, expect| Step { sql: sql.into(), expect, origin: Origin::Row(0), one: false, alone: false };
     datarig_core::driver::DbCommand::ApplyEdits {
         id: 1,
         steps: vec![

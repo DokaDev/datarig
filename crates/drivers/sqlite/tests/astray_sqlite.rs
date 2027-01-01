@@ -178,8 +178,13 @@ async fn an_apply_is_refused() {
         run(&session, &mut rx, 1, &["SELECT 1"]).await;
         meet(fate, &path);
         let before = listed(&path);
-        let step =
-            Step { sql: "UPDATE t SET a = 5".into(), expect: Expect::Affected(1), origin: Origin::Row(0), one: false };
+        let step = Step {
+            sql: "UPDATE t SET a = 5".into(),
+            expect: Expect::Affected(1),
+            origin: Origin::Row(0),
+            one: false,
+            alone: false,
+        };
         session.send(DbCommand::ApplyEdits { id: 2, steps: vec![step], tx: ApplyTx::Commit });
         let events = settled(&session, &mut rx, 2).await;
         let why = events.iter().find_map(|ev| match ev {

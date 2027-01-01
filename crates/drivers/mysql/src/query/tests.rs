@@ -776,6 +776,7 @@ fn every_command_of_user_text_is_compared_with_the_sessions_verdict() {
             expect: Expect::Affected(1),
             origin: Origin::Row(0),
             one: false,
+            alone: false,
         };
         vec![
             run(format!("DO {call}")),

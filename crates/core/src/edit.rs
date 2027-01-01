@@ -26,6 +26,7 @@ mod plan;
 mod shown;
 mod sql;
 mod target;
+mod together;
 
 pub use batch::{Counts, Draft, EditBatch, PasteOps, PasteRefused, PasteResult, RowEdit};
 pub use input::{
@@ -45,6 +46,7 @@ pub use target::{
     ColumnReason, Duplicates, EditSource, EditTarget, Identity, ReadOnly, SourceColumn, TableColumn, TableRef, Write,
     source,
 };
+pub use together::together;
 
 // Test-only: the file says so itself (`#![cfg(test)]`), so the engine seam scan skips it.
 mod fake;

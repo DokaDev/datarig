@@ -716,7 +716,13 @@ async fn a_read_of_the_tables_columns_must_list_exactly_those_expected() {
         let (t, _) = e.target("zz_twins", "SELECT * FROM zz_edit.zz_twins").await.unwrap();
         let read = edit::Mssql.columns(&t.table);
         assert_eq!(read, "SELECT * FROM [zz_edit].[zz_twins] WHERE 1 = 0");
-        let step = |sql: &str, expect: Expect| Step { sql: sql.into(), expect, origin: Origin::Row(0), one: false };
+        let step = |sql: &str, expect: Expect| Step {
+            sql: sql.into(),
+            expect,
+            origin: Origin::Row(0),
+            one: false,
+            alone: false,
+        };
         let steps = |listed: &[&str]| {
             vec![
                 step(

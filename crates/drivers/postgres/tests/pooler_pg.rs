@@ -1189,7 +1189,8 @@ async fn behind_a_pooler_an_apply_is_one_transaction_and_leaves_no_settings() {
         .lock_wait(Some(Duration::from_secs(1)));
     let mut q = Conn::open_with(&url, SessionRole::Query, opts).await;
     let steps = |v: &str| {
-        let step = |sql: String, expect| Step { sql: sql.into(), expect, origin: Origin::Row(0), one: false };
+        let step =
+            |sql: String, expect| Step { sql: sql.into(), expect, origin: Origin::Row(0), one: false, alone: false };
         vec![
             step(format!("SELECT 1 FROM {table} WHERE id = 1 FOR UPDATE NOWAIT"), Expect::Rows(1)),
             step(
@@ -1225,6 +1226,27 @@ async fn behind_a_pooler_an_apply_is_one_transaction_and_leaves_no_settings() {
     let events = q.events_of(DbCommand::EndTx { id: 5, commit: true }).await;
     assert!(events.iter().any(|e| matches!(e, DbEvent::TxEnded { id: 5, .. })), "{events:?}");
     assert_eq!(direct(&server_url, &format!("SELECT v FROM {table}")).unwrap(), "y", "committed");
+    // Many steps are on their way at once, all of them in the one transaction.
+    let add = |i: u64| Step {
+        sql: format!("INSERT INTO {table} VALUES ({i}, 'many') RETURNING pg_catalog.pg_current_xact_id()::text").into(),
+        expect: Expect::Affected(1),
+        origin: Origin::New(i),
+        one: false,
+        alone: false,
+    };
+    let steps: Vec<Step> = (100..350).map(add).collect();
+    let events = q.events_of(DbCommand::ApplyEdits { id: 6, steps: steps.clone(), tx: ApplyTx::Commit }).await;
+    let ids: std::collections::BTreeSet<_> =
+        applied(&events).iter().map(|s| s.returned.clone().expect("the row").1[0][0].clone()).collect();
+    assert_eq!(ids.len(), 1, "one transaction: {ids:?}");
+    assert_eq!(direct(&server_url, &format!("SELECT count(*) FROM {table}")).unwrap(), "251", "committed");
+    // All of them collide now: the first is named, and nothing is left open.
+    let events = q.events_of(DbCommand::ApplyEdits { id: 7, steps, tx: ApplyTx::Commit }).await;
+    let failed = events.iter().find_map(|e| match e {
+        DbEvent::Applied { result: Err(f), .. } => Some(f.step),
+        _ => None,
+    });
+    assert_eq!(failed, Some(Some(0)), "{events:?}");
     let mut id = 10;
     for _ in 0..8 {
         id += 1;
