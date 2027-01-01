@@ -18,13 +18,14 @@ use datarig_core::policy::{CommitRule, Confirm, Policy};
 use datarig_core::profile::ConnectionConfig;
 use datarig_i18n::{Label, Lang, Msg};
 use datarig_tui::app::action::Action;
-use datarig_tui::app::edit::{ANSWER_GUARD, EditState, PreviewLine, Target};
+use datarig_tui::app::edit::{ANSWER_GUARD, ChangesAction, EditAction, EditState, PreviewLine, Target};
 use datarig_tui::app::overlay::OverlayKind;
 use datarig_tui::app::tabs::ResultView;
-use datarig_tui::app::{Focus, Results};
+use datarig_tui::app::{AppEvent, Focus, Results};
 use datarig_tui::keymap::Ctx;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
 use std::time::Duration;
+use tokio::sync::mpsc::UnboundedReceiver;
 
 fn s(v: &str) -> Option<String> {
     Some(v.to_string())
@@ -455,7 +456,10 @@ fn input_while_the_apply_waits_stops_it_and_never_becomes_its_y() {
             // grid's (which copies the cell).
             let notice = said(&mut h);
             let want = match *name {
-                "yy" => Msg::EditAskIgnored { said: "Apply cancelled".into(), key: "y".into() },
+                "yy" => Msg::EditAskIgnored {
+                    said: "Apply cancelled; the changes are still pending".into(),
+                    key: "y".into(),
+                },
                 _ => Label::EditAskCancelled.into(),
             };
             assert_eq!(notice, Some(want), "{name}");
@@ -914,4 +918,136 @@ fn what_an_apply_does_not_check_is_said_at_every_width() {
     type_cell(&mut h, "z@x");
     h.keys(" da");
     assert!(asked(&h).is_some_and(|q| q.starts_with("Apply 1 change")), "{:?}", asked(&h));
+}
+
+/// The users' rows by their key, each with a long e-mail, and two of them changed. The statements of so much are
+/// written away from the screen's thread: what is written comes on the receiver.
+fn long() -> (Harness, UnboundedReceiver<AppEvent>) {
+    let mut h = Harness::connected(Lang::En);
+    h.db(DbEvent::Keys(Ok(shop_keys())));
+    h.app.run(vec![SQL.to_string()]);
+    let id = h.app.tab().exec.query_id;
+    let rows =
+        (1..=3).map(|n| vec![s(&n.to_string()), Some(format!("{n}{}", "x'y".repeat(100_000))), s("ann")]).collect();
+    h.db(DbEvent::Page { id, columns: Some(users_columns()), rows, more: false, elapsed: Duration::ZERO });
+    h.app.focus = Focus::Results;
+    h.keys("le");
+    let mut st = named();
+    st.columns[1].not_null = false;
+    structure(&mut h, st);
+    h.key(KeyCode::Esc);
+    h.keys("vj");
+    h.app.dispatch(Action::Edit(EditAction::SetNull));
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    h.app.set_events(tx);
+    h.app.transient = None;
+    h.sent();
+    (h, rx)
+}
+
+fn apply(h: &mut Harness) {
+    h.app.dispatch(Action::Edit(EditAction::Apply));
+}
+
+fn written(rx: &mut UnboundedReceiver<AppEvent>) -> AppEvent {
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        match rx.try_recv() {
+            Ok(ev @ AppEvent::EditsWritten { .. }) => return ev,
+            // The summary of the selection.
+            Ok(_) => continue,
+            Err(_) => assert!(std::time::Instant::now() < until, "no statements came"),
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+const PREPARING: &str = "Preparing 2 changes… · any key cancels";
+
+/// The screen goes on while the statements of many long values are written: the status bar says so, and the question
+/// comes once they are there, for the same statements.
+#[test]
+fn long_values_are_prepared_while_the_screen_goes_on() {
+    let (mut h, mut rx) = long();
+    apply(&mut h);
+    assert!(h.app.ask.is_none());
+    assert!(h.status(120, 40).contains(PREPARING), "{}", h.status(120, 40));
+    let ev = written(&mut rx);
+    h.app.on_app_event(ev);
+    assert!(h.app.ask.is_some(), "{}", h.status(120, 40));
+    // It opened by itself: a key pressed before it was seen is none of its.
+    h.draw(120, 40);
+    h.keys("y");
+    assert!(applies(&mut h).is_none());
+    h.seen();
+    h.keys("y");
+    let steps = applies(&mut h).expect("sent").1;
+    let updates: Vec<&Step> = steps.iter().filter(|s| s.sql.starts_with("UPDATE ")).collect();
+    assert_eq!(updates.len(), 2);
+    assert!(updates.iter().all(|s| s.sql.contains(r#"SET "email" = NULL"#)), "{updates:?}");
+}
+
+/// Any key gets out of the wait, `Esc` and `Ctrl+C` too: nothing is asked and nothing is sent, also once the
+/// statements came. They are kept: the next Apply asks at once.
+#[test]
+fn the_preparing_of_an_apply_is_cancelled_by_a_key() {
+    for key in [(KeyCode::Esc, KeyModifiers::NONE), (KeyCode::Char('c'), KeyModifiers::CONTROL)] {
+        let (mut h, mut rx) = long();
+        apply(&mut h);
+        h.key_mod(key.0, key.1);
+        let said = h.status(160, 40);
+        assert!(
+            said.contains("Apply cancelled; the changes are still pending") && said.contains("2 pending"),
+            "{said}"
+        );
+        let ev = written(&mut rx);
+        h.app.on_app_event(ev);
+        assert!(h.app.ask.is_none() && applies(&mut h).is_none(), "{key:?}");
+        apply(&mut h);
+        assert!(h.app.ask.is_some(), "{key:?}: {}", h.status(120, 40));
+    }
+}
+
+/// The changes move while their statements are written: those are not what is asked about, and the next ones are
+/// written after them.
+#[test]
+fn statements_of_changes_that_moved_are_not_used() {
+    let (mut h, mut rx) = long();
+    apply(&mut h);
+    h.key(KeyCode::Esc);
+    h.keys("u");
+    h.app.tab_mut().grid.anchor = None;
+    h.app.dispatch(Action::Edit(EditAction::SetNull));
+    apply(&mut h);
+    assert!(h.status(120, 40).contains("Preparing 1 change…"), "{}", h.status(120, 40));
+    let ev = written(&mut rx);
+    h.app.on_app_event(ev);
+    assert!(h.app.ask.is_none(), "the first ones");
+    assert!(h.status(120, 40).contains("Preparing 1 change…"), "{}", h.status(120, 40));
+    let ev = written(&mut rx);
+    h.app.on_app_event(ev);
+    h.draw(120, 40);
+    h.seen();
+    h.keys("y");
+    let steps = applies(&mut h).expect("sent").1;
+    assert_eq!(steps.iter().filter(|s| s.sql.starts_with("UPDATE ")).count(), 1);
+}
+
+/// The Changes tab says that the statements are being prepared, and shows them once they came. What was sent and
+/// applied is shown without writing it again.
+#[test]
+fn the_changes_tab_while_the_statements_are_prepared() {
+    let (mut h, mut rx) = long();
+    h.app.tab_mut().exec.view = ResultView::Changes;
+    h.app.dispatch(Action::Changes(ChangesAction::ToggleView));
+    assert!(h.screen(160, 45).contains("Preparing the statements…"), "{}", h.screen(160, 45));
+    let ev = written(&mut rx);
+    h.app.on_app_event(ev);
+    let screen = h.screen(160, 45);
+    assert!(!screen.contains("Preparing") && screen.contains("UPDATE"), "{screen}");
+    // An Apply counts its rows afresh, finds the same, and asks at once for what was shown.
+    apply(&mut h);
+    assert!(h.app.ask.is_some(), "{}", h.status(160, 45));
+    let more = std::iter::from_fn(|| rx.try_recv().ok()).any(|ev| matches!(ev, AppEvent::EditsWritten { .. }));
+    assert!(!more, "written once");
 }

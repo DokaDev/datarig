@@ -251,6 +251,7 @@ impl App {
             AppEvent::Tables(ev) => self.on_tables_event(ev),
             AppEvent::Folder(a) => self.on_folder_answer(a),
             AppEvent::GridSearch(a) => self.on_grid_search_answer(a),
+            AppEvent::EditsWritten { tab, result, job, written } => self.on_edits_written(tab, result, job, *written),
             AppEvent::GridSummary(a) => self.on_grid_summary(a),
             AppEvent::Clipboard(a) => self.on_clipboard_answer(a),
             AppEvent::UpdateChecked(a) => self.update_answered(a),

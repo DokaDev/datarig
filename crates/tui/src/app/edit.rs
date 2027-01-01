@@ -55,7 +55,9 @@ mod tab;
 
 pub use applied::{Applied, ApplyFailed, Applying};
 pub use ask::{ANSWER_GUARD, ApplyAsk, ApplyWait, AskAction, StatusAsk};
-pub use changes::{ChangesModel, Checks, ListEntry, ListLine, Mark, ModelCache, Pointer, Problem, pointer_text};
+pub use changes::{
+    ChangesModel, Checks, ListEntry, ListLine, Mark, ModelCache, Pointer, Problem, WrittenEdits, pointer_text,
+};
 pub use lines::Lines;
 pub use paste::{
     ASK_ROWS, CLIPBOARD_TIMEOUT, ClipAnswer, ClipReads, CsvAsk, GridCopy, InvalidCache, Invalids, LastPaste, PasteAsk,
@@ -633,8 +635,13 @@ fn bytes_or_text(d: Dialect, rs: &ResultSet, (row, col): (usize, usize), v: &str
 /// Whether value `text` of column `col` (as read) is shown whole, so a copy of it is the value
 /// itself: as an SQL copy judges it ([`export::sql_cells`]: a MySQL `FLOAT` shown rounded, bytes
 /// not in their form, text or a time read in a session that shows it otherwise).
-fn shown_whole(d: Dialect, rs: &ResultSet, col: usize, text: &str, server_zone: Option<&str>) -> bool {
-    let m = &rs.columns[col].meta;
+fn shown_whole(
+    d: Dialect,
+    m: &ColumnMeta,
+    read_in: &datarig_core::driver::ReadIn,
+    text: &str,
+    server_zone: Option<&str>,
+) -> bool {
     let cols = [export::SqlColumn {
         name: &m.name,
         type_name: &m.type_name,
@@ -644,7 +651,7 @@ fn shown_whole(d: Dialect, rs: &ResultSet, col: usize, text: &str, server_zone: 
         undecodable: m.undecodable,
         may_be_cut: m.may_be_cut,
     }];
-    export::sql_cells(d, &cols, &rs.read_in, server_zone).is_ok_and(|c| c.cell(0, text).is_ok())
+    export::sql_cells(d, &cols, read_in, server_zone).is_ok_and(|c| c.cell(0, text).is_ok())
 }
 
 impl App {
@@ -1425,7 +1432,7 @@ impl App {
             }
             let written = if as_read.is_some() { read_in(c) } else { pasted(c) };
             if let Some(text) = as_read
-                && !shown_whole(d, rs, c, &text, zone)
+                && !shown_whole(d, &rs.columns[c].meta, &rs.read_in, &text, zone)
                 && !class_kept(d, rs, row, c, &text, target)
             {
                 let column = rs.columns[c].meta.name.clone();

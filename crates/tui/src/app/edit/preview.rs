@@ -131,11 +131,13 @@ impl App {
         let Some(t) = self.tabs.get(tab) else { return };
         let Some(rs) = rows_of(t) else { return };
         let Target::Ready(target) = &rs.edit.target else { return };
-        let not_whole = self.cells_not_whole(t, rs);
+        let whole_as_read = self.whole_as_read(t, rs);
         let (revision, batch) = (rs.edit.batch.revision(), &rs.edit.batch);
         let counts = match edit::no_default(target, batch).is_empty() && edit::not_shown(target, batch).is_empty() {
             true => {
-                let whole = |r: usize, c: usize| !not_whole.contains(&(r, c));
+                // Asked only of the values that find a row: one may be long.
+                let value = |r: usize, c: usize| batch.row(r).and_then(|e| e.orig.get(c)?.as_deref());
+                let whole = |r: usize, c: usize| value(r, c).is_none_or(|v| whole_as_read(c, v));
                 edit::count_statements(target, batch, &*edit::format(format), &whole).unwrap_or_default()
             }
             false => Vec::new(),

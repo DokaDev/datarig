@@ -2847,3 +2847,45 @@ async fn a_file_held_through_another_path_names_its_tab() {
     let held = outcome(&app);
     assert!(held.contains("Tab 1's open transaction holds the file's lock"), "{held}");
 }
+
+/// Many long values of a file are changed: their statements are written while the app goes on, and each row's
+/// value as read is compared in full. One that another program changed meanwhile keeps every row as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_apply_of_long_values_is_prepared_beside_the_screen() {
+    use datarig_tui::app::action::Action;
+    use datarig_tui::app::edit::EditAction;
+    use datarig_tui::app::{Focus, Results};
+    for newer in [false, true] {
+        let dir = Scratch::new("long-apply");
+        let path = dir.db("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT);
+             WITH RECURSIVE d(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM d WHERE n < 8)
+             INSERT INTO t SELECT n, replace(hex(zeroblob(25000)), '00', 'é''' || char(10) || n) FROM d;");
+        let (mut app, mut rx) = app_with(profile(&path));
+        let id = first(&app);
+        key(&mut app, KeyCode::Enter);
+        pump(&mut app, &mut rx, 10, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+        follow_live::rows_of(&mut app, &mut rx, "SELECT * FROM t ORDER BY id").await;
+        app.focus = Focus::Results;
+        for c in ['l', 'v', 'G'] {
+            press(&mut app, c);
+        }
+        app.dispatch(Action::Edit(EditAction::SetNull));
+        let changed = |a: &App| matches!(&a.tab().results, Results::Rows(rs) if rs.edit.batch.counts().total() == 8);
+        pump(&mut app, &mut rx, 10, changed).await;
+        let db = rusqlite::Connection::open(&path).unwrap();
+        if newer {
+            db.execute("UPDATE t SET v = v || 'x' WHERE id = 8", []).unwrap();
+        }
+        app.dispatch(Action::Edit(EditAction::Apply));
+        let line = app.status_line().map(|(l, ..)| l.to_string()).unwrap_or_default();
+        assert!(line.contains("Preparing 8 changes"), "{line}");
+        pump(&mut app, &mut rx, 60, |a| a.ask.is_some()).await;
+        app.status_ask_drawn(Instant::now());
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        press(&mut app, 'y');
+        assert!(!idle(&app), "sent: {}", said(&app));
+        pump(&mut app, &mut rx, 60, idle).await;
+        let left: i64 = db.query_row("SELECT count(v) FROM t", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, if newer { 8 } else { 0 }, "{}", said(&app));
+    }
+}

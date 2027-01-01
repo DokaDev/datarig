@@ -127,6 +127,7 @@
 "edit.preview.part_where" = "where"
 "edit.preview.part_values" = "values"
 "edit.preview.counting" = "Counting matching rows…"
+"edit.preview.preparing" = "Preparing the statements…"
 "edit.preview.count_failed" = "Couldn't count the matching rows: {error}"
 "edit.preview.no_default" = "{column} is NOT NULL and has no default; give it a value"
 "edit.preview.gone" = "matches no row of the table now: it was changed or deleted. Re-run the query."
@@ -233,11 +234,12 @@
 "edit.ask.tx_opens" = "nothing committed"
 "edit.ask.tx_inside" = "in the open transaction"
 "edit.ask.keys" = "y apply · any other key cancels"
-"edit.ask.cancelled" = "Apply cancelled"
+"edit.ask.cancelled" = "Apply cancelled; the changes are still pending"
 "edit.ask.format_changed" = "The edit format changed while the rows were counted; apply again"
 "edit.ask.moved" = "Apply cancelled: the changes changed"
 "edit.ask.ignored" = "{said} · {key} ignored"
 "edit.ask.checking" = { one = "Checking {count} row…", other = "Checking {count} rows…" }
+"edit.ask.preparing" = { one = "Preparing {count} change… · any key cancels", other = "Preparing {count} changes… · any key cancels" }
 "edit.ask.changed" = "Changes changed: press {keys} again"
 "edit.ask.problems" = { one = "Can't apply: {count} problem (see Changes)", other = "Can't apply: {count} problems (see Changes)" }
 "changes.applying" = { one = "Applying {count} change…", other = "Applying {count} changes…" }

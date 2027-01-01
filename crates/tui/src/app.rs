@@ -352,6 +352,8 @@ pub enum AppEvent {
     Folder(folder_read::FolderAnswer),
     /// A search job of a result grid answered.
     GridSearch(grid_search::Answer),
+    /// Statements `job` of the changes to tab `tab`'s result `result` are written.
+    EditsWritten { tab: TabId, result: u64, job: u64, written: Box<edit::WrittenEdits> },
     /// A summary job of a result grid's selection answered.
     GridSummary(grid_summary::SummaryAnswer),
     /// A read of the system clipboard answered.
@@ -560,6 +562,8 @@ pub struct App {
     pub(crate) grid_copy: Option<std::sync::Arc<edit::GridCopy>>,
     /// The reads of the system clipboard `space d v` makes.
     pub(crate) clip_reads: edit::ClipReads,
+    /// The number of the last statements of changes written away from the screen's thread.
+    edits_written: std::cell::Cell<u64>,
     pub lang_setting: LangSetting,
     /// `[secrets] default_source`: the password source a new profile starts with.
     pub default_source: DefaultSource,
@@ -920,6 +924,7 @@ impl App {
             last_paste: None,
             grid_copy: None,
             clip_reads: Default::default(),
+            edits_written: std::cell::Cell::new(0),
             lang_setting: LangSetting::parse(&cfg.language),
             default_source: cfg.default_source,
             config_base: cfg.base.clone(),

@@ -706,10 +706,14 @@ needs no count.
 and from the Changes tab. The rows found by their values are counted afresh first, every time,
 whatever the Changes tab counted before; the count sees the tab's open transaction, as the
 Apply does. The status bar says `Checking 3 rows…` until the answers come. Meanwhile any key
-(`Esc` too), a click, the wheel or a paste stops waiting ("Apply cancelled") and does nothing
-else, so none of them is taken by the question that follows; a dialog that opens or a run in the
-tab cancels it too. Changes that move before the answers come drop the Apply: "Changes changed:
-press Space d a again".
+(`Esc` too), a click, the wheel or a paste stops waiting ("Apply cancelled; the changes are still
+pending") and does nothing else, so none of them is taken by the question that follows; a dialog that
+opens or a run in the tab cancels it too. Changes that move before the answers come drop the Apply:
+"Changes changed: press Space d a again".
+
+Before it asks, datarig writes every statement. With many long values that takes a moment: the status
+bar says `Preparing 100 changes… · any key cancels`, and the keys work as in the wait above. Nothing was
+sent by then.
 
 When the changes can't be applied yet, nothing is asked: the Changes tab takes the focus with
 the first problem selected, and the status bar says "Can't apply: 2 problems (see Changes)".
@@ -728,7 +732,8 @@ Apply 3 changes to shop.users (2 updates · 1 delete)?  y apply · any other key
 ```
 
 Only `y` applies. Any other key (`Enter`, `Esc`, `n`, any letter), a click or a paste cancels
-("Apply cancelled") and does nothing else: it never reaches the grid. Where the window is narrow
+("Apply cancelled; the changes are still pending") and does nothing else: it never reaches the grid.
+Where the window is narrow
 the question leaves out the table, then the kinds but the deletes, and at its shortest is
 `Apply 3 changes (1 delete)? y/n`, the deletes always named. With
 [manual commit](manual-commit.md) the question also says how the Apply stands to a transaction
@@ -742,7 +747,7 @@ When a question on the status line (this one, a paste of many rows, CSV or one c
 wait for the counts ends without its answer, cancelled by a key or dropped because something
 moved, the keys that answer questions (`y`, `n`, `c`, `1`, on a Korean layout too) do nothing in
 the results or the explorer for about a second, and say so: "Apply cancelled: the changes changed ·
-y ignored", or "Apply cancelled · y ignored". A `y` pressed just as the question went never copies
+y ignored", or "Apply cancelled; the changes are still pending · y ignored". A `y` pressed just as the question went never copies
 a cell over the clipboard. Other keys work as usual.
 
 ### The Apply dialog
