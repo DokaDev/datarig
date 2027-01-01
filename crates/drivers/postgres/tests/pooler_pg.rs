@@ -1189,8 +1189,14 @@ async fn behind_a_pooler_an_apply_is_one_transaction_and_leaves_no_settings() {
         .lock_wait(Some(Duration::from_secs(1)));
     let mut q = Conn::open_with(&url, SessionRole::Query, opts).await;
     let steps = |v: &str| {
-        let step =
-            |sql: String, expect| Step { sql: sql.into(), expect, origin: Origin::Row(0), one: false, alone: false };
+        let step = |sql: String, expect| Step {
+            sql: sql.into(),
+            expect,
+            origin: Origin::Row(0),
+            one: false,
+            alone: false,
+            joins: None,
+        };
         vec![
             step(format!("SELECT 1 FROM {table} WHERE id = 1 FOR UPDATE NOWAIT"), Expect::Rows(1)),
             step(
@@ -1233,6 +1239,7 @@ async fn behind_a_pooler_an_apply_is_one_transaction_and_leaves_no_settings() {
         origin: Origin::New(i),
         one: false,
         alone: false,
+        joins: None,
     };
     let steps: Vec<Step> = (100..350).map(add).collect();
     let events = q.events_of(DbCommand::ApplyEdits { id: 6, steps: steps.clone(), tx: ApplyTx::Commit }).await;

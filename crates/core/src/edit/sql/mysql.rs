@@ -14,7 +14,7 @@
 use super::{ColumnInfo, Decided, EditSql, Exactness, Inexact, Mark, Offer, Scope, Value, WhileOpen, there};
 use crate::driver::MySqlEdit;
 use crate::driver::structure::{RelationKind, StructureColumn};
-use crate::edit::plan::Where;
+use crate::edit::plan::{Deletes, Where};
 use crate::edit::target::{TableColumn, TableRef};
 use crate::export::{Kind, sql_value};
 use crate::sql::dialect::{Dialect, DollarQuotes, Language, MySqlMode};
@@ -265,6 +265,20 @@ impl<F: Family> EditSql for F {
 
     fn delete(&self, t: &TableRef, w: &Where, scope: Scope) -> Option<String> {
         Some(format!("DELETE FROM {} WHERE {}{}", self.table(t), w.as_str(), tail(scope)))
+    }
+
+    /// The keys are read first, each by its own condition, and then each row is found by its key. With the conditions in
+    /// the delete itself (`OR`, `IN`) the server may read the whole table, also when it is told the index, and it locks
+    /// each row that it reads. The keys come from the table, so they have its types and collations.
+    fn deletes(&self, t: &TableRef, key: &[&TableColumn]) -> Option<Deletes> {
+        let table = self.table(t);
+        let names: Vec<String> = key.iter().map(|c| self.column(&c.column.name)).collect();
+        let same: Vec<String> = names.iter().map(|n| format!("{table}.{n} = k.{n}")).collect();
+        (!names.is_empty()).then(|| Deletes {
+            before: format!("DELETE {table} FROM ("),
+            each: format!("SELECT {} FROM {table} WHERE ", names.join(", ")),
+            after: format!(") k STRAIGHT_JOIN {table} FORCE INDEX (PRIMARY) ON {}", same.join(" AND ")),
+        })
     }
 
     fn tails(&self) -> &'static [&'static str] {

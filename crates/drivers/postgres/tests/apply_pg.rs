@@ -1487,6 +1487,7 @@ async fn a_write_refused_among_many_is_named_and_nothing_is_kept() {
         origin: edit::Origin::New(i as u64),
         one: false,
         alone: false,
+        joins: None,
     };
     // In the user's own block, which goes on.
     c.ok("BEGIN").await;

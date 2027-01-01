@@ -6,6 +6,13 @@
 //! out, and so are the columns a read of the table's columns lists (the name reaches the
 //! temporary table there too).
 //!
+//! The server takes one statement at a time, so over a slow connection the time comes from how many
+//! there are. Several checks, and several deletes found by the primary key, go as one statement where
+//! they can ([`in_one`], [`as_one`]). That one only makes it faster: when it does not do all that the
+//! single ones must (a row that does not match, a lock, an error, a warning), what it did is undone
+//! and the single ones say what there is to say. Deletes of a table that keeps its changes past a
+//! rollback, or that has a trigger, are never made one.
+//!
 //! Inside the user's transaction (or one opened for manual commit) the steps run under the
 //! driver's savepoint [`SAVEPOINT`]: released when every step stood, rolled back to otherwise,
 //! so the transaction keeps what it held before (unless the server rolls all of it back, a
@@ -24,7 +31,7 @@ use crate::values::value_kind;
 use datarig_core::driver::{
     AppliedStep, ApplyError, ApplyFailure, ApplyTx, DbError, DbEvent, SessionValues, ValueKind,
 };
-use datarig_core::edit::{Expect, Same, Step, WrittenIn};
+use datarig_core::edit::{Expect, Same, Step, WrittenIn, as_one, in_one};
 use mysql_async::Conn;
 use mysql_async::consts::StatusFlags;
 use mysql_async::prelude::Queryable;
@@ -121,6 +128,43 @@ async fn read_again(
     let warnings = qr.warnings();
     rest(&mut qr, None).await?;
     Ok((Ran { count, insert_id: None, warnings, columns: Vec::new() }, differ.into_values().collect()))
+}
+
+/// Run `sql`, which [`as_one`] made of `steps`: what each did, or `None` when they do not all do what they must (which
+/// one, and why, the single ones tell).
+async fn run_as_one(
+    conn: &mut Conn,
+    sql: &str,
+    steps: &[Step],
+) -> Result<Option<Vec<AppliedStep>>, mysql_async::Error> {
+    let did = |count: u64| AppliedStep { count, ..AppliedStep::default() };
+    let mut qr = conn.query_iter(sql).await?;
+    let columns = qr.columns().unwrap_or_default();
+    let mut counts = vec![0; steps.len()];
+    let mut stands = true;
+    while let Some(row) = qr.next_in_set().await? {
+        // In front, which check it is of.
+        let now = cells(&columns, &row);
+        let (of, now) = now.split_first().map_or((None, &[][..]), |(i, rest)| (i.as_deref(), rest));
+        let Some(i) = of.and_then(|i| i.parse::<usize>().ok()).filter(|i| *i < steps.len()) else {
+            stands = false;
+            continue;
+        };
+        counts[i] += 1;
+        stands &= match &steps[i].expect {
+            Expect::Same(same) => now == same.cells,
+            _ => true,
+        };
+    }
+    let (affected, warnings) = (qr.affected_rows(), qr.warnings());
+    rest(&mut qr, None).await?;
+    if columns.is_empty() {
+        // Deletes of one row each.
+        stands &= affected == steps.len() as u64;
+        counts = vec![1; steps.len()];
+    }
+    stands &= warnings == 0 && steps.iter().zip(&counts).all(|(s, n)| s.expect.count() == *n);
+    Ok(stands.then(|| counts.into_iter().map(did).collect()))
 }
 
 /// Why values of the kinds `differ` look other than they were read under `read`, in a session that writes them under
@@ -249,11 +293,9 @@ pub(super) async fn apply(
     // Before a read of the table's columns the limit is reset whatever it is known to be:
     // `SHOW COLUMNS` is cut by it too, and a cut list may be just the columns the rows were
     // compared on.
-    let most = steps
-        .iter()
-        .filter(|st| matches!(st.expect, Expect::Rows(_) | Expect::Same(_)))
-        .map(|st| st.expect.count())
-        .max();
+    let groups = in_one(steps);
+    let rows = |st: &Step| matches!(st.expect, Expect::Rows(_) | Expect::Same(_)).then(|| st.expect.count());
+    let most = groups.iter().filter_map(|g| steps[g.clone()].iter().map(rows).sum::<Option<u64>>()).max();
     let listing = steps.iter().any(|st| matches!(st.expect, Expect::Columns(_)));
     let cuts = s.limit.current.is_some_and(|limit| most.is_some_and(|most| limit <= most));
     if listing || cuts {
@@ -264,134 +306,201 @@ pub(super) async fn apply(
         s.tracked.select_limit = None;
         s.limit.current = None;
     }
+    // Whether checks, and whether deletes, go as one statement.
+    let mut checks = true;
+    let mut deletes = match groups.iter().find(|g| g.len() > 1 && steps[g.start].joins.is_some()) {
+        Some(g) => super::not_undone(conn, link, env, s, &steps[g.start].sql).await?.is_some_and(|t| t.is_empty()),
+        None => false,
+    };
     let start = if mode == Mode::Savepoint { format!("SAVEPOINT {SAVEPOINT}") } else { START.to_string() };
-    if let Err(e) = own(conn, link, &start).await? {
-        return lost_or(e, answer);
-    }
-    let mut done = Vec::with_capacity(steps.len());
-    let mut failed = None;
-    for (i, step) in steps.iter().enumerate() {
-        // A cancel asked for, or a connection that runs nothing more (a kill not answered).
-        if env.asked.asked() || link.tainted() {
-            failed = Some((fail(Some(i), DbError::Cancelled), None));
-            break;
+    let mut single = BTreeSet::new();
+    let (mut done, mut failed);
+    'again: loop {
+        if let Err(e) = own(conn, link, &start).await? {
+            return lost_or(e, answer);
         }
-        env.busy.store(true, Ordering::SeqCst);
-        let listing = matches!(step.expect, Expect::Columns(_) | Expect::Zone(_));
-        let mut differ = Vec::new();
-        let run = async {
-            let Expect::Same(same) = &step.expect else { return run_step(conn, &step.sql, listing).await };
-            let (ran, others) = read_again(conn, &step.sql, same).await?;
-            differ = others;
-            Ok(ran)
-        };
-        let ran = match link.guard(Some(env.killer), run).await {
-            Ok(ran) => ran,
-            // A kill that did not take cut the connection: the step ends cancelled all the same,
-            // and the server rolls back what is open as the connection ends.
-            Err(Closed::CancelNotTaken(why)) => {
-                answer(Err(fail(Some(i), DbError::Cancelled)));
-                return Err(Stop::Lost(DbError::CancelNotTaken(why)));
-            }
-            Err(Closed::Ui) => return Err(Stop::Closed),
-        };
-        idle(env, link).await;
-        match ran {
-            // The server changed or dropped what was sent (a text cut to the column's length,
-            // a character the column cannot hold, a date it made zero, a member of a SET it
-            // dropped: what a server without strict mode does, saying so only in a warning),
-            // or a condition compared values it had to convert: never applied as it is, whatever
-            // the server's mode.
-            Ok(ran) if ran.warnings > 0 => {
-                let shown = match warnings(conn, link).await {
-                    Ok(Ok(shown)) => shown,
-                    // The connection ended: a table that does not take part in transactions may
-                    // keep what the step did, so what was applied is not known.
-                    Ok(Err(e)) if e.is_fatal() => {
-                        answer(Err(fail(Some(i), DbError::CommitUnknown)));
-                        return Err(Stop::Lost(my_error(&e)));
+        done = Vec::with_capacity(steps.len());
+        failed = None;
+        // The deletes that went as one and did not do what they must.
+        let mut wrong = None;
+        'steps: for group in groups.iter().cloned() {
+            let write = matches!(steps[group.start].expect, Expect::Affected(_));
+            let goes = if write { deletes && !single.contains(&group.start) } else { checks };
+            let one = as_one(&steps[group.clone()]).filter(|_| goes);
+            if let Some(sql) = one.filter(|_| !env.asked.asked() && !link.tainted()) {
+                env.busy.store(true, Ordering::SeqCst);
+                let ran = match link.guard(Some(env.killer), run_as_one(conn, &sql, &steps[group.clone()])).await {
+                    Ok(ran) => ran,
+                    Err(Closed::CancelNotTaken(why)) => {
+                        answer(Err(fail(Some(group.start), DbError::Cancelled)));
+                        return Err(Stop::Lost(DbError::CancelNotTaken(why)));
                     }
-                    Ok(Err(_)) => Vec::new(),
+                    Err(Closed::Ui) => return Err(Stop::Closed),
+                };
+                idle(env, link).await;
+                match ran {
+                    Ok(Some(did)) => {
+                        done.extend(did);
+                        continue;
+                    }
+                    Err(e) if e.is_fatal() => {
+                        let why = failure(&e).0;
+                        failed = Some((fail(Some(group.start), why), Some(e)));
+                        break;
+                    }
+                    // What it deleted is undone first, and so is all before it.
+                    ran if write => {
+                        let why = match ran {
+                            Err(e) => ApplyError::Db(failure(&e).0),
+                            Ok(_) => ApplyError::Count { got: 0 },
+                        };
+                        wrong = Some(group.start);
+                        failed = Some((ApplyFailure { step: Some(group.start), why }, None));
+                        break;
+                    }
+                    // The single checks say which row it is. A server that refuses this one (a temporary table can't be
+                    // read twice in a statement) refuses the next one too.
+                    Err(_) => checks = false,
+                    Ok(None) => {}
+                }
+            }
+            for i in group {
+                let step = &steps[i];
+                // A cancel asked for, or a connection that runs nothing more (a kill not answered).
+                if env.asked.asked() || link.tainted() {
+                    failed = Some((fail(Some(i), DbError::Cancelled), None));
+                    break 'steps;
+                }
+                env.busy.store(true, Ordering::SeqCst);
+                let listing = matches!(step.expect, Expect::Columns(_) | Expect::Zone(_));
+                let mut differ = Vec::new();
+                let run = async {
+                    let Expect::Same(same) = &step.expect else { return run_step(conn, &step.sql, listing).await };
+                    let (ran, others) = read_again(conn, &step.sql, same).await?;
+                    differ = others;
+                    Ok(ran)
+                };
+                let ran = match link.guard(Some(env.killer), run).await {
+                    Ok(ran) => ran,
+                    // A kill that did not take cut the connection: the step ends cancelled all the same,
+                    // and the server rolls back what is open as the connection ends.
                     Err(Closed::CancelNotTaken(why)) => {
                         answer(Err(fail(Some(i), DbError::Cancelled)));
                         return Err(Stop::Lost(DbError::CancelNotTaken(why)));
                     }
                     Err(Closed::Ui) => return Err(Stop::Closed),
                 };
-                failed = Some((fail(Some(i), DbError::ApplyWarnings(shown)), None));
-                break;
-            }
-            Ok(ran) if ran.count != step.expect.count() => {
-                failed = Some((ApplyFailure { step: Some(i), why: ApplyError::Count { got: ran.count } }, None));
-                break;
-            }
-            // The same text is another moment there.
-            Ok(ran) if matches!(&step.expect, Expect::Zone(read) if ran.columns != [read.as_str()]) => {
-                let got = ran.columns.into_iter().next().unwrap_or_default();
-                failed = Some((ApplyFailure { step: Some(i), why: ApplyError::Zone { got } }, None));
-                break;
-            }
-            Ok(_) if !differ.is_empty() => {
-                let read = match &step.expect {
-                    Expect::Same(same) => same.text_in.as_ref(),
-                    _ => None,
-                };
-                let why = looks_other(&differ, read, s.tracked.values().as_ref());
-                failed = Some((ApplyFailure { step: Some(i), why }, None));
-                break;
-            }
-            // The table there has other columns than the rows were found the same in.
-            Ok(ran) if matches!(step.expect, Expect::Columns(_)) && !step.expect.columns_are(&ran.columns) => {
-                failed = Some((ApplyFailure { step: Some(i), why: ApplyError::Columns { got: ran.columns } }, None));
-                break;
-            }
-            Ok(Ran { count, insert_id, .. }) => {
-                let insert_id = insert_id.filter(|_| matches!(step.expect, Expect::Affected(_)));
-                done.push(AppliedStep { count, returned: None, unshown: Vec::new(), insert_id });
-            }
-            Err(e) => {
-                let family = crate::engine::Greeting::of(env.facts).family();
-                let why = crate::engine::lock_error(family, &step.sql, failure(&e).0);
-                failed = Some((fail(Some(i), why), Some(e)));
-                break;
+                idle(env, link).await;
+                match ran {
+                    // The server changed or dropped what was sent (a text cut to the column's length,
+                    // a character the column cannot hold, a date it made zero, a member of a SET it
+                    // dropped: what a server without strict mode does, saying so only in a warning),
+                    // or a condition compared values it had to convert: never applied as it is, whatever
+                    // the server's mode.
+                    Ok(ran) if ran.warnings > 0 => {
+                        let shown = match warnings(conn, link).await {
+                            Ok(Ok(shown)) => shown,
+                            // The connection ended: a table that does not take part in transactions may
+                            // keep what the step did, so what was applied is not known.
+                            Ok(Err(e)) if e.is_fatal() => {
+                                answer(Err(fail(Some(i), DbError::CommitUnknown)));
+                                return Err(Stop::Lost(my_error(&e)));
+                            }
+                            Ok(Err(_)) => Vec::new(),
+                            Err(Closed::CancelNotTaken(why)) => {
+                                answer(Err(fail(Some(i), DbError::Cancelled)));
+                                return Err(Stop::Lost(DbError::CancelNotTaken(why)));
+                            }
+                            Err(Closed::Ui) => return Err(Stop::Closed),
+                        };
+                        failed = Some((fail(Some(i), DbError::ApplyWarnings(shown)), None));
+                        break 'steps;
+                    }
+                    Ok(ran) if ran.count != step.expect.count() => {
+                        failed =
+                            Some((ApplyFailure { step: Some(i), why: ApplyError::Count { got: ran.count } }, None));
+                        break 'steps;
+                    }
+                    // The same text is another moment there.
+                    Ok(ran) if matches!(&step.expect, Expect::Zone(read) if ran.columns != [read.as_str()]) => {
+                        let got = ran.columns.into_iter().next().unwrap_or_default();
+                        failed = Some((ApplyFailure { step: Some(i), why: ApplyError::Zone { got } }, None));
+                        break 'steps;
+                    }
+                    Ok(_) if !differ.is_empty() => {
+                        let read = match &step.expect {
+                            Expect::Same(same) => same.text_in.as_ref(),
+                            _ => None,
+                        };
+                        let why = looks_other(&differ, read, s.tracked.values().as_ref());
+                        failed = Some((ApplyFailure { step: Some(i), why }, None));
+                        break 'steps;
+                    }
+                    // The table there has other columns than the rows were found the same in.
+                    Ok(ran) if matches!(step.expect, Expect::Columns(_)) && !step.expect.columns_are(&ran.columns) => {
+                        failed =
+                            Some((ApplyFailure { step: Some(i), why: ApplyError::Columns { got: ran.columns } }, None));
+                        break 'steps;
+                    }
+                    Ok(Ran { count, insert_id, .. }) => {
+                        let insert_id = insert_id.filter(|_| matches!(step.expect, Expect::Affected(_)));
+                        done.push(AppliedStep { count, returned: None, unshown: Vec::new(), insert_id });
+                    }
+                    Err(e) => {
+                        let family = crate::engine::Greeting::of(env.facts).family();
+                        let why = crate::engine::lock_error(family, &step.sql, failure(&e).0);
+                        failed = Some((fail(Some(i), why), Some(e)));
+                        break 'steps;
+                    }
+                }
             }
         }
-    }
-    // A cancel asked for once the last step ran: nothing is kept.
-    if failed.is_none() && env.asked.asked() {
-        failed = Some((fail(None, DbError::Cancelled), None));
-    }
-    // A connection that runs nothing more (a kill not answered) is cut at its next request:
-    // nothing more reaches the server, which rolls back what is open as the connection ends.
-    if link.tainted() {
-        let failure = failed.map_or(fail(None, DbError::Cancelled), |(f, _)| f);
-        answer(Err(failure));
-        return Ok(());
-    }
-    if let Some((failure, error)) = failed {
-        if let Some(e) = error.filter(|e| e.is_fatal()) {
+        // A cancel asked for once the last step ran: nothing is kept.
+        if failed.is_none() && env.asked.asked() {
+            failed = Some((fail(None, DbError::Cancelled), None));
+        }
+        // A connection that runs nothing more (a kill not answered) is cut at its next request:
+        // nothing more reaches the server, which rolls back what is open as the connection ends.
+        if link.tainted() {
+            let failure = failed.map_or(fail(None, DbError::Cancelled), |(f, _)| f);
             answer(Err(failure));
-            return Err(Stop::Lost(my_error(&e)));
+            return Ok(());
         }
-        let undo =
-            if mode == Mode::Savepoint { format!("ROLLBACK TO SAVEPOINT {SAVEPOINT}") } else { ROLLBACK.to_string() };
-        let undone = undone(conn, link, &undo).await?;
-        if mode == Mode::Savepoint && matches!(undone, Undone::Ran | Undone::Kept) {
-            // Gone back to it: what the steps did is undone, whether the release works or not.
-            let _ = own(conn, link, &format!("RELEASE SAVEPOINT {SAVEPOINT}")).await?;
+        if let Some((failure, error)) = failed {
+            if let Some(e) = error.filter(|e| e.is_fatal()) {
+                answer(Err(failure));
+                return Err(Stop::Lost(my_error(&e)));
+            }
+            let undo = if mode == Mode::Savepoint {
+                format!("ROLLBACK TO SAVEPOINT {SAVEPOINT}")
+            } else {
+                ROLLBACK.to_string()
+            };
+            let undone = undone(conn, link, &undo).await?;
+            if mode == Mode::Savepoint && matches!(undone, Undone::Ran | Undone::Kept) {
+                // Gone back to it: what the steps did is undone, whether the release works or not.
+                let _ = own(conn, link, &format!("RELEASE SAVEPOINT {SAVEPOINT}")).await?;
+            }
+            if let Some(group) = wrong.filter(|_| undone == Undone::Ran && !env.asked.asked() && !link.tainted()) {
+                // All again, only these one by one. After a few of them, every one.
+                single.insert(group);
+                deletes = single.len() < 3;
+                continue 'again;
+            }
+            answer(Err(undone.said(failure)));
+            if undone == Undone::Unsure {
+                return Err(not_undone(link));
+            }
+            // The server may have rolled the whole transaction back (a deadlock): the state as it
+            // says.
+            if mode == Mode::Savepoint
+                && let Some(error) = after(conn, link, env, s, "", false, true, false).await?
+            {
+                return Err(Stop::Lost(error));
+            }
+            return Ok(());
         }
-        answer(Err(undone.said(failure)));
-        if undone == Undone::Unsure {
-            return Err(not_undone(link));
-        }
-        // The server may have rolled the whole transaction back (a deadlock): the state as it
-        // says.
-        if mode == Mode::Savepoint
-            && let Some(error) = after(conn, link, env, s, "", false, true, false).await?
-        {
-            return Err(Stop::Lost(error));
-        }
-        return Ok(());
+        break;
     }
     match mode {
         Mode::Savepoint => {

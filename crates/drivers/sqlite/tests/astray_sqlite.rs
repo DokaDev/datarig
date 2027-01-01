@@ -184,6 +184,7 @@ async fn an_apply_is_refused() {
             origin: Origin::Row(0),
             one: false,
             alone: false,
+            joins: None,
         };
         session.send(DbCommand::ApplyEdits { id: 2, steps: vec![step], tx: ApplyTx::Commit });
         let events = settled(&session, &mut rx, 2).await;

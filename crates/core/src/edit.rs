@@ -34,8 +34,8 @@ pub use input::{
     listed_labels, same_value, unsure_numbers,
 };
 pub use plan::{
-    Choice, Expect, Facts, Origin, Plan, PlanError, Same, Step, Unchecked, Where, WrittenIn, count_statements,
-    no_default, not_shown, plan, plan_problems,
+    Choice, Deletes, Expect, Facts, Joins, Origin, Plan, PlanError, Same, Step, Unchecked, Where, WrittenIn,
+    count_statements, no_default, not_shown, plan, plan_problems,
 };
 pub use shown::{DefaultShown, default_shown, needs_value};
 pub use sql::{
@@ -46,7 +46,7 @@ pub use target::{
     ColumnReason, Duplicates, EditSource, EditTarget, Identity, ReadOnly, SourceColumn, TableColumn, TableRef, Write,
     source,
 };
-pub use together::together;
+pub use together::{as_one, in_one, together};
 
 // Test-only: the file says so itself (`#![cfg(test)]`), so the engine seam scan skips it.
 mod fake;

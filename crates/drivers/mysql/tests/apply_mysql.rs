@@ -1509,3 +1509,287 @@ async fn a_text_too_long_for_a_statement_is_read_again() {
     }
     side.disconnect().await.unwrap();
 }
+
+/// A way to the server with a long round trip, which counts how often the client waited for an answer before it
+/// sent more.
+struct Far {
+    addr: std::net::SocketAddr,
+    waited: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Far {
+    async fn start(upstream: String) -> Far {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let waited = std::sync::Arc::new(AtomicUsize::new(0));
+        let count = waited.clone();
+        tokio::spawn(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                let server = tokio::net::TcpStream::connect(&upstream).await.unwrap();
+                let ((from_client, to_client), (from_server, to_server)) = (client.into_split(), server.into_split());
+                let answered = std::sync::Arc::new(AtomicBool::new(false));
+                let (count, sent) = (count.clone(), answered.clone());
+                tokio::spawn(later(from_client, to_server, move || {
+                    if sent.swap(false, Ordering::SeqCst) {
+                        count.fetch_add(1, Ordering::SeqCst);
+                    }
+                }));
+                tokio::spawn(later(from_server, to_client, move || answered.store(true, Ordering::SeqCst)));
+            }
+        });
+        Far { addr, waited }
+    }
+
+    /// `url` on this way.
+    async fn to(url: &str) -> (Far, String) {
+        let (head, rest) = url.rsplit_once('@').unwrap();
+        let end = rest.find(['/', '?']).unwrap_or(rest.len());
+        let far = Far::start(rest[..end].to_string()).await;
+        let there = format!("{head}@{}{}", far.addr, &rest[end..]);
+        (far, there)
+    }
+
+    fn waited(&self) -> usize {
+        self.waited.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// Passes on what comes in, 20 ms later (`seen` once it came).
+async fn later(
+    mut from: tokio::net::tcp::OwnedReadHalf,
+    mut to: tokio::net::tcp::OwnedWriteHalf,
+    seen: impl Fn() + Send + 'static,
+) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (tx, mut rx) = unbounded_channel::<(tokio::time::Instant, Vec<u8>)>();
+    tokio::spawn(async move {
+        while let Some((at, bytes)) = rx.recv().await {
+            tokio::time::sleep_until(at).await;
+            if to.write_all(&bytes).await.is_err() {
+                return;
+            }
+        }
+    });
+    let mut buf = vec![0; 64 * 1024];
+    while let Ok(n @ 1..) = from.read(&mut buf).await {
+        seen();
+        if tx.send((tokio::time::Instant::now() + Duration::from_millis(20), buf[..n].to_vec())).is_err() {
+            return;
+        }
+    }
+}
+
+/// Inserts rows 1 to `n` into `t`: `id`, then `values` with `#` for the number.
+async fn fill(url: &str, t: &Table, n: usize, values: &str) {
+    let rows: Vec<String> = (1..=n).map(|i| format!("({i}, {})", values.replace('#', &i.to_string()))).collect();
+    let mut c = side(url).await;
+    c.query_drop(format!("INSERT INTO {} VALUES {}", t.q(), rows.join(", "))).await.unwrap();
+    c.query_drop(format!("ANALYZE TABLE {}", t.q())).await.unwrap();
+}
+
+/// The time of deletes does not come from round trips for each row, whatever the types of their columns, and the
+/// checks of changed rows go together too.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_rows_take_few_round_trips() {
+    let Some(url) = url("many_rows_take_few_round_trips") else { return };
+    let (far, there) = Far::to(&url).await;
+    let plain = ("v VARCHAR(40)", "'v#'");
+    let more = (
+        "v VARCHAR(40), j JSON, f FLOAT, g DOUBLE, d DECIMAL(20, 5), e ENUM('a', 'b'), s SET('x', 'y'), b BIT(9), \
+         at DATETIME(3), ts TIMESTAMP NULL, y YEAR, x VARBINARY(20), l LONGTEXT CHARACTER SET latin1, c CHAR(5) \
+         CHARACTER SET gbk",
+        "'v#', '{\"n\": [1.50, #]}', #.123, 1 / #, #.5, 'b', 'x,y', b'101', '2026-01-02 03:04:05.678', \
+         '2026-01-02 03:04:05', 2026, X'00FF', 'caf\u{e9}', '\u{4e2d}'",
+    );
+    for (columns, values) in [plain, more] {
+        let t = Table::make(&url, "far", &[&format!("CREATE TABLE {{t}} (id INT PRIMARY KEY, {columns})")]).await;
+        fill(&url, &t, 300, values).await;
+        let mut c = Conn::open(&there, SessionRole::Query, false).await;
+        let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {} ORDER BY id", t.q())).await;
+        let mut b = EditBatch::new();
+        b.delete(&(0..250).collect::<Vec<_>>(), e.orig());
+        for r in 250..300 {
+            b.set(&[(r, 1)], &text("new"), e.orig());
+        }
+        let steps = e.plan(&mut c, &b, &[]).await.steps;
+        let before = far.waited();
+        let applied = c.apply_within(steps.clone(), ApplyTx::Commit, 60).await.expect("applied");
+        let waited = far.waited() - before;
+        assert_eq!(applied.len(), steps.len());
+        // The 50 changes are written one by one.
+        assert!(waited < 50 + 25, "{waited} round trips for {} statements: {columns}", steps.len());
+        let left = c.rows(&format!("SELECT COUNT(*), SUM(v = 'new') FROM {}", t.q())).await;
+        assert_eq!(cells(&left), [[Some("50"), Some("50")]]);
+    }
+}
+
+/// Of rows that are checked together, the first that does not match is named, and nothing is kept: one that was
+/// changed, one that is locked, one whose value read again was changed.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_row_that_does_not_match_is_named_among_many() {
+    let Some(url) = url("the_row_that_does_not_match_is_named_among_many") else { return };
+    let t = Table::make(&url, "among", &["CREATE TABLE {t} (id INT PRIMARY KEY, v VARCHAR(40), f FLOAT)"]).await;
+    fill(&url, &t, 250, "'v', 0.5").await;
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {} ORDER BY id", t.q())).await;
+    let mut b = EditBatch::new();
+    b.delete(&(0..250).collect::<Vec<_>>(), e.orig());
+    let steps = e.plan(&mut c, &b, &[]).await.steps;
+    let count = |step: usize, got: u64| ApplyFailure { step: Some(step), why: ApplyError::Count { got } };
+    let (mut other, mut lock) = (side(&url).await, side(&url).await);
+    other.query_drop(format!("UPDATE {} SET v = 'theirs' WHERE id = 131", t.q())).await.unwrap();
+    lock.query_drop("START TRANSACTION").await.unwrap();
+    lock.query_drop(format!("UPDATE {} SET v = 'held' WHERE id = 171", t.q())).await.unwrap();
+    assert_eq!(c.apply(steps.clone(), ApplyTx::Commit).await.unwrap_err(), count(130, 0));
+    other.query_drop(format!("UPDATE {} SET v = 'v' WHERE id = 131", t.q())).await.unwrap();
+    let failed = c.apply(steps.clone(), ApplyTx::Commit).await.unwrap_err();
+    assert_eq!(failed.step, Some(170));
+    assert!(matches!(failed.why, ApplyError::Db(DbError::LockBusy(_))), "{failed:?}");
+    lock.query_drop("ROLLBACK").await.unwrap();
+    other.query_drop(format!("UPDATE {} SET f = 0.25 WHERE id = 205", t.q())).await.unwrap();
+    assert_eq!(c.apply(steps.clone(), ApplyTx::Commit).await.unwrap_err(), count(204, 0));
+    let left = format!("SELECT COUNT(*) FROM {}", t.q());
+    assert_eq!(c.rows(&left).await[0][0].as_deref(), Some("250"));
+    other.query_drop(format!("UPDATE {} SET f = 0.5 WHERE id = 205", t.q())).await.unwrap();
+    c.apply(steps, ApplyTx::Commit).await.expect("applied");
+    assert_eq!(c.rows(&left).await[0][0].as_deref(), Some("0"));
+}
+
+/// Most rows of a table are deleted while other sessions hold some of the others: only the rows of the Apply are
+/// locked, by a key of one column and of two.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_deletes_lock_no_other_row() {
+    let Some(url) = url("many_deletes_lock_no_other_row") else { return };
+    let (far, there) = Far::to(&url).await;
+    for (key, select) in [("PRIMARY KEY (id)", "ORDER BY id"), ("PRIMARY KEY (name, id)", "ORDER BY id")] {
+        let ddl = format!("CREATE TABLE {{t}} (id INT, name VARCHAR(20) NOT NULL, KEY (name), {key})");
+        let t = Table::make(&url, "others", &[&ddl]).await;
+        fill(&url, &t, 400, "CONCAT('N\u{e9}', # % 7)").await;
+        let mut c = Conn::open(&there, SessionRole::Query, false).await;
+        let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {} {select}", t.q())).await;
+        let mut b = EditBatch::new();
+        // Every tenth stays.
+        b.delete(&(0..400).filter(|i| i % 10 != 5).collect::<Vec<_>>(), e.orig());
+        let steps = e.plan(&mut c, &b, &[]).await.steps;
+        assert!(steps[360..].iter().all(|s| s.joins.is_some()), "{key}");
+        let mut lock = side(&url).await;
+        // So that it holds only the rows that it changes.
+        lock.query_drop("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED").await.unwrap();
+        lock.query_drop("START TRANSACTION").await.unwrap();
+        lock.query_drop(format!("UPDATE {} SET name = CONCAT(name, 'x') WHERE id % 10 = 6", t.q())).await.unwrap();
+        assert_eq!(lock.affected_rows(), 40);
+        c.ok("SET SESSION innodb_lock_wait_timeout = 1").await;
+        let before = far.waited();
+        // Left open: the rows that it holds are the ones it deleted.
+        let keep = ApplyTx::Keep { idle_timeout: None };
+        c.apply(steps, keep).await.unwrap_or_else(|f| panic!("{key}: {f:?}"));
+        // As one statement each time: the single ones would do it too.
+        assert!(far.waited() - before < 25, "{key}: {} round trips", far.waited() - before);
+        // The other session's own rows are still its own to change.
+        lock.query_drop(format!("UPDATE {} SET name = 'y' WHERE id = 396", t.q())).await.unwrap();
+        lock.query_drop("COMMIT").await.unwrap();
+        c.ok("COMMIT").await;
+        assert_eq!(c.rows(&format!("SELECT COUNT(*) FROM {}", t.q())).await[0][0].as_deref(), Some("40"), "{key}");
+    }
+}
+
+/// A delete that a cascade of another one of the Apply did already: the deletes as one do not do what they must, they
+/// are undone, and the single ones name the row. In the user's own transaction what came before stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn deletes_that_take_each_others_rows_are_undone_and_named() {
+    let Some(url) = url("deletes_that_take_each_others_rows_are_undone_and_named") else { return };
+    let ddl = "CREATE TABLE {t} (id INT PRIMARY KEY, parent INT NULL, \
+               CONSTRAINT FOREIGN KEY (parent) REFERENCES {t} (id) ON DELETE CASCADE)";
+    let name = format!("zz_it_apply_cascade_{}", std::process::id());
+    let t = Table::make(&url, "cascade", &[&ddl.replace("REFERENCES {t}", &format!("REFERENCES shop.{name}"))]).await;
+    let mut other = side(&url).await;
+    other.query_drop(format!("INSERT INTO {} VALUES (1, NULL), (2, NULL), (3, 2), (4, NULL)", t.q())).await.unwrap();
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {} ORDER BY id", t.q())).await;
+    let mut b = EditBatch::new();
+    b.delete(&[0, 1, 2, 3], e.orig());
+    let steps = e.plan(&mut c, &b, &[]).await.steps;
+    c.ok("START TRANSACTION").await;
+    c.ok(&format!("INSERT INTO {} VALUES (9, NULL)", t.q())).await;
+    // The checks, then the deletes: row 3 went with row 2.
+    let failed = c.apply(steps, ApplyTx::Commit).await.unwrap_err();
+    assert_eq!(failed, ApplyFailure { step: Some(4 + 2), why: ApplyError::Count { got: 0 } });
+    c.ok("COMMIT").await;
+    let left = c.rows(&format!("SELECT GROUP_CONCAT(id ORDER BY id) FROM {}", t.q())).await;
+    assert_eq!(left[0][0].as_deref(), Some("1,2,3,4,9"));
+}
+
+/// One of 100 deletes finds no row, in the middle of many: it is noticed by the count, all is undone, and only the
+/// deletes that it was among go one by one to name it.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_delete_of_a_hundred_that_finds_no_row_undoes_all() {
+    let Some(url) = url("one_delete_of_a_hundred_that_finds_no_row_undoes_all") else { return };
+    let (far, there) = Far::to(&url).await;
+    let name = format!("zz_it_apply_hundred_{}", std::process::id());
+    let ddl = format!(
+        "CREATE TABLE {{t}} (id INT PRIMARY KEY, parent INT NULL, \
+         CONSTRAINT FOREIGN KEY (parent) REFERENCES shop.{name} (id) ON DELETE CASCADE)"
+    );
+    let t = Table::make(&url, "hundred", &[&ddl]).await;
+    fill(&url, &t, 300, "NULL").await;
+    let mut other = side(&url).await;
+    // Row 250 goes with row 20: another group of deletes.
+    other.query_drop(format!("UPDATE {} SET parent = 20 WHERE id = 250", t.q())).await.unwrap();
+    let mut c = Conn::open(&there, SessionRole::Query, false).await;
+    let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {} ORDER BY id", t.q())).await;
+    let mut b = EditBatch::new();
+    b.delete(&(0..300).collect::<Vec<_>>(), e.orig());
+    let steps = e.plan(&mut c, &b, &[]).await.steps;
+    let before = far.waited();
+    let failed = c.apply_within(steps, ApplyTx::Commit, 60).await.unwrap_err();
+    assert_eq!(failed, ApplyFailure { step: Some(300 + 249), why: ApplyError::Count { got: 0 } });
+    let waited = far.waited() - before;
+    assert!(waited < 80, "{waited} round trips");
+    assert_eq!(c.rows(&format!("SELECT COUNT(*) FROM {}", t.q())).await[0][0].as_deref(), Some("300"));
+}
+
+/// Where a rollback leaves something, the deletes go one by one: after the one that did not do what it must no other
+/// one goes. And a temporary table, which a statement can't read twice, is edited as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn deletes_that_are_not_undone_whole_go_one_by_one() {
+    let Some(url) = url("deletes_that_are_not_undone_whole_go_one_by_one") else { return };
+    let (far, there) = Far::to(&url).await;
+    let log = Table::make(&url, "log", &["CREATE TABLE {t} (id INT) ENGINE = MyISAM"]).await;
+    for (what, engine) in [("myisam", "MyISAM"), ("trigger", "InnoDB"), ("temporary", "InnoDB")] {
+        let ddl = format!("CREATE TABLE {{t}} (id INT PRIMARY KEY, v VARCHAR(9)) ENGINE = {engine}");
+        let t = Table::make(&url, &format!("alone_{what}"), &[&ddl]).await;
+        fill(&url, &t, 60, "'v'").await;
+        if what == "trigger" {
+            let sql = format!(
+                "CREATE TRIGGER shop.{}_t AFTER DELETE ON {} FOR EACH ROW INSERT INTO {} VALUES (OLD.id)",
+                t.name,
+                t.q(),
+                log.q()
+            );
+            let Ok(admin) = std::env::var("DATARIG_TEST_MYSQL_ADMIN_URL") else {
+                let _ = writeln!(std::io::stderr(), "SKIPPED the trigger: DATARIG_TEST_MYSQL_ADMIN_URL is unset");
+                continue;
+            };
+            side(&admin).await.query_drop(sql).await.unwrap();
+        }
+        let mut c = Conn::open(&there, SessionRole::Query, false).await;
+        if what == "temporary" {
+            c.ok(&format!("CREATE TEMPORARY TABLE {} (id INT PRIMARY KEY, v VARCHAR(9)) SELECT * FROM {0}", t.q()))
+                .await;
+        }
+        let e = Editing::new(&url, &mut c, &t, &format!("SELECT * FROM {} ORDER BY id", t.q())).await;
+        let mut b = EditBatch::new();
+        b.delete(&(0..60).collect::<Vec<_>>(), e.orig());
+        let steps = e.plan(&mut c, &b, &[]).await.steps;
+        let before = far.waited();
+        c.apply_within(steps, ApplyTx::Commit, 60).await.unwrap_or_else(|f| panic!("{what}: {f:?}"));
+        let waited = far.waited() - before;
+        if what != "temporary" {
+            assert!(waited >= 60, "{what}: {waited} round trips for 60 deletes");
+        }
+        assert_eq!(c.rows(&format!("SELECT COUNT(*) FROM {}", t.q())).await[0][0].as_deref(), Some("0"), "{what}");
+        let real = side(&url).await.query_first::<u64, _>(format!("SELECT COUNT(*) FROM {}", t.q())).await.unwrap();
+        assert_eq!(real, Some(if what == "temporary" { 60 } else { 0 }), "{what}");
+    }
+}

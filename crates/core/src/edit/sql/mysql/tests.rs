@@ -350,3 +350,43 @@ fn a_mariadb_json_column_is_compared_as_its_text() {
     );
     assert_eq!(MariaDb.eq_exact(&c, None), "`doc` <=> NULL");
 }
+
+/// Several deletes as one: the keys are read by the conditions that the single ones have, and the rows are found by
+/// them. Not where a row is found in another way, nor where a write may do more than it says.
+#[test]
+fn several_deletes_are_one_statement_by_the_primary_key() {
+    let steps = |t: &EditTarget, matches: &[(usize, u64)]| {
+        let mut b = EditBatch::new();
+        b.delete(&[1, 2], known);
+        let (matches, choices, whole) = (matches.iter().copied().collect(), BTreeMap::new(), |_: usize, _: usize| true);
+        let facts = Facts {
+            class: &|_, _, _| None,
+            whole: &whole,
+            matches: &matches,
+            choices: &choices,
+            invalid: &BTreeSet::new(),
+            text_in: None,
+            invalid_for: b.revision(),
+            zone: None,
+        };
+        plan(t, &b, &MY, &facts).expect("a plan").steps.split_off(2)
+    };
+    let t = target(Identity::Key { primary: true, columns: vec![1, 0] });
+    let deletes = steps(&t, &[]);
+    let condition = |i: usize| deletes[i].sql.strip_prefix("DELETE FROM `shop`.`items` WHERE ").expect("a delete");
+    let read = "SELECT `name`, `id` FROM `shop`.`items` WHERE";
+    assert_eq!(
+        crate::edit::as_one(&deletes),
+        Some(format!(
+            "DELETE `shop`.`items` FROM ({read} {} UNION ALL {read} {}) k STRAIGHT_JOIN `shop`.`items` \
+             FORCE INDEX (PRIMARY) ON `shop`.`items`.`name` = k.`name` AND `shop`.`items`.`id` = k.`id`",
+            condition(0),
+            condition(1)
+        ))
+    );
+    assert_eq!(crate::edit::as_one(&steps(&EditTarget { alone: true, ..t }, &[])), None);
+    let unique = target(Identity::Key { primary: false, columns: vec![0] });
+    assert_eq!(crate::edit::as_one(&steps(&unique, &[])), None);
+    let values = target(Identity::Values { columns: vec![0, 1, 2, 3, 4], duplicates: Duplicates::Refuse });
+    assert_eq!(crate::edit::as_one(&steps(&values, &[(1, 1), (2, 1)])), None);
+}
