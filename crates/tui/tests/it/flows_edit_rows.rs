@@ -103,7 +103,7 @@ fn ready_with(lang: Lang, st: TableStructure) -> Harness {
     h
 }
 
-fn ready(lang: Lang) -> Harness {
+pub(crate) fn ready(lang: Lang) -> Harness {
     ready_with(lang, users_structure())
 }
 

@@ -365,6 +365,23 @@ pub enum MenuTarget {
     Filter { grid: Box<MenuTarget>, result: u64 },
 }
 
+/// What the results' menu was opened on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum About {
+    /// The selected cell, cells or rows.
+    Cells,
+    /// A column, by its header.
+    Column,
+    /// No row: the place below the last one.
+    Nothing,
+}
+
+/// Whether edit `e` changes the cell or row at the cursor (or the selected ones).
+fn at_cursor(e: EditAction) -> bool {
+    use EditAction as E;
+    !matches!(e, E::AddRow | E::PasteRows | E::Undo | E::Preview | E::Apply | E::Discard)
+}
+
 /// A heading of the menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Heading {
@@ -1100,7 +1117,8 @@ impl App {
     }
 
     /// Right click on the grid at (x, y): on the selected range, the menu for that range;
-    /// elsewhere the cell there is selected (the range dropped) and the menu is for it.
+    /// elsewhere the cell there is selected (the range dropped) and the menu is for it. On a row's number
+    /// the whole row is, as with a click; right of the last column the cursor goes to that row.
     pub(super) fn open_grid_menu(&mut self, x: u16, y: u16) {
         self.focus = Focus::Results;
         if self.plan_shown() {
@@ -1125,28 +1143,46 @@ impl App {
             t.grid.detached = false;
             return self.open_column_popup(Some(false));
         }
+        // Without rows there is nothing to be about anyway.
+        let mut about = About::Cells;
         if let (ResultView::Rows, Results::Rows(rs)) = (t.exec.view, &t.results) {
             let (total, ncols) = (rs.rows.len(), rs.columns.len());
             let on_range = t.grid.cell_at(x, y, total).is_some_and(|c| t.grid.in_range(c, total, ncols));
-            if !on_range && t.grid.click(x, y, rs.rows.len()) {
+            let row = t.grid.drawn_row(y, total);
+            if let Some(r) = t.grid.gutter_row(x, y, total) {
+                // The rows selected whole stay when this is one of them.
+                if t.grid.shape != Shape::Rows || !t.grid.in_range((r, t.grid.col), total, ncols) {
+                    t.grid.select_whole(Shape::Rows, (r, t.grid.col), false);
+                }
+            } else if on_range {
+            } else if t.grid.click(x, y, total) {
                 t.grid.anchor = None;
-            }
-            // A console's header: the menu is about its column, or about the columns selected whole
-            // when it is one of them.
-            if let Some(c) = t.grid.header_col(x, y) {
+            } else if let Some(r) = row {
+                if !t.grid.in_range((r, t.grid.col), total, ncols) {
+                    t.grid.go_to(r, t.grid.col);
+                    t.grid.detached = false;
+                    t.grid.anchor = None;
+                }
+            } else if let Some(c) = t.grid.header_col(x, y) {
+                // A console's header: the menu is about its column, or about the columns selected whole
+                // when it is one of them.
                 let held = t.grid.shape == Shape::Cols && t.grid.in_range((t.grid.row, c), total, ncols);
                 if !held {
                     t.grid.go_to(t.grid.row, c);
                     t.grid.anchor = None;
                     t.grid.detached = false;
+                    about = About::Column;
                 }
+            } else if !t.grid.gap.is_some_and(|g| g.holds(y)) {
+                about = About::Nothing;
             }
         }
-        self.open_results_menu((x, y));
+        self.open_results_menu((x, y), about);
     }
 
-    /// The results' menu: the selected cell's or range's actions, then the pane's.
-    fn open_results_menu(&mut self, at: (u16, u16)) {
+    /// The results' menu: the selected cell's or range's actions, then the pane's. Opened on something else
+    /// (`about`), it has no entry that would act on the row that happens to be selected.
+    fn open_results_menu(&mut self, at: (u16, u16), about: About) {
         // The grid's actions are the grid's: from the inspector the focus goes there, and back
         // when the menu closes without running anything.
         let back = self.focus;
@@ -1163,7 +1199,7 @@ impl App {
         let mut off = Vec::new();
         let mut own: Groups = Vec::new();
         let mut pane: Groups = Vec::new();
-        if read {
+        if read && about != About::Nothing {
             if self.peek_acts() {
                 own.extend(self.available(&[PEEK_MENU], &mut off));
             }
@@ -1186,7 +1222,7 @@ impl App {
                 let mut items = Vec::new();
                 for &e in *group {
                     let item = MenuItem::Action(Action::Edit(e));
-                    if !(action::spec(Action::Edit(e)).when)(self) {
+                    if !(action::spec(Action::Edit(e)).when)(self) || (about != About::Cells && at_cursor(e)) {
                         continue;
                     }
                     match self.edit_offer(e) {
@@ -1203,7 +1239,10 @@ impl App {
                         Err(_) => {}
                     }
                 }
-                own.push(items);
+                match about {
+                    About::Nothing => pane.push(items),
+                    About::Cells | About::Column => own.push(items),
+                }
             }
         }
         if read {
@@ -1291,7 +1330,7 @@ impl App {
     /// The results' menu next to the grid's selected cell (the grid's corner without one).
     fn open_results_menu_here(&mut self) {
         let at = self.menu_at_cell();
-        self.open_results_menu(at);
+        self.open_results_menu(at, About::Cells);
     }
 
     /// Where a menu about the grid's selected cell opens: next to it (the grid's corner when it
