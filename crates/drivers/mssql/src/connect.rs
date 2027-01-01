@@ -14,18 +14,19 @@
 use crate::engine;
 use crate::target::Target;
 use crate::tls;
+use crate::wire::{Wire, WireStream};
 use datarig_core::driver::{DbError, SessionRole, SessionStatement};
 use datarig_core::engine::ServerFacts;
 use datarig_core::fault::{Fault, FaultKind};
 use datarig_core::sql::risk::Classifier;
 use datarig_core::tls::{Encryption, TlsMode, TlsProblem, TlsVersion, Verified};
-use datarig_core::transport::{BoxedStream, DialerRef};
+use datarig_core::transport::DialerRef;
 use std::time::Duration;
 use tiberius::{AuthMethod, Client, Config, EncryptionLevel};
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
 /// A connection to the server.
-pub(crate) type Conn = Client<Compat<BoxedStream>>;
+pub(crate) type Conn = Client<Compat<WireStream>>;
 
 /// How long a stream to the server may take to open.
 pub(crate) const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -49,6 +50,8 @@ pub(crate) const SESSION_OPTIONS: &str = "SET QUOTED_IDENTIFIER ON; SET ANSI_NUL
 /// A connection logged in, and how its traffic goes.
 pub(crate) struct LoggedIn {
     pub(crate) conn: Conn,
+    /// The stream under it.
+    pub(crate) wire: Wire,
     pub(crate) encryption: Encryption,
 }
 
@@ -72,9 +75,10 @@ pub(crate) async fn login(
     config.handshake_timeout(Some(CONNECT_GUARD));
     tls::configure(&mut config, &target.tls, &target.host).map_err(|p| (DbError::Tls(p), false))?;
     let stream = target.dial(dialer, DIAL_TIMEOUT).await.map_err(|e| (e, false))?;
+    let (wire, stream) = Wire::new(stream);
     let conn = Client::connect(config, stream.compat_write()).await.map_err(|e| login_error(&e, target))?;
     let encryption = encryption(target.tls.mode, conn.negotiated_encryption());
-    Ok(LoggedIn { conn, encryption })
+    Ok(LoggedIn { conn, wire, encryption })
 }
 
 /// Runs `sql`, a `COMMIT` or `ROLLBACK` of the driver's own that returns no rows: it takes as long as the

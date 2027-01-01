@@ -350,3 +350,43 @@ async fn a_session_says_whether_its_databases_names_ignore_case() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// The server ends a session (`KILL`, as an administrator or its restart does) that waits for a command: it says so by
+/// itself, and once, with and without TLS. The explorer's says it after all that it asked was answered.
+#[tokio::test]
+async fn a_session_that_the_server_ends_while_it_waits_is_lost_at_once() {
+    let Some(env) = env("a_session_that_the_server_ends_while_it_waits_is_lost_at_once") else { return };
+    let mut admin = side::connect(&env.admin).await;
+    for mode in ["disable", "require"] {
+        for (role, tag) in [(SessionRole::Meta, "meta"), (SessionRole::Query, "query")] {
+            let what = format!("{mode}, {tag}");
+            let program = program(&format!("killed_{mode}_{tag}"));
+            let (session, mut rx, ..) = open(&profile(&env.url, mode), opts(role, &program)).await.unwrap();
+            // What it says as it opens, and an answer: it works.
+            session.send(match role {
+                SessionRole::Meta => DbCommand::LoadDatabases,
+                _ => DbCommand::CheckRepeat { id: 7, sql: "SELECT 1".into() },
+            });
+            loop {
+                match next(&mut rx).await {
+                    DbEvent::Databases(all) => break assert!(all.is_ok(), "{what}: {all:?}"),
+                    DbEvent::RepeatChecked { id: 7, .. } => break,
+                    DbEvent::Lost { error } => panic!("{what}: lost before: {error:?}"),
+                    _ => {}
+                }
+            }
+            let quiet = tokio::time::timeout(Duration::from_millis(300), rx.recv()).await;
+            assert!(quiet.is_err(), "{what}: {quiet:?}");
+            let sql =
+                format!("SELECT CAST(session_id AS int) FROM sys.dm_exec_sessions WHERE program_name = N'{program}'");
+            let id = side::row(&mut admin, &sql).await.expect("the session, listed").remove(0);
+            side::drain(&mut admin, &format!("KILL {id}")).await;
+            let said = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await;
+            assert!(matches!(said, Ok(Some(DbEvent::Lost { error: DbError::Closed }))), "{what}: {said:?}");
+            // It is over: what is asked then gets no answer, and nothing more is said.
+            session.send(DbCommand::LoadSchemas);
+            let after = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await;
+            assert!(matches!(after, Ok(None) | Err(_)), "{what}: {after:?}");
+        }
+    }
+}
