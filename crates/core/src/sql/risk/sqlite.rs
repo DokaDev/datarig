@@ -38,7 +38,7 @@
 
 use super::repeat::NotRepeatable;
 use super::session_set::{Owner, SessionSet, SetProblem, judge};
-use super::{Class, Danger, Explain, Form, MAX_BYTES, NoWhere, Risk, TxStep};
+use super::{Class, Danger, Explain, Form, NoWhere, Risk, TxStep};
 use crate::sql::lexer::sqlite::{lex, lex_readable};
 use crate::sql::lexer::{Tok, Token};
 use crate::sql::split::split_sqlite_tokens;
@@ -184,13 +184,13 @@ fn words<'a>(src: &'a str, toks: &[Token]) -> Vec<W<'a>> {
 enum Unread {
     /// The library cannot read it.
     Unreadable,
-    /// It is over [`MAX_BYTES`].
+    /// It is over [`super::MAX_BYTES`].
     TooLong,
 }
 
 /// The statements of `sql`, each as its words.
 fn statements(sql: &str) -> Result<Vec<Vec<W<'_>>>, Unread> {
-    if sql.len() > MAX_BYTES {
+    if super::too_long(sql) {
         return Err(Unread::TooLong);
     }
     let (toks, stop) = lex_readable(sql);
@@ -618,7 +618,7 @@ pub fn repeatable(sql: &str) -> Result<(), NotRepeatable> {
 /// [`tx_step`] needs it: a query, a plain read (an `EXPLAIN` of a query or
 /// of a write, which prepares the statement and runs none of it, and a `PRAGMA` that only
 /// reads) or anything else; `None` for several statements, none, a text the library cannot read
-/// and one over [`MAX_BYTES`].
+/// and one over [`super::MAX_BYTES`].
 fn form(sql: &str) -> Option<Form> {
     let stmts = statements(sql).ok()?;
     let [ws] = stmts.as_slice() else { return None };

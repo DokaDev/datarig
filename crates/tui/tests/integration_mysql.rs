@@ -2271,7 +2271,7 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
     let auto = "int NOT NULL AUTO_INCREMENT, KEY (v)";
     let json = |typed, mysql: Option<&'static str>| case("json", typed, if maria { Some(typed) } else { mysql });
     let mut cases = vec![
-        Case { ty: auto.into(), typed: "0", row: Some("0"), new: None },
+        Case { ty: auto.into(), typed: "0", row: Some("0"), new: None, key: true },
         case(auto, "7", Some("7")),
         // The bytes of U+6659, which it gives back.
         case("varchar(9) CHARACTER SET cp932", "\u{6661}", None),
@@ -2309,6 +2309,7 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
             case("varbinary(3) COMPRESSED", "0x010203", Some("0x010203")),
         ]);
     }
+    cases.extend([stored_live::long("longtext"), stored_live::long_without_key("longtext")]);
     let prefix = format!("shop.zz_it_kept_{}_", std::process::id());
     let made = (0..cases.len()).map(|n| stored_live::table(&prefix, n)).chain([format!("{prefix}z0")]);
     let undo: Vec<String> = made.map(|t| format!("DROP TABLE IF EXISTS {t}")).collect();

@@ -196,6 +196,7 @@ impl App {
         let n = match &m.planned {
             Planned::Ready(plan) => return self.copy_steps(&plan.steps),
             Planned::Sent(steps) => return self.copy_steps(steps),
+            Planned::Preparing => return self.flash(Notice::new(Label::ChangesCopyPreparing, Level::Info)),
             _ => m.problems.len() as u64,
         };
         let msg = match (n, self.edit_check()) {

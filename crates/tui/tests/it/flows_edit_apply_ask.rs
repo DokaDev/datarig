@@ -971,7 +971,12 @@ fn long_values_are_prepared_while_the_screen_goes_on() {
     let (mut h, mut rx) = long();
     apply(&mut h);
     assert!(h.app.ask.is_none());
-    assert!(h.status(120, 40).contains(PREPARING), "{}", h.status(120, 40));
+    let bar = h.status(120, 40);
+    assert!(bar.contains(PREPARING), "{bar}");
+    assert!(h.app.next_tick(h.app.now()).is_some(), "its spinner moves");
+    h.advance(Duration::from_millis(300));
+    let later = h.status(120, 40);
+    assert!(later.contains(PREPARING) && later != bar, "{later}");
     let ev = written(&mut rx);
     h.app.on_app_event(ev);
     assert!(h.app.ask.is_some(), "{}", h.status(120, 40));
@@ -1041,6 +1046,9 @@ fn the_changes_tab_while_the_statements_are_prepared() {
     h.app.tab_mut().exec.view = ResultView::Changes;
     h.app.dispatch(Action::Changes(ChangesAction::ToggleView));
     assert!(h.screen(160, 45).contains("Preparing the statements…"), "{}", h.screen(160, 45));
+    h.app.dispatch(Action::Changes(ChangesAction::CopySql));
+    let bar = h.status(160, 45);
+    assert!(bar.contains("Not copied: the SQL is not final yet: the statements are still being prepared"), "{bar}");
     let ev = written(&mut rx);
     h.app.on_app_event(ev);
     let screen = h.screen(160, 45);

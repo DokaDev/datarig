@@ -24,7 +24,7 @@ use crate::driver::{Cell, SessionValues, StorageClass, TextStyle};
 use crate::engine::Why;
 use crate::sql::dialect::Language;
 use crate::sql::lexer::{Tok, Token, lex_in};
-use crate::sql::risk::{Class, Classifier};
+use crate::sql::risk::{Class, Classifier, MAX_WRITTEN_BYTES};
 use crate::sql::split::split_in;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -327,12 +327,14 @@ pub enum PlanError {
     NotShown { origin: Origin, column: String },
     /// The table's rule `name` may make the change elsewhere ([`EditTarget::ruled`]).
     Rule { origin: Origin, name: String },
+    /// The statement of the row would have `bytes`, more than are written ([`MAX_WRITTEN_BYTES`]).
+    TooLong { origin: Origin, bytes: usize },
     /// A statement the format wrote is not what it must be. A bug: nothing runs.
     Internal(String),
 }
 
 /// The storage class of a value as read, as [`Facts::class`] says it.
-type ClassOf<'a> = &'a dyn Fn(usize, usize, &str) -> Option<StorageClass>;
+pub type ClassOf<'a> = &'a dyn Fn(usize, usize, &str) -> Option<StorageClass>;
 
 /// A row as the statements find it.
 struct Located {
@@ -490,19 +492,21 @@ fn internal(what: &str) -> PlanError {
 }
 
 /// The statements that count the rows each changed row matches, for the rows found by their
-/// values (none for rows found by a key): plain reads, run before the plan is made.
+/// values (none for rows found by a key): plain reads, run before the plan is made. `class` as
+/// [`Facts::class`]: what the plan compares in pieces is not in the count either.
 pub fn count_statements(
     t: &EditTarget,
     b: &EditBatch,
     f: &dyn EditSql,
     whole: &dyn Fn(usize, usize) -> bool,
+    class: ClassOf,
 ) -> Result<Vec<(usize, String)>, PlanError> {
     if matches!(t.identity, Identity::Key { .. }) {
         return Ok(Vec::new());
     }
     let mut out = Vec::new();
     for (row, e) in b.rows() {
-        let w = locate(t, row, e, f, whole, &|_, _, _| None)?.find;
+        let w = locate(t, row, e, f, whole, class)?.find;
         let sql = f.count(&t.table, &w);
         verify(f, &t.table, &sql, Kind::Count(&w))?;
         out.push((row, sql));
@@ -581,6 +585,16 @@ fn twins(t: &EditTarget, b: &EditBatch) -> BTreeMap<usize, u64> {
 /// The statements that apply batch `b` to target `t` in format `f`. Nothing is made while a cell
 /// it sets is invalid, nor while the invalid cells are not known for this revision of `b`.
 pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Result<Plan, PlanError> {
+    plan_within(t, b, f, facts, MAX_WRITTEN_BYTES)
+}
+
+/// A statement has `most` bytes at most.
+fn not_too_long(sql: &str, origin: Origin, most: usize) -> Result<(), PlanError> {
+    if sql.len() > most { Err(PlanError::TooLong { origin, bytes: sql.len() }) } else { Ok(()) }
+}
+
+/// [`plan`], with no write longer than `most` bytes.
+fn plan_within(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts, most: usize) -> Result<Plan, PlanError> {
     if let Some(e) = invalid(b, facts).into_iter().next() {
         return Err(e);
     }
@@ -646,6 +660,7 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
         }
         let affected = Expect::Affected(if scope == Scope::One { 1 } else { n });
         let sql = write_sql(t, row, e, f, &w, scope)?;
+        not_too_long(&sql, origin, most)?;
         // Each finds one row, by the primary key.
         let joins = match &joined {
             Some(form) if e.delete && scope == Scope::All && by_key(t, &e.orig) => {
@@ -661,6 +676,7 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
     for d in b.drafts() {
         let cells = insert_cells(t, d)?.into_iter().map(|(col, v)| (col, f.value(col, v))).collect::<Vec<_>>();
         let sql = f.insert(&t.table, &cells);
+        not_too_long(&sql, Origin::New(d.id), most)?;
         verify(f, &t.table, &sql, Kind::Insert)?;
         inserts.push(Step {
             sql: sql.into(),
@@ -912,7 +928,7 @@ fn verify(f: &dyn EditSql, t: &TableRef, sql: &str, kind: Kind) -> Result<(), Pl
         return Err(bad());
     }
     let first = toks.first().filter(|t| t.is_word()).map(|t| t.text(sql).to_ascii_uppercase()).unwrap_or_default();
-    let r = Classifier::classify_once(lang, sql);
+    let r = Classifier::classify_written(lang, sql);
     // A read of the table's rows that `w` matches, the table named with `hint` after it.
     let reads = |w: &Where, hint: &str| follows(sql, &format!(" FROM {}{hint} WHERE ", f.table(t)), w.as_str());
     let ok = match kind {

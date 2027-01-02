@@ -138,6 +138,7 @@
 "edit.preview.invalid" = "{column} 열에 허용되지 않는 값이 있습니다. 수정하거나 원래 값으로 되돌리세요"
 "edit.preview.not_counted" = "행 수를 세지 않았습니다"
 "edit.preview.no_one_of_k" = "동일한 행 {count}개와 일치하지만 이 데이터베이스에서는 하나만 변경할 수 없습니다"
+"edit.preview.too_long" = "이 행의 SQL 문이 {size}이고, datarig는 최대 {max}까지 보냅니다"
 "edit.preview.internal" = "SQL 문이 올바르게 생성되지 않아 아무것도 적용할 수 없습니다"
 "edit.preview.choose" = "동일한 행 {count}개와 일치합니다"
 "edit.preview.unseen" = "같아 보이는 행 {count}개와 일치하지만 이 계정에 보이지 않는 열이 테이블에 있을 수 있어(직접 부여받은 권한이 테이블 전체에 미치지 않음) 서로 다른 행일 수 있습니다"
@@ -224,6 +225,7 @@
 "changes.unchecked_not_whole" = "새 값이 있는지 검사하지 않음: {columns} (전부 읽지 않음)"
 "changes.copy_not_countable" = "복사하지 않았습니다: 이 행들은 읽은 세션에서만 셀 수 있는데, 그 세션이 끝났습니다"
 "changes.copy_counting" = "복사하지 않았습니다: SQL이 아직 확정되지 않았습니다 (행 수를 세는 중)"
+"changes.copy_preparing" = "복사하지 않았습니다: SQL이 아직 확정되지 않았습니다 (SQL 문을 준비하는 중)"
 
 # Asking for an Apply
 "edit.ask.apply" = "{table}에 변경 {count}건을 적용할까요? ({summary})"

@@ -466,6 +466,21 @@ pub const SAFE_SETTINGS: &[&str] = &[
 /// The longest text the classifier parses, in bytes; a longer one is [`Danger::TooComplex`].
 pub const MAX_BYTES: usize = 256 * 1024;
 
+/// The longest text the classifier parses of those datarig wrote itself
+/// ([`Classifier::classify_written`]): a value in it may be long, and a literal nests nothing.
+pub const MAX_WRITTEN_BYTES: usize = 256 * 1024 * 1024;
+
+thread_local! {
+    /// The longest text read now on this thread: [`MAX_BYTES`], or for a text of datarig's own
+    /// [`MAX_WRITTEN_BYTES`].
+    static LONGEST: std::cell::Cell<usize> = const { std::cell::Cell::new(MAX_BYTES) };
+}
+
+/// Whether `sql` is too long to be read.
+fn too_long(sql: &str) -> bool {
+    sql.len() > LONGEST.get()
+}
+
 /// The deepest nesting the classifier parses, as [`depth`] estimates it; a deeper text is
 /// [`Danger::TooComplex`]. About 8000 terms of `1 + 1 + …`, 8000 `JOIN`s or 8000 `UNION`s; a
 /// list (`IN (…)`, `VALUES (…), (…)`, the columns of a `SELECT`) and a
@@ -703,7 +718,7 @@ impl Prepared {
     /// When the text is not read (over the caps, a failure) and may prepare or deallocate,
     /// every name is forgotten: what they hold is unknown.
     pub fn classify(&mut self, sql: &str) -> Risk {
-        if sql.len() > MAX_BYTES || depth(sql) > MAX_DEPTH {
+        if too_long(sql) || depth(sql) > MAX_DEPTH {
             self.unsure(sql);
             return Risk::danger(Class::Unknown, Danger::TooComplex);
         }

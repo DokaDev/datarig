@@ -36,7 +36,7 @@
 
 use super::repeat::NotRepeatable;
 use super::session_set::{SessionSet, SetProblem, judge};
-use super::{Class, Danger, Explain, Form, MAX_BYTES, NoWhere, Risk};
+use super::{Class, Danger, Explain, Form, NoWhere, Risk};
 use crate::sql::lexer::mssql::{lex, unreadable};
 use crate::sql::lexer::{Tok, Token};
 use crate::sql::split::{mssql_batches, split_mssql};
@@ -299,7 +299,7 @@ fn words<'a>(src: &'a str, toks: &[Token]) -> Vec<W<'a>> {
 enum Unread {
     /// The server cannot read it.
     Unreadable,
-    /// It is over [`MAX_BYTES`].
+    /// It is over [`super::MAX_BYTES`].
     TooLong,
     /// A `GO` line the app does not cut by.
     Go,
@@ -308,7 +308,7 @@ enum Unread {
 /// The statements of `sql`, each as its words: every batch cut at `;` and at the words that
 /// start a statement (`cut`).
 fn statements(sql: &str) -> Result<Vec<Vec<W<'_>>>, Unread> {
-    if sql.len() > MAX_BYTES {
+    if super::too_long(sql) {
         return Err(Unread::TooLong);
     }
     if unreadable(sql).is_some() {
@@ -883,7 +883,7 @@ pub fn repeatable(sql: &str) -> Result<(), NotRepeatable> {
 /// [`super::Classifier::tx_step`] needs it: a query (`SELECT`, or a `WITH` whose statement is
 /// one), one that calls a built-in whose value is of the moment ([`VOLATILE`]: it runs inside
 /// the transaction), or anything else; `None` for several statements, none, a text the server
-/// cannot read, one cut by a `GO` line and one over [`MAX_BYTES`].
+/// cannot read, one cut by a `GO` line and one over [`super::MAX_BYTES`].
 pub(super) fn form(sql: &str) -> Option<Form> {
     let stmts = statements(sql).ok()?;
     let [ws] = stmts.as_slice() else { return None };

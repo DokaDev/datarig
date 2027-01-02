@@ -38,7 +38,7 @@
 //! module knows, or that the server would read otherwise than the lexer (an unterminated string or
 //! comment, a client command such as `DELIMITER` or `\g`, a `?`, a parenthesis that does not close,
 //! a write's keyword inside a query, …) is [`Danger::Unrecognized`]: it asks, and a read-only
-//! policy refuses it. A text over [`MAX_BYTES`] or nested deeper than [`MAX_DEPTH`] parentheses is
+//! policy refuses it. A text over [`super::MAX_BYTES`] or nested deeper than [`MAX_DEPTH`] parentheses is
 //! [`Danger::TooComplex`]. Nothing here recurses with the text's nesting, and the work runs on a
 //! thread of its own ([`super::THREAD`], as PostgreSQL's does), where a panic reads as
 //! [`Danger::Unrecognized`].
@@ -109,7 +109,7 @@ pub use super::mariadb::{
 };
 use super::repeat::NotRepeatable;
 use super::session_set::{Owner, SessionSet, SetProblem};
-use super::{Class, Danger, Explain, MAX_BYTES, MAX_DEPTH, NoWhere, Risk, StoredCall, THREAD};
+use super::{Class, Danger, Explain, MAX_DEPTH, NoWhere, Risk, StoredCall, THREAD};
 use crate::sql::dialect::{Dialect, DollarQuotes, MySqlMode};
 use crate::sql::lexer::{Tok, is_space, lex_in};
 
@@ -868,6 +868,12 @@ pub(crate) fn other_readings(sql: &str, mode: MySqlMode) -> Vec<MySqlMode> {
 fn guarded<T: Send>(fallback: impl FnOnce() -> T, f: impl FnOnce() -> T + Send) -> T {
     let run = std::thread::scope(|scope| {
         let worker = std::thread::Builder::new().name(THREAD.to_string()).stack_size(8 << 20);
+        // A statement of datarig's own may be longer there too.
+        let longest = super::LONGEST.get();
+        let f = move || {
+            super::LONGEST.set(longest);
+            f()
+        };
         worker.spawn_scoped(scope, f).ok().and_then(|h| h.join().ok())
     });
     run.unwrap_or_else(fallback)
@@ -965,7 +971,7 @@ fn unrecognized() -> Risk {
 /// docs).
 fn words(sql: &str, judge: Judge) -> Result<(Vec<W<'_>>, bool), Unread> {
     let not_read = |risk: Risk| Err(Unread::Risk(Box::new(risk)));
-    if sql.len() > MAX_BYTES {
+    if super::too_long(sql) {
         return not_read(Risk::danger(Class::Unknown, Danger::TooComplex));
     }
     let backslash = !judge.mode.no_backslash_escapes;

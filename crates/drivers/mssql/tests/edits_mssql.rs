@@ -339,7 +339,7 @@ impl Edits {
         whole: &dyn Fn(usize, usize) -> bool,
     ) -> Result<Vec<Step>, PlanError> {
         let mut matches = BTreeMap::new();
-        for (row, sql) in count_statements(t, b, &edit::Mssql, whole)? {
+        for (row, sql) in count_statements(t, b, &edit::Mssql, whole, &|_, _, _| None)? {
             matches.insert(row, self.q.count(&sql).await);
         }
         let choices: BTreeMap<usize, Choice> = BTreeMap::new();
@@ -1032,7 +1032,7 @@ async fn a_row_is_found_by_text_outside_code_page_1252() {
         b.set(&[(marks, 4)], &text("20"), orig);
         b.delete(&[other], orig);
         let whole = |_: usize, _: usize| true;
-        for (row, count) in count_statements(&t, &b, &edit::Mssql, &whole).unwrap() {
+        for (row, count) in count_statements(&t, &b, &edit::Mssql, &whole, &|_, _, _| None).unwrap() {
             assert_eq!(e.q.count(&count).await, 1, "row {row}: {count}");
         }
         let steps = e.steps(&t, &b).await.unwrap();
@@ -1113,7 +1113,7 @@ async fn text_of_the_server_tables_code_pages_is_read_edited_again_and_deleted()
         for (c, v) in again.iter().enumerate() {
             b.set(&[(0, c)], &text(v), orig);
         }
-        for (r, count) in count_statements(&t, &b, &edit::Mssql, &whole).unwrap() {
+        for (r, count) in count_statements(&t, &b, &edit::Mssql, &whole, &|_, _, _| None).unwrap() {
             assert_eq!(e.q.count(&count).await, 1, "row {r}: {count}");
         }
         let steps = e.steps(&t, &b).await.unwrap();
@@ -1126,7 +1126,7 @@ async fn text_of_the_server_tables_code_pages_is_read_edited_again_and_deleted()
         let orig = |r: usize| rows[r].clone();
         let mut b = EditBatch::new();
         b.delete(&[0], orig);
-        for (r, count) in count_statements(&t, &b, &edit::Mssql, &whole).unwrap() {
+        for (r, count) in count_statements(&t, &b, &edit::Mssql, &whole, &|_, _, _| None).unwrap() {
             assert_eq!(e.q.count(&count).await, 1, "row {r}: {count}");
         }
         let steps = e.steps(&t, &b).await.unwrap();

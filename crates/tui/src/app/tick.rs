@@ -11,6 +11,8 @@ impl App {
             || self.tables_exporting()
             || self.monitor_action_waits().is_some()
             || self.transient.is_some()
+            // Its spinner.
+            || self.apply_wait.is_some()
             || self.tab().completion_due.is_some()
             || self.conns.attempt().is_some()
             || self.hangul_hint.is_some()
@@ -64,6 +66,8 @@ impl App {
             || self.tables_exporting()
             || self.monitor_action_waits().is_some()
             || self.transient.is_some()
+            // Its spinner.
+            || self.apply_wait.is_some()
             || self.tab().completion_due.is_some()
             || self.conns.attempt().is_some()
             || self.hangul_hint.is_some()

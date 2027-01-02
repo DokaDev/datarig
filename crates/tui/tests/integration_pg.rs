@@ -3704,6 +3704,8 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
         case(&d("moment"), "2026-01-02 03:04:05.123", Some("2026-01-02 03:04:05.123")),
         case(&d("doc"), r#"{"a": 1, "a": 2}"#, None),
         case(&d("cash"), "1.239", None),
+        stored_live::long("text"),
+        stored_live::long_without_key("text"),
     ];
     let domains = [
         ("code", "varchar(3)".to_string()),

@@ -31,11 +31,25 @@ pub struct Case {
     pub typed: &'static str,
     pub row: Option<&'static str>,
     pub new: Option<&'static str>,
+    /// The table has a key. Without one the row is found by its values: the one put in, too.
+    pub key: bool,
 }
 
 /// A value that comes to the same in a row and in a new one.
 pub fn case(ty: &str, typed: &'static str, stored: Option<&'static str>) -> Case {
-    Case { ty: ty.into(), typed, row: stored, new: stored }
+    Case { ty: ty.into(), typed, row: stored, new: stored, key: true }
+}
+
+/// A value of more than 256 KB, with what a literal of any engine has to spell out.
+pub fn long(ty: &str) -> Case {
+    let text: &'static str = Box::leak("it's \\ long \"é\"; -- /* ".repeat(13_000).into_boxed_str());
+    assert!(text.len() > 256 * 1024);
+    case(ty, text, Some(text))
+}
+
+/// [`long`], in a table without a key.
+pub fn long_without_key(ty: &str) -> Case {
+    Case { key: false, ..long(ty) }
 }
 
 /// The table of case `n`, its name starting with `prefix`.
@@ -48,7 +62,7 @@ pub fn create(prefix: &str, cases: &[Case], start: impl Fn(&Case) -> &'static st
     let one = |(n, c): (usize, &Case)| {
         let t = table(prefix, n);
         [
-            format!("CREATE TABLE {t} (id int NOT NULL PRIMARY KEY, v {})", c.ty),
+            format!("CREATE TABLE {t} (id int{}, v {})", if c.key { " NOT NULL PRIMARY KEY" } else { "" }, c.ty),
             format!("INSERT INTO {t} VALUES (1, {})", start(c)),
         ]
     };
@@ -83,14 +97,21 @@ fn held(app: &App) -> Vec<Vec<Option<String>>> {
     out
 }
 
-/// Put `typed` into `v` of the row of `table`, by the cell editor (`new`: of a new row 2, pasted),
+/// Put `typed` into column `col` of the row of `table`, by the cell editor (`new`: into `v` of a new row 2, pasted),
 /// apply it, and read what is there then.
-async fn put(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>, table: &str, typed: &str, new: bool) -> Put {
+async fn put(
+    app: &mut App,
+    rx: &mut UnboundedReceiver<AppEvent>,
+    table: &str,
+    col: usize,
+    typed: &str,
+    new: bool,
+) -> Put {
     let select = format!("SELECT * FROM {table} ORDER BY id");
     rows_of(app, rx, &select).await;
     app.focus = Focus::Results;
     let g = &mut app.tab_mut().grid;
-    (g.row, g.col, g.anchor) = (0, 1, None);
+    (g.row, g.col, g.anchor) = (0, col, None);
     // The cell editor, which also reads the table's structure first: of one line, or for JSON of
     // several.
     press(app, KeyCode::Char('e'));
@@ -121,8 +142,12 @@ async fn put(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>, table: &str, t
             for _ in 0..n {
                 press(app, KeyCode::Backspace);
             }
-            for c in typed.chars() {
-                app.handle_event(Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)));
+            if typed.len() > 1000 {
+                app.handle_event(Event::Paste(typed.to_string()));
+            } else {
+                for c in typed.chars() {
+                    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)));
+                }
             }
         }
         press(app, KeyCode::Enter);
@@ -132,7 +157,10 @@ async fn put(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>, table: &str, t
         }
     }
     app.dispatch(Action::Edit(EditAction::Apply));
-    pump_until(app, rx, 30, |a| a.ask.is_some() || pending(a) == 0 || a.tab().exec.running.is_none()).await;
+    pump_until(app, rx, 30, |a| {
+        a.ask.is_some() || pending(a) == 0 || (a.tab().exec.running.is_none() && a.apply_wait.is_none())
+    })
+    .await;
     if app.ask.is_some() {
         draw_and_wait(app).await;
         press(app, KeyCode::Char('y'));
@@ -148,7 +176,7 @@ async fn put(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>, table: &str, t
     rows_of(app, rx, &select).await;
     let rows = held(app);
     let at = usize::from(new);
-    Put::Stored(rows.get(at).and_then(|r| r[1].clone()).unwrap_or_else(|| format!("(no row or NULL: {rows:?})")))
+    Put::Stored(rows.get(at).and_then(|r| r[col].clone()).unwrap_or_else(|| format!("(no row or NULL: {rows:?})")))
 }
 
 /// A question takes keys once it has been on screen a moment.
@@ -162,12 +190,18 @@ async fn draw_and_wait(app: &mut App) {
 pub async fn wrong(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>, prefix: &str, cases: &[Case]) -> Vec<String> {
     let mut out = Vec::new();
     for (n, c) in cases.iter().enumerate() {
-        for (new, want) in [(false, c.row), (true, c.new)] {
-            let got = put(app, rx, &table(prefix, n), c.typed, new).await;
+        // Without a key the row is then found by the value put in.
+        let other = (!c.key).then_some((0, "0", false, Some("0")));
+        for (col, typed, new, want) in
+            [(1, c.typed, false, c.row)].into_iter().chain(other).chain([(1, c.typed, true, c.new)])
+        {
+            let got = put(app, rx, &table(prefix, n), col, typed, new).await;
             let want = want.map_or(Put::Said, |v| Put::Stored(v.to_string()));
             let place = if new { "a new row" } else { "a row" };
             if got != want {
-                out.push(format!("{} `{}` in {place}: {got:?}, not {want:?}", c.ty, c.typed));
+                let short = |t: String| t.chars().take(150).collect::<String>();
+                let (typed, got) = (short(typed.into()), short(format!("{got:?}")));
+                out.push(short(format!("{} `{typed}` in {place}: {got}, not {want:?}", c.ty)));
             }
         }
     }

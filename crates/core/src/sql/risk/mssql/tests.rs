@@ -1,4 +1,5 @@
 use super::*;
+use crate::sql::risk::MAX_BYTES;
 
 fn class(sql: &str) -> Class {
     classify(sql).class

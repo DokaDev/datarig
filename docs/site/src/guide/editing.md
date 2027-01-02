@@ -734,6 +734,9 @@ pending") and does nothing else, so none of them is taken by the question that f
 opens or a run in the tab cancels it too. Changes that move before the answers come drop the Apply:
 "Changes changed: press Space d a again".
 
+A new value may be long: the statement for a row may have up to 256 MB. The server's own limit, such as MySQL's
+`max_allowed_packet`, still holds, and its error is shown as it is.
+
 Before it asks, datarig writes every statement. With many long values that takes a moment: the status
 bar says `Preparing 100 changes… · any key cancels`, and the keys work as in the wait above. Nothing was
 sent by then.

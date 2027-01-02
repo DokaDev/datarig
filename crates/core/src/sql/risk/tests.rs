@@ -2303,3 +2303,19 @@ fn reading_statements_parses_on_a_few_threads_reused() {
     let new = threads() - before;
     assert!(new < 64, "{new} new threads parsed for 1500 readings: each takes a pthread key for good");
 }
+
+/// A statement of datarig's own may be longer, and is read as any other: what it is, and that it is not nested too
+/// deep. The cap of every other text stays as it is.
+#[test]
+fn a_statement_that_datarig_wrote_may_hold_a_long_value() {
+    use crate::sql::dialect::{Dialect, Language};
+    let lang = Language::Sql(Dialect::Postgres);
+    let long = format!("UPDATE t SET v = '{}' WHERE id = 1", "x".repeat(MAX_BYTES));
+    let r = Classifier::classify_written(lang, &long);
+    assert_eq!((r.class, r.danger), (Class::Write, None));
+    assert_eq!(Classifier::classify_once(lang, &long).danger, Some(Danger::TooComplex));
+    let two = format!("{long}; DROP TABLE t");
+    assert_ne!(Classifier::classify_written(lang, &two), r);
+    let nested = format!("SELECT 1{}", " + 1".repeat(100_000));
+    assert_eq!(Classifier::classify_written(lang, &nested).danger, Some(Danger::TooComplex));
+}
