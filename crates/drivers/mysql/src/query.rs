@@ -246,6 +246,8 @@ struct Env<'a> {
     /// allowlist's question) and their bounds (a count's time limit and lock wait, a keyset
     /// export chunk's lock wait) are written as it has them, behind a greeting of either engine.
     names: SessionNames,
+    /// The account's grants as the session opened ([`grants`]); `None`: not known.
+    grants: Option<&'a str>,
 }
 
 /// What statements change in the session, as the server confirmed it.
@@ -523,6 +525,7 @@ pub(crate) async fn query_loop(
     select_limit: Option<u64>,
     own: Option<bool>,
     shown: bool,
+    grants: Option<String>,
 ) {
     let greeting = Greeting::of(&facts);
     let failed = AtomicBool::new(false);
@@ -543,6 +546,7 @@ pub(crate) async fn query_loop(
         greeting,
         facts: &facts,
         names: SessionNames::of(&facts),
+        grants: grants.as_deref(),
     };
     let dollar_quotes = crate::engine::dollar_quotes(&facts);
     let dialect = crate::engine::dialect(&greeting, tracked.mode(dollar_quotes));
@@ -1151,7 +1155,7 @@ async fn not_undone(
     sql: &str,
 ) -> Result<Option<Vec<String>>, Closed> {
     let Some(names) = risk::named(sql, s.judge()) else { return Ok(None) };
-    let ask = not_undone_sql(&names, s.dialect, env.greeting.family());
+    let ask = not_undone_sql(&names, s.dialect, env.greeting.family(), env.grants);
     env.busy.store(true, Ordering::SeqCst);
     let answer = link.guard(Some(env.killer), conn.query::<String, _>(ask)).await?;
     idle(env, link).await;
@@ -1162,17 +1166,54 @@ async fn not_undone(
     })
 }
 
+/// The session's account as the privilege tables write a grantee (`'user'@'host'`).
+const ME: &str =
+    "CONCAT(QUOTE(SUBSTRING_INDEX(CURRENT_USER(), '@', 1)), '@', QUOTE(SUBSTRING_INDEX(CURRENT_USER(), '@', -1)))";
+
+/// A value that is another one once the account's grants on every schema or on a schema are others, as far as they
+/// say whether it sees triggers. Read as a session opens too: a session keeps the privileges of then (those on every
+/// schema for good, those on its current database until the next `USE`), while the privilege tables tell those of now.
+pub(crate) fn grants(f: &dyn Family) -> String {
+    let partial = f.partial_revokes();
+    format!(
+        "CONCAT({partial}, ' ', (SELECT COUNT(*) FROM information_schema.USER_PRIVILEGES p \
+         WHERE p.GRANTEE = {ME} AND p.PRIVILEGE_TYPE = 'TRIGGER'), ' ', \
+         (SELECT CONCAT(COUNT(*), ' ', COALESCE(SUM(CRC32(CONCAT(p.TABLE_SCHEMA, ' ', p.PRIVILEGE_TYPE))), 0)) \
+         FROM information_schema.SCHEMA_PRIVILEGES p WHERE p.GRANTEE = {ME}))"
+    )
+}
+
 /// The question [`not_undone`] asks about `names` (as `risk::mysql::named` gives them), read
-/// as [`check_sql`] reads them, of a server of family `f`.
-pub(crate) fn not_undone_sql(names: &[String], d: Dialect, f: &dyn Family) -> String {
+/// as [`check_sql`] reads them, of a server of family `f`. `opened`: what [`grants`] was as the session opened.
+///
+/// A table whose triggers the session may not see counts as one that is not undone, and so does one where that is not
+/// proven. Proven is a grant of `TRIGGER`, to the account itself:
+///
+/// - on the table: the server adds it to what the others give, and it holds at once;
+/// - on every schema, without partial revokes: with them on it may be revoked for the table's schema, which the
+///   privilege tables do not show;
+/// - on the schema, when it is the only one that fits it and no role is active, whose grants are not listed: of
+///   several that fit, the server takes only one, which may be without the privilege. Which one is not judged.
+///
+/// The last two only while the account's grants are those of `opened`.
+pub(crate) fn not_undone_sql(names: &[String], d: Dialect, f: &dyn Family, opened: Option<&str>) -> String {
     let cond = name_condition(names, d);
-    // The session's account as the privilege tables write a grantee (`'user'@'host'`); a grant
-    // that reaches it otherwise (through a role) is not seen, so the table counts as one whose
-    // triggers are not visible. A global grant counts as the server's family says
-    // ([`Family::not_undone_global`]).
-    let global = f.not_undone_global();
-    let me =
-        "CONCAT(QUOTE(SUBSTRING_INDEX(CURRENT_USER(), '@', 1)), '@', QUOTE(SUBSTRING_INDEX(CURRENT_USER(), '@', -1)))";
+    let partial = f.partial_revokes();
+    let as_opened = match opened {
+        Some(opened) => format!("{} = {}", grants(f), d.quote_literal(opened)),
+        None => "0 = 1".to_string(),
+    };
+    // Where the server does not tell the case of names, it keeps those of grants in lower case.
+    let schema = "CAST(IF(@@GLOBAL.lower_case_table_names = 0, t.TABLE_SCHEMA, LOWER(t.TABLE_SCHEMA)) AS BINARY)";
+    let escape = d.quote_literal("\\");
+    // A grant on a schema is a pattern (`_` and `%`, a backslash before one that is meant as it is), with partial
+    // revokes a name: there the one that fits has to be the name too.
+    let in_schema = format!(
+        "SELECT COUNT(DISTINCT p.TABLE_SCHEMA) = 1 AND SUM(p.PRIVILEGE_TYPE = 'TRIGGER') > 0 \
+         AND ({partial} = 0 OR MAX(CAST(p.TABLE_SCHEMA AS BINARY) = {schema})) \
+         FROM information_schema.SCHEMA_PRIVILEGES p WHERE p.GRANTEE = {ME} \
+         AND {schema} LIKE CAST(p.TABLE_SCHEMA AS BINARY) ESCAPE {escape}"
+    );
     let (bound, hints) = f.own_read_bounds();
     format!(
         "{bound}SELECT {hints}CONCAT(t.TABLE_SCHEMA, '.', t.TABLE_NAME, ' (', COALESCE(t.ENGINE, t.TABLE_TYPE), ')') \
@@ -1183,12 +1224,11 @@ pub(crate) fn not_undone_sql(names: &[String], d: Dialect, f: &dyn Family) -> St
          AND g.EVENT_OBJECT_TABLE = t.TABLE_NAME) AND ({cond}) \
          UNION SELECT CONCAT(t.TABLE_SCHEMA, '.', t.TABLE_NAME, ' (triggers not visible)') \
          FROM information_schema.TABLES t WHERE t.TABLE_TYPE IN ('BASE TABLE', 'SYSTEM VERSIONED') AND ({cond}) \
-         AND NOT EXISTS (SELECT 1 FROM information_schema.USER_PRIVILEGES p \
-         WHERE p.GRANTEE = {me} AND p.PRIVILEGE_TYPE = 'TRIGGER'{global}) \
-         AND NOT EXISTS (SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES p \
-         WHERE p.GRANTEE = {me} AND p.PRIVILEGE_TYPE = 'TRIGGER' AND p.TABLE_SCHEMA = t.TABLE_SCHEMA) \
+         AND NOT ({as_opened} AND (({partial} = 0 AND EXISTS (SELECT 1 FROM information_schema.USER_PRIVILEGES p \
+         WHERE p.GRANTEE = {ME} AND p.PRIVILEGE_TYPE = 'TRIGGER')) \
+         OR (COALESCE(CURRENT_ROLE(), 'NONE') = 'NONE' AND COALESCE(({in_schema}), 0)))) \
          AND NOT EXISTS (SELECT 1 FROM information_schema.TABLE_PRIVILEGES p \
-         WHERE p.GRANTEE = {me} AND p.PRIVILEGE_TYPE = 'TRIGGER' AND p.TABLE_SCHEMA = t.TABLE_SCHEMA \
+         WHERE p.GRANTEE = {ME} AND p.PRIVILEGE_TYPE = 'TRIGGER' AND p.TABLE_SCHEMA = t.TABLE_SCHEMA \
          AND p.TABLE_NAME = t.TABLE_NAME) ORDER BY 1 LIMIT 20"
     )
 }

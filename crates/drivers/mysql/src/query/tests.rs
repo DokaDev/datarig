@@ -181,26 +181,45 @@ fn limits_the_server_reports() {
 /// the table's schema, which the privilege tables do not show).
 #[test]
 fn the_not_undone_question_asks_for_every_kind() {
-    let sql = not_undone_sql(&["shop.t".into(), "u".into()], Dialect::MySql(MODE), family_of(false));
+    let sql = not_undone_sql(&["shop.t".into(), "u".into()], Dialect::MySql(MODE), family_of(false), Some("0 1"));
     for part in ["'INNODB', 'NDBCLUSTER', 'NDB'", "TABLE_TYPE = 'VIEW'", "' (trigger)'", "' (triggers not visible)'"] {
         assert!(sql.contains(part), "{part}: {sql}");
     }
     assert!(
-        sql.contains("p.PRIVILEGE_TYPE = 'TRIGGER' AND @@GLOBAL.partial_revokes = 0)"),
+        sql.contains("(@@GLOBAL.partial_revokes = 0 AND EXISTS (SELECT 1 FROM information_schema.USER_PRIVILEGES p "),
         "a global grant counts only without partial revokes: {sql}"
     );
-    // Schema and table grants count whatever partial revokes are.
-    assert_eq!(sql.matches("@@GLOBAL.partial_revokes").count(), 1, "{sql}");
+    // A schema grant is a pattern, and only the one that fits counts.
+    assert!(sql.contains("SELECT COUNT(DISTINCT p.TABLE_SCHEMA) = 1 AND "), "{sql}");
+    assert!(sql.contains(r"LIKE CAST(p.TABLE_SCHEMA AS BINARY) ESCAPE '\\'"), "{sql}");
+    let raw = Dialect::MySql(MySqlMode { no_backslash_escapes: true, ..MODE });
+    let sql = not_undone_sql(&["shop.t".into()], raw, family_of(false), Some("0 1"));
+    assert!(sql.contains(r"ESCAPE '\'"), "{sql}");
     assert!(sql.ends_with("ORDER BY 1 LIMIT 20"), "{sql}");
+}
+
+/// The account's grants count only while they are what they were as the session opened, which then is not known: the
+/// session may be without one that was given since. The grants of roles are not listed, so none on a schema counts
+/// while one is active.
+#[test]
+fn the_not_undone_question_takes_grants_of_the_opening_only() {
+    for maria in [false, true] {
+        let ask = |opened| not_undone_sql(&["shop.t".into()], Dialect::MySql(MODE), family_of(maria), opened);
+        let value = grants(family_of(maria));
+        assert!(ask(Some("0 1 2 3")).contains(&format!("AND NOT ({value} = '0 1 2 3' AND ((")), "{value}");
+        assert!(ask(None).contains("AND NOT (0 = 1 AND (("), "{}", ask(None));
+        assert!(ask(None).contains("(COALESCE(CURRENT_ROLE(), 'NONE') = 'NONE' AND "));
+        assert_eq!(value.contains("partial_revokes"), !maria, "{value}");
+    }
 }
 
 /// MariaDB has no partial revokes, nor the variable that says whether they are on: its question
 /// never reads it (the server would refuse the whole question), and a global grant counts.
 #[test]
 fn the_not_undone_question_of_mariadb_reads_no_partial_revokes() {
-    let sql = not_undone_sql(&["shop.t".into()], Dialect::MySql(MODE), family_of(true));
+    let sql = not_undone_sql(&["shop.t".into()], Dialect::MySql(MODE), family_of(true), Some("0 1"));
     assert!(!sql.contains("partial_revokes"), "{sql}");
-    assert!(sql.contains("FROM information_schema.USER_PRIVILEGES p WHERE p.GRANTEE = "), "{sql}");
+    assert!(sql.contains("(0 = 0 AND EXISTS (SELECT 1 FROM information_schema.USER_PRIVILEGES p "), "{sql}");
     assert!(sql.contains("' (triggers not visible)'") && sql.ends_with("ORDER BY 1 LIMIT 20"), "{sql}");
 }
 
@@ -519,7 +538,6 @@ fn only_plain_reads_get_the_paging_limit() {
 fn mysql_own_read_text_is_unchanged() {
     let d = Dialect::MySql(MODE);
     let names: Vec<String> = vec!["shop.t".into(), "u".into()];
-    assert_eq!(not_undone_sql(&names, d, family_of(false)), NOT_UNDONE_MYSQL);
     assert_eq!(check_sql(&names, d, &names_of(&MYSQL)), [CHECK_MYSQL]);
     // A keyset chunk: the hint after its `SELECT`, as the chunk was written before.
     let chunk = "SELECT * FROM `s`.`t` WHERE `id` > 7 ORDER BY `id` LIMIT 10000";
@@ -528,8 +546,6 @@ fn mysql_own_read_text_is_unchanged() {
         Some("SELECT /*+ SET_VAR(lock_wait_timeout=5) */ * FROM `s`.`t` WHERE `id` > 7 ORDER BY `id` LIMIT 10000")
     );
 }
-
-const NOT_UNDONE_MYSQL: &str = r#"SELECT /*+ SET_VAR(lock_wait_timeout=2) MAX_EXECUTION_TIME(10000) */ CONCAT(t.TABLE_SCHEMA, '.', t.TABLE_NAME, ' (', COALESCE(t.ENGINE, t.TABLE_TYPE), ')') FROM information_schema.TABLES t WHERE (t.TABLE_TYPE = 'VIEW' OR UPPER(COALESCE(t.ENGINE, '')) NOT IN ('INNODB', 'NDBCLUSTER', 'NDB')) AND ((LOWER(t.TABLE_SCHEMA) = LOWER(DATABASE()) AND LOWER(t.TABLE_NAME) IN ('shop', 'u')) OR (LOWER(t.TABLE_SCHEMA), LOWER(t.TABLE_NAME)) IN (('shop', 't'))) UNION SELECT CONCAT(t.TABLE_SCHEMA, '.', t.TABLE_NAME, ' (trigger)') FROM information_schema.TABLES t WHERE EXISTS (SELECT 1 FROM information_schema.TRIGGERS g WHERE g.EVENT_OBJECT_SCHEMA = t.TABLE_SCHEMA AND g.EVENT_OBJECT_TABLE = t.TABLE_NAME) AND ((LOWER(t.TABLE_SCHEMA) = LOWER(DATABASE()) AND LOWER(t.TABLE_NAME) IN ('shop', 'u')) OR (LOWER(t.TABLE_SCHEMA), LOWER(t.TABLE_NAME)) IN (('shop', 't'))) UNION SELECT CONCAT(t.TABLE_SCHEMA, '.', t.TABLE_NAME, ' (triggers not visible)') FROM information_schema.TABLES t WHERE t.TABLE_TYPE IN ('BASE TABLE', 'SYSTEM VERSIONED') AND ((LOWER(t.TABLE_SCHEMA) = LOWER(DATABASE()) AND LOWER(t.TABLE_NAME) IN ('shop', 'u')) OR (LOWER(t.TABLE_SCHEMA), LOWER(t.TABLE_NAME)) IN (('shop', 't'))) AND NOT EXISTS (SELECT 1 FROM information_schema.USER_PRIVILEGES p WHERE p.GRANTEE = CONCAT(QUOTE(SUBSTRING_INDEX(CURRENT_USER(), '@', 1)), '@', QUOTE(SUBSTRING_INDEX(CURRENT_USER(), '@', -1))) AND p.PRIVILEGE_TYPE = 'TRIGGER' AND @@GLOBAL.partial_revokes = 0) AND NOT EXISTS (SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES p WHERE p.GRANTEE = CONCAT(QUOTE(SUBSTRING_INDEX(CURRENT_USER(), '@', 1)), '@', QUOTE(SUBSTRING_INDEX(CURRENT_USER(), '@', -1))) AND p.PRIVILEGE_TYPE = 'TRIGGER' AND p.TABLE_SCHEMA = t.TABLE_SCHEMA) AND NOT EXISTS (SELECT 1 FROM information_schema.TABLE_PRIVILEGES p WHERE p.GRANTEE = CONCAT(QUOTE(SUBSTRING_INDEX(CURRENT_USER(), '@', 1)), '@', QUOTE(SUBSTRING_INDEX(CURRENT_USER(), '@', -1))) AND p.PRIVILEGE_TYPE = 'TRIGGER' AND p.TABLE_SCHEMA = t.TABLE_SCHEMA AND p.TABLE_NAME = t.TABLE_NAME) ORDER BY 1 LIMIT 20"#;
 
 const CHECK_MYSQL: &str = r#"SELECT /*+ SET_VAR(lock_wait_timeout=2) MAX_EXECUTION_TIME(10000) */ @@SESSION.transaction_isolation, (SELECT CONCAT(t.TABLE_SCHEMA, '.', t.TABLE_NAME) FROM information_schema.TABLES t WHERE t.TABLE_TYPE NOT IN ('BASE TABLE', 'SYSTEM VERSIONED') AND ((LOWER(t.TABLE_SCHEMA) = LOWER(DATABASE()) AND LOWER(t.TABLE_NAME) IN ('shop', 'u')) OR (LOWER(t.TABLE_SCHEMA), LOWER(t.TABLE_NAME)) IN (('shop', 't'))) LIMIT 1), @@SESSION.max_execution_time, NULL, @@SESSION.max_sort_length"#;
 
@@ -544,7 +560,7 @@ fn mariadb_own_reads_are_bounded_by_set_statement() {
     let bound = "SET STATEMENT max_statement_time = IF(@@SESSION.max_statement_time = 0, 10, \
                  LEAST(@@SESSION.max_statement_time, 10)), lock_wait_timeout = LEAST(@@SESSION.lock_wait_timeout, 2) FOR ";
     assert_eq!(family_of(true).own_read_bounds().0, bound);
-    let sql = not_undone_sql(&names, d, family_of(true));
+    let sql = not_undone_sql(&names, d, family_of(true), Some("0 1"));
     assert!(sql.starts_with(&format!("{bound}SELECT CONCAT(t.TABLE_SCHEMA")), "{sql}");
     assert!(!sql.contains("/*+"), "{sql}");
     let ask = check_sql(&names, d, &names_of(&Greeting { mariadb: true, handshake: Version::new(11, 4, 0) }));

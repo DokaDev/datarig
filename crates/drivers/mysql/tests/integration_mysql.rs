@@ -13,6 +13,8 @@
 //! through a dialer (`transport::TcpDialer`), as they do through an SSH tunnel; CI runs the
 //! suite both ways.
 
+#[allow(dead_code)]
+mod my_proxy;
 #[path = "../../../core/tests/template_live/mod.rs"]
 mod template_live;
 
@@ -3581,6 +3583,173 @@ async fn explain_analyze_without_seeing_triggers_is_refused() {
         other => panic!("{other:?}"),
     }
     assert_eq!(rows_in(&mut c, 2, &t.q()).await, "3");
+}
+
+/// Whether the server shows the session the trigger of `seen` in `db`, and whether the app takes the triggers of `t`
+/// for known: else an `EXPLAIN ANALYZE` that writes is not sent.
+async fn triggers_of(c: &mut Conn, db: &str, maria: bool) -> (bool, bool) {
+    let seen = format!("information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA = '{db}'");
+    let shown = rows_in(c, 1, &seen).await == "1";
+    let evs = c.run(2, &[&format!("EXPLAIN ANALYZE DELETE x FROM {db}.t x JOIN {db}.t y ON y.id = x.id")]).await;
+    let known = match evs.last() {
+        Some(DbEvent::Failed { error: DbError::NotUndoable(tables), .. }) => {
+            assert_eq!(tables, &[format!("{db}.t (triggers not visible)")]);
+            false
+        }
+        // Sent: MariaDB has no such statement and says so itself.
+        Some(DbEvent::Failed { error: DbError::Server(_), .. }) if maria => true,
+        Some(DbEvent::Failed { error, .. }) => panic!("{error:?}"),
+        _ => true,
+    };
+    assert_eq!(rows_in(c, 3, &format!("{db}.t")).await, "2");
+    (shown, known)
+}
+
+/// Whether the account sees the triggers of a table is read from its grants on the database as the server reads them:
+/// as patterns with `_` and `%`, a backslash before one that is meant as it is, and of several only the most specific
+/// one. A statement is never sent where the server hides the triggers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grant_on_a_database_counts_as_the_server_reads_it() {
+    let Some((url, admin)) = urls("a_grant_on_a_database_counts_as_the_server_reads_it") else { return };
+    let identified = if mariadb(&admin).await { "BY 'pw'" } else { "WITH caching_sha2_password BY 'pw'" };
+    let account = Account::make(&admin, "grants", identified).await.unwrap();
+    let db = run_database("grants");
+    let _db = Cleanup { url: admin.clone(), sql: format!("DROP DATABASE IF EXISTS {db}") };
+    let mut a = side(&admin).await;
+    let trigger = format!("CREATE TRIGGER {db}.tr BEFORE INSERT ON {db}.seen FOR EACH ROW SET @zz_it_grants = 1");
+    for sql in [
+        format!("CREATE DATABASE {db}"),
+        format!("CREATE TABLE {db}.t (id INT PRIMARY KEY)"),
+        format!("INSERT INTO {db}.t VALUES (1), (2)"),
+        // Its trigger tells what the server shows.
+        format!("CREATE TABLE {db}.seen (id INT PRIMARY KEY)"),
+        trigger,
+    ] {
+        a.query_drop(sql).await.unwrap();
+    }
+    let escaped = db.replace('_', "\\_");
+    let (wide, other_case) = (format!("{}%", escaped.trim_end_matches(char::is_numeric)), escaped.to_uppercase());
+    // Only the first underscore escaped.
+    let half = db.replacen('_', "\\_", 1);
+    let (all, less) = ("SELECT, DELETE, TRIGGER", "SELECT, DELETE");
+    let lower = a.query_first::<u8, _>("SELECT @@GLOBAL.lower_case_table_names").await.unwrap() != Some(0);
+    let maria = mariadb(&admin).await;
+    // The grants, whether the server shows the triggers, and whether the app says so.
+    type Case<'a> = (&'a [(&'a str, &'a str)], bool, bool);
+    let cases: [Case; 14] = [
+        (&[(all, &escaped)], true, true),
+        (&[(all, &db)], true, true),
+        (&[(all, &wide)], true, true),
+        (&[(less, &escaped)], false, false),
+        // Of several that fit, which one the server takes is not judged.
+        (&[(all, &escaped), (less, &wide)], true, false),
+        (&[(all, &escaped), (all, &db)], true, false),
+        (&[(less, &escaped), (all, &wide)], false, false),
+        (&[(less, &escaped), (all, &db)], false, false),
+        (&[(all, &db), (less, &wide)], false, false),
+        (&[(all, &db), (less, &half)], false, false),
+        (&[(all, &db), (less, "zz\\_it%")], false, false),
+        (&[(all, &db), (less, "zz%")], true, false),
+        // One that does not fit is none of them.
+        (&[(all, &db), (less, "zz\\_it\\_other%")], true, true),
+        (&[(less, "zz\\_it\\_%"), (all, &other_case)], lower, false),
+    ];
+    for (grants, shown, known) in cases {
+        for (privileges, on) in grants {
+            a.query_drop(format!("GRANT {privileges} ON `{on}`.* TO '{}'@'%'", account.name)).await.unwrap();
+        }
+        let mut c = Conn::open(&as_user(&url, &account.name, "pw"), SessionRole::Query, false, "grants").await;
+        // MariaDB shows them also to an account that may write to the table.
+        assert_eq!(triggers_of(&mut c, &db, maria).await, (shown || maria, known), "{grants:?}");
+        for (_, on) in grants {
+            a.query_drop(format!("REVOKE ALL PRIVILEGES ON `{on}`.* FROM '{}'@'%'", account.name)).await.unwrap();
+        }
+    }
+    // Given while a session is open, `TRIGGER` on every schema or on the current one is not that session's yet.
+    let on_schema = format!("`{escaped}`.*");
+    let on_table = format!("{db}.t");
+    for (on, at_once) in [("*.*", false), (&*on_schema, false), (&*on_table, true)] {
+        a.query_drop(format!("GRANT {less} ON {on_schema} TO '{}'@'%'", account.name)).await.unwrap();
+        let here = in_database(&as_user(&url, &account.name, "pw"), &db);
+        let mut c = Conn::open(&here, SessionRole::Query, false, "grants").await;
+        assert!(!triggers_of(&mut c, &db, maria).await.1, "{on}");
+        a.query_drop(format!("GRANT TRIGGER ON {on} TO '{}'@'%'", account.name)).await.unwrap();
+        assert_eq!(triggers_of(&mut c, &db, maria).await, (maria, at_once), "{on}");
+        let mut c = Conn::open(&here, SessionRole::Query, false, "grants").await;
+        assert_eq!(triggers_of(&mut c, &db, maria).await, (maria || !at_once, true), "{on}");
+        a.query_drop(format!("REVOKE TRIGGER ON {on} FROM '{}'@'%'", account.name)).await.unwrap();
+        a.query_drop(format!("REVOKE ALL PRIVILEGES ON {on_schema} FROM '{}'@'%'", account.name)).await.unwrap();
+    }
+    // Nor does it see them yet when a grant that hides them goes.
+    let plain = format!("`{db}`.*");
+    a.query_drop(format!("GRANT {all} ON {plain} TO '{}'@'%'", account.name)).await.unwrap();
+    a.query_drop(format!("GRANT {less} ON {on_schema} TO '{}'@'%'", account.name)).await.unwrap();
+    let here = in_database(&as_user(&url, &account.name, "pw"), &db);
+    let mut c = Conn::open(&here, SessionRole::Query, false, "grants").await;
+    a.query_drop(format!("REVOKE ALL PRIVILEGES ON {on_schema} FROM '{}'@'%'", account.name)).await.unwrap();
+    assert_eq!(triggers_of(&mut c, &db, maria).await, (maria, false));
+    a.query_drop(format!("REVOKE ALL PRIVILEGES ON {plain} FROM '{}'@'%'", account.name)).await.unwrap();
+    // The grants of a role are not listed, and the server may take one of them.
+    let role = format!("zz_it_role_{}", std::process::id());
+    let _role = Cleanup { url: admin.clone(), sql: format!("DROP ROLE IF EXISTS {role}") };
+    for sql in [
+        format!("CREATE ROLE {role}"),
+        format!("GRANT {less} ON {on_schema} TO {role}"),
+        format!("GRANT {role} TO '{}'@'%'", account.name),
+        format!("GRANT {all} ON `{db}`.* TO '{}'@'%'", account.name),
+    ] {
+        a.query_drop(sql).await.unwrap();
+    }
+    let mut c = Conn::open(&as_user(&url, &account.name, "pw"), SessionRole::Query, false, "grants").await;
+    assert_eq!(triggers_of(&mut c, &db, maria).await, (true, true), "the role is not active");
+    c.ok(10, &format!("SET ROLE {role}")).await;
+    assert_eq!(triggers_of(&mut c, &db, maria).await, (maria, false), "the role is active");
+    a.query_drop(format!("REVOKE {role} FROM '{}'@'%'", account.name)).await.unwrap();
+    // Taken away it still is the session's role, whatever the server shows by then.
+    assert!(!triggers_of(&mut c, &db, maria).await.1, "the role was taken away");
+    a.disconnect().await.unwrap();
+}
+
+/// The question about the account's grants decides nothing about the connection: refused, not answered or answered by
+/// a closed connection, the session opens, and the triggers of a table are not known. A session that writes nothing
+/// does not ask.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_opens_without_an_answer_about_the_grants() {
+    use my_proxy::{Fault, Proxy};
+    let Some((_, admin)) = urls("a_session_opens_without_an_answer_about_the_grants") else { return };
+    let t = numbers(&admin, "opens", 2).await;
+    let delete = format!("EXPLAIN ANALYZE DELETE x FROM {q} x JOIN {q} y ON y.id = x.id", q = t.q());
+    let asks = |proxy: &Proxy| proxy.queries().iter().filter(|q| q.contains("USER_PRIVILEGES")).count();
+    let upstream = admin[admin.rfind('@').unwrap() + 1..].split(['/', '?']).next().unwrap();
+    for (what, fault) in [
+        ("answered", None),
+        ("no value", Some(Fault::Instead("SELECT CONNECTION_ID(), NULL, NULL".into()))),
+        ("closed", Some(Fault::Close)),
+        ("silent", Some(Fault::Instead("SELECT SLEEP(15)".into()))),
+    ] {
+        let proxy = Proxy::start(upstream).await;
+        let known = fault.is_none();
+        if let Some(fault) = fault {
+            proxy.fault_start("SELECT CONNECTION_ID(), ", fault);
+        }
+        let mut c = Conn::open(&proxy.url(&admin), SessionRole::Query, false, "opens").await;
+        assert!(!proxy.fault_pending(), "{what}");
+        assert_eq!(asks(&proxy), 1, "{what}");
+        let evs = c.run(1, &[&delete]).await;
+        let refused = matches!(evs.last(), Some(DbEvent::Failed { error: DbError::NotUndoable(_), .. }));
+        assert_eq!(refused, !known, "{what}: {evs:?}");
+    }
+    // Refused each time, with the marker and without it.
+    let proxy = Proxy::start(upstream).await;
+    proxy.refuse_names(&["USER_PRIVILEGES"]);
+    let mut c = Conn::open(&proxy.url(&admin), SessionRole::Query, false, "opens").await;
+    assert_eq!(asks(&proxy), 2);
+    let evs = c.run(1, &[&delete]).await;
+    assert!(matches!(evs.last(), Some(DbEvent::Failed { error: DbError::NotUndoable(_), .. })), "{evs:?}");
+    let proxy = Proxy::start(upstream).await;
+    let _meta = Conn::open(&proxy.url(&admin), SessionRole::Meta, false, "opens").await;
+    let _reads = Conn::open(&proxy.url(&admin), SessionRole::Query, true, "opens").await;
+    assert_eq!(asks(&proxy), 0);
 }
 
 /// The tree text the server gives for the plan statements the app sends reads as a plan:

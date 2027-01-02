@@ -228,6 +228,7 @@ async fn run_session(
         own,
         shown,
         there,
+        grants,
     } = opened;
     // The cancel logs in as the session does, without a database (one could be dropped since).
     let kill_opts = target.opts(None, &opts.application_name, &route);
@@ -310,6 +311,7 @@ async fn run_session(
                 select_limit,
                 own,
                 shown,
+                grants,
             )
             .await
         }

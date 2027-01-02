@@ -32,7 +32,9 @@ waits for it, and is then asked as that server gives it. Nothing is sent while i
   MEMORY, …; NDB is fine), a view, or a table with triggers is refused, saying which; so is one
   whose table's triggers your account cannot see (without the `TRIGGER` privilege every
   `EXPLAIN ANALYZE` of a write is refused, and `EXPLAIN` without `ANALYZE` still shows the
-  plan). A call of a function that is not built in asks first.
+  plan), or where that is not sure: `TRIGGER` comes from a grant on the database, and another
+  grant fits the database too or a role is active; or the grants changed since the tab
+  connected. `TRIGGER` on the table itself is always enough. A call of a function that is not built in asks first.
 - **MariaDB**: `ANALYZE FORMAT=JSON` is undone and checked as MySQL's `EXPLAIN ANALYZE` is, with
   the same refusals. So is an `ANALYZE <statement>` you type yourself (`ANALYZE UPDATE …`, with
   or without `FORMAT=JSON`): its writes are rolled back, and the tab says so. `ANALYZE TABLE`

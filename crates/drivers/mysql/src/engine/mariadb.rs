@@ -141,9 +141,9 @@ impl Family for MariaDb {
         false
     }
 
-    /// None: MariaDB has no partial revokes (nor the variable), so a global grant counts.
-    fn not_undone_global(&self) -> &'static str {
-        ""
+    /// MariaDB has none, nor the variable.
+    fn partial_revokes(&self) -> &'static str {
+        "0"
     }
 
     /// [`bound`] before it.

@@ -706,7 +706,8 @@ connection, up to 100 checks go to the server together:
 
 The Changes tab shows the single statements. A trigger may do something that no rollback undoes, so each
 write waits for the answer of the one before in a table with a trigger, a rule or partitions, in one that
-others inherit from, and on MySQL and MariaDB also in one that is not of InnoDB. So it is where the
+others inherit from, and on MySQL and MariaDB also in one that is not of InnoDB, or whose triggers your
+account may not see (see [Query plans](plans.md)). So it is where the
 transaction may not see a trigger made meanwhile: on PostgreSQL at `REPEATABLE READ` and `SERIALIZABLE`,
 on MySQL in a transaction that you opened. When a statement for
 several rows, or a batch, does not do just what the single statements must, it is undone, and the single
