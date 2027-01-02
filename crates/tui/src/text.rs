@@ -45,6 +45,21 @@ pub fn sanitize_cell(s: &str) -> String {
     out
 }
 
+/// As much of value `s` from its start as `w` columns can show of it ([`sanitize_cell`] of it), and a little more
+/// when there is more: what is wider than `w` is so here too, and cut at `w` both are the same. A value may be long,
+/// and is read no further than that.
+pub fn head(s: &str, w: usize) -> &str {
+    let mut acc = 0;
+    for (i, g) in s.grapheme_indices(true) {
+        if acc > w {
+            return &s[..i];
+        }
+        // A line break, a tab or another control character is one column in a cell.
+        acc += if g.starts_with(|c: char| c.is_control()) { 1 } else { grapheme_width(g) };
+    }
+    s
+}
+
 /// A character [`escape_controls`] spells out: a control character, a line or paragraph
 /// separator, or one that changes the direction or is not seen (a zero width space, a byte
 /// order mark). The zero width joiners stay: emoji and scripts are made with them.
@@ -292,16 +307,27 @@ pub fn whole_parts(s: &str, w: usize) -> String {
 /// Word-agnostic hard wrap used by the cell viewer: keeps explicit newlines, expands tabs
 /// to 4 spaces, and breaks lines at grapheme boundaries when they exceed `w` columns.
 pub fn wrap(s: &str, w: usize) -> Vec<String> {
+    wrap_most(s, w, usize::MAX)
+}
+
+/// The first `most` lines of [`wrap`]: no more of `s` is read than they take.
+pub fn wrap_most(s: &str, w: usize, most: usize) -> Vec<String> {
     let w = w.max(2);
     let mut out = Vec::new();
     for raw in s.split('\n') {
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
         let mut line = String::new();
         let mut acc = 0;
+        if out.len() >= most {
+            break;
+        }
         for g in raw.graphemes(true) {
             let (g, gw) = if g == "\t" { ("    ", 4) } else { (g, grapheme_width(g)) };
             if acc + gw > w && acc > 0 {
                 out.push(std::mem::take(&mut line));
+                if out.len() >= most {
+                    return out;
+                }
                 acc = 0;
             }
             line.push_str(g);

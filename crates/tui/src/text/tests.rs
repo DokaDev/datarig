@@ -342,3 +342,41 @@ fn a_path_keeps_its_spaces_and_the_text_written_against_it() {
     // Not in the text: wrapped as words.
     assert_eq!(wrap_path("a b c", "x/y", 3), wrap_words("a b c", 3));
 }
+
+/// The head of a value is cut as the whole of it is, wherever the cut falls: in wide characters, before marks that
+/// combine, at line breaks and tabs.
+#[test]
+fn a_head_shows_what_the_whole_value_shows() {
+    let parts = ["a", "가", "e\u{301}", "\r\n", "\n", "\t", "\u{7}", "\u{7}\u{301}", "👩‍👩‍👧", "🇰🇷", "\u{200b}", "ｱ", "  "];
+    for first in parts {
+        for second in parts {
+            for n in [0, 1, 2, 3, 7, 40] {
+                let s = format!("{}{}{}", first.repeat(n), second.repeat(3), "x가\n".repeat(n));
+                for w in 0..12 {
+                    let (whole, h) = (sanitize_cell(&s), sanitize_cell(head(&s, w)));
+                    for align in [Align::Left, Align::Right] {
+                        assert_eq!(fit(&h, w, align), fit(&whole, w, align), "{s:?} in {w}");
+                    }
+                    assert_eq!(width(&h).min(w + 1), width(&whole).min(w + 1), "{s:?} in {w}");
+                    assert_eq!(clip(&h, w), clip(&whole, w), "{s:?} in {w}");
+                }
+            }
+        }
+    }
+    let long = "가나다\n".repeat(300_000);
+    assert!(head(&long, 40).len() < 200, "no more than that is read");
+}
+
+#[test]
+fn the_first_lines_are_those_of_the_whole_text() {
+    for s in ["", "a", "\n\n", "ab\r\ncd\n", "가나다라마", "a\tb\tc\n\nlong line of it", "e\u{301}e\u{301}e\u{301}\n"]
+    {
+        for w in 0..8 {
+            let whole = wrap(s, w);
+            for most in 0..whole.len() + 2 {
+                let first: Vec<String> = whole.iter().take(most).cloned().collect();
+                assert_eq!(wrap_most(s, w, most), first, "{s:?} in {w}, {most} lines");
+            }
+        }
+    }
+}
