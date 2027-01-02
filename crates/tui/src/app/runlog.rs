@@ -61,9 +61,17 @@ pub struct StatementRun {
     pub cut: bool,
     /// How many rows it sent so far, kept or not (a statement read to its end at once).
     pub read: u64,
+    /// It may commit the transaction it runs in: so as long as the opposite is not proven ([`RunLog::judged`]).
+    pub may_commit: bool,
 }
 
 impl StatementRun {
+    /// It starts a transaction (`BEGIN`, `START TRANSACTION`).
+    pub fn begins(&self) -> bool {
+        let first = self.sql.split_whitespace().next().unwrap_or_default();
+        ["BEGIN", "START"].iter().any(|w| first.trim_end_matches(';').eq_ignore_ascii_case(w))
+    }
+
     /// It ended. One that showed rows has once its end was said too (its `Finished`, or the run's
     /// answer): it may fail after the rows it showed.
     fn ended(&self) -> bool {
@@ -100,9 +108,19 @@ impl RunLog {
                 rolled_back: false,
                 cut: false,
                 read: 0,
+                may_commit: true,
             })
             .collect();
         Self { statements, notes: Vec::new(), binding: 0, generation: 0, edits: None }
+    }
+
+    /// Judged as it starts, from the statements alone, and kept with them: whether each can commit the transaction
+    /// it runs in, as `by` reads it.
+    pub fn judged(mut self, by: &datarig_core::sql::risk::Classifier) -> Self {
+        for s in &mut self.statements {
+            s.may_commit = !by.cannot_commit(&s.sql);
+        }
+        self
     }
 
     pub fn len(&self) -> usize {

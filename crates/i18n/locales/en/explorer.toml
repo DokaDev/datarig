@@ -63,8 +63,8 @@
 "explorer.delete_export" = "An export of its tables is running. Deleting stops it; the table being written keeps its partial file."
 "explorer.delete_pending" = { one = "{count} pending change of the results is dropped.", other = "{count} pending changes of the results are dropped." }
 "explorer.delete_tab_running" = "A query is still running in tab {tab}. Deleting cancels it; its results are lost."
-"explorer.delete_tab_tx" = "A transaction is open in tab {tab}. Deleting rolls it back; its uncommitted changes are lost."
-"explorer.delete_tab_running_tx" = "A query is running and a transaction is open in tab {tab}. Deleting cancels the query and rolls the transaction back; uncommitted changes are lost."
+"explorer.delete_tab_tx" = "A transaction is open in tab {tab}. Deleting rolls back what is not committed yet; those changes are lost."
+"explorer.delete_tab_running_tx" = "A query is running and a transaction is open in tab {tab}. Deleting cancels the query and rolls back what is not committed yet; those changes are lost."
 "explorer.delete_tab_queued" = "A statement in tab {tab} is waiting for this connection. Deleting drops it; it will not run."
 "explorer.delete_folder" = "Delete the empty folder “{name}”?"
 "explorer.folder_not_empty" = "Folder “{name}” is not empty; move or delete its profiles first"

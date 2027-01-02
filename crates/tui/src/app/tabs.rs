@@ -388,9 +388,17 @@ pub struct TabSession {
     /// The last statement of the run may have changed what is not committed (see
     /// [`Uncommitted`]).
     pub uncommitted: Option<Uncommitted>,
-    /// The run's statement that failed as its connection ended, and when: `Lost` says why right
-    /// after it.
-    pub lost_run: Option<(super::execution::LostRun, std::time::Instant)>,
+    /// The user's run was sent, and the server has not answered all of it: what it says of the transaction, or said
+    /// before, may be out of date. So until its last answer, an error of the server's own, or the next run. A cancel
+    /// is no such answer, nor a failure of the connection: the end of the session may come right after it.
+    pub unanswered: bool,
+    /// A statement that may commit ran in the transaction that is open now and was answered: that one is open is
+    /// certain, but not that it is the one from before, so what was done earlier may be committed. What is read or
+    /// applied in it is not said to be rolled back when the session ends.
+    pub tx_mixed: bool,
+    /// The run's statement that failed as its connection ended, when, and whether it is said to be
+    /// cancelled: `Lost` says why right after it.
+    pub lost_run: Option<(super::execution::LostRun, std::time::Instant, bool)>,
     /// The storage classes the driver said of the values of the coming page of run `.0`
     /// (`DbEvent::Classes`, sent right before it), taken by that page.
     pub classes: Option<(u64, datarig_core::driver::StorageClasses)>,
@@ -597,6 +605,8 @@ impl TabSession {
             want_page: None,
             released: false,
             uncommitted: None,
+            unanswered: false,
+            tx_mixed: false,
             lost_run: None,
             classes: None,
             count_for: None,
@@ -1253,13 +1263,15 @@ impl Tab {
         self.apply_unanswered();
         // The server rolls the user's transaction back when its session ends, unless a commit got
         // there first.
-        let end = self.exec.closing.take().unwrap_or(TxEnd::Session);
+        let session = if self.exec.tx_mixed { TxEnd::Unknown } else { TxEnd::Session };
+        let end = self.exec.closing.take().unwrap_or(session);
         self.block_ended(end);
         // So it does the one an Apply left open whose opening was not reported yet (the Apply's
         // answer comes first).
         self.applied_gone(datarig_i18n::Label::EditAppliedSession);
         self.exec.ending = None;
         self.exec.began_inside = None;
+        self.exec.unanswered = false;
         self.exec.autocommit_off = false;
         self.exec.isolation = None;
         self.exec.safety_rev += 1;
@@ -1291,6 +1303,7 @@ impl Tab {
         self.exec.tx = None;
         self.exec.manual_begun = None;
         self.exec.tx_from = None;
+        self.exec.tx_mixed = false;
         self.exec.closing = None;
         if !self.exec.in_block {
             return;
@@ -1359,14 +1372,6 @@ impl Tab {
             .take(n)
             .map(|t| t.text(sql).to_ascii_uppercase())
             .collect()
-    }
-
-    /// Whether statement `i` of the run commits the user's transaction itself (`COMMIT`, `END`, a
-    /// batch with a `COMMIT` in it).
-    pub fn commits(&self, i: usize) -> bool {
-        let Some(s) = self.exec.run.statements.get(i) else { return false };
-        let words = self.first_words(&s.sql, usize::MAX);
-        words.first().is_some_and(|w| w == "END") || words.iter().any(|w| w == "COMMIT")
     }
 
     /// How the statement that ended the user's transaction ended it, as far as the app can

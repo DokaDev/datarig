@@ -5,10 +5,13 @@ use crate::common;
 
 use common::*;
 use datarig_core::config::Config;
-use datarig_core::driver::{DbCommand, DbError, DbEvent, KeyCatalog, Outcome, SessionRole};
+use datarig_core::driver::{DbCommand, DbError, DbEvent, KeyCatalog, Outcome, ServerEnd, SessionRole};
 use datarig_core::policy::{CommitRule, Policy};
 use datarig_core::profile::ConnectionConfig;
 use datarig_i18n::{Label, Lang};
+use datarig_tui::app::Focus;
+use datarig_tui::app::action::Action;
+use datarig_tui::app::overlay::OverlayKind;
 use datarig_tui::widgets::editor::Editor;
 use ratatui::crossterm::event::KeyCode;
 use std::sync::atomic::Ordering;
@@ -156,7 +159,7 @@ fn in_a_transaction_only_what_commits_by_itself_is_not_known() {
         let id = send(&mut h, sql);
         lose(&mut h, id, DbError::Closed);
         assert_eq!(status(&h).starts_with(NOT_KNOWN), !known, "{sql}: {}", status(&h));
-        assert_eq!(messages(&h).contains("rolls the transaction that was open back"), known, "{sql}: {}", messages(&h));
+        assert_eq!(messages(&h).contains("rolls back what was not committed"), known, "{sql}: {}", messages(&h));
         assert!(!h.app.tab().exec.in_block && !h.app.tab().exec.tx_open, "{sql}");
     }
 }
@@ -326,4 +329,328 @@ fn the_query_shows_after_a_commit_that_is_not_known() {
     let id = h.sent().into_iter().find_map(ends).expect("the commit is sent");
     lose_as(&mut h, id, DbError::CommitUnknown);
     assert!(messages(&h).contains(there), "{}", messages(&h));
+}
+
+/// Manual commit opened the transaction for it, but a procedure may have committed that: not said to be rolled back.
+#[test]
+fn a_procedure_in_the_transaction_of_manual_commit_is_not_known() {
+    for (sql, known) in [("CALL shop.p()", false), ("INSERT INTO shop.users (email) VALUES ('x')", true)] {
+        let mut h = connected(true, true, Lang::En);
+        let id = send(&mut h, sql);
+        lose(&mut h, id, DbError::Closed);
+        let said = messages(&h);
+        assert_eq!(said.contains("Not known if it was committed"), !known, "{sql}: {said}");
+        assert_eq!(said.contains("The statement's changes were not committed"), known, "{sql}: {said}");
+    }
+}
+
+/// What the run is doing when its session ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum At {
+    /// The server works on it and has said nothing.
+    Waits,
+    /// Its first rows came, and the next ones do.
+    RowsCome,
+    /// Its first rows came and the server holds the rest: nothing runs in the app.
+    Held,
+    /// `Ctrl+C` was pressed and is not answered.
+    Cancelled,
+    /// The same while rows came.
+    CancelledWithRows,
+    /// After `Ctrl+C` the rest still comes.
+    Draining,
+    /// The run is said cancelled, and the session goes on.
+    SaidCancelled,
+}
+
+const STATES: [At; 7] =
+    [At::Waits, At::RowsCome, At::Held, At::Cancelled, At::CancelledWithRows, At::Draining, At::SaidCancelled];
+
+/// Ends the session under the run of the given number, and gives what the app asked first. `None`: not a way out of
+/// that state.
+type End = fn(&mut Harness, u64, At) -> Option<String>;
+
+/// How the session of a tab that runs something in an open transaction ends.
+const ENDS: [(&str, End); 13] = [
+    ("Ctrl+C again while the rest still comes", |h, _, at| {
+        runs(at).then(|| {
+            stop(h, at);
+            h.tab_db(0, DbEvent::Draining(Some(2_000_000)));
+            h.ctrl('c');
+            yes(h)
+        })
+    }),
+    ("no answer to Ctrl+C: given up by datarig", |h, id, at| given_up(h, id, at, DbError::StopNoAnswer(LIMIT))),
+    ("no end to what comes: given up by datarig", |h, id, at| given_up(h, id, at, DbError::StopEndless(LIMIT))),
+    ("no word from the session after Ctrl+C", |h, _, at| {
+        runs(at).then(|| {
+            stop(h, at);
+            h.advance(datarig_tui::app::CANCEL_GRACE + Duration::from_secs(1));
+            String::new()
+        })
+    }),
+    ("the line is cut", |h, id, at| {
+        match at {
+            At::Held | At::SaidCancelled => h.tab_db(0, DbEvent::Lost { error: DbError::Closed }),
+            _ => lose(h, id, DbError::Closed),
+        }
+        Some(String::new())
+    }),
+    ("the line is cut after Ctrl+C", |h, id, at| given_up(h, id, at, DbError::Closed)),
+    ("the server ends the session", |h, _, _| {
+        h.tab_db(0, DbEvent::Lost { error: DbError::Server("Cannot continue the execution".into()) });
+        Some(String::new())
+    }),
+    ("the server ends the session, and says so as the statement's error", |h, id, at| {
+        // As SQL Server does for a session that was killed.
+        let killed = || DbError::Server("Msg 596, Level 21, State 1: the session is in the kill state.".into());
+        runs(at).then(|| {
+            h.tab_db(0, DbEvent::Failed { id, error: killed(), cancelled: false });
+            h.tab_db(0, DbEvent::Lost { error: killed() });
+            String::new()
+        })
+    }),
+    ("the tab is closed", |h, _, _| Some(goes(h, Action::CloseTab))),
+    ("disconnect", |h, _, _| Some(goes(h, Action::DisconnectCurrent))),
+    ("quit", |h, _, _| Some(goes(h, Action::Quit))),
+    ("another connection for the tab", |h, _, _| {
+        let asked = goes(h, Action::SetTabConnection);
+        assert_eq!(h.overlay_kind(), Some(OverlayKind::QuickConnect));
+        h.key(KeyCode::Enter);
+        Some(asked)
+    }),
+    ("the profile is deleted", |h, _, _| {
+        h.app.focus = Focus::Tree;
+        h.explore("local-pg");
+        h.keys("d");
+        Some(yes(h))
+    }),
+];
+
+const LIMIT: Duration = Duration::from_secs(30);
+
+fn runs(at: At) -> bool {
+    !matches!(at, At::Held | At::SaidCancelled)
+}
+
+/// `Ctrl+C`, unless it was pressed already.
+fn stop(h: &mut Harness, at: At) {
+    if matches!(at, At::Waits | At::RowsCome) {
+        h.ctrl('c');
+    }
+}
+
+/// `y` to the question, and what it asked.
+fn yes(h: &mut Harness) -> String {
+    let c = h.app.overlays.confirm().expect("it asks");
+    let asked = format!("{}\n{}", h.app.i18n.msg(&c.text), h.app.i18n.label(c.keys));
+    h.keys("y");
+    asked
+}
+
+fn goes(h: &mut Harness, action: Action) -> String {
+    h.app.dispatch(action);
+    let asked = yes(h);
+    if action == Action::Quit && !h.app.quit {
+        h.app.on_tick(std::time::Instant::now() + datarig_tui::app::QUIT_GRACE);
+    }
+    asked
+}
+
+/// The user stops the run, which the driver says first, then why the session ended: as it does on a real server
+/// (`integration_mssql.rs`, `a_stopped_run_that_had_committed_is_not_said_to_be_rolled_back`).
+fn given_up(h: &mut Harness, id: u64, at: At, why: DbError) -> Option<String> {
+    runs(at).then(|| {
+        stop(h, at);
+        h.tab_db(0, DbEvent::Failed { id, error: DbError::Cancelled, cancelled: true });
+        h.tab_db(0, DbEvent::Lost { error: why });
+        String::new()
+    })
+}
+
+/// A tab on SQL Server with an open transaction in which `sql` runs, as far as `at`, and the number of its run.
+fn in_a_transaction(sql: &str, at: At) -> (Harness, u64) {
+    let p = ConnectionConfig { driver: "sqlserver".into(), ..ConnectionConfig::test_db() };
+    // A result is read to its end at once, as SQL Server's and MySQL's are; held, it is not.
+    let driver = FakeDriver::default();
+    driver.mysql.store(at != At::Held, Ordering::SeqCst);
+    let mut h = Harness::with_driver(&Config { connections: vec![p], ..Config::default() }, Lang::En, driver);
+    h.db(DbEvent::Connected);
+    let id = send(&mut h, "SELECT 1");
+    h.tab_db(0, DbEvent::Connected);
+    h.tab_db(0, DbEvent::Done { id, outcome: Outcome::Affected(1), elapsed: Duration::ZERO });
+    h.tab_db(0, DbEvent::Block(true));
+    h.tab_db(0, DbEvent::TxOpen(true));
+    let mut id = send(&mut h, sql);
+    if matches!(at, At::RowsCome | At::Held | At::CancelledWithRows | At::Draining) {
+        let columns = Some(vec![meta("id", "int", true, false)]);
+        let rows = (0..500).map(|i| vec![Some(i.to_string())]).collect();
+        h.tab_db(0, DbEvent::Page { id, columns, rows, more: true, elapsed: Duration::ZERO });
+        assert_eq!(h.app.tab().exec.running.is_some_and(|r| r.fetch), at != At::Held, "{at:?}, {sql}");
+        id = h.app.tab().exec.query_id;
+    }
+    if matches!(at, At::Cancelled | At::CancelledWithRows | At::Draining | At::SaidCancelled) {
+        h.ctrl('c');
+    }
+    match at {
+        At::Draining => h.tab_db(0, DbEvent::Draining(Some(1_000_000))),
+        At::SaidCancelled => h.tab_db(0, DbEvent::Failed { id, error: DbError::Cancelled, cancelled: true }),
+        _ => {}
+    }
+    (h, id)
+}
+
+/// All that the app said since, and what the next run says, when there is a tab for one.
+fn all_said(h: &mut Harness) -> Vec<String> {
+    let mut said: Vec<String> = h.app.transient.iter().map(|(n, _)| n.render(&h.app.i18n).to_string()).collect();
+    said.extend(h.app.status.iter().map(|n| n.render(&h.app.i18n).to_string()));
+    said.extend(h.app.parting.iter().cloned());
+    if !h.app.quit && !h.app.tabs.is_empty() {
+        said.extend([status(h), messages(h)]);
+        if h.app.tab().profile.is_some_and(|p| h.app.conns.is_connected(p)) {
+            h.app.run(vec!["SELECT 1".to_string()]);
+            h.tab_db(0, DbEvent::Connected);
+            said.extend([messages(h), h.status(300, 45)]);
+        }
+    }
+    said
+}
+
+/// The rollback as it is said: of what was not committed, never of "the transaction" or of a number of changes.
+const ROLLED_BACK: [&str; 2] = ["what was not committed", "the transaction that was open is gone"];
+
+/// What would say more than is known, even where a rollback is sure.
+const TOO_MUCH: [&str; 7] = [
+    "rolls the open transaction back",
+    "rolls its open transaction back",
+    "rolls the transaction back",
+    "rolls the transaction that was open back",
+    "transaction with it",
+    "gone with it",
+    "its uncommitted changes",
+];
+
+/// Whichever way the session ends, and whatever the run was doing: a rollback is said only of a statement that is
+/// proven unable to commit the transaction. Of any other nothing says so, before or after, and something says that it
+/// is not known.
+#[test]
+fn a_rollback_is_only_said_when_it_is_sure_in_every_state_and_by_every_way() {
+    let sqls = [
+        ("SELECT id FROM dbo.users", true),
+        ("INSERT INTO dbo.users (name) VALUES ('x')", true),
+        ("UPDATE dbo.users SET name = 'x' WHERE id = 1", true),
+        ("DELETE FROM dbo.users WHERE id = 1", true),
+        ("MERGE dbo.users u USING dbo.n ON u.id = n.id WHEN MATCHED THEN UPDATE SET name = n.name;", true),
+        ("EXEC('COMMIT; WAITFOR DELAY ''00:03:00''')", false),
+        ("EXEC dbo.p", false),
+        ("dbo.p", false),
+        ("COMMIT; WAITFOR DELAY '00:03:00'", false),
+        ("WAITFOR DELAY '00:03:00'", false),
+        ("CREATE TABLE dbo.t (id int)", false),
+    ];
+    let mut went = 0;
+    for (way, end) in ENDS {
+        for at in STATES {
+            for (sql, sure) in sqls {
+                let (mut h, id) = in_a_transaction(sql, at);
+                let Some(asked) = end(&mut h, id, at) else { continue };
+                went += 1;
+                let said = [vec![asked], all_said(&mut h)].concat().join("\n");
+                let what = format!("{way}, {at:?}, {sql}:\n{said}");
+                let rolled_back = ROLLED_BACK.iter().any(|w| said.contains(w));
+                let unknown = ["not known", "Not known", "could not be confirmed"].iter().any(|w| said.contains(w));
+                assert!(!TOO_MUCH.iter().any(|w| said.contains(w)), "{what}");
+                if sure {
+                    // Of a question: true in both cases.
+                    let either = said.contains("rolls back what is not committed yet");
+                    assert!(rolled_back || unknown || either, "nothing is said of the transaction: {what}");
+                } else {
+                    assert!(unknown && !rolled_back, "{what}");
+                }
+            }
+        }
+    }
+    assert_eq!(
+        went,
+        (ENDS.len() * STATES.len() - 6 * 2) * sqls.len(),
+        "every way out of every state but those of a run"
+    );
+}
+
+/// Once the server answered the whole run, with rows or an error of its own, what it says of the transaction holds
+/// again: an open one is rolled back when the session ends.
+#[test]
+fn after_the_servers_last_answer_the_transaction_is_known_again() {
+    for failed in [false, true] {
+        let (mut h, id) = in_a_transaction("EXEC dbo.p", At::Waits);
+        let elapsed = Duration::ZERO;
+        h.tab_db(
+            0,
+            match failed {
+                true => DbEvent::Failed { id, error: DbError::Server("Divide by zero".into()), cancelled: false },
+                false => DbEvent::Done { id, outcome: Outcome::Affected(1), elapsed },
+            },
+        );
+        // It may have committed what came before and begun another one: what was read in it is not said to be undone.
+        assert!(h.app.tab().exec.in_block && h.app.tab().exec.tx_mixed);
+        // The end of the session comes later: right after the error it would be the same news.
+        h.advance(Duration::from_secs(6));
+        h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+        assert!(messages(&h).contains("rolls back what was not committed"), "{failed}: {}", messages(&h));
+        assert!(!TOO_MUCH.iter().any(|w| messages(&h).contains(w)), "{failed}: {}", messages(&h));
+        let ended = h.app.tab().exec.tx_ended.expect("it is not open any more").1;
+        assert_eq!(ended, datarig_tui::app::tabs::TxEnd::Unknown, "{failed}");
+    }
+}
+
+/// The statement ended the open transaction and began another, and the driver says so: how the earlier one ended is
+/// what it says, before the run's answer, after it or after a cancel. Then the session ends: where the earlier end is
+/// known nothing is in doubt, and only what was not committed is rolled back; where it is not, a cancelled run stays
+/// not known.
+#[test]
+fn the_news_of_a_transaction_that_began_inside_the_statement_wins() {
+    use datarig_tui::app::tabs::TxEnd;
+    for (how, end, said) in [
+        (ServerEnd::Committed, TxEnd::Committed, "Statement 1 committed the open transaction and began a new"),
+        (ServerEnd::RolledBack, TxEnd::RolledBack, "Statement 1 rolled back the open transaction and began a new"),
+        (ServerEnd::Unknown, TxEnd::Unknown, "Statement 1 may have ended the open transaction and begun a new"),
+    ] {
+        for when in ["before the answer", "after the answer", "after its error", "after a cancel"] {
+            let what = format!("{how:?}, {when}");
+            let (mut h, id) = in_a_transaction("EXEC dbo.p", At::Waits);
+            let answer = || DbEvent::Done { id, outcome: Outcome::Affected(1), elapsed: Duration::ZERO };
+            match when {
+                "after the answer" => h.tab_db(0, answer()),
+                "after its error" => {
+                    let error = DbError::Server("Divide by zero".into());
+                    h.tab_db(0, DbEvent::Failed { id, error, cancelled: false });
+                }
+                "after a cancel" => {
+                    h.ctrl('c');
+                    h.tab_db(0, DbEvent::Failed { id, error: DbError::Cancelled, cancelled: true });
+                }
+                _ => {}
+            }
+            h.tab_db(0, DbEvent::TxBeganInside { id, ended: Some(how) });
+            h.tab_db(0, DbEvent::Block(false));
+            h.tab_db(0, DbEvent::TxOpen(false));
+            let earlier = h.app.tab().exec.tx_ended.expect("the earlier one ended").1;
+            assert_eq!(earlier, end, "{what}");
+            h.tab_db(0, DbEvent::Block(true));
+            h.tab_db(0, DbEvent::TxOpen(true));
+            if when == "before the answer" {
+                h.tab_db(0, answer());
+            }
+            assert!(messages(&h).contains(said), "{what}: {}", messages(&h));
+            assert!(h.app.tab().exec.user_tx(), "{what}");
+
+            h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+            let all = messages(&h);
+            assert!(all.contains(said), "{what}: {all}");
+            let doubt = ["after its error", "after a cancel"].contains(&when) && how == ServerEnd::Unknown;
+            assert_eq!(all.contains(NOT_KNOWN) || status(&h).starts_with(NOT_KNOWN), doubt, "{what}: {all}");
+            assert_eq!(all.contains("rolls back what was not committed"), !doubt, "{what}: {all}");
+            assert!(!TOO_MUCH.iter().any(|w| all.contains(w)), "{what}: {all}");
+        }
+    }
 }

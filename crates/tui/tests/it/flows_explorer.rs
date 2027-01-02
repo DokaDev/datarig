@@ -298,7 +298,7 @@ fn deleting_a_profile_with_an_open_transaction_lists_it_and_says_the_server_roll
     h.explore("other");
     h.keys("d");
     let screen = h.screen(160, 45);
-    assert!(screen.contains("A transaction is open in tab 2. Deleting rolls it back;"), "{screen}");
+    assert!(screen.contains("A transaction is open in tab 2. Deleting rolls back what"), "{screen}");
     assert!(screen.contains("Its open tab will close."), "{screen}");
     h.keys("y");
     assert!(h.session_closed(q), "the session closed, so the server rolled back");
@@ -306,7 +306,7 @@ fn deleting_a_profile_with_an_open_transaction_lists_it_and_says_the_server_roll
     assert_eq!(level, datarig_tui::app::Level::Warning);
     assert_eq!(
         text,
-        "Deleted other; its tab closed, and the server rolls its open transaction back once it sees the connection end"
+        "Deleted other; its tab closed, and the server rolls back what was not committed once it sees the connection end"
     );
 }
 

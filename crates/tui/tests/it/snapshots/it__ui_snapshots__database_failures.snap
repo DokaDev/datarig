@@ -5,6 +5,8 @@ expression: english_pinned(&out)
 en server        Connection failed: FATAL: database "x" does not exist
 en closed        Connection failed: the server closed the connection
 en no_answer     Connection failed: no answer within 10.0s
+en stop_endless  Connection failed: datarig closed the session: asked to stop the statement, the server was still sending after 300.0s
+en stop_silent   Connection failed: datarig closed the session: asked to stop the statement, the server sent nothing for 30.0s
 en settings      Connection failed: the connection settings are not valid (details in errors.log)
 en refused       Connection failed: the connection was refused (is the server running?)
 en cut           Connection failed: the connection was cut

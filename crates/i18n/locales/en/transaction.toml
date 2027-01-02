@@ -29,8 +29,8 @@
 "tx.commit_stopped" = "Not committed: {error}"
 "tx.rollback_failed" = "Rollback failed: {error}"
 "tx.only_rollback" = "The transaction failed: only rollback is possible ({key})"
-"tx.idle_timeout" = "The server ended the session because the transaction was idle too long, and rolled it back: {error}"
-"tx.lost" = "The server rolls the transaction that was open back once it sees the connection end"
+"tx.idle_timeout" = "The server ended the session because the transaction was idle too long, and rolled back what was not committed: {error}"
+"tx.lost" = "The server rolls back what was not committed once it sees the connection end"
 "tx.file_lost" = "The transaction that was open is not committed: SQLite rolls it back as the session closes the file"
 "tx.server_rolled_back" = { one = "The server rolled back the whole transaction (a deadlock or a lock wait timeout): {count} change is gone", other = "The server rolled back the whole transaction (a deadlock or a lock wait timeout): {count} changes are gone" }
 "tx.cancel_rolled_back" = { one = "The server rolled back the whole transaction with the cancel: {count} change is gone", other = "The server rolled back the whole transaction with the cancel: {count} changes are gone" }
@@ -73,7 +73,7 @@
 "tx.idle_rolled_back" = { one = "Rolled back after {time} idle: {count} change undone; the session stays open", other = "Rolled back after {time} idle: {count} changes undone; the session stays open" }
 "tx.idle_rolled_back_uncounted" = "Rolled back after {time} idle: its changes are undone; the session stays open"
 "tx.end_idle_rolling_back" = "Nothing done: tab {tab}'s transaction is being rolled back for sitting idle (that tab says how it ends); nothing was committed or rolled back on request"
-"tx.idle_close_warning" = "Tab {tab}: the session closes in {time} for being unused, and the server rolls back its open transaction then: commit ({commit}) or roll back ({rollback})"
+"tx.idle_close_warning" = "Tab {tab}: the session closes in {time} for being unused, and the server then rolls back what is not committed: commit ({commit}) or roll back ({rollback})"
 "tx.file_idle_close_warning" = "Tab {tab}: the session closes in {time} for being unused, and its open transaction is rolled back then: commit ({commit}) or roll back ({rollback})"
 "tx.button.rollback_now" = "Roll back"
 "tx.button.commit_now" = "Commit"
@@ -121,8 +121,8 @@
 "tx.commit_way_keys_stop" = "c wait · r stop and roll back · Enter/n stay"
 "tx.commit_way_keys" = "c wait · y {go} · Enter/n stay"
 "tx.commit_way_ended" = "The commit ended meanwhile, its tab says how"
-"tx.commit_left" = "The session closed while a commit was on its way: whether it was kept is not known, so check the data"
-"tx.commit_left_quit" = "{name}: a commit was still on its way at the end: whether it was kept is not known, so check the data"
+"tx.commit_left" = "The session closed while a commit may have been on its way: whether it was kept is not known, so check the data"
+"tx.commit_left_quit" = "{name}: a commit may still have been on its way at the end: whether it was kept is not known, so check the data"
 "tx.button.wait" = "Wait"
 "tx.button.stop_commit" = "Stop and roll back"
 "tx.commit_got_through" = "Tab {tab}: the commit got through before it could be stopped, so its changes are saved. Nothing was closed"

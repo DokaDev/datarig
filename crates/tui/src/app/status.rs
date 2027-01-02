@@ -46,6 +46,17 @@ impl App {
                 let line = self.import_status_line().or_else(|| self.tables_status_line());
                 line.map(|(_, short)| vec![short]).unwrap_or_default()
             }
+            // How much came of a stopped result, and the key that closes the connection.
+            (None, _) => match self.tab().exec.running {
+                Some(r) if r.cancelling.is_some() && !r.refused && !r.stopping => {
+                    let Some(bytes) = r.draining else { return Vec::new() };
+                    let size = crate::text::human_bytes(bytes);
+                    let key = self.key_for(Action::CancelQuery, Ctx::Nav);
+                    let short = self.i18n.msg(&Msg::QueryCancellingDrainsShort { size: size.clone(), key });
+                    vec![short.to_string(), self.i18n.msg(&Msg::QueryCancellingDrainsSize { size }).to_string()]
+                }
+                _ => Vec::new(),
+            },
             _ => Vec::new(),
         }
     }
@@ -112,6 +123,15 @@ impl App {
                 self.i18n.label(Label::QueryCancelRefusedRunsOn)
             } else if r.stopping {
                 self.i18n.label(Label::QueryCancellingServer)
+            } else if let Some(bytes) = r.draining {
+                let size = crate::text::human_bytes(bytes);
+                match r.cancelling {
+                    Some(_) => {
+                        let key = self.key_for(Action::CancelQuery, Ctx::Nav);
+                        self.i18n.msg(&Msg::QueryCancellingDrains { size, key })
+                    }
+                    None => self.i18n.msg(&Msg::QueryDrains { size }),
+                }
             } else if r.cancelling.is_some() {
                 self.i18n.label(Label::QueryCancelling)
             } else if r.apply {

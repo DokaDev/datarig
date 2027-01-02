@@ -2737,6 +2737,54 @@ async fn a_write_whose_answer_is_lost_is_not_known() {
     dropped_after(&url, &p, test).await;
 }
 
+/// A run that committed the open transaction is stopped, and the line says nothing any more: datarig gives the session
+/// up after 30 seconds. What it says then goes by the events the driver really sends, and the row is there. Makes table
+/// `dbo.zz_given_<pid>_t` and drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_run_that_had_committed_is_not_said_to_be_rolled_back() {
+    let Some(url) = url("a_stopped_run_that_had_committed_is_not_said_to_be_rolled_back") else { return };
+    let _schema = SCHEMA.write().await;
+    let p = format!("zz_given_{}_", std::process::id());
+    let test = async {
+        setup(&url, &[&format!("CREATE TABLE dbo.{p}t (x int)")]).await;
+        let line = import_live::run::Proxy::to(lost_live::address(&url)).await;
+        let (mut app, mut rx) = app_with(ConnectionConfig {
+            name: "it-mssql".into(),
+            driver: "sqlserver".into(),
+            dsn: Some(lost_live::through(&url, &line)),
+            sslmode: "require".into(),
+            ..ConnectionConfig::default()
+        });
+        let id = first(&app);
+        key(&mut app, KeyCode::Enter);
+        pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+        app.run(vec![format!("BEGIN TRANSACTION; INSERT INTO dbo.{p}t VALUES (1)")]);
+        pump(&mut app, &mut rx, 30, |a| idle(a) && a.tab().exec.user_tx()).await;
+        app.run(vec!["EXEC('COMMIT; WAITFOR DELAY \'\'00:03:00\'\'')".to_string()]);
+        if app.overlays.run_confirm().is_some() {
+            key(&mut app, KeyCode::Char('y'));
+        }
+        let rows = format!("SELECT CAST(COUNT(*) AS varchar(9)) FROM dbo.{p}t WITH (READPAST)");
+        let start = Instant::now();
+        while first_value(&url, &rows).await != Ok(Some("1".into())) {
+            assert!(start.elapsed() < Duration::from_secs(20), "never committed");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(app.tab().exec.running.is_some() && app.tab().exec.user_tx());
+        line.hang(true);
+        ctrl(&mut app, 'c');
+        pump(&mut app, &mut rx, 50, |a| a.tab().exec.running.is_none() && a.tab().exec.session.is_none()).await;
+        let notes = app.tab().exec.run.notes.iter().map(|n| n.render(&app.i18n).to_string());
+        let said = notes.chain([tab_status(&app)]).collect::<Vec<_>>().join("\n");
+        assert!(tab_status(&app).starts_with("Not known if it was committed, check the data"), "{said}");
+        assert!(!said.contains("what was not committed"), "{said}");
+        // Nor by the run that connects again.
+        line.cut();
+        line.new_ones_pass();
+    };
+    dropped_after(&url, &p, test).await;
+}
+
 /// An import puts every row into the table or none (#362), whatever stops it. Makes tables
 /// `dbo.zz_all_<pid>_…` and drops them.
 #[tokio::test(flavor = "multi_thread")]

@@ -229,6 +229,12 @@ pub enum DbError {
     Closed,
     /// The server did not answer within this time.
     NoAnswer(Duration),
+    /// The server was asked to stop a statement, and then sent nothing for this time: the session was
+    /// closed from this side.
+    StopNoAnswer(Duration),
+    /// The server was asked to stop a statement, and still sent its rows after this time: the session was
+    /// closed from this side.
+    StopEndless(Duration),
     /// The connection settings cannot be used (a DSN that does not parse, …).
     Settings(Fault),
     /// Reaching or talking to the server failed (network, TLS, protocol, the client's own
@@ -663,6 +669,8 @@ impl DbError {
             }
             DbError::Closed
             | DbError::NoAnswer(_)
+            | DbError::StopNoAnswer(_)
+            | DbError::StopEndless(_)
             | DbError::TimedOut(_)
             | DbError::NotSupported
             | DbError::NotBuilt
@@ -1031,7 +1039,8 @@ pub enum DbCommand {
     /// [`DbCommand::Count`]: anything else answers [`DbError::NotRepeatable`] or
     /// [`DbError::NotSupported`] and is not sent). Answered with exactly one
     /// [`DbEvent::Peeked`] of the same `id`: at most `max_rows` rows, and whether another one
-    /// followed them (one more is read to tell, never shown). A cancel stops it.
+    /// followed them (one more is read to tell, never shown). `max_rows` 0 asks for the columns
+    /// alone: whether there are rows need not be said then. A cancel stops it.
     ///
     /// It runs where a count runs, never waiting for a lock longer than [`COUNT_LOCK_WAIT`]
     /// (a shorter wait of the session's own stays; past it [`DbError::LockTimeout`]):
@@ -2387,6 +2396,10 @@ pub enum DbEvent {
     Stopping {
         id: u64,
     },
+    /// The statement that runs was stopped (a cancel, or no more of its result is wanted), and what the
+    /// server had sent before it stopped is still coming: how many bytes of it so far. Sent every second
+    /// or so while more comes; then `None` once it is read, and the session goes on.
+    Draining(Option<u64>),
     /// Run (or count) `id` was cancelled and the server refused the cancel: the statement runs
     /// as another account (MySQL: inside a `SQL SECURITY DEFINER` routine), sends nothing, and
     /// runs on to its end; closing the session would not stop it (the server does not look at

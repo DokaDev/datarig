@@ -135,6 +135,12 @@ the keys already read: nothing is sent. `q` there comes back to the editor.
   that cancel in (10 seconds at most), so it does not stop the next statement. When the
   statement has ended and the server does not confirm the cancel in time, the tab says so and goes on: that cancel may still stop what
   runs next, which then fails as the server says.
+- On SQL Server, what the server had sent before it took the cancel still has to arrive. Over a slow
+  connection that takes a while: the status bar says how much has come. `Ctrl+C` again closes the
+  tab's connection at once; with a transaction open datarig asks first, as what is not committed is
+  rolled back then.
+  datarig closes the connection itself when nothing came for 30 seconds, or when it still comes after
+  5 minutes (15 with a transaction open), and says so.
 - While a run goes on, the statement it executes has a tint of its own and a spinner in the
   gutter, wherever you move or edit.
 - When it ends, a dim hint after each statement's last line says what it did (rows and time,
@@ -167,9 +173,12 @@ without `VIEW SERVER STATE`, on MySQL with `performance_schema` turned off, and 
 was lost during a session's first run on PostgreSQL. PostgreSQL's session is asked for it once, by
 one short read after the first run; the others say it as they connect.
 
-Inside an open transaction nothing was committed: the server rolls the transaction back once it
-sees the connection end. A statement that commits by itself is not known there either: `COMMIT`, or
-DDL on MySQL and MariaDB.
+Inside an open transaction the server rolls back what was not committed once it sees the connection
+end. datarig says so only of a statement that cannot commit by itself: a read, an `INSERT`, `UPDATE`,
+`DELETE` or `MERGE`, and on PostgreSQL and SQLite whatever else runs in a transaction. Of any other, such as
+a procedure, an `EXEC` with a text, DDL on MySQL and MariaDB, or a `COMMIT`, it says that it is not known
+whether the transaction was committed. Look at your data then. The same holds when you close the tab,
+disconnect or quit while such a statement runs, or after you cancelled it.
 
 ### When the network hangs
 

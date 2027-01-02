@@ -210,6 +210,9 @@ pub enum ConfirmAction {
     /// Apply), which SQLite can only do by rolling back the whole open transaction. Letting it
     /// run is the default.
     CancelWrite { tab: super::TabId, query: u64, statement: Option<usize> },
+    /// Close tab `tab`'s session, which still reads the rest of its cancelled run `query`, and lose its
+    /// open transaction with it. Reading on is the default.
+    CloseDraining { tab: super::TabId, query: u64 },
     /// Stop the import: no row of it is kept.
     ImportStop,
     /// Wait no longer for the answer to the import's commit: whether its rows are in stays unknown. Waiting
@@ -412,6 +415,7 @@ impl Confirm {
             }
             ConfirmAction::TablesStart => (Label::DialogButtonCancel, Label::DialogButtonExport),
             ConfirmAction::CancelWrite { .. } => (Label::DialogButtonKeepGoing, Label::DialogButtonStop),
+            ConfirmAction::CloseDraining { .. } => (Label::DialogButtonKeepWaiting, Label::DialogButtonStopWaiting),
             ConfirmAction::ImportStop => (Label::DialogButtonKeepGoing, Label::DialogButtonStop),
             ConfirmAction::ImportLeave => (Label::DialogButtonKeepWaiting, Label::DialogButtonStopWaiting),
             ConfirmAction::TablesStop => (Label::DialogButtonKeepGoing, Label::DialogButtonStop),

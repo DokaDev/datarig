@@ -32,6 +32,7 @@ use datarig_core::driver::{
     ExportSink, GroupCounts, PeekedRows,
 };
 use datarig_core::export::keyset::LOCK_WAIT_SECS;
+use datarig_core::sql::lexer::lex_in;
 use datarig_core::sql::risk::{Class, mssql};
 use std::time::Duration;
 
@@ -96,7 +97,7 @@ pub(crate) async fn group_count(s: &mut Served, id: u64, sql: &str, limit: Optio
 /// whether another followed, the session's lock wait at most [`COUNT_LOCK_WAIT`] for it, its columns with the table's they
 /// are ([`origins`]), as a run's: an export as SQL is written of them. The
 /// response is stopped with the attention signal once the row past them came: it is read no
-/// further.
+/// further. For the columns alone (`max_rows` 0) the server is asked for no row ([`no_rows`]).
 pub(crate) async fn peek(s: &mut Served, id: u64, sql: &str, max_rows: usize) -> Next {
     let read = match checked(s, sql, true) {
         Err(e) => Err(Own::refused(e)),
@@ -108,7 +109,7 @@ pub(crate) async fn peek(s: &mut Served, id: u64, sql: &str, max_rows: usize) ->
                     // More followed: the rest of the response is stopped.
                     Ok((peeked, false)) => match s.halt(id).await {
                         Ok(()) => Ok(peeked),
-                        Err(reason) => Err(Own { error: DbError::Closed, cancelled: false, lost: Some(reason) }),
+                        Err(reason) => Err(Own { error: reason.clone(), cancelled: false, lost: Some(reason) }),
                     },
                     Err(stop) => Err(stopped(s, id, stop).await),
                 };
@@ -308,11 +309,28 @@ async fn read_described(s: &mut Served, sql: &str, max: usize) -> Result<(Peeked
             Read::Failed(e) => return Err(Stop::Failed(e)),
         },
     };
-    let mut read = read_capped(s, sql, max).await?;
+    let empty = if max == 0 { no_rows(sql) } else { None };
+    let mut read = read_capped(s, empty.as_deref().unwrap_or(sql), max).await?;
     if let Some(described) = described {
         described.attach(&mut read.0.columns);
     }
     Ok(read)
+}
+
+/// `sql`, a table's whole `SELECT * FROM`, as a statement with the same columns that returns no row:
+/// over a slow connection the rows the server had sent before it was stopped could take long to come.
+/// `None` for any other statement, whose response is stopped instead.
+fn no_rows(sql: &str) -> Option<String> {
+    let words: Vec<&str> = lex_in(sql, crate::engine::spec().language.dialect())
+        .iter()
+        .filter(|t| !t.is_trivia())
+        .map(|t| t.text(sql))
+        .collect();
+    let [select, "*", from, table @ ..] = words.as_slice() else { return None };
+    // A name and its parts, nothing after it.
+    let named = table.len() % 2 == 1 && table.iter().enumerate().all(|(i, w)| (i % 2 == 1) == (*w == "."));
+    (named && select.eq_ignore_ascii_case("SELECT") && from.eq_ignore_ascii_case("FROM"))
+        .then(|| format!("SELECT TOP (0) * FROM {}", table.concat()))
 }
 
 /// At most `max` rows of the first result set of `sql`'s response, and whether the response
@@ -351,7 +369,7 @@ async fn streamed(s: &mut Served, id: u64, sql: &str, sink: &ExportSink, batch: 
         // The file failed: the rest of the response is stopped.
         Ok((read, false)) => match s.halt(id).await {
             Ok(()) => Ok(read),
-            Err(reason) => Err(Own { error: DbError::Closed, cancelled: false, lost: Some(reason) }),
+            Err(reason) => Err(Own { error: reason.clone(), cancelled: false, lost: Some(reason) }),
         },
         Err(Err(own)) => Err(own),
         Err(Ok(stop)) => Err(stopped(s, id, stop).await),
@@ -488,3 +506,6 @@ async fn batch(s: &mut Served, sql: &str) -> Result<(), Own> {
     let stream = s.conn.simple_query(sql).await.map_err(|e| Own::failed(&e))?;
     stream.into_results().await.map(drop).map_err(|e| Own::failed(&e))
 }
+
+#[cfg(test)]
+mod tests;

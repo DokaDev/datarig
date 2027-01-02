@@ -142,6 +142,7 @@ impl App {
             estimate: false,
             cancelling: None,
             stopping: false,
+            draining: None,
             refused: false,
             export: false,
             apply: false,

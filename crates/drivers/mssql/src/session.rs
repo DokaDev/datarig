@@ -60,12 +60,24 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::time::Instant;
 
-/// How long the server may take to acknowledge a cancel.
+/// How long the server may send nothing before it acknowledged a cancel. What it sent of the response
+/// before it heard of the cancel comes first, and may take longer over a slow connection.
 const CANCEL_ACK_WAIT: Duration = Duration::from_secs(30);
 
 /// "The server failed to resume the transaction."
 const TRANSACTION_GONE: u32 = 3971;
+
+/// How long what comes after a cancel, and before its acknowledgement, is read in all: a server that took
+/// the cancel sends no more, so past this it has not.
+const STOP_LIMIT: Duration = Duration::from_secs(5 * 60);
+
+/// [`STOP_LIMIT`] while a transaction is open, which would be lost with the session.
+const STOP_LIMIT_IN_TX: Duration = Duration::from_secs(15 * 60);
+
+/// How often the app is told that the rest of a stopped response is still coming.
+const SAY_DRAINING: Duration = Duration::from_secs(1);
 
 /// Stops the run a session is at. The app's side holds the only strong reference: the session's
 /// task holds a weak one, so it sees when the app dropped the session (dropping it wakes the
@@ -451,17 +463,17 @@ impl Served {
         Ok(())
     }
 
-    /// Stops what the connection runs (its result stream is dropped already): the attention
-    /// signal, read to its acknowledgement, then whether a transaction is still open. `None`
-    /// when the session is lost, after run `id` was answered with `answer`.
-    pub(crate) async fn stop(&mut self, id: u64, answer: &DbError) -> Option<()> {
+    /// Stops what the connection runs (its result stream is dropped already), as the rest of its response is not
+    /// wanted: the attention signal, read to its acknowledgement, then whether a transaction is still open. `None`
+    /// when the session is lost: run `id` is answered with the reason.
+    pub(crate) async fn stop_rest(&mut self, id: u64) -> Option<()> {
         match self.halt(id).await {
             Ok(()) => Some(()),
-            Err(reason) => self.lost(id, answer.clone(), reason),
+            Err(reason) => self.lost(id, reason.clone(), reason),
         }
     }
 
-    /// [`Served::stop`] without an answer: why the session is lost, when it is (nothing sent).
+    /// [`Served::stop_rest`] without an answer: why the session is lost, when it is (nothing sent).
     pub(crate) async fn halt(&mut self, id: u64) -> Result<(), DbError> {
         self.attend().await?;
         self.settle(id).await
@@ -469,12 +481,43 @@ impl Served {
 
     /// The attention signal, read to its acknowledgement, and no number asked after it: a session
     /// still planning (`SHOWPLAN_XML`) would answer a question with a plan, so its option goes off
-    /// first and [`Served::settle`] comes after. Why the session is lost, when it is.
+    /// first and [`Served::settle`] comes after. Given up once the server sent nothing for
+    /// [`CANCEL_ACK_WAIT`], or went on sending past [`STOP_LIMIT`] ([`given_up`]), or the app dropped the
+    /// session. The signal goes first, so what still comes is what was on its way before the server took it:
+    /// said to the app while it lasts ([`DbEvent::Draining`]). What the server said of the transaction meanwhile is
+    /// kept ([`Io::stopped`]), also when the session is lost. Why it is lost, when it is.
     pub(crate) async fn attend(&mut self) -> Result<(), DbError> {
-        self.attend_within(CANCEL_ACK_WAIT).await
+        let (wire, gone) = (self.wire.clone(), self.io.gone());
+        // Closing the session loses an open transaction: longer then.
+        let limit = if self.io.open { STOP_LIMIT_IN_TX } else { STOP_LIMIT };
+        let events = self.io.events.clone();
+        let mut told = false;
+        let given_up = given_up(
+            || wire.came(),
+            limit,
+            |bytes| {
+                told = true;
+                let _ = events.send(DbEvent::Draining(Some(bytes)));
+            },
+        );
+        let acknowledge = async {
+            self.conn.cancel_query().await?;
+            self.know_transaction().await
+        };
+        let acknowledged = tokio::select! {
+            biased;
+            acknowledged = acknowledge => acknowledged.map_err(|e: tiberius::error::Error| db_error(&e)),
+            why = given_up => Err(why),
+            () = gone => Err(DbError::Closed),
+        };
+        if told {
+            self.io.send(DbEvent::Draining(None));
+        }
+        self.io.stopped.extend(self.conn.take_transaction_events());
+        acknowledged
     }
 
-    /// [`Served::attend`], the acknowledgement waited for no longer than `limit`. What the server said of the
+    /// [`Served::attend`], the acknowledgement waited for no longer than `limit` in all. What the server said of the
     /// transaction meanwhile is kept ([`Io::stopped`]), also when the session is lost.
     pub(crate) async fn attend_within(&mut self, limit: Duration) -> Result<(), DbError> {
         let acknowledged = tokio::time::timeout(limit, async {
@@ -746,6 +789,32 @@ impl Served {
         self.io.send(DbEvent::Failed { id, error: answer, cancelled });
         self.io.send(DbEvent::Lost { error: reason });
         None
+    }
+}
+
+/// Returns when the acknowledgement of a cancel is waited for no longer, and why: nothing more `came` (how
+/// many bytes so far) for [`CANCEL_ACK_WAIT`], or it has lasted for `limit`. Meanwhile `say` is told, every
+/// [`SAY_DRAINING`], how many bytes came since the cancel, when there are more.
+async fn given_up(came: impl Fn() -> u64, limit: Duration, mut say: impl FnMut(u64)) -> DbError {
+    let (before, begun) = (came(), Instant::now());
+    let (mut seen, mut since) = (before, begun);
+    let (mut told, mut told_at) = (before, begun);
+    loop {
+        tokio::time::sleep(LOOK_FOR_APP).await;
+        let now = came();
+        if now != seen {
+            (seen, since) = (now, Instant::now());
+        }
+        if since.elapsed() >= CANCEL_ACK_WAIT {
+            return DbError::StopNoAnswer(CANCEL_ACK_WAIT);
+        }
+        if begun.elapsed() >= limit {
+            return DbError::StopEndless(limit);
+        }
+        if seen != told && told_at.elapsed() >= SAY_DRAINING {
+            (told, told_at) = (seen, Instant::now());
+            say(seen - before);
+        }
     }
 }
 

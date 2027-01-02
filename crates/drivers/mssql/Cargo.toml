@@ -24,7 +24,7 @@ tokio-util = { workspace = true, features = ["compat"] }
 [dev-dependencies]
 datarig-core = { workspace = true, features = ["test-util"] }
 rustls.workspace = true
-tokio = { workspace = true, features = ["rt", "macros", "net", "time", "sync", "io-util"] }
+tokio = { workspace = true, features = ["rt", "macros", "net", "time", "sync", "io-util", "test-util"] }
 
 [lints]
 workspace = true

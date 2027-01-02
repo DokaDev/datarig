@@ -214,6 +214,7 @@ impl App {
             app.sweep_exports();
             app.sweep_tunnels();
             app.follow_cancel_write();
+            app.follow_close_draining();
             app.follow_commit_way();
             app.keychain_offer_check();
             app.forms_follow_keychain();

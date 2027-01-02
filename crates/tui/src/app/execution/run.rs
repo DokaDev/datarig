@@ -292,6 +292,7 @@ impl App {
             t.exec.released = false;
             t.exec.uncommitted = None;
             t.exec.lost_run = None;
+            t.exec.unanswered = true;
             t.exec.query_id = qid;
             t.exec.apply_failed = None;
             // A table tab's query is bound to the run that sends its statement.
@@ -307,7 +308,7 @@ impl App {
             let log = crate::app::runlog::RunLog {
                 binding: t.binding,
                 generation: t.exec.generation,
-                ..crate::app::runlog::RunLog::new(&statements)
+                ..crate::app::runlog::RunLog::new(&statements).judged(&t.exec.prepared)
             };
             let before = std::mem::replace(&mut t.exec.run, log);
             if has_rows && t.exec.kept_log.is_none() {
@@ -353,6 +354,7 @@ impl App {
                 estimate: false,
                 cancelling: None,
                 stopping: false,
+                draining: None,
                 refused: false,
                 export: false,
                 apply: false,

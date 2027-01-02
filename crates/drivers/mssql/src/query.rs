@@ -390,7 +390,7 @@ async fn statement(s: &mut Served, id: u64, index: usize, shape: Shape, sql: &st
         }
         Response::Capped { columns, rows } => {
             // A read: the rest of its response is stopped.
-            if s.stop(id, &DbError::Closed).await.is_none() {
+            if s.stop_rest(id).await.is_none() {
                 return Ran::Stop(Next::End);
             }
             s.io.send(DbEvent::Page { id, columns: Some(columns), rows, more: false, elapsed: start.elapsed() });
@@ -399,7 +399,7 @@ async fn statement(s: &mut Served, id: u64, index: usize, shape: Shape, sql: &st
         Response::Released { columns, rows, info } => {
             // A read paged without holding: the rest of its response is stopped, and with it the
             // request, before the page says more follow.
-            if s.stop(id, &DbError::Closed).await.is_none() {
+            if s.stop_rest(id).await.is_none() {
                 return Ran::Stop(Next::End);
             }
             if let Some(info) = info {
@@ -664,7 +664,7 @@ async fn held_end(s: &mut Served, id: u64, index: usize, sql: &str, held: Held) 
             };
         }
     };
-    if held.stop && s.stop(id, &DbError::Closed).await.is_none() {
+    if held.stop && s.stop_rest(id).await.is_none() {
         return Next::End;
     }
     let levels = match held.stop {

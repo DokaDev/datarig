@@ -144,7 +144,7 @@ fn closing_a_tab_with_an_open_transaction_asks_then_rolls_back() {
     assert!(!h.session_cancelled(1), "nothing was running");
     assert!(
         h.status(160, 45)
-            .contains("Tab closed; the server rolls its open transaction back once it sees the connection end")
+            .contains("Tab closed; the server rolls back what was not committed once it sees the connection end")
     );
 }
 

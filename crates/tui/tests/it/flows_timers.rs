@@ -5,8 +5,10 @@
 use crate::common;
 
 use common::*;
+use datarig_core::config::Config;
 use datarig_core::driver::{DbEvent, SessionRole};
 use datarig_core::paths::Paths;
+use datarig_core::profile::ConnectionConfig;
 use datarig_i18n::Lang;
 use datarig_tui::app::{AUTOSAVE, AUTOSAVE_LARGE, AppEvent, CANCEL_GRACE, EventTarget, FINE_TICK, Paging, Results};
 use datarig_tui::widgets::editor::Editor;
@@ -222,6 +224,182 @@ fn a_session_that_says_the_server_still_stops_the_statement_is_waited_for() {
     h.advance(CANCEL_GRACE);
     assert!(h.app.tab().exec.running.is_none(), "nothing for the whole bound: given up");
     assert!(h.session_closed(query));
+}
+
+/// A stopped statement whose rows are still on their way: said, with how much came, and the session kept as long
+/// as more comes. Not cancelled by the user (a limit of rows), a first `Ctrl+C` closes nothing; a second one
+/// closes the connection at once.
+#[test]
+fn a_second_cancel_closes_a_session_that_still_reads_what_was_sent() {
+    let mut h = Harness::connected(Lang::En);
+    h.ctrl('e');
+    let query = h.roles().iter().position(|r| *r == SessionRole::Query).expect("the tab's session");
+    h.tab_db(0, DbEvent::Draining(Some(2_000_000)));
+    let status = h.status(160, 30);
+    assert!(status.contains("Reading what the server had already sent: 1.9 MB"), "{status}");
+    h.ctrl('c');
+    assert!(!h.session_closed(query) && h.app.tab().exec.running.is_some());
+    let status = h.status(160, 30);
+    assert!(status.contains("Cancelling… reading what the server had already sent: 1.9 MB"), "{status}");
+    assert!(status.contains("Ctrl+C again closes the connection"), "{status}");
+    for _ in 0..3 {
+        h.advance(CANCEL_GRACE - Duration::from_secs(1));
+        h.tab_db(0, DbEvent::Draining(Some(3_000_000)));
+        assert!(!h.session_closed(query));
+    }
+    h.ctrl('c');
+    assert!(h.session_closed(query) && h.app.tab().exec.running.is_none());
+    let status = h.status(160, 30);
+    assert!(status.contains("You closed this tab's connection"), "{status}");
+}
+
+/// Once the rest is read, a second `Ctrl+C` closes nothing, as before.
+#[test]
+fn a_second_cancel_closes_nothing_once_the_rest_is_read() {
+    let mut h = Harness::connected(Lang::En);
+    h.ctrl('e');
+    let query = h.roles().iter().position(|r| *r == SessionRole::Query).expect("the tab's session");
+    h.ctrl('c');
+    h.tab_db(0, DbEvent::Draining(Some(2_000_000)));
+    h.tab_db(0, DbEvent::Draining(None));
+    h.ctrl('c');
+    assert!(!h.session_closed(query) && h.app.tab().exec.running.is_some());
+}
+
+/// With a transaction open, closing the connection loses it: asked first, and reading on is the default. The
+/// question goes when the rest has come.
+#[test]
+fn closing_a_session_that_still_reads_asks_about_its_transaction() {
+    let mut h = Harness::connected(Lang::En);
+    h.tab_db(0, DbEvent::TxOpen(true));
+    h.tab_db(0, DbEvent::Block(true));
+    h.ctrl('e');
+    let query = h.roles().iter().position(|r| *r == SessionRole::Query).expect("the tab's session");
+    h.ctrl('c');
+    h.tab_db(0, DbEvent::Draining(Some(1)));
+    h.ctrl('c');
+    let asks = |h: &Harness| h.app.overlays.confirm().is_some();
+    assert!(asks(&h) && !h.session_closed(query));
+    h.key(KeyCode::Enter);
+    assert!(!asks(&h) && !h.session_closed(query), "it reads on");
+    h.ctrl('c');
+    assert!(asks(&h));
+    h.tab_db(0, DbEvent::Draining(None));
+    h.advance(Duration::from_millis(100));
+    assert!(!asks(&h) && !h.session_closed(query), "nothing to ask any more");
+
+    let mut h = Harness::connected(Lang::En);
+    h.tab_db(0, DbEvent::TxOpen(true));
+    h.tab_db(0, DbEvent::Block(true));
+    h.ctrl('e');
+    let query = h.roles().iter().position(|r| *r == SessionRole::Query).expect("the tab's session");
+    h.ctrl('c');
+    h.tab_db(0, DbEvent::Draining(Some(2)));
+    h.ctrl('c');
+    h.key(KeyCode::Char('y'));
+    assert!(h.session_closed(query));
+    let status = h.status(260, 30);
+    assert!(status.contains("rolls back what was not committed"), "{status}");
+}
+
+/// A procedure or a text that is run may have committed the transaction before it was stopped: that it is rolled back
+/// is not said, neither in the question nor after it, nor when datarig gives the session up.
+#[test]
+fn a_stopped_statement_that_may_have_committed_is_not_said_to_be_rolled_back() {
+    use datarig_core::driver::DbError;
+    let open = |sql: &str| {
+        let p = ConnectionConfig { driver: "sqlserver".into(), ..ConnectionConfig::test_db() };
+        let mut h = Harness::connected_with(&Config { connections: vec![p], ..Config::default() }, Lang::En);
+        h.tab_db(0, DbEvent::TxOpen(true));
+        h.tab_db(0, DbEvent::Block(true));
+        h.app.run(vec![sql.to_string()]);
+        if h.app.overlays.run_confirm().is_some() {
+            h.keys("y");
+        }
+        assert!(h.app.tab().exec.running.is_some(), "{sql}: {}", h.screen(160, 30));
+        h
+    };
+    for (sql, sure) in [
+        ("SELECT * FROM dbo.t", true),
+        ("INSERT INTO dbo.t OUTPUT inserted.id SELECT 1", true),
+        ("EXEC('COMMIT; SELECT * FROM dbo.t')", false),
+        ("EXEC dbo.p", false),
+        ("COMMIT; SELECT * FROM dbo.t", false),
+    ] {
+        let mut h = open(sql);
+        let query = h.roles().iter().position(|r| *r == SessionRole::Query).expect("the tab's session");
+        h.ctrl('c');
+        h.tab_db(0, DbEvent::Draining(Some(2_000_000)));
+        h.ctrl('c');
+        let asked = h.screen(160, 30);
+        assert_eq!(asked.contains("Enter wait · y close and roll back"), sure, "{sql}: {asked}");
+        assert_eq!(asked.contains("may have committed"), !sure, "{sql}: {asked}");
+        h.key(KeyCode::Char('y'));
+        assert!(h.session_closed(query));
+        let status = h.status(400, 30);
+        assert_eq!(status.contains("rolls back what was not committed"), sure, "{sql}: {status}");
+        assert_eq!(
+            status.contains("Not known if the transaction was committed or rolled back"),
+            !sure,
+            "{sql}: {status}"
+        );
+        h.app.run(vec!["SELECT 1".to_string()]);
+        h.tab_db(0, DbEvent::Connected);
+        let status = h.status(400, 30);
+        assert_eq!(status.contains("the transaction that was open is gone"), sure, "{sql}: {status}");
+
+        // Given up by datarig after the cancel: the driver says the run cancelled, then why the session ended.
+        for error in [DbError::StopNoAnswer(Duration::from_secs(30)), DbError::StopEndless(Duration::from_secs(900))] {
+            let mut h = open(sql);
+            let id = h.app.tab().exec.query_id;
+            h.ctrl('c');
+            h.tab_db(0, DbEvent::Failed { id, error: DbError::Cancelled, cancelled: true });
+            h.tab_db(0, DbEvent::Lost { error });
+            let status = h.status(400, 30);
+            assert_eq!(status.contains("what was not committed is rolled back"), sure, "{sql}: {status}");
+            assert_eq!(status.contains("Not known if it was committed"), !sure, "{sql}: {status}");
+            let said = h.app.tab().exec.run.notes.iter().map(|n| h.app.i18n.msg(&n.msg).to_string());
+            let said = said.collect::<Vec<_>>().join("\n");
+            assert_eq!(said.contains("rolls back what was not committed"), sure, "{sql}: {said}");
+        }
+    }
+}
+
+/// In a narrow window the status bar still says how much came and which key closes the connection.
+#[test]
+fn a_narrow_bar_says_how_much_came_and_how_to_close() {
+    let mut h = Harness::connected(Lang::En);
+    h.tab_db(0, DbEvent::TxOpen(true));
+    h.tab_db(0, DbEvent::Block(true));
+    h.ctrl('e');
+    h.ctrl('c');
+    h.tab_db(0, DbEvent::Draining(Some(2_000_000)));
+    let status = h.status(112, 30);
+    assert!(status.contains("1.9 MB came · Ctrl+C closes"), "{status}");
+}
+
+/// A session that datarig itself gave up: said so, with the transaction that went with it.
+#[test]
+fn a_session_given_up_says_why_and_that_its_transaction_is_gone() {
+    use datarig_core::driver::DbError;
+    for (error, why) in [
+        (DbError::StopNoAnswer(Duration::from_secs(30)), "the server sent nothing for 30.0s"),
+        (DbError::StopEndless(Duration::from_secs(900)), "the server was still sending after 900.0s"),
+    ] {
+        for tx in [false, true] {
+            let mut h = Harness::connected(Lang::En);
+            h.tab_db(0, DbEvent::TxOpen(tx));
+            h.tab_db(0, DbEvent::Block(tx));
+            h.ctrl('e');
+            let id = h.app.tab().exec.query_id;
+            h.ctrl('c');
+            h.tab_db(0, DbEvent::Failed { id, error: DbError::Cancelled, cancelled: true });
+            h.tab_db(0, DbEvent::Lost { error: error.clone() });
+            let status = h.status(260, 30);
+            assert!(status.contains("datarig closed the session") && status.contains(why), "{status}");
+            assert_eq!(status.contains("what was not committed is rolled back"), tx, "{status}");
+        }
+    }
 }
 
 /// A cancel the server refuses of a statement that sends nothing: the session waits (cutting
