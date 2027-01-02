@@ -10,9 +10,9 @@
 //! result ([`CellRef::Missing`]). The new rows an Apply added come first among them, and the
 //! values it wrote show over the rows as read, until the query runs again.
 
-use crate::text::{Align, fit, sanitize_cell, slice_cols, width};
+use crate::text::{Align, fit, head, sanitize_cell, slice_cols, width};
 use crate::theme;
-use datarig_core::driver::{Cell, CellKind, ColumnMeta, KeyMarks, Undecoded};
+use datarig_core::driver::{Cell, CellKind, ColumnMeta, KeyMarks, StorageClass, Undecoded};
 use datarig_core::edit::{DefaultShown, Value};
 use datarig_core::fault::Fault;
 use datarig_core::results::{Row, RowStore};
@@ -49,6 +49,9 @@ impl Column {
         Some(i18n.msg(&msg).to_string())
     }
 }
+
+/// The most bytes of a value that are read to tell its kind for its look. Even.
+const LOOK_MOST: usize = 4_096;
 
 /// A result: its columns and its rows ([`RowStore`]: a window in memory, the rest spilled).
 #[derive(Debug)]
@@ -236,7 +239,7 @@ impl ResultSet {
                     .clone()
                     .map(|r| match rows.row(r) {
                         Row::Here(r) => match r.get(i) {
-                            Some(Some(v)) => width(&sanitize_cell(v)),
+                            Some(Some(v)) => width(&sanitize_cell(head(v, MAX_COL_WIDTH))),
                             _ => width(null_label),
                         },
                         _ => 0,
@@ -288,7 +291,21 @@ impl ResultSet {
     /// The kind value `v` at `row` of column `col` is shown as ([`ColumnMeta::cell_kind`]): told
     /// by its own storage class where its column's values are.
     pub fn cell_kind(&self, row: usize, col: usize, v: &str) -> CellKind {
-        self.columns.get(col).map_or(CellKind::Plain, |c| c.meta.cell_kind(v, || self.class(row, col, v)))
+        self.columns.get(col).map_or(CellKind::Plain, |c| c.meta.cell_kind(v, || self.class_look(row, col, v)))
+    }
+
+    /// [`ResultSet::class`] for the look of the cell only, which each frame asks: of a long value only the start is
+    /// read. No number is that long; one that starts as binary data does for so long is taken for it.
+    fn class_look(&self, row: usize, col: usize, v: &str) -> Option<StorageClass> {
+        if v.len() <= LOOK_MOST {
+            return self.class(row, col, v);
+        }
+        // An even length, as the digits of binary data come in pairs.
+        let cut = (0..=LOOK_MOST).rev().step_by(2).find(|&i| v.is_char_boundary(i)).unwrap_or(0);
+        match self.class(row, col, &v[..cut])? {
+            StorageClass::Integer | StorageClass::Real => Some(StorageClass::Text),
+            class => Some(class),
+        }
     }
 
     /// `style` as drawn over the cell at `row` of column `col` after its value (a match of the
@@ -1148,9 +1165,10 @@ impl GridState {
     }
 }
 
-fn cell_text(cell: &Cell, null_label: &str) -> (String, bool) {
+/// What `cell` shows in `w` columns (not cut to them yet), and whether it is NULL.
+fn cell_text(cell: &Cell, null_label: &str, w: usize) -> (String, bool) {
     match cell {
-        Some(v) => (sanitize_cell(v), false),
+        Some(v) => (sanitize_cell(head(v, w)), false),
         None => (null_label.to_string(), true),
     }
 }
@@ -1391,7 +1409,8 @@ pub fn render(
         && !st.detached
         && let Shown::Text(Some(v)) = rs.shown(r, c)
     {
-        let (text, w) = (sanitize_cell(v), widths[c]);
+        let w = widths[c];
+        let text = sanitize_cell(head(v, w));
         let tw = width(&text);
         let k = if tw > w {
             at.min(w - 1)
@@ -1658,16 +1677,16 @@ pub fn render(
                 // Not the dim `default`: an Apply is refused until it has a value.
                 _ if needed => (needed_label.to_string(), true, false),
                 _ if drafted.is_some() => drafted.map(|(t, value)| (t.clone(), !value, true)).unwrap_or_default(),
-                (Some(Value::Text(v)), _) => (sanitize_cell(v), false, false),
+                (Some(Value::Text(v)), _) => (sanitize_cell(head(v, w)), false, false),
                 (Some(Value::Null), _) => (null_label.to_string(), true, false),
                 (Some(Value::Default), _) => (default_label.to_string(), true, true),
                 (None, CellRef::Here(c)) => {
-                    let (t, n) = cell_text(c, &null_label);
+                    let (t, n) = cell_text(c, &null_label, w);
                     (t, n, false)
                 }
                 (None, CellRef::NotRead) => (not_read.to_string(), true, false),
                 (None, CellRef::Missing) => {
-                    let (t, n) = cell_text(&None, &null_label);
+                    let (t, n) = cell_text(&None, &null_label, w);
                     (t, n, false)
                 }
             };

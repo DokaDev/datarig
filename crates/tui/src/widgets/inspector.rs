@@ -11,7 +11,7 @@ use crate::app::hover::PointerOn;
 use crate::app::{App, DetailTab, Keys, Results};
 use crate::icons;
 use crate::keymap::Ctx;
-use crate::text::{clip, sanitize_cell, width, wrap, wrap_words};
+use crate::text::{clip, head, sanitize_cell, width, wrap_most, wrap_words};
 use crate::theme;
 use crate::widgets::grid::{GridState, ResultSet, Shown, viewer_text_of};
 use crate::widgets::{panel, put};
@@ -209,8 +209,9 @@ fn draw_cell(app: &App, rs: &ResultSet, g: &GridState, marks: &[KeyMarks], body:
     } else {
         Style::new().fg(th.fg).bg(th.bg)
     };
-    let lines = wrap(&text, w);
     let room = (bottom - y) as usize;
+    // One more than there is room for tells that there is more.
+    let lines = wrap_most(&text, w, room + 1);
     let cut = lines.len() > room;
     let shown = if cut { room.saturating_sub(1) } else { lines.len() };
     for l in lines.iter().take(shown) {
@@ -307,7 +308,7 @@ fn draw_row(
                 let read = app.cell_kinds_on() && rs.over(row, ci).is_none();
                 let kind = if read { th.cell(rs.cell_kind(row, ci, v), bg) } else { Style::new() };
                 let style = Style::new().fg(th.fg).patch(kind).patch(bg);
-                put(buf, cx, y, &clip(&sanitize_cell(v), left), left, style)
+                put(buf, cx, y, &clip(&sanitize_cell(head(v, left)), left), left, style)
             }
             Shown::Text(None) | Shown::Missing => {
                 put(buf, cx, y, &null, left, Style::new().fg(th.null_fg).patch(bg).add_modifier(Modifier::ITALIC))
@@ -319,6 +320,9 @@ fn draw_row(
     }
     (first, list)
 }
+
+/// The most columns of a value that its one-line preview holds: more than any status bar has room for.
+const PREVIEW_MOST: usize = 4_096;
 
 /// The one-line preview of the selected cell for `detail_view = statusbar`.
 /// A peek with the keys: its cursor's cell.
@@ -338,7 +342,7 @@ pub(crate) fn preview(app: &App) -> Option<Localized> {
     let column = rs.columns.get(g.col)?;
     let value = match rs.shown(g.row, g.col) {
         Shown::Text(Some(v)) if column.not_decoded(v).is_some() => column.not_decoded_words(v, &app.i18n)?,
-        Shown::Text(Some(v)) => sanitize_cell(v),
+        Shown::Text(Some(v)) => sanitize_cell(head(v, PREVIEW_MOST)),
         Shown::Text(None) => app.i18n.label(Label::ResultsNull).to_string(),
         Shown::Label(l) => app.i18n.label(l).to_string(),
         Shown::NotRead => app.i18n.label(Label::ResultsNotRead).to_string(),
