@@ -542,8 +542,8 @@ impl App {
                 t.exec.last_end = Some(outcome == asked);
                 t.exec.closing =
                     Some(if outcome == TxOutcome::Committed { TxEnd::Committed } else { TxEnd::RolledBack });
-                let (count, rows, began, began_wall) =
-                    t.exec.tx.as_ref().map_or((0, 0, now, wall), |x| (x.changes, x.rows, x.began, x.began_wall));
+                let (count, rows, began, began_wall) = (t.exec.tx.as_ref())
+                    .map_or((Some(0), 0, now, wall), |x| (x.counted(), x.rows, x.began, x.began_wall));
                 let open = wall.duration_since(began_wall).unwrap_or_else(|_| now.saturating_duration_since(began));
                 let time = crate::app::tx::fmt_clock(open);
                 let idle = ending.and_then(|e| e.idle);
@@ -551,13 +551,27 @@ impl App {
                     // The app's rollback of an idle transaction: the session stays.
                     _ if idle.is_some() => {
                         let time = format_timeout(idle.map(|i| i.limit));
-                        Notice::new(Msg::TxIdleRolledBack { count, time }, Level::Warning)
+                        let m = match count {
+                            Some(count) => Msg::TxIdleRolledBack { count, time },
+                            None => Msg::TxIdleRolledBackUncounted { time },
+                        };
+                        Notice::new(m, Level::Warning)
                     }
                     TxOutcome::Committed => {
                         let rows = self.i18n.msg(&Msg::TxRows { count: rows }).to_string();
-                        Notice::new(Msg::TxCommitted { count, rows, time }, Level::Success)
+                        let m = match count {
+                            Some(count) => Msg::TxCommitted { count, rows, time },
+                            None => Msg::TxCommittedUncounted { time },
+                        };
+                        Notice::new(m, Level::Success)
                     }
-                    TxOutcome::RolledBack => Notice::new(Msg::TxRolledBack { count, time }, Level::Success),
+                    TxOutcome::RolledBack => {
+                        let m = match count {
+                            Some(count) => Msg::TxRolledBack { count, time },
+                            None => Msg::TxRolledBackUncounted { time },
+                        };
+                        Notice::new(m, Level::Success)
+                    }
                     TxOutcome::RolledBackInstead => Notice::new(Label::TxRolledBackInstead, Level::Warning),
                 };
                 t.exec.run.notes.push(m.clone());
@@ -655,7 +669,7 @@ impl App {
                 if t.exec.running.is_none_or(|r| !r.export) {
                     t.book_tx();
                 }
-                let count = t.exec.tx.as_ref().map_or(0, |x| x.changes);
+                let count = t.exec.tx.as_ref().map_or(Some(0), |x| x.counted());
                 // With a cancel of its run, whose answer says nothing of the transaction.
                 let cancelled = q == t.exec.run_id
                     && t.exec.running.is_none()
@@ -663,23 +677,33 @@ impl App {
                     && t.exec.run.statements.iter().any(|s| s.outcome == StatementOutcome::Cancelled);
                 // An Apply that took it along said only that it applied nothing.
                 if matches!(how, ServerEnd::RolledBack)
-                    && count > 0
+                    && count != Some(0)
                     && let Some(why) = t.exec.apply_failed.take()
                 {
-                    apply_lost = Some(Notice::new(Msg::EditFailedTxGone { count, why }, Level::Error));
+                    let m = match count {
+                        Some(count) => Msg::EditFailedTxGone { count, why },
+                        None => Msg::EditFailedTxGoneUncounted { why },
+                    };
+                    apply_lost = Some(Notice::new(m, Level::Error));
                 }
                 let step = (t.exec.run.current().or_else(|| t.ending_statement()).unwrap_or(0) + 1).to_string();
                 let (m, end) = match how {
                     ServerEnd::RolledBack => {
-                        let m = match (file, cancelled) {
-                            (true, _) => Msg::TxFileRolledBack { count },
-                            (false, true) => Msg::TxCancelRolledBack { count },
-                            (false, false) => Msg::TxServerRolledBack { count },
+                        let m: Msg = match (count, file, cancelled) {
+                            (Some(count), true, _) => Msg::TxFileRolledBack { count },
+                            (Some(count), false, true) => Msg::TxCancelRolledBack { count },
+                            (Some(count), false, false) => Msg::TxServerRolledBack { count },
+                            (None, _, true) => Label::TxCancelRolledBackUncounted.into(),
+                            (None, _, false) => Label::TxServerRolledBackUncounted.into(),
                         };
                         (Notice::new(m, Level::Warning), TxEnd::RolledBack)
                     }
                     ServerEnd::Committed => {
-                        (Notice::new(Msg::TxCommittedImplicitly { step, count }, Level::Warning), TxEnd::Committed)
+                        let m = match count {
+                            Some(count) => Msg::TxCommittedImplicitly { step, count },
+                            None => Msg::TxCommittedImplicitlyUncounted { step },
+                        };
+                        (Notice::new(m, Level::Warning), TxEnd::Committed)
                     }
                     ServerEnd::Unknown => {
                         let l = if file { Label::TxFileClosedUnknown } else { Label::TxClosedUnknown };
@@ -694,6 +718,28 @@ impl App {
                     t.exec.run.notes.push(m.clone());
                 }
                 cancelled.then_some(m)
+            }
+            // A statement (dynamic SQL, a procedure) ended the open transaction and began another, or began the
+            // first one somewhere inside it.
+            DbEvent::TxBeganInside { ended, .. } => {
+                let i = t.exec.run.current().or_else(|| t.ending_statement()).unwrap_or(0);
+                t.exec.began_inside = Some(i);
+                ended.map(|how| {
+                    let step = (i + 1).to_string();
+                    let what = match t.changes_before(i) {
+                        Some(count) if count > 0 => self.i18n.msg(&Msg::TxEarlier { count }).to_string(),
+                        _ => self.i18n.label(Label::TxEarlierAll).to_string(),
+                    };
+                    let (m, end) = match how {
+                        ServerEnd::Committed => (Msg::TxRestartedCommitted { step, what }, TxEnd::Committed),
+                        ServerEnd::RolledBack => (Msg::TxRestartedRolledBack { step, what }, TxEnd::RolledBack),
+                        ServerEnd::Unknown => (Msg::TxRestartedUnknown { step }, TxEnd::Unknown),
+                    };
+                    t.exec.closing = t.exec.in_block.then_some(end);
+                    let m = Notice::new(m, Level::Warning);
+                    t.exec.run.notes.push(m.clone());
+                    m
+                })
             }
             DbEvent::Autocommit(on) => {
                 t.exec.autocommit_off = !on;
@@ -844,6 +890,13 @@ impl App {
                     }
                     Some(_) => t.exec.tx_from = None,
                     None => t.exec.tx_from = t.exec.running.and_then(|_| t.exec.run.current()),
+                }
+                // The same for one that began inside a statement.
+                if let Some(i) = t.exec.began_inside.take()
+                    && t.exec.tx_from.is_none()
+                {
+                    t.exec.tx_from = Some(i);
+                    t.book_tx();
                 }
                 None
             }

@@ -194,6 +194,7 @@
 "edit.failed.committed" = "The changes failed, but a trigger committed some of them before. Re-run the query to see the current values."
 "edit.failed.plain" = "{error}. Nothing was applied."
 "edit.failed.tx_gone" = { one = "The whole transaction was rolled back, and {count} earlier change with it. {why}", other = "The whole transaction was rolled back, and {count} earlier changes with it. {why}" }
+"edit.failed.tx_gone_uncounted" = "The whole transaction was rolled back, and its earlier changes with it. {why}"
 "edit.failed.cancelled" = "Apply cancelled; nothing was applied."
 "edit.failed.zone" = "The session's time zone is {now}, but these rows were read in {read}: the same time is another moment there. Nothing was applied. Re-run the query"
 "edit.failed.unknown" = "Apply result unknown, check the data: the connection was lost before the server confirmed. Re-run the query; what is not there yet may still come while the server has the lost session open."

@@ -611,6 +611,9 @@ pub(crate) fn why_text(i18n: &I18n, d: &Dangerous) -> String {
     match d.tx {
         Some(super::tx::TxReason::OutsideTx) => parts.push(i18n.label(Label::SafetyWhyOutsideTx).to_string()),
         Some(super::tx::TxReason::CommitsItself) => parts.push(i18n.label(Label::SafetyWhyCommitsItself).to_string()),
+        Some(super::tx::TxReason::ImplicitCommitUncounted) => {
+            parts.push(i18n.label(Label::SafetyWhyImplicitCommitUncounted).to_string());
+        }
         Some(super::tx::TxReason::ImplicitCommit { statements, rows }) => {
             let rows = i18n.msg(&Msg::TxRows { count: rows }).to_string();
             parts.push(i18n.msg(&Msg::SafetyWhyImplicitCommit { count: statements, rows }).to_string());

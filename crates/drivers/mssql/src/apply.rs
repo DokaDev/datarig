@@ -338,6 +338,16 @@ fn tx_ended(events: &[TransactionEvent]) -> Option<DbError> {
     }
 }
 
+/// Whether a write may have been committed, unsaid, as the connection ended on `e` before its answer was whole
+/// (`write`: a write waited for one). Not where the server itself said that the session was killed ([`KILLED`]): that
+/// comes after everything else it had to say, a commit too.
+fn unanswered(write: bool, e: &tiberius::error::Error) -> bool {
+    write && !matches!(e, tiberius::error::Error::Server(t) if t.code() == KILLED)
+}
+
+/// The server's error in a session that another one ended with `KILL`.
+const KILLED: u32 = 596;
+
 /// What is said of an Apply that failed with `failure`, by what the server said of its transaction (`events`): a commit
 /// that it did not ask for keeps what came before it. `unanswered`: the connection was lost while a write had no whole
 /// answer, which may have held one.
@@ -414,7 +424,7 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
                         continue;
                     }
                     Ok(Group::Else(_, Some(e), events)) if ends_session(&e) => {
-                        let failure = came_to(fail(Some(first), db_error(&e)), &events, write);
+                        let failure = came_to(fail(Some(first), db_error(&e)), &events, unanswered(write, &e));
                         return lost_or(s, id, failure, &e);
                     }
                     Ok(Group::Else(did, error, mut events)) => {
@@ -447,7 +457,12 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
                     }
                     Err(Stop::Failed(e)) if ends_session(&e) => {
                         let events = s.conn.take_transaction_events();
-                        return lost_or(s, id, came_to(fail(Some(first), db_error(&e)), &events, write), &e);
+                        return lost_or(
+                            s,
+                            id,
+                            came_to(fail(Some(first), db_error(&e)), &events, unanswered(write, &e)),
+                            &e,
+                        );
                     }
                     Err(Stop::Failed(e)) => {
                         halt = true;
@@ -505,7 +520,12 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
                     }
                     Err(Stop::Failed(e)) if ends_session(&e) => {
                         let events = s.conn.take_transaction_events();
-                        return lost_or(s, id, came_to(fail(Some(i), db_error(&e)), &events, write), &e);
+                        return lost_or(
+                            s,
+                            id,
+                            came_to(fail(Some(i), db_error(&e)), &events, unanswered(write, &e)),
+                            &e,
+                        );
                     }
                     Err(Stop::Failed(e)) => {
                         // The server's error ends its response; any other leaves it where it stopped.

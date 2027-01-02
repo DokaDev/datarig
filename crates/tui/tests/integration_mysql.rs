@@ -622,6 +622,46 @@ async fn manual_commit_keeps_a_write_to_itself_until_it_is_committed() {
     other.disconnect().await.unwrap();
 }
 
+/// A procedure that ends the open transaction and begins another, and returns rows: its first page may come before the
+/// news of it. Neither number counts the procedure itself among the changes before it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_procedure_with_rows_that_begins_again_is_no_change_before_it() {
+    let Some((_, admin)) = urls("a_procedure_with_rows_that_begins_again_is_no_change_before_it") else { return };
+    let db = format!("zz_it_again_{}", std::process::id());
+    let _db = Made { admin: admin.clone(), undo: vec![format!("DROP DATABASE IF EXISTS {db}")] };
+    let mut a = side(&admin).await;
+    let again = format!("COMMIT; START TRANSACTION; INSERT INTO {db}.t VALUES (3);");
+    let bodies = [
+        again.clone(),
+        format!("{again} SELECT 1 AS a;"),
+        format!("SELECT 1 AS a; {again}"),
+        format!("SELECT 1 AS a; {again} SELECT 2 AS b;"),
+    ];
+    a.query_drop(format!("CREATE DATABASE {db}")).await.unwrap();
+    a.query_drop(format!("CREATE TABLE {db}.t (id INT)")).await.unwrap();
+    for (k, body) in bodies.iter().enumerate() {
+        a.query_drop(format!("CREATE PROCEDURE {db}.p{k}() BEGIN {body} END")).await.unwrap();
+    }
+    a.disconnect().await.unwrap();
+    // Closed before the database is dropped.
+    let (mut app, mut rx) = app_on(&admin, &format!("ag{}", std::process::id()), None).await;
+    for (k, body) in bodies.iter().enumerate() {
+        run(&mut app, &mut rx, "START TRANSACTION").await;
+        for n in [1, 2] {
+            run(&mut app, &mut rx, &format!("INSERT INTO {db}.t VALUES ({n})")).await;
+        }
+        run(&mut app, &mut rx, &format!("CALL {db}.p{k}()")).await;
+        pump(&mut app, &mut rx, 10, |a| a.tab().exec.user_tx() && a.tab().exec.tx.as_ref().is_some_and(|x| x.part))
+            .await;
+        let said: Vec<String> = app.tab().exec.run.notes.iter().map(|n| app.i18n.msg(&n.msg).to_string()).collect();
+        assert!(said.iter().any(|s| s.contains("committed the 2 changes before it")), "{body}: {said:?}");
+        let bar = app.tx_status().unwrap_or_default();
+        assert!(bar.contains("1 statement") && bar.contains("changes not counted"), "{body}: {bar}");
+        run(&mut app, &mut rx, "ROLLBACK").await;
+        pump(&mut app, &mut rx, 10, |a| !a.tab().exec.user_tx()).await;
+    }
+}
+
 /// `tx_idle_rollback` on the real server: once a transaction opened for manual commit sat idle
 /// that long (here the wall clock jumps, as after a sleep), the app rolls it back on its own
 /// session, which stays: its row lock is free for another session, the row is as it was, and the

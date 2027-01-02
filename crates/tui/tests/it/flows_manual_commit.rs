@@ -1014,3 +1014,74 @@ fn the_environment_says_manual_commit_in_its_rules() {
     let words: String = rules_tones(&i18n, &ro, false).into_iter().map(|(t, _)| t).collect();
     assert_eq!(words, "read-only");
 }
+
+/// A statement ended the open transaction and began another (`EXEC('COMMIT; BEGIN TRANSACTION; …')`, a procedure):
+/// what became of the changes before it is said, and of the new transaction no number, which may be wrong.
+#[test]
+fn a_transaction_that_began_inside_a_statement_says_no_number() {
+    for (how, want) in [
+        (ServerEnd::Committed, "Statement 1 committed the 2 changes before it and began a new transaction"),
+        (ServerEnd::RolledBack, "Statement 1 rolled back the 2 changes before it and began a new transaction"),
+        (ServerEnd::Unknown, "Statement 1 may have ended the open transaction and begun a new one"),
+    ] {
+        for commit in [true, false] {
+            let mut h = connected("stg", true);
+            write(&mut h, "UPDATE users SET name = 'x' WHERE id < 4", 3, true);
+            write(&mut h, "UPDATE users SET name = 'y' WHERE id < 4", 3, false);
+            // Asked about first, as any procedure.
+            run_all(&mut h, "CALL zz_cb()");
+            h.keys("y");
+            let (id, ..) = executes(&mut h).remove(0);
+            h.tab_db(0, DbEvent::TxBeganInside { id, ended: Some(how) });
+            end_block(&mut h);
+            h.tab_db(0, DbEvent::Block(true));
+            h.tab_db(0, DbEvent::TxOpen(true));
+            h.tab_db(0, DbEvent::Done { id, outcome: Outcome::Affected(1), elapsed: MS });
+            let said = notes(&h).iter().map(|m| h.app.i18n.msg(m).to_string()).collect::<Vec<_>>();
+            assert!(said.iter().any(|s| s.contains(want)), "{said:?}");
+            let bar = h.status(200, 45);
+            assert!(bar.contains("TX open") && bar.contains("changes not counted"), "{bar}");
+            let whole = h.app.tx_status().unwrap_or_default();
+            assert!(!whole.contains("1 change") && !whole.contains("row"), "{whole}");
+            // A change after it is not counted either.
+            write(&mut h, "UPDATE users SET name = 'z' WHERE id < 4", 3, false);
+            assert!(h.app.tx_status_forms().iter().all(|f| !f.contains("2 changes") && !f.contains("3 rows")));
+            h.keys(if commit { " xc" } else { " xr" });
+            let (id, _) = ends(&mut h)[0];
+            let (outcome, want) = match commit {
+                true => (TxOutcome::Committed, "Committed · "),
+                false => (TxOutcome::RolledBack, "Rolled back · "),
+            };
+            h.tab_db(0, DbEvent::TxEnded { id, outcome });
+            end_block(&mut h);
+            let said = status(&h).map(|m| h.app.i18n.msg(&m).to_string()).unwrap_or_default();
+            assert!(said.starts_with(want) && said.contains("were not counted"), "{said}");
+            // The next one is counted again.
+            write(&mut h, "UPDATE users SET name = 'x' WHERE id < 4", 3, true);
+            assert!(h.status(200, 45).contains("1 change"), "{}", h.status(200, 45));
+        }
+    }
+}
+
+/// A procedure that returns rows is answered by its first page, before the driver says what it did to the
+/// transaction: it is not among the changes before it, and it ran in the new transaction.
+#[test]
+fn a_call_answered_before_its_news_is_no_earlier_change() {
+    let mut h = connected("stg", true);
+    write(&mut h, "UPDATE users SET name = 'x' WHERE id < 4", 3, true);
+    write(&mut h, "UPDATE users SET name = 'y' WHERE id < 4", 3, false);
+    run_all(&mut h, "CALL zz_cb()");
+    h.keys("y");
+    let (id, ..) = executes(&mut h).remove(0);
+    let columns = vec![meta_from("id", "int", true, USERS, 1)];
+    let page = |columns| DbEvent::Page { id, columns, rows: vec![vec![Some("1".into())]], more: false, elapsed: MS };
+    h.tab_db(0, page(Some(columns)));
+    h.tab_db(0, DbEvent::TxBeganInside { id, ended: Some(ServerEnd::Committed) });
+    end_block(&mut h);
+    h.tab_db(0, DbEvent::Block(true));
+    h.tab_db(0, DbEvent::TxOpen(true));
+    let said = notes(&h).iter().map(|m| h.app.i18n.msg(m).to_string()).collect::<Vec<_>>();
+    assert!(said.iter().any(|s| s.contains("committed the 2 changes before it")), "{said:?}");
+    let bar = h.app.tx_status().unwrap_or_default();
+    assert!(bar.contains("1 statement") && bar.contains("changes not counted"), "{bar}");
+}

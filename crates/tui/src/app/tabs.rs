@@ -466,6 +466,9 @@ pub struct TabSession {
     /// `DbEvent::ManualBegun` of run `.0` at statement `.1`: the block that follows is one the
     /// session opened for manual commit.
     pub manual_begun: Option<(u64, usize)>,
+    /// `DbEvent::TxBeganInside`: the block that follows began inside this statement of the last run
+    /// ([`super::tx::OpenTx::part`]).
+    pub began_inside: Option<usize>,
     /// From which statement of the last run the statements ran in `tx` (none: no block was
     /// open while it ran).
     pub tx_from: Option<usize>,
@@ -618,6 +621,7 @@ impl TabSession {
             tx: None,
             apply_tx: None,
             manual_begun: None,
+            began_inside: None,
             tx_from: None,
             run_id: 0,
             booked: (0, 0),
@@ -1231,6 +1235,7 @@ impl Tab {
             self.exec.in_block = true;
             let mut tx = super::tx::OpenTx::new(manual, began, wall);
             tx.rollback = rollback.filter(|_| manual);
+            tx.part = self.exec.began_inside.is_some();
             if let Some((_, entry, writes)) = self.exec.apply_tx.take().filter(|a| a.0 == self.exec.tx_epoch) {
                 tx.book_apply(entry, writes);
             }
@@ -1254,6 +1259,7 @@ impl Tab {
         // answer comes first).
         self.applied_gone(datarig_i18n::Label::EditAppliedSession);
         self.exec.ending = None;
+        self.exec.began_inside = None;
         self.exec.autocommit_off = false;
         self.exec.isolation = None;
         self.exec.safety_rev += 1;

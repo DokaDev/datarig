@@ -7290,9 +7290,108 @@ fn tx_of(evs: &[DbEvent]) -> Vec<String> {
             DbEvent::TxEnded { outcome, .. } => Some(format!("ended {outcome:?}")),
             DbEvent::Autocommit(b) => Some(format!("autocommit {b}")),
             DbEvent::TxClosedBy { how, .. } => Some(format!("closed {how:?}")),
+            DbEvent::TxBeganInside { ended, .. } => Some(format!("inside {ended:?}")),
             _ => None,
         })
         .collect()
+}
+
+/// A procedure that ends the open transaction and begins another: how the first one ended is said where the server's
+/// counts tell, else that it is not known; one that does neither says nothing. What is in the table agrees.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transaction_that_a_procedure_ends_and_begins_again_is_another_one() {
+    let test = "a_transaction_that_a_procedure_ends_and_begins_again_is_another_one";
+    let Some((_, admin)) = urls(test) else { return };
+    // A database of its own, so that a run that is stopped leaves nothing among the others' tables.
+    let db = format!("zz_it_inside_{}", std::process::id());
+    let q = format!("{db}.t");
+    let count = format!("SELECT CAST(COUNT(*) AS CHAR) FROM {q}");
+    let mut a = side(&admin).await;
+    let _db = Cleanup { url: admin.clone(), sql: format!("DROP DATABASE IF EXISTS {db}") };
+    for sql in [format!("CREATE DATABASE {db}"), format!("CREATE TABLE {q} (id INT)")] {
+        a.query_drop(sql).await.unwrap();
+    }
+    let insert = format!("INSERT INTO {q} VALUES (2)");
+    let deadlocked = format!(
+        "DECLARE CONTINUE HANDLER FOR SQLSTATE '23000' BEGIN END; INSERT INTO {q}_k VALUES (1); START TRANSACTION; {insert};"
+    );
+    a.query_drop(format!("CREATE TABLE {q}_k (id INT PRIMARY KEY)")).await.unwrap();
+    a.query_drop(format!("INSERT INTO {q}_k VALUES (1)")).await.unwrap();
+    let (committed, rolled, unknown) = (Some("Some(Committed)"), Some("Some(RolledBack)"), Some("Some(Unknown)"));
+    let cases = [
+        (format!("COMMIT; START TRANSACTION; {insert};"), committed, committed, "1"),
+        (format!("START TRANSACTION; {insert};"), committed, committed, "1"),
+        (format!("COMMIT AND CHAIN; {insert};"), committed, committed, "1"),
+        (format!("ROLLBACK AND CHAIN; {insert};"), rolled, rolled, "0"),
+        (format!("ROLLBACK; START TRANSACTION; {insert};"), unknown, unknown, "0"),
+        (format!("{insert} ; UPDATE {q} SET id = id; SELECT COUNT(*) INTO @n FROM {q};"), None, None, "0"),
+        (format!("SAVEPOINT a; {insert}; ROLLBACK TO a;"), None, None, "0"),
+        // A statement undone may have been the whole transaction, as a deadlock is.
+        (deadlocked, unknown, unknown, "1"),
+        ("SET @zz = 1;".to_string(), None, unknown, "0"),
+    ];
+    let fails = format!("{insert}; COMMIT; START TRANSACTION; {insert}; SELECT * FROM shop.zz_it_none;");
+    let plain = format!("{insert};");
+    let slow = format!("COMMIT; START TRANSACTION; {insert}; DO SLEEP(30);");
+    let mut made = Vec::new();
+    for (k, body) in cases.iter().map(|c| &c.0).chain([&fails, &plain, &slow]).enumerate() {
+        let name = format!("{db}.p{k}");
+        a.query_drop(format!("CREATE PROCEDURE {name}() BEGIN {body} END")).await.unwrap();
+        made.push(name);
+    }
+    let [.., fails, plain, slow] = &made[..] else { unreachable!() };
+    // Closed before the database is dropped, which waits for what the session holds.
+    let mut c = Conn::open(&admin, SessionRole::Query, false, test).await;
+    let mut id = 0;
+    for ((body, with, without, kept), name) in cases.iter().zip(&made) {
+        for (autocommit, want) in [(1, *with), (0, *without)] {
+            let mut run = async |sql: String| {
+                id += 1;
+                c.manual(id, &[&sql], &[false]).await
+            };
+            run(format!("SET autocommit = {autocommit}")).await;
+            run("START TRANSACTION".into()).await;
+            run(format!("INSERT INTO {q} VALUES (1)")).await;
+            let got = tx_of(&run(format!("CALL {name}()")).await);
+            let all: Vec<String> = match want {
+                Some(how) => [&format!("inside {how}"), "block false", "tx false", "block true", "tx true"]
+                    .map(String::from)
+                    .to_vec(),
+                None => Vec::new(),
+            };
+            assert_eq!(got, all, "autocommit {autocommit}: {body}");
+            run("ROLLBACK".into()).await;
+            assert_eq!(seen(&admin, &count).await, *kept, "autocommit {autocommit}: {body}");
+            a.query_drop(format!("DELETE FROM {q}")).await.unwrap();
+        }
+    }
+    // One that fails after it, and one called with none open.
+    c.manual(100, &["SET autocommit = 1"], &[false]).await;
+    let evs = c.manual(101, &[&format!("CALL {fails}()")], &[false]).await;
+    assert_eq!(tx_of(&evs), ["inside None", "block true", "tx true"], "{evs:?}");
+    let evs = c.manual(102, &[&format!("CALL {fails}()")], &[false]).await;
+    assert_eq!(tx_of(&evs)[0], "inside Some(Committed)", "{evs:?}");
+    c.end_tx(103, false).await;
+    assert_eq!(seen(&admin, &count).await, "3");
+    // One that is cancelled after it.
+    c.manual(110, &["START TRANSACTION"], &[false]).await;
+    let statements = vec![format!("CALL {slow}()")];
+    let tx = TxRule::Manual { steps: steps(&[false]), idle_timeout: None };
+    c.session.send(DbCommand::Execute { max_rows: None, id: 111, statements, paging: PagingMode::NoHold, tx });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    c.session.cancel();
+    let mut evs = c.answer(111).await;
+    evs.extend(c.settled().await);
+    let said = tx_of(&evs);
+    assert!(said[0] == "inside Some(Committed)" || said[0] == "inside Some(Unknown)", "{evs:?}");
+    c.end_tx(112, false).await;
+    // A limit of the user's cuts what the session counted: not known.
+    c.manual(104, &["SET sql_select_limit = 5"], &[false]).await;
+    c.manual(105, &["START TRANSACTION"], &[false]).await;
+    let evs = c.manual(106, &[&format!("CALL {plain}()")], &[false]).await;
+    assert!(matches!(tx_of(&evs).first().map(String::as_str), None | Some("inside Some(Unknown)")), "{evs:?}");
+    c.end_tx(107, false).await;
+    a.disconnect().await.unwrap();
 }
 
 /// How many transactions connection `id` has open, once that is `want`, or after 5 s: the

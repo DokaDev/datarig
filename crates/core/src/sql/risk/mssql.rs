@@ -452,6 +452,13 @@ pub fn may_change_levels(sql: &str) -> bool {
     }
 }
 
+/// Whether the first statement of `sql` begins a transaction: a `BEGIN TRANSACTION`, not a `BEGIN` or `BEGIN TRY` of a
+/// block. Not for a text not read as statements.
+pub fn begins_tx(sql: &str) -> bool {
+    let first = statements(sql).ok().and_then(|stmts| stmts.into_iter().find(|ws| !ws.is_empty()));
+    first.is_some_and(|ws| ws[0].is("BEGIN") && statement(&ws).class == Class::Tx)
+}
+
 /// The first word of each statement of `sql` as [`classify`] cuts them, upper case (`(` for one
 /// that starts with a parenthesis), and whether a variable comes right after it (`SET @x`);
 /// `None` when the text is not read as statements.

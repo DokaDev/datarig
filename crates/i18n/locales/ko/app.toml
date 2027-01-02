@@ -145,6 +145,7 @@
 "status.autocommit_off" = "autocommit 꺼짐 (세션)"
 "status.tx_idle" = "유휴 {time}"
 "status.tx_uncommitted" = "커밋 안 한 변경 {count}건"
+"status.tx_uncommitted_uncounted" = "커밋 안 한 변경(세지 않음)"
 "status.tx_rolls_back" = "{time} 뒤 자동 롤백"
 "status.tx_session_closes" = "{time} 뒤 세션 닫힘"
 "status.tx_tab" = "{tab}번 탭: {what}"

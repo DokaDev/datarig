@@ -518,3 +518,20 @@ fn a_use_anywhere_but_in_text_comments_names_and_hints_moves_the_database() {
         assert!(!moves_database(sql), "{sql}");
     }
 }
+
+#[test]
+fn a_text_that_begins_a_transaction_first_is_told_from_a_block() {
+    for sql in ["BEGIN TRANSACTION", "begin tran x", "/* a */ BEGIN TRAN; INSERT t VALUES (1)"] {
+        assert!(begins_tx(sql), "{sql}");
+    }
+    for sql in [
+        "BEGIN TRY INSERT t VALUES (1); BEGIN TRAN END TRY BEGIN CATCH END CATCH",
+        "BEGIN INSERT t VALUES (1); BEGIN TRAN END",
+        "INSERT t VALUES (1); BEGIN TRAN",
+        "EXEC('BEGIN TRAN')",
+        "COMMIT",
+        "",
+    ] {
+        assert!(!begins_tx(sql), "{sql}");
+    }
+}
