@@ -45,6 +45,10 @@ struct Conn {
 
 impl Conn {
     async fn open(url: &str) -> Conn {
+        Self::open_paged(url, 500).await
+    }
+
+    async fn open_paged(url: &str, page: usize) -> Conn {
         let cfg = ConnectionConfig {
             name: "zz_mssql".into(),
             driver: "sqlserver".into(),
@@ -53,7 +57,7 @@ impl Conn {
             ..ConnectionConfig::default()
         };
         let (events, rx) = unbounded_channel();
-        let opts = ConnectOptions::new(500, SessionRole::Query, "zz-silence");
+        let opts = ConnectOptions::new(page, SessionRole::Query, "zz-silence");
         let session = MssqlDriver.connect(&cfg, SessionRole::Query, opts, events);
         let mut c = Conn { session, rx, next: 0 };
         while !matches!(c.event().await, DbEvent::Connected) {}
@@ -220,7 +224,7 @@ async fn a_server_that_is_gone_holds_no_session_for_ever() {
         tokio::time::sleep(Duration::from_secs(1)).await;
         c.session.cancel();
         let (error, took) = c.lost().await;
-        assert!(matches!(error, DbError::NoAnswer(_)) && limit.contains(&took), "{error:?} after {took:?}");
+        assert!(matches!(error, DbError::StopNoAnswer(_)) && limit.contains(&took), "{error:?} after {took:?}");
     };
     let own = async {
         let cut = Arc::new(AtomicBool::new(false));
@@ -232,4 +236,146 @@ async fn a_server_that_is_gone_holds_no_session_for_ever() {
         assert!(limit.contains(&took), "{error:?} after {took:?}");
     };
     tokio::join!(cancel, own);
+}
+
+/// A slow connection ([`slow_relay`]).
+struct Slow {
+    url: String,
+    /// What the client says is dropped from now on.
+    deaf: Arc<AtomicBool>,
+    /// The client closed its side.
+    closed: Arc<AtomicBool>,
+}
+
+/// As [`relay`], but at most 4.5 MB are on their way from the server, which arrive at 100 KB a second: what was
+/// sent before a statement is stopped takes long to come.
+async fn slow_relay(url: &str) -> Slow {
+    let server = dsn::parse(url).expect("a URL");
+    let port_of = server.port.unwrap_or(1433);
+    let to = (server.host.clone(), port_of);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (deaf, closed) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let (drops, closes) = (deaf.clone(), closed.clone());
+    tokio::spawn(async move {
+        let (near, _) = listener.accept().await.unwrap();
+        let far = TcpStream::connect((to.0.as_str(), to.1)).await.unwrap();
+        let ((nr, mut nw), (mut fr, fw)) = (near.into_split(), far.into_split());
+        tokio::spawn(async move {
+            pass(nr, fw, drops).await;
+            closes.store(true, Ordering::SeqCst);
+        });
+        let (on_its_way, mut arrives) = tokio::sync::mpsc::channel::<Vec<u8>>(450);
+        tokio::spawn(async move {
+            let mut buf = vec![0; 10_000];
+            while let Ok(n @ 1..) = fr.read(&mut buf).await {
+                if on_its_way.send(buf[..n].to_vec()).await.is_err() {
+                    break;
+                }
+            }
+        });
+        while let Some(part) = arrives.recv().await {
+            if nw.write_all(&part).await.is_err() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_micros(10 * part.len() as u64)).await;
+        }
+    });
+    let url = url.replace(&format!("{}:{port_of}", server.host), &format!("127.0.0.1:{port}"));
+    Slow { url, deaf, closed }
+}
+
+/// The events of `c` until `last`, which is given with whether the rest was said to be still coming.
+async fn until(c: &mut Conn, last: impl Fn(&DbEvent) -> bool) -> (DbEvent, bool) {
+    let mut drained = false;
+    loop {
+        let ev = c.event().await;
+        if last(&ev) {
+            return (ev, drained);
+        }
+        match ev {
+            DbEvent::Draining(bytes) => drained |= bytes.is_some(),
+            DbEvent::Lost { error } => panic!("the session was lost: {error:?}"),
+            _ => {}
+        }
+    }
+}
+
+/// Over a slow connection (#1382): the columns of a table come without its rows. Wherever a read ends early, the
+/// server is told to stop, or its result of some 5 GB would not end; what was on its way is waited for, however
+/// long it takes, and the session goes on, with its transaction.
+#[tokio::test]
+async fn a_slow_connection_loses_no_session_where_a_read_ends_early() {
+    let Some(url) = url("a_slow_connection_loses_no_session_where_a_read_ends_early") else { return };
+    let mut holder = Conn::open(&url).await;
+    holder
+        .run(
+            "CREATE TABLE ##zz_slow (id int IDENTITY PRIMARY KEY, v char(4000) NOT NULL); \
+             INSERT ##zz_slow (v) SELECT TOP (1100) 'x' FROM sys.all_columns a CROSS JOIN sys.all_columns b",
+        )
+        .await;
+    const ENDLESS: &str = "SELECT a.id, a.v FROM ##zz_slow AS a CROSS JOIN ##zz_slow AS b";
+    let long = Duration::from_secs(31);
+    let columns = async {
+        let mut c = Conn::open(&slow_relay(&url).await.url).await;
+        let start = Instant::now();
+        c.session.send(DbCommand::Peek { id: 100, sql: "SELECT * FROM ##zz_slow".into(), max_rows: 0 });
+        let (ev, _) = until(&mut c, |e| matches!(e, DbEvent::Peeked { .. })).await;
+        let DbEvent::Peeked { result: Ok(peeked), .. } = ev else { panic!("the columns: {ev:?}") };
+        assert_eq!(peeked.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["id", "v"]);
+        assert!(peeked.rows.is_empty());
+        assert!(start.elapsed() < Duration::from_secs(10), "no rows were sent: {:?}", start.elapsed());
+        assert_eq!(c.run("SELECT 1").await, one("1"));
+    };
+    let peek = async {
+        let mut c = Conn::open(&slow_relay(&url).await.url).await;
+        let start = Instant::now();
+        c.session.send(DbCommand::Peek { id: 100, sql: ENDLESS.into(), max_rows: 5 });
+        let (ev, drained) = until(&mut c, |e| matches!(e, DbEvent::Peeked { .. })).await;
+        let DbEvent::Peeked { result: Ok(peeked), .. } = ev else { panic!("the rows: {ev:?}") };
+        assert!(peeked.rows.len() == 5 && peeked.more && drained);
+        assert!(start.elapsed() > long, "it was slow enough: {:?}", start.elapsed());
+        assert_eq!(c.run("SELECT 1").await, one("1"));
+    };
+    // A limit of rows, and the first page of a result that is not held.
+    let paged = async |paging, max_rows| {
+        let mut c = Conn::open_paged(&slow_relay(&url).await.url, 5).await;
+        let start = Instant::now();
+        c.next += 1;
+        let (id, statements) = (c.next, vec![ENDLESS.to_string()]);
+        c.session.send(DbCommand::Execute { id, statements, paging, tx: TxRule::Auto, max_rows });
+        let (ev, drained) = until(&mut c, |e| matches!(e, DbEvent::Page { .. } | DbEvent::Failed { .. })).await;
+        assert!(matches!(&ev, DbEvent::Page { rows, more, .. } if rows.len() == 5 && *more == max_rows.is_none()));
+        assert!(drained && start.elapsed() > long, "it was slow enough: {:?}", start.elapsed());
+        assert_eq!(c.run("SELECT 1").await, one("1"));
+    };
+    let cancelled = async {
+        let mut c = Conn::open_paged(&slow_relay(&url).await.url, 1_000_000).await;
+        c.run("CREATE TABLE #zz_own (v int); BEGIN TRANSACTION; INSERT #zz_own VALUES (1)").await;
+        let id = c.send(ENDLESS);
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let asked = Instant::now();
+        c.session.cancel();
+        let (ev, drained) = until(&mut c, |e| matches!(e, DbEvent::Failed { .. })).await;
+        assert!(matches!(ev, DbEvent::Failed { id: i, cancelled: true, .. } if i == id) && drained);
+        assert!(asked.elapsed() > long, "it was slow enough: {:?}", asked.elapsed());
+        assert_eq!(c.run("SELECT @@TRANCOUNT").await, one("1"), "the transaction is still there");
+        c.run("ROLLBACK").await;
+    };
+    // The cancel does not reach the server, which goes on: the app that closes the session is not kept waiting.
+    let closed = async {
+        let slow = slow_relay(&url).await;
+        let mut c = Conn::open_paged(&slow.url, 1_000_000).await;
+        c.send(ENDLESS);
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        slow.deaf.store(true, Ordering::SeqCst);
+        c.session.cancel();
+        until(&mut c, |e| matches!(e, DbEvent::Draining(Some(_)))).await;
+        assert!(!slow.closed.load(Ordering::SeqCst));
+        c.session.close();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(slow.closed.load(Ordering::SeqCst), "closed at once");
+    };
+    tokio::join!(columns, peek, paged(PagingMode::Hold, Some(5)), paged(PagingMode::NoHold, None), cancelled, closed);
+    holder.run("DROP TABLE ##zz_slow").await;
 }

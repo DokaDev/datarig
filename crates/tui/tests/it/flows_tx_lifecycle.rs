@@ -213,7 +213,7 @@ fn quitting_commits_every_open_transaction_one_by_one_then_quits() {
     h.command("qa");
     assert_eq!(h.overlay_kind(), Some(OverlayKind::Confirm));
     let screen = h.screen(100, 30);
-    assert!(screen.contains("Transactions are open in 2 tabs. Quitting rolls them back"), "{screen}");
+    assert!(screen.contains("Transactions are open in 2 tabs. Quitting rolls back what is not"), "{screen}");
     assert!(screen.contains("y quit anyway (rolls back)"), "{screen}");
     assert!(screen.contains("Tab 1: 1 change (3 rows) uncommitted for 0:00"), "{screen}");
     assert!(screen.contains("Tab 2: 1 change (1 row) uncommitted for 0:00"), "{screen}");

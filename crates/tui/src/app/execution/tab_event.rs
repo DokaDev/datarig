@@ -89,7 +89,12 @@ impl App {
                 _ => {}
             }
         }
-        if matches!(ev, DbEvent::Stopping { .. } | DbEvent::CancelRefused { .. }) {
+        if let DbEvent::Draining(bytes) = ev
+            && let Some(r) = self.tabs.get_mut(id).and_then(|t| t.exec.running.as_mut())
+        {
+            r.draining = bytes;
+        }
+        if matches!(ev, DbEvent::Stopping { .. } | DbEvent::CancelRefused { .. } | DbEvent::Draining(_)) {
             return;
         }
         if matches!(ev, DbEvent::StatementCacheOff) {
@@ -386,13 +391,29 @@ impl App {
         // The statement that runs as its connection is lost: its failure comes first, then
         // `Lost`, or `Lost` alone.
         let lost_run = match &ev {
-            DbEvent::Failed { id: q, error, cancelled: false } if *q == current && ends_session(error) => {
+            // After a cancel the server did not answer, the run is said cancelled first.
+            DbEvent::Failed { id: q, error, cancelled } if *q == current && (*cancelled || ends_session(error)) => {
                 self.lost_run(id)
+            }
+            // The server's own error may be the end of the session too, which not every server says in it (SQL
+            // Server's of a session that was killed): told by what follows right after ([`JUST_FAILED`]).
+            DbEvent::Failed { id: q, .. } if *q == current && self.tabs.get(id).is_some_and(|t| t.exec.user_tx()) => {
+                self.may_have_committed(id).map(LostRun::NotKnown)
             }
             DbEvent::Lost { .. } => self.lost_run(id),
             _ => None,
         };
         let Some(t) = self.tabs.get_mut(id) else { return };
+        let answered = match &ev {
+            DbEvent::Done { id: q, .. } | DbEvent::Page { id: q, more: false, .. } => *q == current,
+            DbEvent::Failed { id: q, error, cancelled: false } => *q == current && !ends_session(error),
+            _ => false,
+        };
+        if answered && std::mem::take(&mut t.exec.unanswered) {
+            // A `BEGIN` of the run's own, with nothing open before it, had nothing to commit.
+            let was_open = t.exec.tx_from == Some(0);
+            t.exec.tx_mixed |= t.exec.run.statements.iter().any(|s| s.may_commit && (was_open || !s.begins()));
+        }
         if outside.is_some() {
             t.exec.outside_offer = outside;
         }
@@ -444,6 +465,7 @@ impl App {
             | DbEvent::SessionValues(_)
             | DbEvent::TextStyle(_)
             | DbEvent::Stopping { .. }
+            | DbEvent::Draining(_)
             | DbEvent::CancelRefused { .. }
             | DbEvent::CancelUnconfirmed { .. }
             | DbEvent::ValuesNotKnown { .. } => None,
@@ -724,6 +746,12 @@ impl App {
             DbEvent::TxBeganInside { ended, .. } => {
                 let i = t.exec.run.current().or_else(|| t.ending_statement()).unwrap_or(0);
                 t.exec.began_inside = Some(i);
+                // Said once the run is over, it is the server's word on what the run did to the transaction before it,
+                // also where the run was cancelled.
+                if t.exec.running.is_none() && ended != Some(ServerEnd::Unknown) {
+                    t.exec.unanswered = false;
+                    t.exec.lost_run = None;
+                }
                 ended.map(|how| {
                     let step = (i + 1).to_string();
                     let what = match t.changes_before(i) {
@@ -970,8 +998,12 @@ impl App {
                     _ => None,
                 };
                 // Else what became of the statement that ran.
-                let failed = t.exec.lost_run.take().filter(|(_, at)| now.duration_since(*at) < JUST_FAILED);
-                let lost_run = failed.map(|(l, _)| l).or(lost_run).filter(|_| uncommitted.is_none());
+                let failed = t.exec.lost_run.take().filter(|(_, at, _)| now.duration_since(*at) < JUST_FAILED);
+                // Closed from this side.
+                let ours = matches!(error, DbError::StopNoAnswer(_) | DbError::StopEndless(_));
+                // Of a cancelled one the server may have said how it ended, unless it was given up.
+                let failed = failed.filter(|(.., cancelled)| !cancelled || ours);
+                let lost_run = failed.map(|(l, ..)| l).or(lost_run).filter(|_| uncommitted.is_none());
                 let not_known = match lost_run {
                     Some(LostRun::NotKnown(i)) => Some(i),
                     Some(LostRun::RolledBack) | None => None,
@@ -1022,7 +1054,11 @@ impl App {
                             .notes
                             .push(Notice::new(if file { Label::TxFileLost } else { Label::TxLost }, Level::Warning));
                     }
-                    let lost = Notice::new(Msg::QueryLost { error: text }, Level::Warning);
+                    // The transaction went with it, said at once.
+                    let lost = match had_tx && ours && not_known.is_none() {
+                        true => Notice::new(Msg::QueryLostTx { error: text }, Level::Warning),
+                        false => Notice::new(Msg::QueryLost { error: text }, Level::Warning),
+                    };
                     if idle {
                         idle_end = Some(Ok(lost.clone()));
                     }
@@ -1587,7 +1623,7 @@ impl App {
                 // lost answer. Kept for `Lost`, which follows a failure that ended the connection.
                 let unknown = matches!(error, DbError::CommitUnknown | DbError::WriteUnknown(_));
                 let wrote = t.exec.uncommitted == Some(Uncommitted::Write) && !unknown;
-                t.exec.lost_run = lost_run.map(|l| (l, now));
+                t.exec.lost_run = lost_run.map(|l| (l, now, cancelled));
                 if cancelled || unknown || !ends_session(&error) {
                     t.exec.uncommitted = None;
                 }

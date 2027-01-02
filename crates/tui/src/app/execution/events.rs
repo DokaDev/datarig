@@ -35,6 +35,7 @@ impl App {
             | DbEvent::Info { .. }
             | DbEvent::Released { .. }
             | DbEvent::Stopping { .. }
+            | DbEvent::Draining(_)
             | DbEvent::CancelRefused { .. }
             | DbEvent::CancelUnconfirmed { .. }
             | DbEvent::Done { .. }

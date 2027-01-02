@@ -17,6 +17,8 @@ struct Shared {
     /// Read while the session waited, and not yet by the connection.
     ahead: Vec<u8>,
     ended: bool,
+    /// How many bytes came from the server.
+    came: u64,
 }
 
 /// The session's view of the stream.
@@ -28,12 +30,18 @@ pub(crate) struct WireStream(Wire);
 
 impl Wire {
     pub(crate) fn new(stream: BoxedStream) -> (Wire, WireStream) {
-        let wire = Wire(Arc::new(Mutex::new(Shared { stream, ahead: Vec::new(), ended: false })));
+        let wire = Wire(Arc::new(Mutex::new(Shared { stream, ahead: Vec::new(), ended: false, came: 0 })));
         (wire.clone(), WireStream(wire))
     }
 
     fn lock(&self) -> io::Result<MutexGuard<'_, Shared>> {
         self.0.lock().map_err(|_| io::Error::other("the connection's stream is unusable"))
+    }
+
+    /// How many bytes the server has sent so far: whether more came since, tells a server that still sends from one
+    /// that says nothing.
+    pub(crate) fn came(&self) -> u64 {
+        self.lock().map_or(0, |s| s.came)
     }
 
     /// A read or a write has found that the connection has ended.
@@ -55,7 +63,10 @@ impl Wire {
             let mut buf = ReadBuf::new(&mut bytes);
             match Pin::new(&mut s.stream).poll_read(cx, &mut buf) {
                 Poll::Pending => return Poll::Pending,
-                Poll::Ready(Ok(())) if !buf.filled().is_empty() => s.ahead.extend_from_slice(buf.filled()),
+                Poll::Ready(Ok(())) if !buf.filled().is_empty() => {
+                    s.came += buf.filled().len() as u64;
+                    s.ahead.extend_from_slice(buf.filled());
+                }
                 Poll::Ready(_) => s.ended = true,
             }
         }
@@ -77,6 +88,7 @@ impl AsyncRead for WireStream {
         }
         let before = buf.filled().len();
         let read = Pin::new(&mut s.stream).poll_read(cx, buf);
+        s.came += (buf.filled().len() - before) as u64;
         s.ended |= match &read {
             Poll::Ready(Ok(())) => buf.remaining() > 0 && buf.filled().len() == before,
             Poll::Ready(Err(_)) => true,
@@ -122,9 +134,11 @@ mod tests {
         drop(server);
         wire.closed().await;
         assert!(wire.ended());
+        assert_eq!(wire.came(), 10);
         let mut read = Vec::new();
         stream.read_to_end(&mut read).await.unwrap();
         assert_eq!(read, b"last words");
+        assert_eq!(wire.came(), 10, "what was kept is not counted again");
     }
 
     #[tokio::test]
@@ -136,6 +150,15 @@ mod tests {
         assert_eq!(stream.read(&mut [0; 8]).await.unwrap(), 0);
         assert!(wire.ended());
         assert!(stream.write_all(b"x").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn what_a_request_reads_is_counted() {
+        let (mut server, client) = tokio::io::duplex(64);
+        let (wire, mut stream) = Wire::new(Box::new(client));
+        server.write_all(b"answer").await.unwrap();
+        stream.read_exact(&mut [0; 4]).await.unwrap();
+        assert_eq!(wire.came(), 4);
     }
 
     #[tokio::test]

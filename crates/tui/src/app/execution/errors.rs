@@ -168,6 +168,8 @@ impl App {
             DbError::TxStillOpen(error) => return self.db_error_text(error),
             DbError::Config(r) => return self.i18n.msg(&self.refused_reason(r)).to_string(),
             DbError::NoAnswer(d) => return self.i18n.msg(&Msg::DbNoAnswer { elapsed: *d }).to_string(),
+            DbError::StopEndless(d) => return self.i18n.msg(&Msg::DbStopEndless { elapsed: *d }).to_string(),
+            DbError::StopNoAnswer(d) => return self.i18n.msg(&Msg::DbStopNoAnswer { elapsed: *d }).to_string(),
             DbError::TimedOut(d) => {
                 return self
                     .i18n

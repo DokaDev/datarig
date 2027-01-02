@@ -670,7 +670,8 @@ impl App {
 
     /// The current table's columns: a peek of no row of its `SELECT *` on the job's session.
     /// A peek waits at most `COUNT_LOCK_WAIT` (2 s) for a lock, less than the read's own bound:
-    /// a table another session locks fails as busy sooner, never later.
+    /// a table another session locks fails as busy sooner, never later. On SQL Server it asks for no row
+    /// and waits for no row's lock: the read finds it.
     fn tables_columns(&mut self) {
         let sql = self.tables_select();
         let Some(j) = self.exports.tables.as_mut() else { return };

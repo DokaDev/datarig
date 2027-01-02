@@ -281,6 +281,9 @@ pub struct Running {
     /// Its session said the server took the cancel and is still ending the statement
     /// ([`DbEvent::Stopping`]). Of this run only: each run starts with a `Running` of its own.
     pub stopping: bool,
+    /// It was stopped, and its session reads what the server had sent before: how many bytes so far
+    /// ([`DbEvent::Draining`]). Of this run only, as `stopping`.
+    pub draining: Option<u64>,
     /// Its session said the server refused the cancel and the statement runs on to its end
     /// ([`DbEvent::CancelRefused`]). Of this run only, as `stopping`.
     pub refused: bool,

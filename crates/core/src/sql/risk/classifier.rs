@@ -5,7 +5,7 @@
 
 use super::mysql::{self, Judge, Judged};
 use super::repeat::{self, NotRepeatable};
-use super::{Form, Owner, Prepared, ReadOnlyBlock, ReadOnlyContext, Risk, TxStep};
+use super::{Class, Form, Owner, Prepared, ReadOnlyBlock, ReadOnlyContext, Risk, TxStep};
 use super::{mssql, sqlite};
 use crate::engine::EngineId;
 use crate::sql::dialect::{Dialect, Language, MySqlMode};
@@ -173,6 +173,39 @@ impl Classifier {
         }
         let _back = Back(super::LONGEST.replace(super::MAX_WRITTEN_BYTES));
         Self::classify_once(lang, sql)
+    }
+
+    /// Whether it is proven that `sql` cannot commit the transaction that is open when it runs. An allowlist: what
+    /// is not in it may commit, as far as anybody here knows. Everywhere: a read, a write of rows, a rollback, a
+    /// savepoint, a statement that is only planned or measured. On PostgreSQL and SQLite also what else is understood:
+    /// code that runs inside a transaction block cannot end it there. On the others a procedure can, and so can a
+    /// setting, or DDL. A `COMMIT` anywhere in the text is never proven harmless. (A trigger is not seen.)
+    pub fn cannot_commit(&self, sql: &str) -> bool {
+        let words: Vec<String> = crate::sql::lexer::lex_in(sql, self.language().dialect())
+            .into_iter()
+            .filter(|t| t.is_word())
+            .map(|t| t.text(sql).to_ascii_uppercase())
+            .collect();
+        let first = words.first().map(String::as_str).unwrap_or_default();
+        if first == "END" || words.iter().any(|w| w == "COMMIT") {
+            return false;
+        }
+        let risk = self.clone().classify(sql);
+        if risk.implicit_commit {
+            return false;
+        }
+        if risk.explain != super::Explain::No {
+            return true;
+        }
+        let block_holds = matches!(self, Self::Pg(_) | Self::Sqlite);
+        match risk.class {
+            Class::Read | Class::Write => true,
+            // A `BEGIN` commits what is open on MySQL and MariaDB; on the others it adds a level, or is refused.
+            Class::Tx if ["BEGIN", "START"].contains(&first) => !matches!(self, Self::MySql(..) | Self::MariaDb(..)),
+            Class::Tx => ["ROLLBACK", "ABORT", "SAVEPOINT", "SAVE"].contains(&first),
+            Class::Session | Class::Ddl | Class::Maintenance | Class::Procedural => block_holds,
+            Class::Unknown => false,
+        }
     }
 
     /// Forget every name `sql` may have prepared, deallocated or discarded, when whether it

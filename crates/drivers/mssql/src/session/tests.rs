@@ -91,3 +91,41 @@ fn a_lock_stop_is_a_wait_only_when_the_statement_cannot_have_skipped_it() {
         assert!(!may_skip_lock_wait(sql), "{sql}");
     }
 }
+
+/// How long [`given_up`] waits for a server that sends `rate` bytes every look for `sends`, and what was told.
+async fn waited(rate: u64, sends: Duration, limit: Duration) -> (DbError, Duration, Vec<u64>) {
+    let (begun, came) = (Instant::now(), std::cell::Cell::new(1000));
+    let mut told = Vec::new();
+    let why = given_up(
+        || {
+            if begun.elapsed() > Duration::ZERO && begun.elapsed() <= sends {
+                came.set(came.get() + rate);
+            }
+            came.get()
+        },
+        limit,
+        |bytes| told.push(bytes),
+    )
+    .await;
+    (why, begun.elapsed(), told)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stopped_server_is_waited_for_while_it_sends_and_not_for_ever() {
+    // It says nothing at all.
+    let (why, took, told) = waited(0, Duration::ZERO, STOP_LIMIT).await;
+    assert_eq!((why, told.len()), (DbError::StopNoAnswer(CANCEL_ACK_WAIT), 0));
+    assert!(took < CANCEL_ACK_WAIT + Duration::from_secs(1), "{took:?}");
+    // It sends for two minutes, then nothing: the silence counts from its last word.
+    let (why, took, told) = waited(10, Duration::from_secs(120), STOP_LIMIT).await;
+    assert_eq!(why, DbError::StopNoAnswer(CANCEL_ACK_WAIT));
+    assert!(took >= Duration::from_secs(150) && took < Duration::from_secs(152), "{took:?}");
+    // Told about every second, how much came since the cancel, never what came before it.
+    assert!((100..=121).contains(&told.len()) && told[0] < 100 && told.is_sorted(), "{told:?}");
+    // It never ends (the cancel did not reach it, or it does not heed it).
+    for limit in [STOP_LIMIT, STOP_LIMIT_IN_TX] {
+        let (why, took, _) = waited(10, Duration::from_secs(3600), limit).await;
+        assert_eq!(why, DbError::StopEndless(limit));
+        assert!(took < limit + Duration::from_secs(1), "{took:?}");
+    }
+}

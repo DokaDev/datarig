@@ -492,6 +492,7 @@ impl App {
             | DbEvent::SetRows { .. }
             | DbEvent::Finished { .. }
             | DbEvent::Stopping { .. }
+            | DbEvent::Draining(_)
             | DbEvent::CancelRefused { .. }
             | DbEvent::CancelUnconfirmed { .. }
             | DbEvent::Exported { .. }

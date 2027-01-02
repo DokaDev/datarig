@@ -4,7 +4,7 @@
 //! (PostgreSQL, MySQL and MariaDB do), or have committed it before the answer was lost. So a
 //! statement that may write, outside a transaction of the user's, is not known to be committed
 //! or not. Inside one the server rolls it back with the transaction, unless the statement
-//! commits by itself.
+//! commits by itself, or runs a procedure that may.
 
 use crate::app::tabs::SessionThere;
 use crate::app::*;
@@ -44,18 +44,20 @@ impl App {
     /// it back with the user's transaction (said on its own).
     pub(super) fn lost_run(&self, id: TabId) -> Option<LostRun> {
         let t = self.tabs.get(id)?;
+        if t.exec.user_tx() {
+            return self.may_have_committed(id).map(LostRun::NotKnown);
+        }
         let r = t.exec.running?;
-        if r.fetch || r.count || r.estimate || r.export || r.apply || r.peek {
+        // Rows still come: of a statement that the server runs to its end meanwhile. (Of one it holds open, what is
+        // not committed is known: `Uncommitted`.)
+        let held = r.fetch && !t.exec.session.as_ref().is_some_and(|s| s.caps.reads_held_to_end);
+        if held || r.count || r.estimate || r.export || r.apply || r.peek {
             return None;
         }
-        let i = t.exec.run.current()?;
+        let i = t.exec.run.current().or_else(|| t.exec.run.len().checked_sub(1))?;
         let risk = t.exec.prepared.clone().classify(&t.exec.run.statements.get(i)?.sql);
         if risk.explain != Explain::No {
             return None;
-        }
-        if t.exec.user_tx() {
-            let commits = risk.implicit_commit || t.commits(i);
-            return commits.then_some(LostRun::NotKnown(i));
         }
         if !self.may_write(t, &risk) {
             return None;
@@ -67,7 +69,18 @@ impl App {
             TxRule::Manual { steps, .. } => steps.get(i) == Some(&TxStep::Open) && !risk.implicit_commit,
             TxRule::Auto => false,
         };
-        Some(if opened { LostRun::RolledBack } else { LostRun::NotKnown(i) })
+        let proven = t.exec.run.statements.get(i).is_some_and(|s| !s.may_commit);
+        Some(if opened && proven { LostRun::RolledBack } else { LostRun::NotKnown(i) })
+    }
+
+    /// The statement of tab `id`'s run that may have committed the open transaction, if its session ends now. That it
+    /// did not is never taken for granted: only a statement that was proven unable to as the run started
+    /// ([`RunLog::judged`](crate::app::runlog::RunLog::judged)), or the server's last answer to the run, rules it out.
+    /// It does not depend on what the run is doing (it waits, its rows come, it was cancelled, it failed).
+    pub(in crate::app) fn may_have_committed(&self, id: TabId) -> Option<usize> {
+        let e = &self.tabs.get(id)?.exec;
+        let i = e.run.current().or_else(|| e.run.len().checked_sub(1))?;
+        (e.unanswered && e.run.statements[i].may_commit).then_some(i)
     }
 
     /// A run of tab `id` ended: its session, unless it said so as it connected, is asked, once, for

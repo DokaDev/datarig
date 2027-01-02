@@ -264,3 +264,33 @@ async fn a_peek_while_a_result_is_held_is_refused_and_the_result_goes_on() {
     assert_eq!(p.rows, [vec![text("25")]]);
     run(&s, &mut rx, 7, "DROP TABLE IF EXISTS dbo.zz_peek_held").await.unwrap();
 }
+
+/// The columns alone (`max_rows` 0) are those of the rows: an identity, a computed column and types of
+/// every kind, each with its origin. No row is asked for, so a locked one holds nothing up.
+#[tokio::test]
+async fn the_columns_alone_are_those_of_the_rows() {
+    let Some(url) = url("the_columns_alone_are_those_of_the_rows") else { return };
+    let (s, mut rx) = open(&url).await;
+    let (other, mut orx) = open(&url).await;
+    run(&s, &mut rx, 1, "DROP TABLE IF EXISTS dbo.[zz_peek ]] cols]").await.unwrap();
+    run(
+        &s,
+        &mut rx,
+        2,
+        "CREATE TABLE dbo.[zz_peek ]] cols] (id int IDENTITY PRIMARY KEY, n decimal(12, 3) NULL, v nvarchar(max) NULL, \
+         d datetime2(3) NULL, b varbinary(8) NULL, c AS (n * 2), x xml NULL, r rowversion, [a.b] bit NOT NULL)",
+    )
+    .await
+    .unwrap();
+    run(&s, &mut rx, 3, "INSERT INTO dbo.[zz_peek ]] cols] (n, v, [a.b]) VALUES (1.5, N'a', 1)").await.unwrap();
+    let sql = "SELECT * FROM [dbo].[zz_peek ]] cols]";
+    let rows = peek(&s, &mut rx, 4, sql, 10).await.expect("rows");
+    assert_eq!(rows.rows.len(), 1);
+    run(&other, &mut orx, 1, "BEGIN TRANSACTION; UPDATE dbo.[zz_peek ]] cols] SET n = 2").await.unwrap();
+    let alone = peek(&s, &mut rx, 5, sql, 0).await.expect("the columns");
+    run(&other, &mut orx, 2, "ROLLBACK").await.unwrap();
+    assert!(alone.rows.is_empty());
+    assert_eq!(format!("{:?}", alone.columns), format!("{:?}", rows.columns));
+    assert!(alone.columns.len() == 9 && alone.columns.iter().all(|c| c.origin.is_some()), "{:?}", alone.columns);
+    run(&s, &mut rx, 6, "DROP TABLE IF EXISTS dbo.[zz_peek ]] cols]").await.unwrap();
+}

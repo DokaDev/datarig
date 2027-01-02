@@ -22,6 +22,34 @@ impl App {
         if self.end_waits(id) {
             return self.flash(Notice::new(Label::TxEndWaits, Level::Warning));
         }
+        // Cancelled already, and what the server had sent before is still being read: the session is
+        // closed instead, asked first when that loses a transaction.
+        if let Some((t, r)) = self.tabs.get(id).and_then(|t| Some((t, t.exec.running?)))
+            && r.cancelling.is_some()
+            && r.draining.is_some()
+        {
+            if !t.exec.user_tx() {
+                return self.close_draining(id);
+            }
+            let action = ConfirmAction::CloseDraining { tab: id, query: r.id };
+            let (text, keys) = match self.end_unknown(id) {
+                true => (Label::QueryCloseDrainingTextUnsure, Label::QueryCloseDrainingKeysUnsure),
+                false => (Label::QueryCloseDrainingText, Label::QueryCloseDrainingKeys),
+            };
+            self.make_way_for_question();
+            return self.overlays.push(Overlay::Confirm(Confirm {
+                title: Label::QueryCloseDrainingTitle,
+                text: text.into(),
+                details: Vec::new(),
+                keys,
+                action,
+                folder: None,
+                path: None,
+                tx: None,
+                statement: None,
+                buttons: Default::default(),
+            }));
+        }
         // The writes of this run that ended already are in the transaction too.
         if let Some(t) = self.tabs.get_mut(id) {
             t.book_tx();
@@ -78,6 +106,38 @@ impl App {
     pub(in crate::app) fn cancel_write_confirmed(&mut self, id: TabId, query: u64, statement: Option<usize>) {
         if self.still_writes(id, query, statement) {
             self.cancel_in(id);
+        }
+    }
+
+    /// Whether tab `id` still reads the rest of the stopped run `query`.
+    fn still_drains(&self, id: TabId, query: u64) -> bool {
+        self.tabs.get(id).and_then(|t| t.exec.running).is_some_and(|r| r.id == query && r.draining.is_some())
+    }
+
+    /// `y` to the question before a session that still reads the rest of a stopped run is closed.
+    pub(in crate::app) fn close_draining_confirmed(&mut self, id: TabId, query: u64) {
+        if self.still_drains(id, query) {
+            self.close_draining(id);
+        }
+    }
+
+    /// Closes tab `id`'s session, which still reads the rest of a run that was cancelled.
+    fn close_draining(&mut self, id: TabId) {
+        let with_tx = match self.end_unknown(id) {
+            true => Label::QueryClosedDrainingUnsure,
+            false => Label::QueryClosedDrainingTx,
+        };
+        self.give_up_cancel(id, Label::QueryClosedDraining, with_tx);
+    }
+
+    /// The question before a session that reads the rest of a run is closed goes once that is read.
+    pub(in crate::app) fn follow_close_draining(&mut self) {
+        if let Some(ConfirmAction::CloseDraining { tab, query }) = self.overlays.confirm().map(|c| c.action)
+            && !self.still_drains(tab, query)
+        {
+            self.overlays.close(OverlayKind::Confirm);
+            // It matters as much as how the run ended, which is said at the same moment.
+            self.flash(Notice::new(Label::QueryCloseDrainingEnded, Level::Warning));
         }
     }
 
@@ -171,6 +231,12 @@ impl App {
     /// connection; the server rolls an open transaction back). Its late events are ignored;
     /// the next run connects again and says the transaction is gone if one was open.
     pub(in crate::app) fn cancel_unanswered(&mut self, id: TabId) {
+        self.give_up_cancel(id, Label::QueryCancelUnanswered, Label::QueryCancelUnansweredTx);
+    }
+
+    /// Ends the cancelled run of tab `id` without its answer and closes the session, which is said with
+    /// `alone`, or with `with_tx` when a transaction was open.
+    fn give_up_cancel(&mut self, id: TabId, alone: Label, with_tx: Label) {
         let commit = self.leaves_commit(&[id]);
         let generation = self.tabs.next_generation();
         let Some(t) = self.tabs.get_mut(id) else { return };
@@ -200,7 +266,7 @@ impl App {
             t.run_ended(true);
         }
         self.settle_run_hints(id);
-        let said = if tx { Label::QueryCancelUnansweredTx } else { Label::QueryCancelUnanswered };
+        let said = if tx { with_tx } else { alone };
         self.tab_status(id, Notice::new(said, Level::Warning));
     }
 

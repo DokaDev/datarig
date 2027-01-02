@@ -2319,3 +2319,67 @@ fn a_statement_that_datarig_wrote_may_hold_a_long_value() {
     let nested = format!("SELECT 1{}", " + 1".repeat(100_000));
     assert_eq!(Classifier::classify_written(lang, &nested).danger, Some(Danger::TooComplex));
 }
+
+/// What is proven unable to commit the transaction it runs in. Whatever is not in the list may, as far as is known.
+#[test]
+fn only_what_is_proven_cannot_commit_the_open_transaction() {
+    use crate::sql::dialect::{Dialect, Language};
+    let on = |d: Dialect| Classifier::new(Language::Sql(d));
+    let (pg, my, maria) =
+        (on(Dialect::Postgres), on(Dialect::MySql(Default::default())), on(Dialect::MariaDb(Default::default())));
+    let (lite, ms) = (on(Dialect::Sqlite), on(Dialect::Mssql));
+    for c in [&pg, &my, &maria, &lite, &ms] {
+        for sql in [
+            "SELECT 1",
+            "SELECT id FROM t WHERE id = 1",
+            "INSERT INTO t (id) VALUES (1)",
+            "UPDATE t SET id = 2 WHERE id = 1",
+            "DELETE FROM t WHERE id = 1",
+            "ROLLBACK",
+        ] {
+            assert!(c.cannot_commit(sql), "{:?}: {sql}", c.language());
+        }
+        for sql in ["COMMIT", "END", "", "nonsense here", "INSERT INTO t (id) VALUES (1); COMMIT"] {
+            assert!(!c.cannot_commit(sql), "{:?}: {sql}", c.language());
+        }
+    }
+    for c in [&pg, &ms] {
+        assert!(c.cannot_commit("BEGIN TRANSACTION"), "{:?}", c.language());
+    }
+    assert!(ms.cannot_commit("MERGE t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET v = s.v;"));
+    for sql in [
+        "EXEC dbo.p",
+        "dbo.p",
+        "EXEC('COMMIT')",
+        "EXEC sp_executesql N'COM' + N'MIT'",
+        "INSERT INTO t EXEC dbo.p",
+        "UPDATE t SET id = 2; EXEC dbo.p",
+        "IF 1 = 1 EXEC dbo.p",
+        "DECLARE @s nvarchar(9) = N'x'; EXEC (@s)",
+        "BEGIN TRY COMMIT END TRY BEGIN CATCH END CATCH",
+        "WAITFOR DELAY '00:00:01'",
+        "SELECT * INTO u FROM t",
+        "CREATE TABLE u (id int)",
+    ] {
+        assert!(!ms.cannot_commit(sql), "SQL Server: {sql}");
+    }
+    for c in [&my, &maria] {
+        for sql in [
+            "CALL p()",
+            "CREATE TABLE u (id int)",
+            "TRUNCATE t",
+            "SET autocommit = 1",
+            "START TRANSACTION",
+            "LOCK TABLES t READ",
+            "EXECUTE s",
+        ] {
+            assert!(!c.cannot_commit(sql), "{:?}: {sql}", c.language());
+        }
+    }
+    // A transaction block holds whatever runs in it.
+    for sql in ["CALL p()", "DO $$ BEGIN PERFORM 1; END $$", "CREATE TABLE u (id int)", "SET search_path = x"] {
+        assert!(pg.cannot_commit(sql), "PostgreSQL: {sql}");
+    }
+    assert!(!pg.cannot_commit("PREPARE TRANSACTION 'x'"));
+    assert!(lite.cannot_commit("CREATE TABLE u (id int)") && !lite.cannot_commit("RELEASE s"));
+}

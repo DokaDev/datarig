@@ -1725,6 +1725,8 @@ fn database_failures_in_words_en_ko() {
         ("server", DbError::Server("FATAL: database \"x\" does not exist".into())),
         ("closed", DbError::Closed),
         ("no_answer", DbError::NoAnswer(Duration::from_secs(10))),
+        ("stop_endless", DbError::StopEndless(Duration::from_secs(300))),
+        ("stop_silent", DbError::StopNoAnswer(Duration::from_secs(30))),
         ("settings", DbError::Settings(Fault::other("invalid connection string"))),
         ("refused", refused()),
         ("cut", DbError::Connection(Fault::new(FaultKind::Io(K::ConnectionReset), "reset"))),

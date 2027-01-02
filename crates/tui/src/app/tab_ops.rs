@@ -293,7 +293,7 @@ impl App {
         }
         let Some(t) = self.tabs.get(id) else { return };
         let (running, tx) = (t.exec.running.is_some(), t.exec.tx_at_risk());
-        let (file, commit) = (self.on_file(t), Self::commit_way(t).is_some());
+        let (file, commit) = (self.on_file(t), self.end_unknown(id));
         let console =
             (t.script().is_none() && t.is_query() && !t.is_file()).then(|| (t.doc.console_id.clone(), t.editor.text()));
         // A file tab's copy of its text not saved goes with it (its file stays as it is).

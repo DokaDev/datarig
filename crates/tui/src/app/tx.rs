@@ -1227,13 +1227,22 @@ impl App {
         (t.exec.user_tx() && commits).then_some(way)
     }
 
-    /// The sessions of `tabs` close now: whether one of them had a commit on its way, of which nobody
-    /// will learn whether it was kept. Nothing may say then that it was rolled back.
+    /// Whether nobody will learn how the transaction of tab `id` ended if its session ends now: a commit is on its
+    /// way, or the run may have committed it ([`App::may_have_committed`]). Every text about an end of a session
+    /// goes by this (or, for a connection that was lost, by [`App::lost_run`]): nothing may say then that it is
+    /// rolled back.
+    pub(super) fn end_unknown(&self, id: TabId) -> bool {
+        let Some(t) = self.tabs.get(id) else { return false };
+        Self::commit_way(t).is_some() || (t.exec.user_tx() && self.may_have_committed(id).is_some())
+    }
+
+    /// The sessions of `tabs` close now: whether of one of them nobody will learn how its transaction ended
+    /// ([`App::end_unknown`]).
     pub(super) fn leaves_commit(&mut self, tabs: &[TabId]) -> bool {
         let mut left = false;
         for id in tabs {
-            if let Some(t) = self.tabs.get_mut(*id)
-                && Self::commit_way(t).is_some()
+            if self.end_unknown(*id)
+                && let Some(t) = self.tabs.get_mut(*id)
             {
                 t.exec.closing = Some(TxEnd::Unknown);
                 left = true;
@@ -1291,7 +1300,7 @@ impl App {
     /// What is printed at quitting of commits on servers that are on their way: how they end nobody
     /// will say. (One on a file is given up, and logged.)
     pub(super) fn commits_left(&self) -> Vec<String> {
-        let left = self.tabs.iter().filter(|t| !self.on_file(t) && Self::commit_way(t).is_some());
+        let left = self.tabs.iter().filter(|t| !self.on_file(t) && self.end_unknown(t.id));
         left.filter_map(|t| t.profile.and_then(|p| self.profile(p)))
             .map(|p| self.i18n.msg(&Msg::TxCommitLeftQuit { name: p.name.clone() }).to_string())
             .collect()
