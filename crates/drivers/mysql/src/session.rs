@@ -3,7 +3,7 @@
 //! settings in one statement ([`init_sql`]); the session state the server reports
 //! ([`Tracked`]); and the cancel's connection of its own ([`Killer`]).
 
-use crate::engine::{Greeting, SessionNames};
+use crate::engine::{Family, Greeting, SessionNames};
 use crate::route::{Route, io_fault};
 use crate::wire::{TlsFailed, Wire};
 use datarig_core::driver::{CancelFailure, DbError, Isolation, SessionRole, SessionValues};
@@ -184,6 +184,16 @@ fn own_sql(token: &str) -> String {
 /// The statement a session's connection reads its id alone with when the server refused
 /// [`own_sql`] (its marker lookup reads `performance_schema`, which may be off or not readable).
 pub(crate) const OWN_ID_SQL: &str = "SELECT CONNECTION_ID() LIMIT 1";
+
+/// [`own_sql`] (without `token` [`OWN_ID_SQL`]) with the account's grants ([`crate::query::grants`]) after it, in the
+/// form of family `f`: one question, so that a session opens with no more round trips.
+fn own_and_grants_sql(token: Option<&str>, f: &dyn Family) -> String {
+    let marker = token.map_or("NULL".to_string(), marked_once);
+    format!("SELECT CONNECTION_ID(), {marker}, {} LIMIT 1", crate::query::grants(f))
+}
+
+/// How long a session waits, as it opens, for an answer that has its account's grants in it.
+const GRANTS_WAIT: Duration = Duration::from_secs(3);
 
 /// The statement a session's connection reads whether the server's `performance_schema` is on
 /// with, alone, when its marker was not confirmed there (a marker found there says it is on).
@@ -820,6 +830,9 @@ pub(crate) struct Opened {
     /// ([`DbEvent::SessionQuery`](datarig_core::driver::DbEvent::SessionQuery)): by the marker, which no
     /// other connection ever has, or [`listed_there`]; `None`: it cannot be told apart.
     pub(crate) there: Option<String>,
+    /// The account's grants as the session opened ([`crate::query::grants`]): `None` when they are not known, and for
+    /// a session that writes nothing, which does not ask.
+    pub(crate) grants: Option<String>,
 }
 
 /// Open a connection to `target` over a stream of `route` with `opts`, check the server's
@@ -842,12 +855,32 @@ pub(crate) struct Opened {
 /// it, the id is read alone ([`OWN_ID_SQL`]), so a proxy that numbers its clients is still told
 /// apart; a connection lost on that read fails the open. When the marker was not confirmed,
 /// whether `performance_schema` is on is read last, alone ([`PERFORMANCE_SCHEMA_SQL`]).
+///
+/// A query session that may write reads its account's grants with its id ([`own_and_grants_sql`]). Nothing more can be
+/// asked on a connection that gives no answer to that: another one is opened, which does not ask for them.
 pub(crate) async fn open(
     route: &Route,
     opts: Opts,
     settings: Settings,
     session_sql: &[String],
 ) -> Result<Opened, (DbError, bool)> {
+    let writes = settings.role == SessionRole::Query && !settings.read_only;
+    for grants in [writes, false] {
+        if let Some(opened) = open_once(route, opts.clone(), settings, session_sql, grants).await? {
+            return Ok(opened);
+        }
+    }
+    Err((DbError::NoAnswer(GRANTS_WAIT), false))
+}
+
+/// [`open`], its account's grants read when `grants`; `None`: no answer to that.
+async fn open_once(
+    route: &Route,
+    opts: Opts,
+    settings: Settings,
+    session_sql: &[String],
+    grants: bool,
+) -> Result<Option<Opened>, (DbError, bool)> {
     let token = token();
     let opts = marked(&opts, &token);
     let stream = route.dial(DIAL_TIMEOUT).await.map_err(|e| (e, false))?;
@@ -1025,17 +1058,13 @@ pub(crate) async fn open(
     }
     // The handshake has the id's lower 32 bits: MySQL's ids have no more, MariaDB's may.
     let handshake = conn.id();
-    let read = match conn.query_first::<(u64, Option<u64>), _>(own_sql(&token)).await {
-        Ok(Some((id, marker))) => OwnRead::Marked(id, marker),
-        // The server refused the marker lookup: the id alone still says whether it is the
-        // handshake's.
-        Err(mysql_async::Error::Server(_)) => match conn.query_first::<u64, _>(OWN_ID_SQL).await {
-            Ok(Some(id)) => OwnRead::IdOnly(id),
-            // The connection is gone: the open fails here, not at the session's first statement.
-            Err(e) if e.is_fatal() => return Err((my_error(&e), false)),
-            Ok(None) | Err(_) => OwnRead::Unread,
+    let (read, grants) = match grants {
+        true => match read_own_and_grants(&mut conn, &token, names.family()).await {
+            Ok(Some(read)) => read,
+            Ok(None) => return Ok(None),
+            Err(e) => return Err((my_error(&e), false)),
         },
-        Ok(None) | Err(_) => OwnRead::Unread,
+        false => (read_own(&mut conn, &token).await.map_err(|e| (my_error(&e), false))?, None),
     };
     let (id, token, own) = own_of(handshake, token, read);
     let shown = shown_of(own, read);
@@ -1075,7 +1104,64 @@ pub(crate) async fn open(
     };
     let marker = marker_of(token.as_deref());
     let facts = crate::engine::opened_facts(&greeting, &report, own, performance_schema, marker);
-    Ok(Opened { conn, wire, encryption, greeting, facts, tracked, id, read_only_unconfirmed, token, own, shown, there })
+    Ok(Some(Opened {
+        conn,
+        wire,
+        encryption,
+        greeting,
+        facts,
+        tracked,
+        id,
+        read_only_unconfirmed,
+        token,
+        own,
+        shown,
+        there,
+        grants,
+    }))
+}
+
+/// What the connection, marked with `token`, reads of its own id. The error: the connection is gone.
+async fn read_own(conn: &mut Conn, token: &str) -> Result<OwnRead, mysql_async::Error> {
+    Ok(match conn.query_first::<(u64, Option<u64>), _>(own_sql(token)).await {
+        Ok(Some((id, marker))) => OwnRead::Marked(id, marker),
+        // The server refused the marker lookup: the id alone still says whether it is the
+        // handshake's.
+        Err(mysql_async::Error::Server(_)) => match conn.query_first::<u64, _>(OWN_ID_SQL).await {
+            Ok(Some(id)) => OwnRead::IdOnly(id),
+            // The connection is gone: the open fails here, not at the session's first statement.
+            Err(e) if e.is_fatal() => return Err(e),
+            Ok(None) | Err(_) => OwnRead::Unread,
+        },
+        Ok(None) | Err(_) => OwnRead::Unread,
+    })
+}
+
+/// [`read_own`] with the account's grants: without the marker where the server refuses its lookup, and without the
+/// grants, which then are not known, where it refuses these. `None`: no answer, or the connection ended on it.
+async fn read_own_and_grants(
+    conn: &mut Conn,
+    token: &str,
+    f: &dyn Family,
+) -> Result<Option<(OwnRead, Option<String>)>, mysql_async::Error> {
+    for marker in [Some(token), None] {
+        let ask = own_and_grants_sql(marker, f);
+        let row = match tokio::time::timeout(GRANTS_WAIT, conn.query_first::<mysql_async::Row, _>(ask)).await {
+            Ok(Ok(row)) => row,
+            Ok(Err(e)) if !e.is_fatal() => continue,
+            Ok(Err(_)) | Err(_) => return Ok(None),
+        };
+        // Each value on its own: something in between may answer with other ones.
+        let number = |i| row.as_ref().and_then(|r| r.get_opt::<Option<u64>, _>(i)).and_then(Result::ok).flatten();
+        let read = match (number(0), marker) {
+            (Some(id), Some(_)) => OwnRead::Marked(id, number(1)),
+            (Some(id), None) => OwnRead::IdOnly(id),
+            (None, _) => OwnRead::Unread,
+        };
+        let grants = row.as_ref().and_then(|r| r.get_opt::<Option<String>, _>(2)).and_then(Result::ok).flatten();
+        return Ok(Some((read, grants)));
+    }
+    Ok(Some((read_own(conn, token).await?, None)))
 }
 
 /// The handshake and login over `stream` of `route`, through a [`Wire`]: encrypted as the

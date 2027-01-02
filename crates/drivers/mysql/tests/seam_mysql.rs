@@ -654,8 +654,8 @@ async fn the_facts_topology_is_the_own_id_check() {
 }
 
 /// When the marker lookup of a session's own-id check fails on the server (here a proxy sends
-/// the server a statement it refuses in its place), the session reads its id alone (`SELECT
-/// CONNECTION_ID() LIMIT 1`, once, on that failure only). The id alone never says the session
+/// the server a statement it refuses in its place), the session reads its id without it (with its
+/// account's grants, once, on that failure only). The id alone never says the session
 /// reaches the server directly (a proxy may pass the server's id on): straight through, its facts
 /// say not known and asked which server session is its own it answers not known, also when asked
 /// again, showing the id for display only (the monitor marks the tab's row by it); behind a
@@ -679,7 +679,7 @@ async fn a_failed_marker_lookup_still_reads_the_own_id() {
         let reads = id_reads(&opened);
         assert_eq!(reads.len(), 2, "numbering {numbering}: the lookup, then the id alone: {opened:?}");
         assert!(reads[0].starts_with("SELECT CONNECTION_ID(), "), "{reads:?}");
-        assert_eq!(reads[1], "SELECT CONNECTION_ID() LIMIT 1", "{reads:?}");
+        assert!(reads[1].starts_with("SELECT CONNECTION_ID(), NULL, "), "{reads:?}");
         let f = facts_first(SessionRole::Query, &before);
         let (topology, answer) = match numbering {
             false => (Fact::Unknown(Why::NotChecked), OwnSession::NotKnown),
@@ -729,6 +729,9 @@ async fn a_failed_marker_lookup_still_reads_the_own_id() {
     }
     // The connection lost on the id read alone: the open fails.
     let failing = Proxy::start(&upstream(&url)).await;
+    failing.fault_start("SELECT CONNECTION_ID(), ", Fault::Instead("SELECT zz_seam_no_such_column".into()));
+    // With the account's grants: then the session opens anew and does not ask for them.
+    failing.fault_start("SELECT CONNECTION_ID(), NULL, ", Fault::Close);
     failing.fault_start("SELECT CONNECTION_ID(), ", Fault::Instead("SELECT zz_seam_no_such_column".into()));
     failing.fault_start("SELECT CONNECTION_ID() LIMIT 1", Fault::Close);
     let (tx, mut rx) = unbounded_channel();

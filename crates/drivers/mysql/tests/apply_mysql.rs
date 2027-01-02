@@ -1838,8 +1838,8 @@ impl Drop for Own {
 
 /// Of several grants on a database the server uses the most specific one. Where that one is without `TRIGGER`, the
 /// table may have a trigger that the account does not see, and the deletes go one by one, in the order of the rows: a
-/// row that the trigger of another one changed is noticed, and after a failure no other trigger runs. Where it has
-/// `TRIGGER`, its name written with escaped underscores, they go as one.
+/// row that the trigger of another one changed is noticed, and after a failure no other trigger runs. With one grant
+/// only, on the name with escaped underscores and with `TRIGGER`, they go as one.
 #[tokio::test(flavor = "multi_thread")]
 async fn deletes_go_as_one_only_where_the_grant_in_use_shows_triggers() {
     let Some(url) = url("deletes_go_as_one_only_where_the_grant_in_use_shows_triggers") else { return };
@@ -1872,7 +1872,7 @@ async fn deletes_go_as_one_only_where_the_grant_in_use_shows_triggers() {
     let change = format!("UPDATE {db}.p SET k = 101 WHERE OLD.id = 2;");
     let fail = "IF OLD.id = 2 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'not two'; END IF;".to_string();
     let count = |got| ApplyError::Count { got };
-    // The trigger (`None`: none, and the grant in use has `TRIGGER`), the order of the rows, which delete fails and
+    // The trigger (`None`: none, and the only grant has `TRIGGER`), the order of the rows, which delete fails and
     // why, how many were sent, the ids that the triggers ran for, whether the rows stay.
     type Case<'a> = (Option<&'a [&'a String]>, &'a str, Option<(usize, ApplyError)>, u32, Option<&'a str>, bool);
     let cases: [Case; 4] = [
@@ -1894,6 +1894,11 @@ async fn deletes_go_as_one_only_where_the_grant_in_use_shows_triggers() {
                     "CREATE TRIGGER {db}.tr AFTER DELETE ON {db}.t FOR EACH ROW BEGIN {} END",
                     body.iter().map(|s| s.as_str()).collect::<String>()
                 ),
+                // The escaped name alone, and with the right.
+                None => format!("REVOKE ALL PRIVILEGES ON `{db}`.* FROM '{db}'@'%'"),
+            },
+            match trigger {
+                Some(_) => "DO 0".to_string(),
                 None => format!("GRANT TRIGGER ON `{escaped}`.* TO '{db}'@'%'"),
             },
         ] {

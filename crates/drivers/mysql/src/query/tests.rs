@@ -189,28 +189,27 @@ fn the_not_undone_question_asks_for_every_kind() {
         sql.contains("(@@GLOBAL.partial_revokes = 0 AND EXISTS (SELECT 1 FROM information_schema.USER_PRIVILEGES p "),
         "a global grant counts only without partial revokes: {sql}"
     );
-    // A schema grant is a pattern, its wildcards escaped with a backslash, only without them.
-    assert!(sql.contains("IF(@@GLOBAL.partial_revokes = 0, CAST("), "{sql}");
+    // A schema grant is a pattern, and only the one that fits counts.
+    assert!(sql.contains("SELECT COUNT(DISTINCT p.TABLE_SCHEMA) = 1 AND "), "{sql}");
     assert!(sql.contains(r"LIKE CAST(p.TABLE_SCHEMA AS BINARY) ESCAPE '\\'"), "{sql}");
     let raw = Dialect::MySql(MySqlMode { no_backslash_escapes: true, ..MODE });
     let sql = not_undone_sql(&["shop.t".into()], raw, family_of(false), Some("0 1"));
-    assert!(sql.contains(r"ESCAPE '\'") && sql.contains(r"'_', '\_'), '%', '\%')"), "{sql}");
+    assert!(sql.contains(r"ESCAPE '\'"), "{sql}");
     assert!(sql.ends_with("ORDER BY 1 LIMIT 20"), "{sql}");
 }
 
 /// The account's grants count only while they are what they were as the session opened, which then is not known: the
-/// session may be without one that was given since. Roles are not listed, so an active one leaves only the grant that
-/// none is more specific than.
+/// session may be without one that was given since. The grants of roles are not listed, so none on a schema counts
+/// while one is active.
 #[test]
 fn the_not_undone_question_takes_grants_of_the_opening_only() {
     for maria in [false, true] {
         let ask = |opened| not_undone_sql(&["shop.t".into()], Dialect::MySql(MODE), family_of(maria), opened);
-        let opening = grants_sql(family_of(maria));
-        let value = &opening[opening.find("CONCAT(").unwrap()..];
-        assert!(ask(Some("0 1 2 3")).contains(&format!("AND NOT ({value} = '0 1 2 3' AND ((")), "{opening}");
+        let value = grants(family_of(maria));
+        assert!(ask(Some("0 1 2 3")).contains(&format!("AND NOT ({value} = '0 1 2 3' AND ((")), "{value}");
         assert!(ask(None).contains("AND NOT (0 = 1 AND (("), "{}", ask(None));
-        assert!(ask(None).contains("(COALESCE(CURRENT_ROLE(), 'NONE') = 'NONE' AND COUNT("));
-        assert_eq!(opening.contains("partial_revokes"), !maria, "{opening}");
+        assert!(ask(None).contains("(COALESCE(CURRENT_ROLE(), 'NONE') = 'NONE' AND "));
+        assert_eq!(value.contains("partial_revokes"), !maria, "{value}");
     }
 }
 

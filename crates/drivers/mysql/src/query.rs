@@ -246,7 +246,7 @@ struct Env<'a> {
     /// allowlist's question) and their bounds (a count's time limit and lock wait, a keyset
     /// export chunk's lock wait) are written as it has them, behind a greeting of either engine.
     names: SessionNames,
-    /// The account's grants as the session opened ([`grants_sql`]); `None`: not known.
+    /// The account's grants as the session opened ([`grants`]); `None`: not known.
     grants: Option<&'a str>,
 }
 
@@ -1171,8 +1171,9 @@ const ME: &str =
     "CONCAT(QUOTE(SUBSTRING_INDEX(CURRENT_USER(), '@', 1)), '@', QUOTE(SUBSTRING_INDEX(CURRENT_USER(), '@', -1)))";
 
 /// A value that is another one once the account's grants on every schema or on a schema are others, as far as they
-/// say whether it sees triggers.
-fn grants(f: &dyn Family) -> String {
+/// say whether it sees triggers. Read as a session opens too: a session keeps the privileges of then (those on every
+/// schema for good, those on its current database until the next `USE`), while the privilege tables tell those of now.
+pub(crate) fn grants(f: &dyn Family) -> String {
     let partial = f.partial_revokes();
     format!(
         "CONCAT({partial}, ' ', (SELECT COUNT(*) FROM information_schema.USER_PRIVILEGES p \
@@ -1182,27 +1183,17 @@ fn grants(f: &dyn Family) -> String {
     )
 }
 
-/// The question for the account's [`grants`] as a session opens: a session keeps the privileges of then (those on
-/// every schema for good, those on its current database until the next `USE`), while the privilege tables tell those
-/// of now.
-pub(crate) fn grants_sql(f: &dyn Family) -> String {
-    let (bound, hints) = f.own_read_bounds();
-    format!("{bound}SELECT {hints}{}", grants(f))
-}
-
 /// The question [`not_undone`] asks about `names` (as `risk::mysql::named` gives them), read
-/// as [`check_sql`] reads them, of a server of family `f`. `opened`: what [`grants_sql`] gave as the session opened.
+/// as [`check_sql`] reads them, of a server of family `f`. `opened`: what [`grants`] was as the session opened.
 ///
 /// A table whose triggers the session may not see counts as one that is not undone, and so does one where that is not
-/// sure. Sure is a grant of `TRIGGER`:
+/// proven. Proven is a grant of `TRIGGER`, to the account itself:
 ///
 /// - on the table: the server adds it to what the others give, and it holds at once;
 /// - on every schema, without partial revokes: with them on it may be revoked for the table's schema, which the
 ///   privilege tables do not show;
-/// - on the schema, a pattern (a name with partial revokes). Of several that fit, the server takes only the most
-///   specific one, which may be without the privilege. So each of them has it, and no role is active, whose grants
-///   are not listed and may be more specific; or it is on the schema's own name with its wildcards escaped, which
-///   none is more specific than.
+/// - on the schema, when it is the only one that fits it and no role is active, whose grants are not listed: of
+///   several that fit, the server takes only one, which may be without the privilege. Which one is not judged.
 ///
 /// The last two only while the account's grants are those of `opened`.
 pub(crate) fn not_undone_sql(names: &[String], d: Dialect, f: &dyn Family, opened: Option<&str>) -> String {
@@ -1213,17 +1204,15 @@ pub(crate) fn not_undone_sql(names: &[String], d: Dialect, f: &dyn Family, opene
         None => "0 = 1".to_string(),
     };
     // Where the server does not tell the case of names, it keeps those of grants in lower case.
-    let schema = "IF(@@GLOBAL.lower_case_table_names = 0, t.TABLE_SCHEMA, LOWER(t.TABLE_SCHEMA))";
-    let named = crate::meta::structure::schema_named(partial, d, schema);
-    let (one, any) = (d.quote_literal("\\_"), d.quote_literal("\\%"));
-    let escaped = format!("REPLACE(REPLACE({schema}, '_', {one}), '%', {any})");
-    let has = "p.PRIVILEGE_TYPE = 'TRIGGER'";
+    let schema = "CAST(IF(@@GLOBAL.lower_case_table_names = 0, t.TABLE_SCHEMA, LOWER(t.TABLE_SCHEMA)) AS BINARY)";
+    let escape = d.quote_literal("\\");
+    // A grant on a schema is a pattern (`_` and `%`, a backslash before one that is meant as it is), with partial
+    // revokes a name: there the one that fits has to be the name too.
     let in_schema = format!(
-        "SELECT COUNT(*) > 0 AND ((COALESCE(CURRENT_ROLE(), 'NONE') = 'NONE' \
-         AND COUNT(DISTINCT p.TABLE_SCHEMA) = COUNT(DISTINCT IF({has}, p.TABLE_SCHEMA, NULL))) \
-         OR COALESCE(SUM({has} AND {partial} = 0 \
-         AND CAST(p.TABLE_SCHEMA AS BINARY) = CAST({escaped} AS BINARY)), 0) > 0) \
-         FROM information_schema.SCHEMA_PRIVILEGES p WHERE p.GRANTEE = {ME} AND {named}"
+        "SELECT COUNT(DISTINCT p.TABLE_SCHEMA) = 1 AND SUM(p.PRIVILEGE_TYPE = 'TRIGGER') > 0 \
+         AND ({partial} = 0 OR MAX(CAST(p.TABLE_SCHEMA AS BINARY) = {schema})) \
+         FROM information_schema.SCHEMA_PRIVILEGES p WHERE p.GRANTEE = {ME} \
+         AND {schema} LIKE CAST(p.TABLE_SCHEMA AS BINARY) ESCAPE {escape}"
     );
     let (bound, hints) = f.own_read_bounds();
     format!(
@@ -1236,7 +1225,8 @@ pub(crate) fn not_undone_sql(names: &[String], d: Dialect, f: &dyn Family, opene
          UNION SELECT CONCAT(t.TABLE_SCHEMA, '.', t.TABLE_NAME, ' (triggers not visible)') \
          FROM information_schema.TABLES t WHERE t.TABLE_TYPE IN ('BASE TABLE', 'SYSTEM VERSIONED') AND ({cond}) \
          AND NOT ({as_opened} AND (({partial} = 0 AND EXISTS (SELECT 1 FROM information_schema.USER_PRIVILEGES p \
-         WHERE p.GRANTEE = {ME} AND p.PRIVILEGE_TYPE = 'TRIGGER')) OR ({in_schema}))) \
+         WHERE p.GRANTEE = {ME} AND p.PRIVILEGE_TYPE = 'TRIGGER')) \
+         OR (COALESCE(CURRENT_ROLE(), 'NONE') = 'NONE' AND COALESCE(({in_schema}), 0)))) \
          AND NOT EXISTS (SELECT 1 FROM information_schema.TABLE_PRIVILEGES p \
          WHERE p.GRANTEE = {ME} AND p.PRIVILEGE_TYPE = 'TRIGGER' AND p.TABLE_SCHEMA = t.TABLE_SCHEMA \
          AND p.TABLE_NAME = t.TABLE_NAME) ORDER BY 1 LIMIT 20"

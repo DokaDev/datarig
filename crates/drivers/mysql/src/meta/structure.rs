@@ -188,13 +188,9 @@ pub(crate) fn statement_at(f: &dyn Family, v: Version, d: Dialect, schema: &str,
 /// [`SCHEMA_GRANTED`] for `schema`, written as `d` reads literals; `partial` is whether a global
 /// grant may be revoked for a schema.
 pub(super) fn schema_granted(partial: &str, d: Dialect, schema: &str) -> String {
-    let named = schema_named(partial, d, &d.quote_literal(schema));
+    let (escape, schema) = (d.quote_literal("\\"), d.quote_literal(schema));
+    let named = super::fill(SCHEMA_NAMED, &[("partial", partial), ("escape", &escape), ("schema", &schema)]);
     super::fill(SCHEMA_GRANTED, &[("partial", partial), ("schema_named", &named), ("grantee", GRANTEE)])
-}
-
-/// [`SCHEMA_NAMED`] for the schema that the SQL expression `schema` gives.
-pub(crate) fn schema_named(partial: &str, d: Dialect, schema: &str) -> String {
-    super::fill(SCHEMA_NAMED, &[("partial", partial), ("escape", &d.quote_literal("\\")), ("schema", schema)])
 }
 
 /// Read the structure of `schema.table` in one round trip, or two where the server keeps its

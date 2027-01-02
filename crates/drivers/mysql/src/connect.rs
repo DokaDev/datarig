@@ -15,7 +15,6 @@ use datarig_core::profile::ConnectionConfig;
 use datarig_core::transport::DialerRef;
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use mysql_async::prelude::Queryable;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -204,19 +203,8 @@ async fn run_session(
         SessionRole::Query => opts.session_sql.iter().map(|s| s.sql.clone()).collect(),
         SessionRole::Meta | SessionRole::Monitor => Vec::new(),
     };
-    let open = async {
-        let mut opened = session::open(&route, my_opts.clone(), settings, &session_sql).await?;
-        // Not for a read-only session, which writes nothing. Not read, they are not known.
-        let grants = match role == SessionRole::Query && !opts.read_only {
-            true => {
-                let ask = crate::query::grants_sql(opened.greeting.family());
-                opened.conn.query_first::<Option<String>, _>(ask).await.ok().flatten().flatten()
-            }
-            false => None,
-        };
-        Ok::<_, (DbError, bool)>((opened, grants))
-    };
-    let (opened, grants) = match tokio::time::timeout(CONNECT_GUARD, open).await {
+    let open = session::open(&route, my_opts.clone(), settings, &session_sql);
+    let opened = match tokio::time::timeout(CONNECT_GUARD, open).await {
         Ok(Ok(opened)) => opened,
         Ok(Err((error, auth))) => {
             let _ = events.send(DbEvent::ConnectFailed { error, auth });
@@ -240,6 +228,7 @@ async fn run_session(
         own,
         shown,
         there,
+        grants,
     } = opened;
     // The cancel logs in as the session does, without a database (one could be dropped since).
     let kill_opts = target.opts(None, &opts.application_name, &route);
