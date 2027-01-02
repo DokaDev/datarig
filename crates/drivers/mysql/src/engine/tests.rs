@@ -735,7 +735,7 @@ fn own_read_texts() -> String {
             let plain = mode_name == "default";
             for names in name_sets.iter().filter(|n| plain || n.len() > 2) {
                 let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
-                let text = not_undone_sql(&names, d, server.family());
+                let text = not_undone_sql(&names, d, server.family(), Some("0 1 2 3"));
                 line(format!("not_undone {name} {mode_name} {names:?}"), format!("{text:?}"));
                 line(format!("check {name} {mode_name} {names:?}"), format!("{:?}", check_sql(&names, d, &n)));
             }

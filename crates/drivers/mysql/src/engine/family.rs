@@ -118,9 +118,10 @@ pub(crate) trait Family: Sync {
     /// also of a table that it holds.
     fn catalogue_as_at_the_start(&self) -> bool;
 
-    /// The condition, with the `AND` before it, under which a global grant counts for every
-    /// schema in the question whether a statement's tables undo (empty: it always does).
-    fn not_undone_global(&self) -> &'static str;
+    /// Whether partial revokes are on, for the question whether a statement's tables undo: a
+    /// global grant may then be revoked for a schema, and a schema grant is a name, no pattern.
+    /// Asked whatever version the server greets with, which may be a proxy's.
+    fn partial_revokes(&self) -> &'static str;
 
     /// Keyset chunk `sql` (a plain `SELECT`), or another export read bounded so, as it is sent:
     /// waiting at most [`datarig_core::export::keyset::LOCK_WAIT_SECS`] for a metadata lock.

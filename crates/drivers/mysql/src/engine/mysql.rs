@@ -119,10 +119,8 @@ impl Family for MySql {
         true
     }
 
-    /// Only without partial revokes: with them on, a global grant may be revoked for the table's
-    /// schema, which the privilege tables do not show.
-    fn not_undone_global(&self) -> &'static str {
-        " AND @@GLOBAL.partial_revokes = 0"
+    fn partial_revokes(&self) -> &'static str {
+        "@@GLOBAL.partial_revokes"
     }
 
     /// The hint after the `SELECT`.

@@ -1121,6 +1121,7 @@ async fn a_result_answered_while_its_kill_hangs_is_read_to_its_end_then_the_sess
         None,
         None,
         false,
+        None,
     ));
     let call = "CALL shop.zz_rows()";
     commands
@@ -1238,6 +1239,7 @@ async fn held_while_its_kill_hangs(close: bool) {
         None,
         None,
         false,
+        None,
     ));
     let select = "SELECT v FROM shop.zz_rows";
     commands
@@ -1418,6 +1420,7 @@ async fn faked_with(tracked: Tracked) -> Faked {
         None,
         None,
         false,
+        None,
     ));
     Faked { server, killer, asked, busy, commands, events, session, written, kills }
 }

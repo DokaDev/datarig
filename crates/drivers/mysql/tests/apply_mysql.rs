@@ -112,6 +112,8 @@ async fn sweep(url: &str) {
 /// `shop.zz_it_apply_<name>_<pid>`, made on a side connection, dropped with the guard.
 struct Table {
     url: String,
+    /// The database: `shop`, unless the test has one of its own.
+    schema: String,
     name: String,
 }
 
@@ -121,7 +123,7 @@ impl Table {
         let name = format!("zz_it_apply_{name}_{}", std::process::id());
         let mut c = side(url).await;
         c.query_drop(format!("DROP TABLE IF EXISTS shop.{name}")).await.unwrap();
-        let t = Table { url: url.to_string(), name };
+        let t = Table { url: url.to_string(), schema: "shop".into(), name };
         for sql in ddl {
             c.query_drop(sql.replace("{t}", &t.q())).await.unwrap();
         }
@@ -130,13 +132,13 @@ impl Table {
     }
 
     fn q(&self) -> String {
-        format!("shop.{}", self.name)
+        format!("{}.{}", self.schema, self.name)
     }
 }
 
 impl Drop for Table {
     fn drop(&mut self) {
-        drop_or_warn(&self.url, &format!("DROP TABLE IF EXISTS shop.{}", self.name));
+        drop_or_warn(&self.url, &format!("DROP TABLE IF EXISTS {}", self.q()));
     }
 }
 
@@ -274,7 +276,7 @@ async fn meta(
         DbEvent::Keys(k) => k.expect("keys"),
         _ => unreachable!(),
     };
-    m.session.send(DbCommand::LoadStructure { schema: "shop".into(), table: t.name.clone() });
+    m.session.send(DbCommand::LoadStructure { schema: t.schema.clone(), table: t.name.clone() });
     let structure = match m.wait(|e| matches!(e, DbEvent::Structure { .. }), 30).await {
         DbEvent::Structure { result, .. } => *result.expect("structure"),
         _ => unreachable!(),
@@ -1821,6 +1823,111 @@ async fn deletes_that_are_not_undone_whole_go_one_by_one() {
         assert_eq!(c.rows(&format!("SELECT COUNT(*) FROM {}", t.q())).await[0][0].as_deref(), Some("0"), "{what}");
         let real = side(&url).await.query_first::<u64, _>(format!("SELECT COUNT(*) FROM {}", t.q())).await.unwrap();
         assert_eq!(real, Some(if what == "temporary" { 60 } else { 0 }), "{what}");
+    }
+}
+
+/// Drops the database and the account `0` of a test on the server of `1`.
+struct Own(String, String);
+
+impl Drop for Own {
+    fn drop(&mut self) {
+        drop_or_warn(&self.1, &format!("DROP DATABASE IF EXISTS {}", self.0));
+        drop_or_warn(&self.1, &format!("DROP USER IF EXISTS '{}'@'%'", self.0));
+    }
+}
+
+/// Of several grants on a database the server uses the most specific one. Where that one is without `TRIGGER`, the
+/// table may have a trigger that the account does not see, and the deletes go one by one, in the order of the rows: a
+/// row that the trigger of another one changed is noticed, and after a failure no other trigger runs. Where it has
+/// `TRIGGER`, its name written with escaped underscores, they go as one.
+#[tokio::test(flavor = "multi_thread")]
+async fn deletes_go_as_one_only_where_the_grant_in_use_shows_triggers() {
+    let Some(url) = url("deletes_go_as_one_only_where_the_grant_in_use_shows_triggers") else { return };
+    let Ok(admin) = std::env::var("DATARIG_TEST_MYSQL_ADMIN_URL") else {
+        let _ = writeln!(std::io::stderr(), "SKIPPED: DATARIG_TEST_MYSQL_ADMIN_URL is unset");
+        return;
+    };
+    let own = Own(format!("zz_it_apply_grant_{}", std::process::id()), admin.clone());
+    let (db, escaped) = (&own.0, own.0.replace('_', "\\_"));
+    let mut a = side(&admin).await;
+    for sql in [
+        format!("CREATE DATABASE {db}"),
+        format!("CREATE USER '{db}'@'%' IDENTIFIED BY 'pw'"),
+        format!("GRANT SELECT, DELETE ON `{escaped}`.* TO '{db}'@'%'"),
+        format!("GRANT SELECT, DELETE, TRIGGER ON `{db}`.* TO '{db}'@'%'"),
+        format!("CREATE TABLE {db}.p (id INT PRIMARY KEY, k INT UNIQUE)"),
+        format!(
+            "CREATE TABLE {db}.t (id INT PRIMARY KEY, k INT, FOREIGN KEY (k) REFERENCES {db}.p (k) ON UPDATE CASCADE)"
+        ),
+        // What the triggers ran for: a table that no rollback undoes.
+        format!("CREATE TABLE {db}.ran (n INT AUTO_INCREMENT PRIMARY KEY, id INT) ENGINE = MyISAM"),
+    ] {
+        a.query_drop(sql).await.unwrap();
+    }
+    let mut d = datarig_core::profile::dsn::parse(&url).expect("a mysql:// URL");
+    (d.user, d.password, d.database) = (db.clone(), Some("pw".into()), db.clone());
+    let mine = datarig_core::profile::dsn::format(&d);
+    let t = Table { url: admin.clone(), schema: db.clone(), name: "t".into() };
+    let ran = format!("INSERT INTO {db}.ran (id) VALUES (OLD.id);");
+    let change = format!("UPDATE {db}.p SET k = 101 WHERE OLD.id = 2;");
+    let fail = "IF OLD.id = 2 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'not two'; END IF;".to_string();
+    let count = |got| ApplyError::Count { got };
+    // The trigger (`None`: none, and the grant in use has `TRIGGER`), the order of the rows, which delete fails and
+    // why, how many were sent, the ids that the triggers ran for, whether the rows stay.
+    type Case<'a> = (Option<&'a [&'a String]>, &'a str, Option<(usize, ApplyError)>, u32, Option<&'a str>, bool);
+    let cases: [Case; 4] = [
+        (Some(&[&change]), "id", Some((2, count(0))), 3, None, true),
+        (Some(&[&ran]), "id DESC", None, 4, Some("4,3,2,1"), false),
+        (Some(&[&ran, &fail]), "id", Some((1, ApplyError::Db(DbError::ApplyKept))), 2, Some("1,2"), true),
+        (None, "id", None, 1, None, false),
+    ];
+    for (trigger, order, fails, sent, ran_for, stay) in cases {
+        for sql in [
+            format!("DROP TRIGGER IF EXISTS {db}.tr"),
+            format!("DELETE FROM {db}.t"),
+            format!("DELETE FROM {db}.p"),
+            format!("DELETE FROM {db}.ran"),
+            format!("INSERT INTO {db}.p VALUES (1, 100)"),
+            format!("INSERT INTO {db}.t VALUES (1, NULL), (2, NULL), (3, 100), (4, NULL)"),
+            match trigger {
+                Some(body) => format!(
+                    "CREATE TRIGGER {db}.tr AFTER DELETE ON {db}.t FOR EACH ROW BEGIN {} END",
+                    body.iter().map(|s| s.as_str()).collect::<String>()
+                ),
+                None => format!("GRANT TRIGGER ON `{escaped}`.* TO '{db}'@'%'"),
+            },
+        ] {
+            a.query_drop(sql).await.unwrap();
+        }
+        let what = format!("{trigger:?} {order}");
+        let mut c = Conn::open(&mine, SessionRole::Query, false).await;
+        let e = Editing::new(&mine, &mut c, &t, &format!("SELECT * FROM {} ORDER BY {order}", t.q())).await;
+        let mut b = EditBatch::new();
+        b.delete(&[0, 1, 2, 3], e.orig());
+        let steps = e.plan(&mut c, &b, &[]).await.steps;
+        let first = steps.iter().position(|s| matches!(s.expect, Expect::Affected(_))).unwrap();
+        // How many `DELETE` the session sent, whichever form it has.
+        let asked = "SHOW SESSION STATUS WHERE Variable_name IN ('Com_delete', 'Com_delete_multi')";
+        let sum = |rows: Vec<Vec<Cell>>| rows.iter().map(|r| r[1].as_deref().unwrap().parse::<u32>().unwrap()).sum();
+        let before: u32 = sum(c.rows(asked).await);
+        let failed = c.apply(steps, ApplyTx::Commit).await.err();
+        let after: u32 = sum(c.rows(asked).await);
+        assert_eq!(failed, fails.map(|(i, why)| ApplyFailure { step: Some(first + i), why }), "{what}");
+        assert_eq!(after - before, sent, "{what}");
+        let left: Option<String> = a
+            .query_first::<Option<String>, _>(format!(
+                "SELECT GROUP_CONCAT(CONCAT(id, IFNULL(k, '')) ORDER BY id) FROM {db}.t"
+            ))
+            .await
+            .unwrap()
+            .flatten();
+        assert_eq!(left.as_deref(), stay.then_some("1,2,3100,4"), "{what}");
+        let ids: Option<String> = a
+            .query_first::<Option<String>, _>(format!("SELECT GROUP_CONCAT(id ORDER BY n) FROM {db}.ran"))
+            .await
+            .unwrap()
+            .flatten();
+        assert_eq!(ids.as_deref(), ran_for, "{what}");
     }
 }
 
