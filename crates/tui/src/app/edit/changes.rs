@@ -56,6 +56,11 @@ impl Checks {
         self.for_revision
     }
 
+    /// A count failed, so how many rows the changes match is not known.
+    pub(super) fn count_failed(&self) -> bool {
+        self.failed.is_some()
+    }
+
     /// Asked again for the changes at `revision`: counts `asked`, nothing answered or chosen.
     pub(super) fn restart(&mut self, revision: u64, asked: Vec<(u64, usize)>) {
         *self = Checks { asked, for_revision: revision, version: self.version + 1, ..Checks::default() };

@@ -113,6 +113,16 @@ pub(super) fn edited_table(rs: &ResultSet) -> String {
     }
 }
 
+/// Whether changes whose session is gone can be copied as SQL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AsSql {
+    Ready,
+    /// Their rows are found by their values, and were not counted before the session ended.
+    NotCounted,
+    /// They have problems, or identical rows to choose among.
+    NotFinal,
+}
+
 impl App {
     /// How tab `t` stands to a transaction: in a block, which one, and whether manual commit
     /// opens one.
@@ -130,6 +140,12 @@ impl App {
             self.overlays.close(OverlayKind::WhichKey);
             self.key_state.clear();
             return self.edit_preview_push(format, bound);
+        }
+        if let Some(lost) = self.apply_lost() {
+            self.overlays.close(OverlayKind::Commands);
+            self.overlays.close(OverlayKind::WhichKey);
+            self.key_state.clear();
+            return self.flash(Notice::new(lost, Level::Info));
         }
         let Some((_, format, bound)) = self.edit_gate() else { return };
         let t = self.tab();
@@ -156,6 +172,60 @@ impl App {
             return;
         }
         self.apply_decide(tab, result, bound, format, false);
+    }
+
+    /// The active tab's shown changes wait, and the session that their rows were read on has ended: that nothing was
+    /// applied, and how to keep them. A new run drops them.
+    pub(super) fn apply_lost(&self) -> Option<Msg> {
+        if self.tabs.is_empty() {
+            return None;
+        }
+        let t = self.tab();
+        let waits = rows_of(t).is_some_and(|rs| !rs.edit.batch.is_empty());
+        (waits && t.exec.session.is_none() && !self.tab_busy(t.id)).then(|| {
+            if rows_of(t).is_some_and(|rs| rs.edit.apply_unknown) {
+                return Label::EditConnectionLostUnknown.into();
+            }
+            let (key, copy) = self.keys_to_copy();
+            match self.changes_as_sql() {
+                AsSql::Ready => Msg::EditConnectionLostPending { key, copy },
+                AsSql::NotCounted => Msg::EditConnectionLostNotCounted { key },
+                AsSql::NotFinal => Msg::EditConnectionLostNotFinal { key },
+            }
+        })
+    }
+
+    /// Whether the active tab's shown changes, whose session is gone, can be copied as SQL.
+    pub(super) fn changes_as_sql(&self) -> AsSql {
+        let failed = rows_of(self.tab()).is_some_and(|rs| rs.edit.checks.count_failed());
+        match self.shown_changes() {
+            Some(m) => match &m.planned {
+                Planned::Ready(_) | Planned::Sent(_) | Planned::Preparing => AsSql::Ready,
+                _ if failed || m.problems.is_empty() => AsSql::NotCounted,
+                _ => AsSql::NotFinal,
+            },
+            None => AsSql::NotFinal,
+        }
+    }
+
+    /// The keys that open the changes and copy them as SQL.
+    pub(super) fn keys_to_copy(&self) -> (String, String) {
+        let key = self.key_for(Action::Edit(EditAction::Preview), Ctx::Grid);
+        (key, self.key_for(Action::Changes(ChangesAction::CopySql), Ctx::Changes))
+    }
+
+    /// The Apply asked about, or waited for, did not happen: as its session ended, when that is why, else `said`.
+    pub(super) fn apply_ended(&mut self, said: Label) {
+        match self.apply_lost() {
+            Some(lost) => {
+                self.guard_answers(match lost {
+                    Msg::Label(Label::EditConnectionLostUnknown) => Label::EditAskLostUnknown,
+                    _ => Label::EditAskLost,
+                });
+                self.flash(Notice::new(lost, Level::Info));
+            }
+            None => self.ask_ended(said),
+        }
     }
 
     /// What the preview opens with when its changes can only be read ([`App::apply_only_read`]): there is no session
@@ -189,7 +259,9 @@ impl App {
         let count = m.problems.iter().filter(|p| !p.choice).count() as u64;
         if count > 0 {
             let first = m.entries.iter().position(|e| matches!(e, ListEntry::Problem(k) if !m.problems[*k].choice));
+            let cut = (waited && rs.edit.checks.count_failed()).then(|| (tab, rs.edit.batch.revision()));
             self.changes_show_problems(first.unwrap_or(0));
+            self.apply_cut = cut;
             let said = Msg::EditAskProblems { count };
             return if waited { self.ask_ended(said) } else { self.flash(Notice::new(said, Level::Info)) };
         }
@@ -446,7 +518,7 @@ impl App {
             AskAction::Csv(_) => return,
         };
         if !self.ask_current(&a) {
-            return self.ask_ended(Label::EditAskMoved);
+            return self.apply_ended(Label::EditAskMoved);
         }
         let tx = match self.tabs.get(a.tab) {
             Some(t) if self.manual_commit(a.tab) => ApplyTx::Keep { idle_timeout: self.manual_idle_timeout(t) },
@@ -471,7 +543,7 @@ impl App {
             && !self.ask_current(a)
         {
             self.ask = None;
-            self.ask_ended(Label::EditAskMoved);
+            self.apply_ended(Label::EditAskMoved);
         }
         if let Some(StatusAsk { action: AskAction::Paste(a), .. }) = &self.ask
             && !self.paste_current(a)
@@ -496,10 +568,22 @@ impl App {
             self.ask = None;
             self.ask_ended(said);
         }
+        // A count's failure is told before the loss of the connection that made it fail.
+        if let Some((tab, revision)) = self.apply_cut {
+            let shown = !self.tabs.is_empty()
+                && self.tab().id == tab
+                && rows_of(self.tab()).is_some_and(|rs| rs.edit.batch.revision() == revision);
+            if !shown {
+                self.apply_cut = None;
+            } else if self.tab().exec.session.is_none() {
+                self.apply_cut = None;
+                return self.apply_ended(Label::EditAskCancelled);
+            }
+        }
         let Some(w) = &self.apply_wait else { return };
         if !self.wait_current(w) {
             self.apply_wait = None;
-            return self.ask_ended(Label::EditAskCancelled);
+            return self.apply_ended(Label::EditAskCancelled);
         }
         // One format per Apply: what it decides and what the Changes tab shows are in it.
         if self.tab_edit_format(w.tab) != Some(w.format) {

@@ -732,6 +732,20 @@ fn changes_left_by_a_session_that_is_gone_are_copied_as_the_message_says() {
     assert_eq!(said(&mut h), Some(Label::EditConnectionChanged.into()));
 }
 
+/// Changes that can't be copied are not said to be: their rows were not counted before the session was gone.
+#[test]
+fn changes_not_counted_are_not_said_to_be_copied() {
+    let mut h = by_values(Lang::En);
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    type_cell(&mut h, "z@x");
+    h.app.tab_mut().exec.generation += 1;
+    h.command("apply");
+    assert_eq!(said(&mut h), Some(Msg::EditConnectionChangedNoCopy { key: "Space d p".into() }));
+    h.keys(" dp");
+    h.keys("c");
+    assert_eq!(clip.last(), None);
+}
+
 /// Rows found by their values are counted on the session that read them: once it is gone, the copy does not say that
 /// they are still being counted. Counted before, they are copied.
 #[test]

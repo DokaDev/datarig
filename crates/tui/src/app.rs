@@ -571,6 +571,9 @@ pub struct App {
     pub ask: Option<edit::StatusAsk>,
     /// An Apply waiting for the counts of its rows found by their values.
     pub apply_wait: Option<edit::ApplyWait>,
+    /// An Apply that waited ended as a count failed, in this tab with its changes at this revision: when the tab's
+    /// connection turns out to have ended, that is why, and is said.
+    pub(in crate::app) apply_cut: Option<(TabId, u64)>,
     /// A question (or a waiting Apply) ended without its answer: until when its answer keys are
     /// ignored, and what it said.
     pub(crate) ask_gone: Option<(Instant, Msg)>,
@@ -947,6 +950,7 @@ impl App {
             changes_body: None,
             ask: None,
             apply_wait: None,
+            apply_cut: None,
             ask_gone: None,
             last_status: None,
             paste_in: None,

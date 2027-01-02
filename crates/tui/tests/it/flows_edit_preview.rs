@@ -2794,7 +2794,8 @@ fn a_y_as_the_dialog_closes_for_a_session_lost_is_ignored() {
     h.command("apply");
     a_y_as_it_closes_is_ignored(h, "session lost", |h| {
         h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
-        Label::EditPreviewClosed.into()
+        assert!(matches!(said(h), Some(Msg::EditConnectionLostPending { .. })));
+        Label::EditAskLost.into()
     });
 }
 

@@ -890,9 +890,12 @@ impl App {
             let why = match rs.edit.batch.is_empty() {
                 true => Notice::new(Label::EditConnectionChanged, Level::Info),
                 false => {
-                    let key = self.key_for(Action::Edit(EditAction::Preview), Ctx::Grid);
-                    let copy = self.key_for(Action::Changes(ChangesAction::CopySql), Ctx::Changes);
-                    Notice::new(Msg::EditConnectionChangedPending { key, copy }, Level::Info)
+                    let (key, copy) = self.keys_to_copy();
+                    let msg = match self.changes_as_sql() {
+                        ask::AsSql::Ready => Msg::EditConnectionChangedPending { key, copy },
+                        _ => Msg::EditConnectionChangedNoCopy { key },
+                    };
+                    Notice::new(msg, Level::Info)
                 }
             };
             return off(Label::MenuOffRunAgain, why);

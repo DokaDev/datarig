@@ -346,8 +346,14 @@ impl App {
 
     fn show_notice(&mut self, m: Notice, mut shorter: Vec<Msg>) {
         // Said from many places, and it names keys that a narrow bar would cut.
-        if let Msg::EditConnectionChangedPending { key, copy } = &m.msg {
+        if let Msg::EditConnectionChangedPending { key, copy } | Msg::EditConnectionLostPending { key, copy } = &m.msg {
             shorter = vec![Msg::EditConnectionChangedPendingShort { key: key.clone(), copy: copy.clone() }];
+        }
+        if let Msg::EditConnectionLostNotCounted { .. } | Msg::EditConnectionLostNotFinal { .. } = &m.msg {
+            shorter = vec![Label::EditAskLost.into()];
+        }
+        if m.msg == Label::EditConnectionLostUnknown.into() {
+            shorter = vec![Label::EditAskLostUnknown.into()];
         }
         self.transient_shorter = (!shorter.is_empty()).then(|| (m.msg.clone(), shorter));
         self.transient_over = self.status.clone();

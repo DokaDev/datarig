@@ -17,6 +17,11 @@
 "edit.connection_changed" = "The connection changed since these rows were read; run the query again"
 "edit.connection_changed_pending" = "Connection changed: copy the changes as SQL ({key}, then {copy}), then run the query again"
 "edit.connection_changed_pending_short" = "Copy the changes first: {key}, then {copy}"
+"edit.connection_lost_pending" = "This tab's connection has ended: nothing was applied, and the changes stay. Copy them as SQL: {key}, then {copy}"
+"edit.connection_lost_not_counted" = "This tab's connection has ended: nothing was applied, and the changes stay. They can't be copied as SQL, as their rows could only be counted on that connection. {key} shows them"
+"edit.connection_lost_not_final" = "This tab's connection has ended: nothing was applied, and the changes stay. They can't be copied as SQL as they are. {key} shows why"
+"edit.connection_lost_unknown" = "This tab's connection has ended: this Apply sent nothing, but the one before it may have changed the table. Check the data"
+"edit.connection_changed_no_copy" = "Connection changed: these changes can't be applied or copied as SQL any more. {key} shows them; running the query again drops them"
 "edit.why.not_connected" = "the tab's connection is not open"
 "edit.why.explorer_gone" = "the explorer's session reads the table's details first, and it has ended: connect it again (Enter in the explorer)"
 "edit.why.read_only" = "the connection's environment is read-only"
@@ -245,6 +250,8 @@
 "edit.ask.cancelled" = "Apply cancelled; the changes are still pending"
 "edit.ask.format_changed" = "The edit format changed while the rows were counted; apply again"
 "edit.ask.moved" = "Apply cancelled: the changes changed"
+"edit.ask.lost" = "This tab's connection has ended; nothing was applied"
+"edit.ask.lost_unknown" = "This tab's connection has ended; the last Apply may have changed the table"
 "edit.ask.ignored" = "{said} · {key} ignored"
 "edit.ask.checking" = { one = "Checking {count} row…", other = "Checking {count} rows…" }
 "edit.ask.preparing" = { one = "Preparing {count} change… · any key cancels", other = "Preparing {count} changes… · any key cancels" }

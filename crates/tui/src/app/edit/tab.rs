@@ -193,10 +193,13 @@ impl App {
     /// they are not final (problems, rows still to be counted).
     fn changes_copy(&mut self) {
         let Some(m) = self.shown_changes() else { return };
+        let cut = self.edit_session_gone() && rows_of(self.tab()).is_some_and(|rs| rs.edit.checks.count_failed());
         let n = match &m.planned {
             Planned::Ready(plan) => return self.copy_steps(&plan.steps),
             Planned::Sent(steps) => return self.copy_steps(steps),
             Planned::Preparing => return self.flash(Notice::new(Label::ChangesCopyPreparing, Level::Info)),
+            // The session ended as it counted them.
+            _ if cut => 0,
             _ => m.problems.len() as u64,
         };
         let msg = match (n, self.edit_check()) {

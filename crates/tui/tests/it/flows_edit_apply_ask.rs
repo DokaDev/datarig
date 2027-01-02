@@ -1059,3 +1059,124 @@ fn the_changes_tab_while_the_statements_are_prepared() {
     let more = std::iter::from_fn(|| rx.try_recv().ok()).any(|ev| matches!(ev, AppEvent::EditsWritten { .. }));
     assert!(!more, "written once");
 }
+
+/// The tab's session ended while changes wait: an Apply asked for then, one asked about and one that waits for its
+/// counts say that, and how to keep the changes; never that the changes moved. They stay, and nothing is sent. The keys
+/// that copy them are named exactly when they do.
+#[test]
+fn an_apply_whose_session_ended_says_so_and_how_to_keep_the_changes() {
+    let keep = Msg::EditConnectionLostPending { key: "Space d p".into(), copy: "c".into() };
+    let not_counted = Msg::EditConnectionLostNotCounted { key: "Space d p".into() };
+    for (keyed, when, want) in [
+        (true, "before", &keep),
+        (true, "asked", &keep),
+        (false, "before", &not_counted),
+        (false, "counting", &not_counted),
+        // As it comes: the count's failure, then the loss that made it fail.
+        (false, "count failed", &not_counted),
+        (false, "asked", &keep),
+    ] {
+        let what = format!("keyed: {keyed}, {when}");
+        let mut h = if keyed { ready(Lang::En) } else { by_values(Lang::En) };
+        let clip = FakeClipboard::attach(&mut h, false, &[]);
+        type_cell(&mut h, "z@x");
+        h.sent();
+        if when != "before" {
+            h.command("apply");
+        }
+        let asked_for = counts(&mut h);
+        assert_eq!(asked_for.is_empty(), keyed || when == "before", "{what}");
+        for (id, _) in asked_for {
+            match when {
+                "asked" => h.db(DbEvent::Counted { id, result: Ok(1), snapshot: false }),
+                "count failed" => h.db(DbEvent::Counted { id, result: Err(DbError::Closed), snapshot: false }),
+                _ => {}
+            }
+        }
+        assert_eq!(asked(&h).is_some(), when == "asked", "{what}");
+        assert_eq!(h.app.apply_wait.is_some(), when == "counting", "{what}");
+        h.sent();
+        h.app.transient = None;
+        h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+        if when == "before" {
+            h.app.transient = None;
+            h.command("apply");
+        }
+        assert!(asked(&h).is_none() && h.app.apply_wait.is_none(), "{what}");
+        assert_eq!(said(&mut h).as_ref(), Some(want), "{what}");
+        assert_eq!(edits_mut(&mut h).batch.counts().total(), 1, "{what}");
+        // A `y` for the question that went does nothing, and says why.
+        if when != "before" {
+            h.keys("y");
+            let text = said(&mut h).map(|m| h.app.i18n.msg(&m).to_string()).unwrap_or_default();
+            assert_eq!(text, "This tab's connection has ended; nothing was applied \u{b7} y ignored", "{what}");
+        }
+        assert!(applies(&mut h).is_none(), "{what}");
+        assert_eq!(edits_mut(&mut h).batch.counts().total(), 1, "{what}");
+        // The keys copy them when they are named, and say why they don't when not.
+        h.advance(Duration::from_secs(2));
+        h.app.transient = None;
+        h.keys(" dp");
+        h.keys("c");
+        let copied = clip.last();
+        if want == &keep {
+            assert!(copied.is_some_and(|c| c.contains("UPDATE") && c.contains("z@x")), "{what}");
+        } else {
+            assert_eq!(copied, None, "{what}");
+            assert_eq!(said(&mut h), Some(Label::ChangesCopyNotCountable.into()), "{what}");
+        }
+        // A bar too narrow for the whole of it still says the most of it.
+        h.app.transient = None;
+        h.command("apply");
+        let short = if want == &keep { "Space d p, then c" } else { "connection has ended; nothing was applied" };
+        assert!(h.status(80, 24).contains(short), "{what}: {}", h.status(80, 24));
+    }
+}
+
+/// The result of an Apply before is not known, and the session ends under the next one: that nothing was applied is
+/// not said, as the one before it may have been.
+#[test]
+fn an_apply_lost_after_one_that_is_not_known_does_not_say_that_nothing_was_applied() {
+    for failed in [false, true] {
+        let (mut h, id) = waiting(by_values(Lang::En));
+        edits_mut(&mut h).apply_unknown = true;
+        if failed {
+            h.db(DbEvent::Counted { id, result: Err(DbError::Closed), snapshot: false });
+        }
+        h.app.transient = None;
+        h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+        assert_eq!(said(&mut h), Some(Label::EditConnectionLostUnknown.into()), "count failed: {failed}");
+        h.keys("y");
+        let text = said(&mut h).map(|m| h.app.i18n.msg(&m).to_string()).unwrap_or_default();
+        let want = "This tab's connection has ended; the last Apply may have changed the table \u{b7} y ignored";
+        assert_eq!(text, want, "count failed: {failed}");
+        assert!(applies(&mut h).is_none());
+    }
+}
+
+/// The same once the tab is on another database: the preview that shows such changes is not for it.
+#[test]
+fn an_apply_not_known_is_not_said_to_be_nothing_after_the_database_changed() {
+    let mut h = ready(Lang::En);
+    type_cell(&mut h, "z@x");
+    edits_mut(&mut h).apply_unknown = true;
+    h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+    h.app.tab_mut().binding += 1;
+    h.app.transient = None;
+    h.command("apply");
+    assert!(h.app.overlays.top().is_none());
+    assert_eq!(said(&mut h), Some(Label::EditConnectionLostUnknown.into()));
+    assert!(applies(&mut h).is_none());
+}
+
+/// A count fails and the session stays: that is what is said, also after an edit and a loss later.
+#[test]
+fn a_count_that_failed_alone_is_not_taken_for_a_loss() {
+    let (mut h, id) = waiting(by_values(Lang::En));
+    h.db(DbEvent::Counted { id, result: Err(DbError::Server("no".into())), snapshot: false });
+    assert!(matches!(said(&mut h), Some(Msg::EditAskProblems { .. })));
+    edits_mut(&mut h).batch.discard();
+    h.app.transient = None;
+    h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+    assert!(!matches!(said(&mut h), Some(Msg::EditConnectionLostNotCounted { .. })));
+}
