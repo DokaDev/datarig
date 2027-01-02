@@ -6,6 +6,7 @@
 "migrate.done" = "Config file upgraded to format 2; the old file is kept as {path}"
 "migrate.partial" = "Some passwords could not be moved in the keychain ({error}); datarig tries again at the next launch"
 "migrate.conflict" = "The keychain already has a different password for {names}; both were kept"
+"migrate.beside" = "Another password is stored for {names} than the config file has; both were kept. Connect, and datarig asks which one stays"
 "migrate.title" = "Keychain"
 "migrate.running" = "Moving saved passwords to the system keychain… (your OS may ask for permission)"
 "name.new_folder" = "New folder"

@@ -239,6 +239,10 @@ async fn run_session(
     // What the server is, first: every step of opening the session that can fail is behind it.
     let _ = events.send(DbEvent::Server(facts.clone()));
     let _ = events.send(DbEvent::Encryption(encryption));
+    // An account without a password refuses one.
+    if role == SessionRole::Meta && target.has_password() {
+        let _ = events.send(DbEvent::PasswordAsked);
+    }
     // A metadata or monitor session whose read-only the server did not keep, with its values.
     if let Some(detail) = read_only_unconfirmed {
         let _ = events.send(DbEvent::ReadOnlyUnconfirmed(detail));

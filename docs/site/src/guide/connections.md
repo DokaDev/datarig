@@ -71,7 +71,12 @@ Passwords are never written to the config file. Each profile picks a source with
 - `[secrets] default_source` (or `:set secrets.default_source=prompt`) picks the source new
   profiles start with; `auto`, the default, is the keychain when it works.
 - A plaintext `password` found in an older config file is moved to the profile's store at
-  launch and removed from the file.
+  launch and removed from the file. When the store has another one for that connection, both stay at
+  first. datarig uses the one in the file, and once the server took it, asks which one stays: `y`
+  puts it in the store, where the other one is then gone for good, and takes it out of the file.
+  `Enter` keeps both, and datarig asks again after the next start. It does not ask when the server
+  let you in without a password. If another program writes or reads the password in the file, keep
+  both, or use `password_source = "command"`.
 - `DATARIG_SECRET_STORE=memory` keeps every password in memory only, for this run; it replaces
   both the keychain and the secrets file.
 

@@ -243,6 +243,7 @@ impl App {
         let text = self.event_error_text(&ev);
         match ev {
             DbEvent::Encryption(e) => self.conns.entry(id).encryption = Some(e),
+            DbEvent::PasswordAsked => self.conns.entry(id).password_asked = true,
             DbEvent::ReadOnlyUnconfirmed(detail) => {
                 self.log_read_only_unconfirmed(SessionRole::Meta, &detail);
                 self.conns.entry(id).read_only_unconfirmed = Some(detail);

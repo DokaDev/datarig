@@ -692,6 +692,9 @@ async fn run_session(
         text
     });
     let _ = events.send(DbEvent::Encryption(tls.encryption()));
+    if role == SessionRole::Meta && client.password_asked() {
+        let _ = events.send(DbEvent::PasswordAsked);
+    }
     let _ = events.send(DbEvent::Connected);
     match read_only {
         OpenVerdict::Open | OpenVerdict::Refused(_) => {}

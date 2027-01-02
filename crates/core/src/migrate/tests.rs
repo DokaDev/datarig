@@ -167,7 +167,7 @@ fn an_existing_id_entry_is_never_overwritten() {
     assert_eq!(store.get("b").unwrap().as_deref(), Some("old-b"));
     assert_eq!(store.get(&b).unwrap().as_deref(), Some("newer-b"), "not overwritten");
     // b's plaintext differs from its id entry too: it stays in the file.
-    assert_eq!(r.conflicts, ["b", "b"]);
+    assert_eq!((r.conflicts, r.beside), (vec!["b".to_string()], vec!["b".to_string()]));
     assert!(std::fs::read_to_string(&path).unwrap().contains("plain-b"));
     assert!(store.sets.lock().unwrap().is_empty(), "no write at all");
     assert_eq!((r.keychain, r.version), (Keychain::Done, 2));

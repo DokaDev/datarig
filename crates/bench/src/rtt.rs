@@ -106,6 +106,8 @@ impl WiredSession {
                 DbEvent::Language(_) => {}
                 // A PostgreSQL session says its date settings as the server reported them.
                 DbEvent::TextStyle(_) => {}
+                // The server asked for the password and took it: the app may have a question for the user then.
+                DbEvent::PasswordAsked => {}
                 DbEvent::Connected => return Ok(()),
                 ev => return Err(format!("connect: {ev:?}")),
             }

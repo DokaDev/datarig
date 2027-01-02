@@ -636,6 +636,9 @@ impl App {
                 if action == ConfirmAction::ChangeSource {
                     self.source_change_answered(false);
                 }
+                if action == ConfirmAction::PasswordChoice {
+                    self.password_chosen(false);
+                }
                 if action == ConfirmAction::Copy {
                     self.pending_copy = None;
                 }
@@ -727,6 +730,7 @@ impl App {
             ConfirmAction::DeleteSession(id) => self.delete_session(id),
             ConfirmAction::ExplainAgain => self.explain_as_plan_confirmed(),
             ConfirmAction::KeychainSecurityTool => self.keychain_access_changed(KeychainAccess::SecurityTool),
+            ConfirmAction::PasswordChoice => self.password_chosen(true),
             ConfirmAction::ExportStart => self.export_answered(true, false),
             ConfirmAction::ExportReplace => self.export_answered(true, true),
             ConfirmAction::TablesReplace => self.tables_replace_answered(true),

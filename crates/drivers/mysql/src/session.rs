@@ -53,6 +53,11 @@ pub(crate) struct Target {
 }
 
 impl Target {
+    /// The login sends a password.
+    pub(crate) fn has_password(&self) -> bool {
+        !self.password.is_empty()
+    }
+
     /// The target of `cfg`, with its server public key file read.
     pub(crate) fn of(cfg: &ConnectionConfig) -> Result<Self, DbError> {
         let settings = |why: String| DbError::Settings(Fault::other(why));

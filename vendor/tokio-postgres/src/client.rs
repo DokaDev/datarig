@@ -195,6 +195,8 @@ pub struct Client {
     ssl_negotiation: SslNegotiation,
     process_id: i32,
     secret_key: i32,
+    // datarig: see `Client::password_asked`.
+    password_asked: bool,
 }
 
 impl Client {
@@ -204,6 +206,7 @@ impl Client {
         ssl_negotiation: SslNegotiation,
         process_id: i32,
         secret_key: i32,
+        password_asked: bool,
     ) -> Client {
         Client {
             inner: Arc::new(InnerClient {
@@ -217,6 +220,7 @@ impl Client {
             ssl_negotiation,
             process_id,
             secret_key,
+            password_asked,
         }
     }
 
@@ -823,6 +827,12 @@ impl Client {
     /// attributes.
     pub fn build_transaction(&mut self) -> TransactionBuilder<'_> {
         TransactionBuilder::new(self)
+    }
+
+    /// datarig: whether the server asked for the password at the login. One that let the user in without it
+    /// (`trust`, `peer`, a certificate) has not said that the password is right.
+    pub fn password_asked(&self) -> bool {
+        self.password_asked
     }
 
     /// datarig: the process id the server gave in its `BackendKeyData` at startup. A pooler

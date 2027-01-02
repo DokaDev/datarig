@@ -780,6 +780,7 @@ async fn the_metadata_session_reads_the_databases_and_the_catalog() {
     let mut c = Conn::start(&url, SessionRole::Meta, false, "metaread");
     let DbEvent::Server(facts) = c.next(15).await else { panic!("what the server is, first") };
     assert!(matches!(c.next(15).await, DbEvent::Encryption(_)), "how its traffic goes, second");
+    assert!(matches!(c.next(15).await, DbEvent::PasswordAsked), "the login was checked");
     let lang = c.next(15).await;
     assert!(matches!(lang, DbEvent::Language(Language::Sql(Dialect::MySql(_) | Dialect::MariaDb(_)))), "{lang:?}");
     assert!(matches!(c.next(15).await, DbEvent::Connected));

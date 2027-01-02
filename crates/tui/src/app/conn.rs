@@ -329,6 +329,8 @@ pub struct ProfileConn {
     /// How the current attempt's metadata session's traffic goes (`DbEvent::Encryption`, sent
     /// right before `Connected`); `None` until it says.
     pub encryption: Option<datarig_core::tls::Encryption>,
+    /// The server asked the current attempt for its password, and took it (`DbEvent::PasswordAsked`).
+    pub(super) password_asked: bool,
     /// The current metadata session opened although the server did not keep it read-only
     /// (`DbEvent::ReadOnlyUnconfirmed`): what the server reported and answered, for the session
     /// view. Cleared when that session ends or another attempt starts.
@@ -394,6 +396,7 @@ impl ProfileConn {
             explain: None,
             edit: None,
             encryption: None,
+            password_asked: false,
             read_only_unconfirmed: None,
             used: None,
             idle_closed: None,

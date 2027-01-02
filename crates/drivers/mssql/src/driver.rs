@@ -173,6 +173,10 @@ async fn run_session(
     // What the server is, first: every step of opening the session that can fail is behind it.
     let _ = events.send(DbEvent::Server(Arc::new(facts)));
     let _ = events.send(DbEvent::Encryption(encryption));
+    // A SQL Server login is always checked.
+    if role == SessionRole::Meta && !target.password.is_empty() {
+        let _ = events.send(DbEvent::PasswordAsked);
+    }
     let _ = events.send(DbEvent::Connected);
     if let Some((database, schemas)) = context {
         let _ = events.send(DbEvent::Context { database, schemas });

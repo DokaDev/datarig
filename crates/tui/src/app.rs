@@ -77,6 +77,7 @@ pub mod pages;
 pub mod paging;
 pub mod pane;
 mod password;
+mod password_choice;
 pub mod peek;
 mod persist;
 pub mod picker;
@@ -711,6 +712,8 @@ pub struct App {
     sqlite_waits_told: bool,
     /// The offer waits for the connect to finish and the dialogs to close.
     keychain_offer_due: bool,
+    /// The passwords of the config file that may take the place of stored ones.
+    choices: password_choice::Choices,
     /// Writing the keychain offer's state file failed once: not tried again this session.
     keychain_state_unwritable: bool,
     /// Password typed at the prompt of a `prompt` profile, used by the next attempt only.
@@ -1018,6 +1021,7 @@ impl App {
             keychain_seen: Default::default(),
             sqlite_waits_told: false,
             keychain_offer_due: false,
+            choices: Default::default(),
             keychain_state_unwritable: false,
             prompted: None,
             prompt_queue: VecDeque::new(),
@@ -1529,6 +1533,7 @@ impl App {
         self.next_host_key();
         self.next_secret_wait();
         self.next_db_prompt();
+        self.next_password_choice();
         // One opened: a frame shows it, whatever the event was.
         if self.overlays.iter().count() > before {
             self.idle_event = false;
