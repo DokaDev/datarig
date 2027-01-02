@@ -113,6 +113,16 @@ pub(super) fn edited_table(rs: &ResultSet) -> String {
     }
 }
 
+/// Whether changes whose session is gone can be copied as SQL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AsSql {
+    Ready,
+    /// Their rows are found by their values, and were not counted before the session ended.
+    NotCounted,
+    /// They have problems, or identical rows to choose among.
+    NotFinal,
+}
+
 impl App {
     /// How tab `t` stands to a transaction: in a block, which one, and whether manual commit
     /// opens one.
@@ -173,9 +183,29 @@ impl App {
         let t = self.tab();
         let waits = rows_of(t).is_some_and(|rs| !rs.edit.batch.is_empty());
         (waits && t.exec.session.is_none() && !self.tab_busy(t.id)).then(|| {
+            if rows_of(t).is_some_and(|rs| rs.edit.apply_unknown) {
+                return Label::EditConnectionLostUnknown.into();
+            }
             let (key, copy) = self.keys_to_copy();
-            Msg::EditConnectionLostPending { key, copy }
+            match self.changes_as_sql() {
+                AsSql::Ready => Msg::EditConnectionLostPending { key, copy },
+                AsSql::NotCounted => Msg::EditConnectionLostNotCounted { key },
+                AsSql::NotFinal => Msg::EditConnectionLostNotFinal { key },
+            }
         })
+    }
+
+    /// Whether the active tab's shown changes, whose session is gone, can be copied as SQL.
+    pub(super) fn changes_as_sql(&self) -> AsSql {
+        let failed = rows_of(self.tab()).is_some_and(|rs| rs.edit.checks.count_failed());
+        match self.shown_changes() {
+            Some(m) => match &m.planned {
+                Planned::Ready(_) | Planned::Sent(_) | Planned::Preparing => AsSql::Ready,
+                _ if failed || m.problems.is_empty() => AsSql::NotCounted,
+                _ => AsSql::NotFinal,
+            },
+            None => AsSql::NotFinal,
+        }
     }
 
     /// The keys that open the changes and copy them as SQL.
@@ -188,7 +218,10 @@ impl App {
     pub(super) fn apply_ended(&mut self, said: Label) {
         match self.apply_lost() {
             Some(lost) => {
-                self.guard_answers(Label::EditAskLost);
+                self.guard_answers(match lost {
+                    Msg::Label(Label::EditConnectionLostUnknown) => Label::EditAskLostUnknown,
+                    _ => Label::EditAskLost,
+                });
                 self.flash(Notice::new(lost, Level::Info));
             }
             None => self.ask_ended(said),
@@ -226,7 +259,9 @@ impl App {
         let count = m.problems.iter().filter(|p| !p.choice).count() as u64;
         if count > 0 {
             let first = m.entries.iter().position(|e| matches!(e, ListEntry::Problem(k) if !m.problems[*k].choice));
+            let cut = (waited && rs.edit.checks.count_failed()).then(|| (tab, rs.edit.batch.revision()));
             self.changes_show_problems(first.unwrap_or(0));
+            self.apply_cut = cut;
             let said = Msg::EditAskProblems { count };
             return if waited { self.ask_ended(said) } else { self.flash(Notice::new(said, Level::Info)) };
         }
@@ -532,6 +567,18 @@ impl App {
             let said = self.monitor_ask_moved(a);
             self.ask = None;
             self.ask_ended(said);
+        }
+        // A count's failure is told before the loss of the connection that made it fail.
+        if let Some((tab, revision)) = self.apply_cut {
+            let shown = !self.tabs.is_empty()
+                && self.tab().id == tab
+                && rows_of(self.tab()).is_some_and(|rs| rs.edit.batch.revision() == revision);
+            if !shown {
+                self.apply_cut = None;
+            } else if self.tab().exec.session.is_none() {
+                self.apply_cut = None;
+                return self.apply_ended(Label::EditAskCancelled);
+            }
         }
         let Some(w) = &self.apply_wait else { return };
         if !self.wait_current(w) {

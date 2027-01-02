@@ -891,7 +891,11 @@ impl App {
                 true => Notice::new(Label::EditConnectionChanged, Level::Info),
                 false => {
                     let (key, copy) = self.keys_to_copy();
-                    Notice::new(Msg::EditConnectionChangedPending { key, copy }, Level::Info)
+                    let msg = match self.changes_as_sql() {
+                        ask::AsSql::Ready => Msg::EditConnectionChangedPending { key, copy },
+                        _ => Msg::EditConnectionChangedNoCopy { key },
+                    };
+                    Notice::new(msg, Level::Info)
                 }
             };
             return off(Label::MenuOffRunAgain, why);

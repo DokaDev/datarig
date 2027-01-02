@@ -772,6 +772,11 @@ When the tab's connection was lost, an Apply says so, also while it asks or coun
 nothing was applied, and the changes stay. Copy them as SQL: Space d p, then c". Do that before you run the query again,
 which drops them.
 
+- Rows that are found by their values are counted on that connection. When it ended before that was done, the SQL is not
+  final and can't be copied, and the message says so. `Space d p` still shows the changes.
+- When the Apply before it may have changed the table, as its result was not known or a part of it was kept, the message
+  says that instead: this Apply sent nothing, but the one before it may have changed the table. Check the data.
+
 When a question on the status line (this one, a paste of many rows, CSV or one column) or the
 wait for the counts ends without its answer, cancelled by a key or dropped because something
 moved, the keys that answer questions (`y`, `n`, `c`, `1`, on a Korean layout too) do nothing in
