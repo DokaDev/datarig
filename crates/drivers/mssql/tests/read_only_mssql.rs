@@ -189,8 +189,9 @@ async fn with_login(test: &str, body: impl AsyncFnOnce(&str, &Names, &str)) {
 }
 
 /// Why a read-only session of `url` does not open, the query and the metadata session alike:
-/// the fact that refused it, as the error's log line says it.
-async fn refused(url: &str) -> String {
+/// a fact that refused each, as the error's log line says it. Where several do (a role gives many
+/// permissions), the server may put another one first each time.
+async fn refused(url: &str) -> Vec<String> {
     let mut said = Vec::new();
     for role in [SessionRole::Query, SessionRole::Meta] {
         match open(url, role, true).await {
@@ -202,8 +203,7 @@ async fn refused(url: &str) -> String {
             }
         }
     }
-    assert_eq!(said[0], said[1], "the same fact for both sessions");
-    said.remove(0)
+    said
 }
 
 /// A login with `db_datareader` alone (and what the server gives every login: `public`, `guest`
@@ -292,7 +292,7 @@ async fn each_permission_that_writes_refuses_a_read_only_session() {
         for (what, give, take, said) in cases {
             admin(&in_db, &give).await;
             let why = refused(url).await;
-            assert!(why.contains(&said) && why.contains(&n.db), "{what}: {why}");
+            assert!(why.iter().all(|w| w.contains(&said) && w.contains(&n.db)), "{what}: {why:?}");
             admin(&in_db, &take).await;
         }
         let server_cases: Vec<(&str, Vec<String>, Vec<String>, String)> = vec![
@@ -343,7 +343,7 @@ async fn each_permission_that_writes_refuses_a_read_only_session() {
         for (what, give, take, said) in server_cases {
             admin(admin_url, &give).await;
             let why = refused(url).await;
-            assert!(why.contains(&said), "{what}: {why}");
+            assert!(why.iter().all(|w| w.contains(&said)), "{what}: {why:?}");
             admin(admin_url, &take).await;
         }
         // Everything taken back: it opens again.
