@@ -156,6 +156,27 @@ that is rolled back (inside your open transaction, rolled back to a savepoint). 
 An identity value or a sequence number a measured write took is not given back.
 [Query plans](plans.md#sql-server) says how the plan is read.
 
+## A long rollback
+
+After `Ctrl+C`, SQL Server undoes what the statement changed. That can take as long as the changes took, and
+it says nothing until it is done. datarig never ends that wait by itself. After a few seconds the status bar
+says: "Cancelling… the server may still be undoing changes: 42s · Ctrl+C again closes the connection". A
+server that hangs looks the same, so datarig cannot say more than "may".
+
+The rollback after `Space e a` is waited for in the same way ("Undoing the measured statement"), and then the
+plan is shown. Nothing stops a rollback: the first `Ctrl+C` says so, the second closes the connection.
+
+You can leave at any time, with `Ctrl+C` again, by closing the tab, by disconnecting or by quitting datarig.
+With an open transaction `Ctrl+C` asks first. The server goes on until everything is undone, and rows may
+stay locked until then.
+
+To look whether the server still works on it, open the [server monitor](monitoring.md#sql-server) in another
+tab. It needs the right to see the server's state. The session is in its list, with what it runs, and the
+Locks view shows who waits for it.
+
+A plain read outside a transaction has nothing to undo: there datarig gives up after 30 seconds without a
+word from the server.
+
 ## Editing rows
 
 A result's rows are edited as on the other engines ([Editing data](editing.md)), with these

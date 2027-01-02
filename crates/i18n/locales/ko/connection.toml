@@ -37,6 +37,7 @@
 "conn.disconnected_file_tx" = "{name} 연결을 끊었습니다. 열려 있던 트랜잭션은 롤백됩니다"
 "conn.disconnected_commit" = "커밋이 진행 중이었을 수 있는 상태에서 {name} 연결을 끊었습니다. 커밋됐는지 알 수 없으니 데이터를 확인하세요"
 "conn.disconnected_query" = "{name} 연결을 끊었습니다. datarig가 실행 중인 쿼리 취소 요청을 보냈습니다"
+"conn.disconnected_undoing" = "{name} 연결을 끊었습니다. 서버가 아직 변경을 되돌리는 중일 수 있습니다. 서버는 끝까지 되돌리며, 그때까지 행이 잠겨 있을 수 있습니다"
 "conn.disconnected_queued" = "{name} 연결을 끊었습니다. 연결을 기다리던 SQL 문은 버렸습니다"
 "conn.still_closing" = "{name} 파일을 아직 닫는 중입니다"
 "conn.still_closing_tx" = "{name} 파일을 아직 닫는 중입니다. 열려 있던 트랜잭션을 롤백하고 있습니다"

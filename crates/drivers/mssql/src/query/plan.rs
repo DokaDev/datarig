@@ -32,8 +32,7 @@ use std::time::{Duration, Instant};
 /// The savepoint a measured statement is rolled back to inside the user's transaction.
 const SAVEPOINT: &str = "datarig_analyze";
 
-/// How long the end of the action (the option off, the rollback) may take before the session is
-/// given up.
+/// How long the end of the action may take before the session is given up, where nothing is rolled back.
 const END_WAIT: Duration = Duration::from_secs(30);
 
 /// How a measured statement is undone: a transaction of the driver's own, or a savepoint of the
@@ -96,6 +95,7 @@ pub(super) async fn run(s: &mut Served, id: u64, index: usize, last: bool, req: 
         s.io.send(DbEvent::Failed { id, error: DbError::PlanRefused(r), cancelled: false });
         return Ran::Stop(Next::Wait);
     }
+    s.io.may_change = req.analyze && !super::plain_read(req.statement);
     s.textsize_before(req.statement);
     let undo = req.analyze.then(|| if s.tx_open() { Undo::Savepoint } else { Undo::Transaction });
     if let Some(u) = undo
@@ -117,14 +117,13 @@ pub(super) async fn run(s: &mut Served, id: u64, index: usize, last: bool, req: 
     }
     // `SHOWPLAN_XML OFF` alone in its batch (the server takes it no other way); `STATISTICS XML
     // OFF` with the rollback.
-    let end = match undo {
-        None => format!("SET {option} OFF"),
-        Some(u) => format!("SET {option} OFF; {}", u.end()),
-    };
-    let ended = match tokio::time::timeout(END_WAIT, exec(s, &end)).await {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(e)) => Err(db_error(&e)),
-        Err(_) => Err(DbError::NoAnswer(END_WAIT)),
+    let ended = match undo {
+        None => match tokio::time::timeout(END_WAIT, exec(s, &format!("SET {option} OFF"))).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err(db_error(&e)),
+            Err(_) => Err(DbError::NoAnswer(END_WAIT)),
+        },
+        Some(u) => s.undo(&format!("SET {option} OFF; {}", u.end())).await,
     };
     if let Err(reason) = ended {
         let answer = match came {

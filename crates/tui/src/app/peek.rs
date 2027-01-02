@@ -491,6 +491,8 @@ impl App {
             cancelling: None,
             stopping: false,
             draining: None,
+            undoing: None,
+            undo_told: false,
             refused: false,
             export: false,
             apply: false,

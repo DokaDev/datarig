@@ -49,11 +49,15 @@ impl Conn {
     }
 
     async fn open_paged(url: &str, page: usize) -> Conn {
+        Self::open_as(url, page, "require").await
+    }
+
+    async fn open_as(url: &str, page: usize, sslmode: &str) -> Conn {
         let cfg = ConnectionConfig {
             name: "zz_mssql".into(),
             driver: "sqlserver".into(),
             dsn: Some(url.into()),
-            sslmode: "require".into(),
+            sslmode: sslmode.into(),
             ..ConnectionConfig::default()
         };
         let (events, rx) = unbounded_channel();
@@ -378,4 +382,168 @@ async fn a_slow_connection_loses_no_session_where_a_read_ends_early() {
     };
     tokio::join!(columns, peek, paged(PagingMode::Hold, Some(5)), paged(PagingMode::NoHold, None), cancelled, closed);
     holder.run("DROP TABLE ##zz_slow").await;
+}
+
+/// The way to the server through this process, whose answers are held back for `hold` once the client sent what
+/// `from` finds: a cancel, or the text of a statement. The client's side closing is seen in `closed`.
+async fn holding_relay(url: &str, hold: Duration, from: fn(&[u8]) -> bool) -> (String, Arc<AtomicBool>) {
+    let server = dsn::parse(url).expect("a URL");
+    let port_of = server.port.unwrap_or(1433);
+    let to = (server.host.clone(), port_of);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let closed = Arc::new(AtomicBool::new(false));
+    let closes = closed.clone();
+    tokio::spawn(async move {
+        let (near, _) = listener.accept().await.unwrap();
+        let far = TcpStream::connect((to.0.as_str(), to.1)).await.unwrap();
+        let ((mut nr, mut nw), (mut fr, mut fw)) = (near.into_split(), far.into_split());
+        let until = Arc::new(std::sync::Mutex::new(None::<Instant>));
+        let held = until.clone();
+        tokio::spawn(async move {
+            let mut buf = vec![0; 16 * 1024];
+            while let Ok(n @ 1..) = nr.read(&mut buf).await {
+                if from(&buf[..n]) {
+                    held.lock().unwrap().get_or_insert(Instant::now() + hold);
+                }
+                if fw.write_all(&buf[..n]).await.is_err() {
+                    break;
+                }
+            }
+            closes.store(true, Ordering::SeqCst);
+        });
+        let mut buf = vec![0; 16 * 1024];
+        while let Ok(n @ 1..) = fr.read(&mut buf).await {
+            let until = *until.lock().unwrap();
+            if let Some(until) = until {
+                tokio::time::sleep_until(until.into()).await;
+            }
+            if nw.write_all(&buf[..n]).await.is_err() {
+                break;
+            }
+        }
+    });
+    (url.replace(&format!("{}:{port_of}", server.host), &format!("127.0.0.1:{port}")), closed)
+}
+
+/// The client sends its attention signal (a packet of its own).
+fn a_cancel(sent: &[u8]) -> bool {
+    sent.first() == Some(&6)
+}
+
+/// The client sends a rollback (its text is UTF-16).
+fn a_rollback(sent: &[u8]) -> bool {
+    let text: Vec<u8> = "ROLLBACK".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    sent.windows(text.len()).any(|w| w == text)
+}
+
+/// The events of `c` until `last`, which is given with how long the server was said to be undoing changes, at most.
+async fn undone(c: &mut Conn, last: impl Fn(&DbEvent) -> bool) -> (DbEvent, Duration) {
+    let (mut most, mut over) = (Duration::ZERO, true);
+    loop {
+        let ev = c.event().await;
+        if last(&ev) {
+            assert!(over, "said to be over first");
+            return (ev, most);
+        }
+        match ev {
+            DbEvent::MayUndo(time) => {
+                over = time.is_none();
+                most = most.max(time.unwrap_or_default());
+            }
+            DbEvent::Lost { error } => panic!("the session was lost: {error:?}"),
+            _ => {}
+        }
+    }
+}
+
+/// A server that undoes changes says nothing until it is done (#1325), here for 40 seconds: the answers are held
+/// back. After a cancel and after a measured statement the session waits, says so, and goes on. A plain read has
+/// nothing to undo, and the app that closes the session is not kept waiting.
+#[tokio::test]
+async fn a_server_that_undoes_changes_is_waited_for() {
+    let Some(url) = url("a_server_that_undoes_changes_is_waited_for") else { return };
+    const HOLD: Duration = Duration::from_secs(40);
+    const WRITES: &str = "UPDATE #zz_own SET v = v + 1; WAITFOR DELAY '00:02:00'";
+    let open = async |from| {
+        let (url, closed) = holding_relay(&url, HOLD, from).await;
+        // Without TLS the relay can read what is sent.
+        let mut c = Conn::open_as(&url, 500, "disable").await;
+        c.run("CREATE TABLE #zz_own (v int); INSERT #zz_own VALUES (1)").await;
+        (c, closed)
+    };
+    let cancelled = async {
+        let (mut c, _) = open(a_cancel).await;
+        let id = c.send(WRITES);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        c.session.cancel();
+        let (ev, most) = undone(&mut c, |e| matches!(e, DbEvent::Failed { .. })).await;
+        assert!(matches!(ev, DbEvent::Failed { id: i, cancelled: true, .. } if i == id), "{ev:?}");
+        assert!(most > Duration::from_secs(35) && most < HOLD, "{most:?}");
+        assert_eq!(c.run("SELECT COUNT(*) FROM #zz_own").await, one("1"), "the session is the same");
+    };
+    // A read inside a transaction too: what runs in it may be undone with it.
+    let in_a_transaction = async {
+        let (mut c, _) = open(a_cancel).await;
+        c.run("BEGIN TRANSACTION; UPDATE #zz_own SET v = 7").await;
+        c.send("SELECT COUNT_BIG(*) FROM sys.all_columns a, sys.all_columns b, sys.all_columns c");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        c.session.cancel();
+        let (_, most) = undone(&mut c, |e| matches!(e, DbEvent::Failed { .. })).await;
+        assert!(most > Duration::from_secs(35), "{most:?}");
+        assert_eq!(c.run("SELECT v + @@TRANCOUNT FROM #zz_own").await, one("8"), "the transaction is still there");
+    };
+    // With XACT_ABORT the cancel undoes the whole transaction, and its end is known after the wait.
+    let with_the_transaction = async {
+        let (mut c, _) = open(a_cancel).await;
+        c.run("SET XACT_ABORT ON").await;
+        c.run("BEGIN TRANSACTION; UPDATE #zz_own SET v = 7").await;
+        c.send(WRITES);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        c.session.cancel();
+        let (_, most) = undone(&mut c, |e| matches!(e, DbEvent::Failed { .. })).await;
+        assert!(most > Duration::from_secs(35), "{most:?}");
+        assert_eq!(c.run("SELECT v + @@TRANCOUNT FROM #zz_own").await, one("1"), "all of it is undone");
+    };
+    let measured = async {
+        let (mut c, _) = open(a_rollback).await;
+        let sql = datarig_core::sql::plan::mssql::request_sql("UPDATE #zz_own SET v = 9", true);
+        c.send(&sql);
+        let (ev, most) = undone(&mut c, |e| matches!(e, DbEvent::Page { .. } | DbEvent::Failed { .. })).await;
+        assert!(matches!(&ev, DbEvent::Page { rows, .. } if rows.len() == 1), "the plan: {ev:?}");
+        assert!(most > Duration::from_secs(35), "{most:?}");
+        assert_eq!(c.run("SELECT v FROM #zz_own").await, one("1"), "rolled back");
+    };
+    let read = async {
+        let (mut c, _) = open(a_cancel).await;
+        c.send("SELECT COUNT_BIG(*) FROM sys.all_columns a, sys.all_columns b, sys.all_columns c");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        c.session.cancel();
+        let (error, took) = c.lost().await;
+        assert_eq!(error, DbError::StopNoAnswer(Duration::from_secs(30)));
+        assert!(took < Duration::from_secs(33), "{took:?}");
+    };
+    let closed = async {
+        for (from, measure) in [(a_cancel as fn(&[u8]) -> bool, false), (a_rollback, true)] {
+            let (mut c, closed) = open(from).await;
+            match measure {
+                true => drop(c.send(&datarig_core::sql::plan::mssql::request_sql("UPDATE #zz_own SET v = 9", true))),
+                false => {
+                    c.send(WRITES);
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    c.session.cancel();
+                }
+            }
+            loop {
+                if let DbEvent::MayUndo(Some(_)) = c.event().await {
+                    break;
+                }
+            }
+            assert!(!closed.load(Ordering::SeqCst));
+            c.session.close();
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            assert!(closed.load(Ordering::SeqCst), "closed at once");
+        }
+    };
+    tokio::join!(cancelled, in_a_transaction, with_the_transaction, measured, read, closed);
 }

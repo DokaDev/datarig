@@ -816,6 +816,7 @@ impl App {
         let file = self.profile(id).is_some_and(|p| p.expected().opens_file());
         let running =
             self.tabs.iter().any(|t| t.profile == Some(id) && t.exec.running.is_some()) || self.tables_exporting_on(id);
+        let undoing = tabs.iter().any(|t| self.undoing(*t));
         // The explorer's export on it stops as its cancel stops it.
         if self.tables_exporting_on(id) {
             self.stop_tables_export();
@@ -858,7 +859,9 @@ impl App {
             self.settle_run_hints(t);
         }
         self.cursor_off_profile(id);
-        let m = if tx {
+        let m = if undoing && !commit {
+            Notice::new(Msg::ConnDisconnectedUndoing { name }, Level::Warning)
+        } else if tx {
             let m = match (commit, file) {
                 (true, _) => Msg::ConnDisconnectedCommit { name },
                 (false, true) => Msg::ConnDisconnectedFileTx { name },
@@ -895,7 +898,7 @@ impl App {
             // A DDL tab that waited for this connection waits no more (`r` reads it).
             self.ddl_stop(id, None, super::tabs::DdlState::NotLoaded, true);
         }
-        if self.quitting.is_some() && !self.any_running() {
+        if self.quitting.is_some() && !self.any_to_stop() {
             self.finish_quit();
         }
     }

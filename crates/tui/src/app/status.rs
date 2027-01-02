@@ -49,6 +49,11 @@ impl App {
             // How much came of a stopped result, and the key that closes the connection.
             (None, _) => match self.tab().exec.running {
                 Some(r) if r.cancelling.is_some() && !r.refused && !r.stopping => {
+                    if let Some(since) = r.undoing {
+                        let elapsed = self.now().saturating_duration_since(since);
+                        let key = self.key_for(Action::CancelQuery, Ctx::Nav);
+                        return vec![self.i18n.msg(&Msg::QueryCancellingUndoesShort { elapsed, key }).to_string()];
+                    }
                     let Some(bytes) = r.draining else { return Vec::new() };
                     let size = crate::text::human_bytes(bytes);
                     let key = self.key_for(Action::CancelQuery, Ctx::Nav);
@@ -123,6 +128,15 @@ impl App {
                 self.i18n.label(Label::QueryCancelRefusedRunsOn)
             } else if r.stopping {
                 self.i18n.label(Label::QueryCancellingServer)
+            } else if let Some(since) = r.undoing {
+                let elapsed = self.now().saturating_duration_since(since);
+                match r.cancelling {
+                    Some(_) => {
+                        let key = self.key_for(Action::CancelQuery, Ctx::Nav);
+                        self.i18n.msg(&Msg::QueryCancellingUndoes { elapsed, key })
+                    }
+                    None => self.i18n.msg(&Msg::QueryUndoesMeasured { elapsed }),
+                }
             } else if let Some(bytes) = r.draining {
                 let size = crate::text::human_bytes(bytes);
                 match r.cancelling {

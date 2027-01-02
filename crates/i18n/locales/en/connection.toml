@@ -39,6 +39,7 @@
 "conn.disconnected_file_tx" = "Disconnected from {name}; the open transaction is rolled back"
 "conn.disconnected_commit" = "Disconnected from {name} while a commit may have been on its way: whether it was kept is not known, so check the data"
 "conn.disconnected_query" = "Disconnected from {name}; datarig sent the request to cancel the running query"
+"conn.disconnected_undoing" = "Disconnected from {name}. The server may still be undoing changes: it goes on until they are undone, and rows may stay locked until then"
 "conn.disconnected_queued" = "Disconnected from {name}; the statement waiting for it was dropped"
 "conn.still_closing" = "Still closing the file of {name}"
 "conn.still_closing_tx" = "Still closing the file of {name}; the open transaction is being rolled back"

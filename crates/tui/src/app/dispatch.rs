@@ -758,7 +758,7 @@ impl App {
         self.cancel_all();
         // One whose rows are being committed is waited for as a statement is.
         self.stop_import();
-        if self.any_running() {
+        if self.any_to_stop() {
             self.quitting = Some(Instant::now());
         } else {
             // Only statements waiting for a connection: dropped, nothing to wait for.
@@ -786,6 +786,7 @@ impl App {
         // Exports end their files (a partial file that reads) before the process goes.
         self.end_exports_for_quit();
         self.parting = self.commits_left();
+        self.parting.extend(self.undoing_left());
         self.close_sessions();
         let ids: Vec<ProfileId> = self.conns.iter().map(|(id, _)| id).collect();
         for id in ids {

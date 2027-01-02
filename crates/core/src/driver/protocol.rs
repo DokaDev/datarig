@@ -2400,6 +2400,11 @@ pub enum DbEvent {
     /// server had sent before it stopped is still coming: how many bytes of it so far. Sent every second
     /// or so while more comes; then `None` once it is read, and the session goes on.
     Draining(Option<u64>),
+    /// The server was asked to stop a statement that may have changed something, or to roll one back, and has
+    /// sent nothing for this long: it may still be undoing changes, which takes as long as they took, and a
+    /// server that hangs looks the same. Sent every second or so while that lasts; then `None` once it
+    /// answered, and the session goes on.
+    MayUndo(Option<Duration>),
     /// Run (or count) `id` was cancelled and the server refused the cancel: the statement runs
     /// as another account (MySQL: inside a `SQL SECURITY DEFINER` routine), sends nothing, and
     /// runs on to its end; closing the session would not stop it (the server does not look at
