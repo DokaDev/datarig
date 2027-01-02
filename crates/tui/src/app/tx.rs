@@ -321,6 +321,24 @@ impl Tab {
         }
         e.booked = (run, next);
     }
+
+    /// Statement `i` of the last run ended the open transaction, and began another: how many changes that one holds
+    /// of the statements before it, where that is known. Its rows may have come, and been counted, before this was
+    /// said; it is counted again, in the new one.
+    pub(super) fn changes_before(&mut self, i: usize) -> Option<u64> {
+        use super::runlog::StatementOutcome as O;
+        self.book_tx();
+        let e = &mut self.exec;
+        let counted = e.tx.as_ref()?.counted();
+        if e.booked.0 != e.run_id || e.booked.1 <= i || e.tx_from.is_none_or(|from| from > i) {
+            return counted;
+        }
+        e.booked.1 = i;
+        let s = e.run.statements.get(i)?;
+        let went = matches!(s.outcome, O::Affected(_) | O::Rows { .. } | O::Command(_));
+        let wrote = went && e.prepared.clone().tx_step(&s.sql) == TxStep::Opens;
+        counted.map(|n| n.saturating_sub(u64::from(wrote)))
+    }
 }
 
 impl App {

@@ -722,12 +722,11 @@ impl App {
             // A statement (dynamic SQL, a procedure) ended the open transaction and began another, or began the
             // first one somewhere inside it.
             DbEvent::TxBeganInside { ended, .. } => {
-                t.exec.began_inside = true;
+                let i = t.exec.run.current().or_else(|| t.ending_statement()).unwrap_or(0);
+                t.exec.began_inside = Some(i);
                 ended.map(|how| {
-                    // Booked up to that statement: it is not said to have ended yet.
-                    t.book_tx();
-                    let step = (t.exec.run.current().or_else(|| t.ending_statement()).unwrap_or(0) + 1).to_string();
-                    let what = match t.exec.tx.as_ref().and_then(|x| x.counted()) {
+                    let step = (i + 1).to_string();
+                    let what = match t.changes_before(i) {
                         Some(count) if count > 0 => self.i18n.msg(&Msg::TxEarlier { count }).to_string(),
                         _ => self.i18n.label(Label::TxEarlierAll).to_string(),
                     };
@@ -891,6 +890,13 @@ impl App {
                     }
                     Some(_) => t.exec.tx_from = None,
                     None => t.exec.tx_from = t.exec.running.and_then(|_| t.exec.run.current()),
+                }
+                // The same for one that began inside a statement.
+                if let Some(i) = t.exec.began_inside.take()
+                    && t.exec.tx_from.is_none()
+                {
+                    t.exec.tx_from = Some(i);
+                    t.book_tx();
                 }
                 None
             }

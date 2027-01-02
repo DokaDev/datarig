@@ -2077,6 +2077,60 @@ async fn manual_commit_keeps_a_write_to_itself_until_it_is_committed() {
     other.close();
 }
 
+/// A statement that ends the open transaction and begins another, and returns rows: its first page may come before the
+/// news of it. Neither number counts the statement itself among the changes before it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_with_rows_that_begins_again_is_no_change_before_it() {
+    let Some(url) = url("a_batch_with_rows_that_begins_again_is_no_change_before_it") else { return };
+    let _schema = SCHEMA.read().await;
+    let t = format!("##zz_tuiagain_{}", std::process::id());
+    let (other, mut orx) = query_session(&url).await;
+    execute(&other, &mut orx, 1, &format!("CREATE TABLE {t} (id int)")).await;
+    let profile = ConnectionConfig {
+        name: "it-mssql-again".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let cfg = Config { connections: vec![profile], ..Config::default() };
+    let mut app = App::new(&cfg, None, Lang::En);
+    app.set_secret_store(Arc::new(MemoryStore::new()) as Arc<dyn SecretStore>);
+    let (tx, mut rx) = unbounded_channel();
+    app.start(tx, Startup::Normal);
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    let again = format!("COMMIT; BEGIN TRANSACTION; INSERT INTO {t} VALUES (3);");
+    for body in [
+        again.clone(),
+        format!("{again} SELECT 1 AS a"),
+        format!("SELECT 1 AS a; {again}"),
+        format!("SELECT 1 AS a; {again} SELECT 2 AS b"),
+    ] {
+        let sql = format!("EXEC('{body}')");
+        for sql in
+            ["BEGIN TRANSACTION", &format!("INSERT INTO {t} VALUES (1)"), &format!("INSERT INTO {t} VALUES (2)"), &sql]
+        {
+            app.run(vec![sql.to_string()]);
+            // Asked about first, as any code the text does not show.
+            if app.overlays.run_confirm().is_some() {
+                key(&mut app, KeyCode::Char('y'));
+            }
+            pump(&mut app, &mut rx, 30, idle).await;
+        }
+        pump(&mut app, &mut rx, 30, |a| a.tab().exec.user_tx() && a.tab().exec.tx.as_ref().is_some_and(|x| x.part))
+            .await;
+        let said: Vec<String> = app.tab().exec.run.notes.iter().map(|n| app.i18n.msg(&n.msg).to_string()).collect();
+        assert!(said.iter().any(|s| s.contains("committed the 2 changes before it")), "{body}: {said:?}");
+        let bar = app.tx_status().unwrap_or_default();
+        assert!(bar.contains("1 statement") && bar.contains("changes not counted"), "{body}: {bar}");
+        app.run(vec!["ROLLBACK TRANSACTION".into()]);
+        pump(&mut app, &mut rx, 30, |a| idle(a) && !a.tab().exec.user_tx()).await;
+    }
+    other.close();
+}
+
 /// A column made under `ANSI_PADDING OFF` drops the spaces and the zero bytes at the end of a value: what
 /// it would store is said at the cell. One that is `NOT NULL`, or of a type the setting does nothing to,
 /// takes the value (#1097). Makes tables `dbo.zz_unpadded_<n>` and drops them.
