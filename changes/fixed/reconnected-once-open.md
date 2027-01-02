@@ -1,1 +1,0 @@
-- "Reconnected" is said once the session is open, and no longer when it was refused.

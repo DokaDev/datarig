@@ -3,6 +3,156 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.69.0 (2027-01-02)
+
+**Applying an edit could overwrite a value that someone else had changed meanwhile, without a word. Please update.** This concerns 0.68.2 and earlier, on PostgreSQL, MySQL, MariaDB and SQL Server. datarig compares a row with the table before it changes or deletes it. For many types that comparison was left out or not exact: floating-point numbers, JSON, XML, arrays, intervals, spatial types and more. If another program changed such a value after you ran the query, your edit replaced the new value, and a delete removed the changed row. In a table without a key, or when the result did not show the key, the change could even go to another row with the same values; that could happen on SQLite too, when a cell was edited.
+
+Now every column is checked, whatever its type. If a value was changed, nothing is applied and datarig says so. If a column can't be checked, datarig says so before you apply. The types are listed under Fixed, and the details are in [#1326](https://github.com/DokaDev/datarig/issues/1326).
+
+**The right-click menu could be for another row than the one you clicked.** In the peek at a linked row (`K`) it was for the row of the table behind it, and in the grid, on a row's number or right of the last column, for the row selected before. "Delete row" marked that row, and "Copy row" copied it. A marked row is shown in the grid and is deleted only when you apply, so a wrong row was deleted only if that was not noticed.
+
+**Worth checking**, if one of these concerns you:
+
+- **SQL Server, a masked primary key.** If you may not see the real values of the key, a change could go to another row: the server shows a mask such as `0`, and datarig looked for the row with that key. Now nothing is applied.
+- **SQL Server, a trigger of another table that a cascade reaches, and that ends the transaction itself.** When it committed and the Apply then failed or was cancelled, datarig said that nothing was applied, though a part had stayed. When it rolled back and began another transaction, or began one and left it open, datarig said that all was applied, though some or all of it was undone. If you have such a trigger, compare the data with what you applied.
+- **A right click followed by "Delete row" or "Copy row"**, as above: look at the rows that you deleted or pasted elsewhere that way.
+- **MySQL and MariaDB, scripts that call a procedure in an open transaction.** This is new in this version: after a `CALL` or an `EXECUTE` in an open transaction, or with autocommit off, datarig asks the server whether the transaction is still the same. After it, `FOUND_ROWS()` speaks of that question and not of your call, and `SHOW WARNINGS` shows nothing. `LAST_INSERT_ID()` stays. A script that needs them can read `FOUND_ROWS()` in the procedure, right after the query it is about.
+
+**Many changes over a slow connection take seconds, where they took minutes.** On PostgreSQL and SQL Server the checks and the changes are sent together; on MySQL and MariaDB this holds for deleted rows that are found by the primary key, and changed cells take about half the time. With 50 ms to the server and back, 1,000 deleted rows on PostgreSQL took 126 seconds and take 1.5 now. On MySQL and MariaDB it does not work yet when your rights were granted on an escaped name such as `my\_db` ([#1417](https://github.com/DokaDev/datarig/issues/1417)): the rows are then deleted one by one, as before.
+
+**Long values.** With values of about 1 MB in a result, moving the cursor took up to seconds; now it is as quick as with short values. A new value longer than about 256 KB can be applied.
+
+**SQL Server: cancelled queries and lost connections.** A cancel in an open transaction with `XACT_ABORT ON` no longer closes the session, and when the server ends a session that waits, datarig says so at once. Before, a tab could go on showing an open transaction that the server had rolled back. Over a slow connection, the export of a table failed with "the server closed the connection", and a large result lost the session before its first page. Now datarig waits as long as data still comes, for up to five minutes, or fifteen while a transaction is open.
+
+**A procedure may have committed what datarig called rolled back.** When a procedure, or an `EXEC` with a text, ran in your transaction and the connection was lost or closed before its answer, datarig said that the transaction was rolled back. The procedure may have committed it. This concerns SQL Server, MySQL and MariaDB. Now datarig says that it is not known, and to check the data. One case is left: on SQL Server, an `INSERT`, `UPDATE` or `DELETE` whose trigger commits ([#1410](https://github.com/DokaDev/datarig/issues/1410)).
+
+### Changed
+
+- MySQL, MariaDB: deleting many rows over a slow connection takes seconds, where it took minutes, when they are found
+  by the primary key, and the rows are locked for as much less. Changing many cells takes about half the time: the rows
+  are checked together, and written one after the other as before.
+- PostgreSQL: applying changes to many rows over a slow connection takes seconds, where it took minutes, and the rows
+  are locked for as much less. With 50 ms to the server and back, 1,000 deleted rows took 126 seconds and take 1.5 now.
+  Every row is still checked before anything is written, and all changes are made or none. In a table with a trigger, a
+  rule or partitions, and in one that others inherit from, the changes are still written one after the other.
+- SQL Server: applying changes to many rows over a slow connection takes seconds, where it took minutes, and the rows
+  are locked for as much less. Every row is still checked before anything is written, and all changes are made or none.
+- When a connection was opened again and changes to cells still wait, the message says how to keep them: copy them as
+  SQL before you run the query again, which drops them. It names the keys.
+
+### Fixed
+
+- When the connection of a tab was lost and its changes were applied, datarig said "the changes changed". Now it says that
+  the connection has ended, that nothing was applied, and how to copy the changes as SQL, or why they can't be copied. The
+  changes stay. When an earlier Apply may have changed the table, it says that too.
+- When a connection was opened again and the changes that wait can't be copied as SQL, the message no longer says to copy
+  them.
+- SQL Server: when another session ends yours with `KILL` while an Apply writes, datarig now says that nothing was
+  applied, or that a trigger had committed a part. Before, it said that the result was not known.
+- **Worth checking.** On MySQL and MariaDB, applying an edit could overwrite, without a word, a value that another
+  program had changed since it was read, and a delete could remove a row that had changed. This happened for `FLOAT`,
+  `DOUBLE`, spatial types, text in the character sets `sjis`, `cp932`, `gbk`, `euckr` and `latin2`, `JSON` on MySQL,
+  and `UUID`, `INET4` and `INET6` on MariaDB. Now every column is checked, whatever its type. If a value was changed,
+  nothing is applied and datarig says so.
+- MySQL, MariaDB: the server rounds a `FLOAT` to about six digits. Only these are checked, and datarig says so before
+  the changes are applied.
+- MySQL, MariaDB: a cell with a very long text can be edited, and its row deleted. Before, datarig said that it can't
+  apply the change.
+- **Worth checking.** MySQL, MariaDB: the time zone is also checked when a table without a key has a virtual column
+  computed from a `TIMESTAMP` and the query shows only that column. Before, another row could be changed or deleted if
+  the session's time zone was changed after the query ran.
+- **Worth checking.** On SQL Server, applying an edit could overwrite, without a word, a value that another program had
+  changed since it was read, and a delete could remove a row that had changed. This happened for `float`, `real`, `xml`,
+  `datetimeoffset`, `text`, `ntext`, `image`, alias types and text that cannot be decoded, and with a delete also for
+  `geography`, `geometry`, `hierarchyid` and `sql_variant`. Now every column is checked, whatever its type. If a value
+  was changed, nothing is applied and datarig says so.
+- SQL Server 2025: a `json` value is checked in the same way. Of a `vector` the server shows only eight digits of each
+  number. Only these are checked, and datarig says so before the changes are applied.
+- SQL Server: a cell with a very long text can be edited, and its row deleted. Before, datarig said that it can't apply
+  the change.
+- **Worth checking.** On PostgreSQL, applying an edit could overwrite, without a word, a value that another program
+  had changed since it was read, and a delete could remove a row that had changed. This happened for many types:
+  floating-point numbers, `numeric` without a scale, `json`, `jsonb`, `xml`, arrays, `interval`, network addresses,
+  `money`, ranges, composite types, domains and more. Now every column is checked, whatever its type. If a value was
+  changed, nothing is applied and datarig says so.
+- **Worth checking.** In a table without a key, or when the result does not show the key, a change could go to
+  another row: if the row you read was deleted meanwhile and another one had the same values in the columns that
+  datarig compared, that one was changed or deleted instead. This could happen on every database, on SQLite only when
+  a cell was edited. Now every column of such a row is checked. If one cannot be compared, nothing is applied and
+  datarig says why.
+- SQLite: a row whose primary key is NULL is checked in the same way, as several rows may have such a key. If a very
+  long value is compared in parts only, the Changes tab now says so.
+- If a column cannot be checked, datarig says before the changes are applied how many there are, and the Changes tab
+  names them with the reason.
+- SQL Server and MariaDB: a row with a computed column such as `GETDATE()` or `NOW()` can be deleted. Before, datarig
+  always said that the row had been changed.
+- SQL Server: a masked column no longer keeps you from changing or deleting a row.
+- PostgreSQL: a cell with a very long text can be edited, and its row deleted. Before, datarig said that it can't apply
+  the change.
+- An Apply of many long values no longer makes datarig stand still before it asks. On SQLite, 100 changes of 1 MB each
+  could take from half a second to several seconds, in which no key was read. Now the status bar says `Preparing 100
+  changes…`, and any key cancels before something is sent. Writing the statements also takes less time.
+- When an Apply is cancelled, datarig says that the changes are still pending.
+- When only the explorer's session of a connection had ended, the changes of a tab could not be applied, and datarig
+  said that the tab's connection is not open. Now they are applied on the tab's own session, which is there.
+- SQL Server: cancelling a statement in an open transaction closed the tab's session when `XACT_ABORT` was `ON`. Now the
+  session goes on, and datarig says how many changes are gone, as the server rolls the transaction back with the cancel.
+- When one statement commits the open transaction and begins another (`EXEC` on SQL Server, `CALL` on MySQL and
+  MariaDB), datarig says so, with how many earlier changes were kept or rolled back. Before, it went on counting as if it
+  was the same transaction, and `:rollback` said that changes were rolled back which had been committed. For the new
+  transaction it gives no number, as it can't know what that statement changed in it.
+- A new value longer than about 256 KB, such as a long text pasted into a cell, could not be applied. datarig said only
+  that "a statement was not written as it must be". Now it is applied. If the server takes no statement of that length,
+  its own error is shown.
+- SQLite: a row with a long value, in a table without a key, could not be changed ("was not counted"). Now it can.
+- With values of about 1 MB in the rows of a result, moving the cursor took up to seconds, and the rows took long to
+  appear. Now it is as quick as with short values.
+- **Worth checking.** SQL Server: in a table whose primary key is masked for you, a change could go to another row. The
+  server shows a mask in place of the key, such as `0` for a number, and datarig looked for the row with that key. Now
+  nothing is applied and datarig says why. This concerns 0.68.2 and earlier.
+- Server monitor: `X` ends the session of the selected line in the Locks view too, and `c` cancels its statement. It asks
+  first and names the session. Before, the hint line named `X` there, but the key only sent you to the Sessions view.
+- SQL Server: when the server ends a session that waits, datarig says so at once. Before, a tab went on showing `TX
+  open` for a transaction that the server had rolled back, and the explorer was shown as connected while every refresh
+  failed, until a disconnect.
+- SQL Server: over a slow connection, the export of a table failed with "the server closed the connection", and a large
+  result lost the session before its first page. datarig now waits while the rest of a stopped result still arrives, and
+  says how much came. `Ctrl+C` a second time closes the connection, and asks first when a transaction is open. When
+  datarig closes a session itself, it says so and why.
+- SQL Server, MySQL and MariaDB: a procedure or another statement that runs in your transaction may have committed it.
+  When the connection was lost meanwhile, or you closed the tab, disconnected or quit, datarig said that the
+  transaction was rolled back. Now it says that this is not known, and to check the data.
+- A password that another program changes in the config file, in a connection's address or in plain text beside
+  it, is noticed while datarig runs. Before, the old one was used until a restart, and nothing said why the
+  login failed. datarig now asks before it uses the new one, and shows neither of them. What is open stays
+  open.
+- **Worth checking.** In the peek at a linked row (`K`), the right-click menu was for the row of the table behind it.
+  "Delete row" marked that row, and "Copy row" copied it. Now the menu is for the row you click in the peek: view it, copy it,
+  or open it in a tab. Nothing in that menu changes a row.
+- "Reconnected" is said once the session is open, and no longer when it was refused.
+- Results: a right click on a row's number, or right of the last column, opens the menu for that row. Before, the menu was
+  for the row selected before, so "Delete row" marked, and "Copy row" copied, another row than the one clicked. Below the
+  last row the menu offers nothing that acts on a row.
+- When a tab lost its connection, a short notice in the status bar could hide that for up to three seconds. Now the
+  loss is shown at once.
+- "Reconnected; the transaction that was open is gone" could disappear as soon as you pressed another key. Now it stays
+  for its three seconds, shown as an error, and the answer to the key comes after it. An error that is said meanwhile,
+  such as a save that failed, is shown after it too. It is also in the Messages of the statement that reconnected.
+- **Worth checking.** SQL Server: when a trigger of another table, reached by a cascade, committed while changes were
+  being applied and the Apply then failed or was cancelled, datarig said that nothing was applied, though a part of the
+  changes had stayed. Now it says so, and asks before it applies them again. When the connection is lost in the middle of
+  a change, it says that the result is not known.
+- SQL Server: when such a trigger began a transaction and left it open, datarig said that the changes were applied, though
+  they were not committed and went with the session. Now the Apply fails and nothing is applied.
+- SQL Server: when such a trigger rolled back and began another transaction, datarig said that the changes were applied,
+  though those before it were undone. Now the Apply fails and nothing is applied.
+- The SSH tunnel of a connection closes with the last session through it: also when the explorer's session had ended
+  before, when `idle_disconnect` closes the last one, and after a password command that failed. A server monitor that
+  still reads keeps it open. When the server ended the last session, it stays for the next connect, until
+  `idle_disconnect` or a disconnect.
+- A statement in a new tab, run while a connection that had closed for being idle still opens its tunnel again, waits for
+  the tunnel. Before, it failed with "the tunnel to the server is closed".
+
 ## 0.68.2 (2027-01-01)
 
 **Reconnecting could lose uncommitted changes without a word, in 0.68.1 and every earlier version. Please update.** It needs three things:
