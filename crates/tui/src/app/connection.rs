@@ -39,6 +39,7 @@ impl App {
         c.connected = false;
         c.opened = false;
         c.goes_on = None;
+        c.password_asked = false;
         c.tunnel_kept = false;
         c.connecting = None;
         c.cache_off_said = false;
@@ -657,6 +658,7 @@ impl App {
         // queued for; a tab that moved to another connection (or was rebound to this one
         // again) meanwhile gets a notice instead.
         self.send_waiting(id);
+        self.password_proved(id);
     }
 
     /// The runs that waited for profile `id` to connect, in order, once it is connected: each

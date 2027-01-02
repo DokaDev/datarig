@@ -182,6 +182,9 @@ pub enum ConfirmAction {
     /// `/usr/bin/security` (`App::keychain_offer_key`): `y` switches, `n` declines for good,
     /// `Esc`/`Enter` decide later.
     KeychainOffer,
+    /// Put the password of the config file, which a login went through with, in place of the one in the store
+    /// ([`super::password_choice`]). Keeping both is the default.
+    PasswordChoice,
     /// Close the open form although it has changes that are not saved (its `Esc` or Cancel).
     /// Keeping on editing is the default.
     DiscardForm,
@@ -409,6 +412,7 @@ impl Confirm {
                 (Label::DialogButtonCancel, Label::SafetyConfirmRun)
             }
             ConfirmAction::KeychainSecurityTool => (Label::DialogButtonCancel, Label::DialogButtonTurnOn),
+            ConfirmAction::PasswordChoice => (Label::DialogButtonKeep, Label::DialogButtonReplace),
             ConfirmAction::ExportStart => (Label::DialogButtonCancel, Label::DialogButtonExport),
             ConfirmAction::ExportReplace | ConfirmAction::TablesReplace => {
                 (Label::DialogButtonKeep, Label::DialogButtonReplace)

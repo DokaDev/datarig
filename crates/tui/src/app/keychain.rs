@@ -143,6 +143,10 @@ pub enum KeychainDone {
         announce: bool,
         result: Result<(), Fault>,
     },
+    /// What the store has beside the password of the config file ([`App::password_proved`]).
+    Beside(Result<Option<super::password_choice::Beside>, Fault>),
+    /// The password `file` of the config file was put in the store of `kind` for `profile`, or not.
+    Put { profile: ProfileId, kind: SourceKind, file: Secret, put: super::password_choice::Put },
     /// A secret moved between the accounts of tunnel preset `name` (made from a profile's own
     /// tunnel) or between its stores: copied, then the old copy removed.
     SecretMoved { name: String, result: Result<Switched, SwitchError> },
@@ -457,6 +461,8 @@ impl App {
                 self.on_preset_saved(tunnel, name, account, secret, announce, result)
             }
             KeychainDone::SecretMoved { name, result } => self.on_secret_moved(name, result),
+            KeychainDone::Beside(found) => self.on_beside(found),
+            KeychainDone::Put { profile, kind, file, put } => self.on_put(profile, kind, file, put),
         }
     }
 

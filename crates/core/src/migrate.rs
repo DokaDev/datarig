@@ -79,9 +79,12 @@ pub struct Report {
     pub rekeyed: u64,
     /// Profiles whose plaintext password moved to the keychain (and left the file).
     pub moved: Vec<ProfileId>,
-    /// Profile names with an existing `profile:<uuid>` entry that differs from the old entry or
-    /// the plaintext: both were kept.
+    /// Profile names with an existing `profile:<uuid>` entry that differs from the old entry: both were
+    /// kept.
     pub conflicts: Vec<String>,
+    /// Profile names with a store entry that differs from the plaintext: both were kept. Once a login went
+    /// through with the plaintext one, the app asks which one stays.
+    pub beside: Vec<String>,
     /// `(profile name, error)` of the steps that failed.
     pub failures: Vec<(String, Fault)>,
     /// The version the file has now.
@@ -103,6 +106,7 @@ pub fn run(store: &dyn SecretStore, file: &dyn SecretStore, input: Input) -> Rep
         rekeyed: 0,
         moved: Vec::new(),
         conflicts: Vec::new(),
+        beside: Vec::new(),
         failures: Vec::new(),
         version: old_version,
         final_save_failed: None,
@@ -183,7 +187,7 @@ pub fn run(store: &dyn SecretStore, file: &dyn SecretStore, input: Input) -> Rep
                 c.password.clear();
                 report.moved.push(c.id);
             }
-            Ok(Some(_)) => report.conflicts.push(c.name.clone()),
+            Ok(Some(_)) => report.beside.push(c.name.clone()),
             Ok(None) => match store_verified(target, &account, &c.password) {
                 Ok(()) => {
                     c.password.clear();

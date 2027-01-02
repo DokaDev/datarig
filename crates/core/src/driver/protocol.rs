@@ -2072,6 +2072,10 @@ pub enum DbEvent {
     /// How the connection's traffic goes (encrypted with TLS or not): sent right before
     /// `Connected`.
     Encryption(Encryption),
+    /// Sent before `Connected` of a metadata session when the login went through with the password the connection was given, which
+    /// the server had asked for: so that password is right. Not sent when it let the user in without one
+    /// (PostgreSQL's `trust`), or when the driver cannot tell.
+    PasswordAsked,
     Connected,
     /// The next result of run `id` (its first `Page` or `StepRows`) is read while code of the
     /// server's runs (a procedure, a prepared statement, an executable comment), which may change

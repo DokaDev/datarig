@@ -309,3 +309,29 @@ fn a_server_message_keeps_a_position_in_the_statement_sent_and_the_hint() {
     assert_eq!(server_message(text(), Some(&inner), None), ServerMessage::from(text()));
     assert_eq!(server_message(text(), None, None), ServerMessage::from(text()));
 }
+
+/// Whether the server asked for the password at the login, as its first answer says: one that lets the user in
+/// without it has not said that the password is right.
+#[tokio::test]
+async fn a_login_says_whether_the_server_asked_for_the_password() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let ok = b"R\0\0\0\x08\0\0\0\0K\0\0\0\x0c\0\0\0\x01\0\0\0\x02Z\0\0\0\x05I";
+    for asks in [false, true] {
+        let mut cfg = Config::new();
+        cfg.host("db.test").user("u").password("p").ssl_mode(SslMode::Disable);
+        let (ours, mut theirs) = tokio::io::duplex(1024);
+        let server = async {
+            let _ = theirs.read(&mut [0; 1024]).await.unwrap();
+            if asks {
+                // AuthenticationCleartextPassword.
+                theirs.write_all(b"R\0\0\0\x08\0\0\0\x03").await.unwrap();
+                let mut answer = [0; 7];
+                theirs.read_exact(&mut answer).await.unwrap();
+                assert_eq!(&answer, b"p\0\0\0\x06p\0");
+            }
+            theirs.write_all(ok).await.unwrap();
+        };
+        let (session, ()) = tokio::join!(cfg.connect_raw(ours, tokio_postgres::NoTls), server);
+        assert_eq!(session.expect("a session").0.password_asked(), asks);
+    }
+}

@@ -97,6 +97,7 @@ mod flows_mouse;
 mod flows_mysql;
 mod flows_new_console;
 mod flows_paging;
+mod flows_password_choice;
 mod flows_password_sources;
 mod flows_peek;
 mod flows_peek_find;

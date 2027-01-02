@@ -5276,6 +5276,29 @@ fn with_database(url: &str, database: &str) -> String {
     format!("{base}/{database}{}", query.map(|q| format!("?{q}")).unwrap_or_default())
 }
 
+/// The server asks for the password of the tests' URL: said before the session is connected, and only by the
+/// metadata session.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_checked_login_is_said_before_the_session_is_connected() {
+    let Some(url) = pg_url("a_checked_login_is_said_before_the_session_is_connected") else { return };
+    for role in [SessionRole::Meta, SessionRole::Query] {
+        let cfg = ConnectionConfig { name: "it".into(), dsn: Some(url.to_string()), ..ConnectionConfig::test_db() };
+        let (tx, mut rx) = unbounded_channel();
+        let _session = PgDriver.connect(&cfg, role, opts(role), tx);
+        let mut asked = false;
+        loop {
+            match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.expect("no answer") {
+                Some(DbEvent::PasswordAsked) => asked = true,
+                Some(DbEvent::Connected) => break,
+                Some(DbEvent::ConnectFailed { error, .. }) => panic!("{error:?}"),
+                Some(_) => {}
+                None => panic!("the session ended"),
+            }
+        }
+        assert_eq!(asked, role == SessionRole::Meta, "{role:?}");
+    }
+}
+
 /// How a session of `role` at `url` failed to connect: its error, and whether it was a password's.
 async fn connect_failure(url: &str, role: SessionRole, read_only: bool) -> (DbError, bool) {
     let cfg = ConnectionConfig { name: "it".into(), dsn: Some(url.to_string()), ..ConnectionConfig::test_db() };

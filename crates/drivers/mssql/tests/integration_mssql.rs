@@ -85,7 +85,12 @@ async fn open(
         other => panic!("the server's facts first: {other:?}"),
     };
     let DbEvent::Encryption(encryption) = next(&mut rx).await else { panic!("the encryption second") };
-    assert!(matches!(next(&mut rx).await, DbEvent::Connected), "then Connected");
+    let mut then = next(&mut rx).await;
+    if role == SessionRole::Meta {
+        assert!(matches!(then, DbEvent::PasswordAsked), "the login was checked: {then:?}");
+        then = next(&mut rx).await;
+    }
+    assert!(matches!(then, DbEvent::Connected), "then Connected");
     Ok((session, rx, facts, encryption))
 }
 

@@ -226,6 +226,9 @@ impl App {
             names.dedup();
             out.push(Notice::new(Msg::MigrateConflict { names: names.join(", ") }, Level::Warning));
         }
+        if !r.beside.is_empty() {
+            out.push(Notice::new(Msg::MigrateBeside { names: r.beside.join(", ") }, Level::Warning));
+        }
         if !r.moved.is_empty() {
             out.push(Notice::new(Msg::SecretMigrated { count: r.moved.len() as u64 }, Level::Success));
         }

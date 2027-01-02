@@ -177,6 +177,11 @@ values it reads in text are written in them.
   server sent after it reaches its request.
 - `src/lib.rs`: `mod parameters` and `pub use parameters::SharedParameters`.
 
+**Whether the password was asked for**:
+
+- `src/connect_raw.rs`, `src/client.rs`: `Client::password_asked`: whether the server asked for the
+  password at the login. One that let the user in without it (`trust`) has not said that it is right.
+
 **Warnings on Windows**: `src/client.rs` imports `PathBuf` only on Unix, where
 `Addr::Unix` uses it (upstream imports it on every platform, an unused import on Windows).
 

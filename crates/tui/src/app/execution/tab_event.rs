@@ -438,7 +438,7 @@ impl App {
                 None
             }
             // Said by the profile's metadata session (a query session connects as it does).
-            DbEvent::ReadOnlyPerTransaction | DbEvent::Encryption(_) => None,
+            DbEvent::ReadOnlyPerTransaction | DbEvent::Encryption(_) | DbEvent::PasswordAsked => None,
             DbEvent::UnfinishedRolledBack => {
                 let name = profile.and_then(|p| self.profiles.iter().find(|c| c.id == p)).map(|p| p.name.clone());
                 let m = Msg::DbUnfinishedRolledBack { name: name.unwrap_or_default() };
