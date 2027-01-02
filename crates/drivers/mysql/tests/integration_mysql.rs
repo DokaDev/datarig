@@ -2844,15 +2844,18 @@ async fn a_cancel_the_server_refuses_ends_the_session_instead_of_reading_on() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cancel_taken_by_a_long_rollback_keeps_the_session_and_its_transaction() {
     let test = "a_cancel_taken_by_a_long_rollback";
-    let Some((_, admin)) = urls(test) else { return };
+    let Some((url, admin)) = urls(test) else { return };
     // A database of its own: the table is large, and a run that is stopped leaves it behind.
     let db = run_database("rollback");
     let t = format!("{db}.t");
     let _db = Cleanup { url: admin.clone(), sql: format!("DROP DATABASE IF EXISTS {db}") };
+    // And an ordinary account of its own: an administrator may ask the server what a user may not.
+    let account = Account::make(&admin, "rollback", "BY 'pw'").await.unwrap();
     // Dropped first: nothing of the test's keeps running past it.
     let _end = EndSessions { admin: admin.clone(), test };
     let mut a = side(&admin).await;
     a.query_drop(format!("CREATE DATABASE {db}")).await.unwrap();
+    a.query_drop(format!("GRANT SELECT, INSERT, UPDATE ON {db}.* TO '{}'@'%'", account.name)).await.unwrap();
     a.query_drop(format!("CREATE TABLE {t} (id INT PRIMARY KEY AUTO_INCREMENT, v INT, pad CHAR(100), KEY (v))"))
         .await
         .unwrap();
@@ -2860,7 +2863,7 @@ async fn a_cancel_taken_by_a_long_rollback_keeps_the_session_and_its_transaction
         a.query_drop(format!("INSERT INTO {t} (v, pad) SELECT 0, 'x' FROM shop.events")).await.unwrap();
     }
     a.query_drop(format!("INSERT INTO {t} (v, pad) SELECT v, pad FROM {t}")).await.unwrap();
-    let mut c = Conn::open(&admin, SessionRole::Query, false, test).await;
+    let mut c = Conn::open(&as_user(&url, &account.name, "pw"), SessionRole::Query, false, test).await;
     c.ok(1, "BEGIN").await;
     c.ok(2, &format!("INSERT INTO {t} (v, pad) VALUES (-1, 'marker')")).await;
     c.session.send(DbCommand::Execute {
