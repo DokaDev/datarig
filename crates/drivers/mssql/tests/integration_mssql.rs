@@ -20,7 +20,7 @@ use datarig_driver_mssql::MssqlDriver;
 use futures::TryStreamExt;
 use std::io::Write;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 struct Env {
@@ -363,12 +363,18 @@ async fn a_session_that_the_server_ends_while_it_waits_is_lost_at_once() {
             let program = program(&format!("killed_{mode}_{tag}"));
             let (session, mut rx, ..) = open(&profile(&env.url, mode), opts(role, &program)).await.unwrap();
             // What it says as it opens, and an answer: it works.
-            session.send(match role {
+            let ask = || match role {
                 SessionRole::Meta => DbCommand::LoadDatabases,
                 _ => DbCommand::CheckRepeat { id: 7, sql: "SELECT 1".into() },
-            });
+            };
+            session.send(ask());
+            let asked = Instant::now();
             loop {
                 match next(&mut rx).await {
+                    // While another test makes or drops a database, the list of them is locked.
+                    DbEvent::Databases(Err(DbError::Locked)) if asked.elapsed() < Duration::from_secs(60) => {
+                        session.send(ask());
+                    }
                     DbEvent::Databases(all) => break assert!(all.is_ok(), "{what}: {all:?}"),
                     DbEvent::RepeatChecked { id: 7, .. } => break,
                     DbEvent::Lost { error } => panic!("{what}: lost before: {error:?}"),
