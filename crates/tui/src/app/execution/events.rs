@@ -36,6 +36,7 @@ impl App {
             | DbEvent::Released { .. }
             | DbEvent::Stopping { .. }
             | DbEvent::Draining(_)
+            | DbEvent::MayUndo(_)
             | DbEvent::CancelRefused { .. }
             | DbEvent::CancelUnconfirmed { .. }
             | DbEvent::Done { .. }
@@ -164,7 +165,7 @@ impl App {
             }
         }
         // "Quit anyway" waits for the running queries to stop.
-        if self.quitting.is_some() && !self.any_running() {
+        if self.quitting.is_some() && !self.any_to_stop() {
             self.finish_quit();
         }
     }

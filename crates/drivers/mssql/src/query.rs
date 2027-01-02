@@ -348,6 +348,7 @@ struct Shape {
 /// table ([`origins`]; not again for a `Resume`, whose columns the app has).
 async fn statement(s: &mut Served, id: u64, index: usize, shape: Shape, sql: &str, max_rows: Option<u64>) -> Ran {
     let last = shape.last;
+    s.io.may_change = !plain_read(sql);
     s.textsize_before(sql);
     s.implicit_before(sql);
     let described = match last && shape.skip.is_none() && origins::wanted(sql) {

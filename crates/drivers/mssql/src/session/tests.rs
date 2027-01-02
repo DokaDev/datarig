@@ -94,6 +94,7 @@ fn a_lock_stop_is_a_wait_only_when_the_statement_cannot_have_skipped_it() {
 
 /// How long [`given_up`] waits for a server that sends `rate` bytes every look for `sends`, and what was told.
 async fn waited(rate: u64, sends: Duration, limit: Duration) -> (DbError, Duration, Vec<u64>) {
+    let silence = Some(CANCEL_ACK_WAIT);
     let (begun, came) = (Instant::now(), std::cell::Cell::new(1000));
     let mut told = Vec::new();
     let why = given_up(
@@ -103,8 +104,11 @@ async fn waited(rate: u64, sends: Duration, limit: Duration) -> (DbError, Durati
             }
             came.get()
         },
-        limit,
-        |bytes| told.push(bytes),
+        Limits { silence, all: limit },
+        |t| match t {
+            Told::Came(bytes) => told.push(bytes),
+            Told::Silent(time) => panic!("{time:?}: nothing is undone"),
+        },
     )
     .await;
     (why, begun.elapsed(), told)
@@ -128,4 +132,32 @@ async fn a_stopped_server_is_waited_for_while_it_sends_and_not_for_ever() {
         assert_eq!(why, DbError::StopEndless(limit));
         assert!(took < limit + Duration::from_secs(1), "{took:?}");
     }
+}
+
+/// Where the server may be undoing changes its silence has no end, and the app is told every second how long it
+/// lasts. What comes after it does not end the wait either: only what goes on coming is limited.
+#[tokio::test(start_paused = true)]
+async fn a_server_that_may_undo_changes_is_waited_for_as_long_as_it_takes() {
+    const SILENT: Duration = Duration::from_secs(40 * 60);
+    let begun = Instant::now();
+    let told = std::cell::RefCell::new(Vec::new());
+    let sent = |time: Duration| (time.saturating_sub(SILENT).as_secs_f64() * 10.0) as u64;
+    let wait = given_up(
+        || sent(begun.elapsed()),
+        Limits { silence: None, all: STOP_LIMIT },
+        |t| told.borrow_mut().push((begun.elapsed(), t)),
+    );
+    // Its answer comes after forty minutes: nobody gave up before, nor in the seconds the answer takes.
+    let early = tokio::time::timeout(SILENT + Duration::from_secs(60), wait).await;
+    assert!(early.is_err(), "{early:?}");
+    let told = told.into_inner();
+    let silent: Vec<Duration> =
+        told.iter().filter_map(|(_, t)| if let Told::Silent(d) = t { Some(*d) } else { None }).collect();
+    assert!(silent[0] >= SAY_UNDOING && silent[0] < SAY_UNDOING + Duration::from_secs(2), "{:?}", silent[0]);
+    assert!(silent.len() > 2_000 && silent.is_sorted(), "{}", silent.len());
+    assert!(matches!(told.last(), Some((_, Told::Came(_)))), "{:?}", told.last());
+    // One that goes on sending is given up as ever.
+    let begun = Instant::now();
+    let why = given_up(|| begun.elapsed().as_millis() as u64, Limits { silence: None, all: STOP_LIMIT }, |_| {}).await;
+    assert_eq!(why, DbError::StopEndless(STOP_LIMIT));
 }

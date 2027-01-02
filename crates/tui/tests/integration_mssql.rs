@@ -2737,9 +2737,9 @@ async fn a_write_whose_answer_is_lost_is_not_known() {
     dropped_after(&url, &p, test).await;
 }
 
-/// A run that committed the open transaction is stopped, and the line says nothing any more: datarig gives the session
-/// up after 30 seconds. What it says then goes by the events the driver really sends, and the row is there. Makes table
-/// `dbo.zz_given_<pid>_t` and drops it.
+/// A run that committed the open transaction is stopped, and the line says nothing any more: the server may be undoing
+/// changes, and the user does not wait for it. What is said then goes by the events the driver really sends, and the row
+/// is there. Makes table `dbo.zz_given_<pid>_t` and drops it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stopped_run_that_had_committed_is_not_said_to_be_rolled_back() {
     let Some(url) = url("a_stopped_run_that_had_committed_is_not_said_to_be_rolled_back") else { return };
@@ -2773,10 +2773,15 @@ async fn a_stopped_run_that_had_committed_is_not_said_to_be_rolled_back() {
         assert!(app.tab().exec.running.is_some() && app.tab().exec.user_tx());
         line.hang(true);
         ctrl(&mut app, 'c');
-        pump(&mut app, &mut rx, 50, |a| a.tab().exec.running.is_none() && a.tab().exec.session.is_none()).await;
+        pump(&mut app, &mut rx, 20, |a| a.tab().exec.running.is_some_and(|r| r.undoing.is_some())).await;
+        ctrl(&mut app, 'c');
+        let asked = app.overlays.confirm().map(|c| app.i18n.msg(&c.text).to_string()).expect("it asks");
+        assert!(asked.contains("may have committed") && !asked.contains("rolls the open"), "{asked}");
+        key(&mut app, KeyCode::Char('y'));
+        assert!(app.tab().exec.running.is_none() && app.tab().exec.session.is_none());
         let notes = app.tab().exec.run.notes.iter().map(|n| n.render(&app.i18n).to_string());
         let said = notes.chain([tab_status(&app)]).collect::<Vec<_>>().join("\n");
-        assert!(tab_status(&app).starts_with("Not known if it was committed, check the data"), "{said}");
+        assert!(tab_status(&app).starts_with("Not known if the transaction was committed or rolled back"), "{said}");
         assert!(!said.contains("what was not committed"), "{said}");
         // Nor by the run that connects again.
         line.cut();

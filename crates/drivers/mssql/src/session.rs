@@ -76,8 +76,12 @@ const STOP_LIMIT: Duration = Duration::from_secs(5 * 60);
 /// [`STOP_LIMIT`] while a transaction is open, which would be lost with the session.
 const STOP_LIMIT_IN_TX: Duration = Duration::from_secs(15 * 60);
 
-/// How often the app is told that the rest of a stopped response is still coming.
+/// How often the app is told that the rest of a stopped response is still coming, or that the server may still
+/// be undoing changes.
 const SAY_DRAINING: Duration = Duration::from_secs(1);
+
+/// How long the server says nothing before the app is told that it may still be undoing changes.
+const SAY_UNDOING: Duration = Duration::from_secs(3);
 
 /// Stops the run a session is at. The app's side holds the only strong reference: the session's
 /// task holds a weak one, so it sees when the app dropped the session (dropping it wakes the
@@ -139,6 +143,8 @@ pub(crate) struct Io {
     pub(crate) page: usize,
     /// A transaction is open, as last said.
     open: bool,
+    /// What runs may have changed something, which the server undoes when it is stopped.
+    pub(crate) may_change: bool,
     /// What the session's `TEXTSIZE` lets the server send ([`Served::textsize_before`]).
     pub(crate) textsize: TextSize,
     /// Whether the session's `IMPLICIT_TRANSACTIONS` is on (a statement then opens a
@@ -297,6 +303,7 @@ impl Served {
             alive: Arc::downgrade(canceller),
             page: page.max(1),
             open: false,
+            may_change: true,
             // The session was opened with `SESSION_OPTIONS`, which lift the limit.
             textsize: TextSize::Whole,
             // The session was opened with `SESSION_OPTIONS`, which set it off.
@@ -481,9 +488,11 @@ impl Served {
 
     /// The attention signal, read to its acknowledgement, and no number asked after it: a session
     /// still planning (`SHOWPLAN_XML`) would answer a question with a plan, so its option goes off
-    /// first and [`Served::settle`] comes after. Given up once the server sent nothing for
-    /// [`CANCEL_ACK_WAIT`], or went on sending past [`STOP_LIMIT`] ([`given_up`]), or the app dropped the
-    /// session. The signal goes first, so what still comes is what was on its way before the server took it:
+    /// first and [`Served::settle`] comes after. Given up once the server went on sending past [`STOP_LIMIT`]
+    /// ([`given_up`]), or the app dropped the session; once it sent nothing for [`CANCEL_ACK_WAIT`] only
+    /// where there is nothing to undo: a server that undoes changes says nothing until it is done, and that
+    /// is never cut short ([`DbEvent::MayUndo`]; a connection that is gone is noticed by its keepalive). The signal
+    /// goes first, so what still comes is what was on its way before the server took it:
     /// said to the app while it lasts ([`DbEvent::Draining`]). What the server said of the transaction meanwhile is
     /// kept ([`Io::stopped`]), also when the session is lost. Why it is lost, when it is.
     pub(crate) async fn attend(&mut self) -> Result<(), DbError> {
@@ -491,13 +500,23 @@ impl Served {
         // Closing the session loses an open transaction: longer then.
         let limit = if self.io.open { STOP_LIMIT_IN_TX } else { STOP_LIMIT };
         let events = self.io.events.clone();
-        let mut told = false;
+        // With `XACT_ABORT` on, a transaction goes with whatever runs in it.
+        let silence = (!self.io.may_change && !self.io.open).then_some(CANCEL_ACK_WAIT);
+        let (mut drains, mut undoes) = (false, false);
         let given_up = given_up(
             || wire.came(),
-            limit,
-            |bytes| {
-                told = true;
-                let _ = events.send(DbEvent::Draining(Some(bytes)));
+            Limits { silence, all: limit },
+            |told| {
+                let _ = events.send(match told {
+                    Told::Came(bytes) => {
+                        drains = true;
+                        DbEvent::Draining(Some(bytes))
+                    }
+                    Told::Silent(time) => {
+                        undoes = true;
+                        DbEvent::MayUndo(Some(time))
+                    }
+                });
             },
         );
         let acknowledge = async {
@@ -510,11 +529,41 @@ impl Served {
             why = given_up => Err(why),
             () = gone => Err(DbError::Closed),
         };
-        if told {
+        if drains {
             self.io.send(DbEvent::Draining(None));
+        }
+        if undoes {
+            self.io.send(DbEvent::MayUndo(None));
         }
         self.io.stopped.extend(self.conn.take_transaction_events());
         acknowledged
+    }
+
+    /// Runs `sql`, which rolls back what a measured statement did: it takes as long as the changes did, and the app
+    /// is told ([`DbEvent::MayUndo`]). Given up only when the app dropped the session.
+    pub(crate) async fn undo(&mut self, sql: &str) -> Result<(), DbError> {
+        let (events, gone) = (self.io.events.clone(), self.io.gone());
+        let told = AtomicBool::new(false);
+        let say = async {
+            let begun = Instant::now();
+            tokio::time::sleep(SAY_UNDOING).await;
+            loop {
+                told.store(true, Ordering::Relaxed);
+                let _ = events.send(DbEvent::MayUndo(Some(begun.elapsed())));
+                tokio::time::sleep(SAY_DRAINING).await;
+            }
+        };
+        let conn = &mut self.conn;
+        let done = tokio::select! {
+            biased;
+            done = crate::connect::end(conn, sql) => done.map_err(|e| db_error(&e)),
+            () = gone => Err(DbError::Closed),
+            () = say => Err(DbError::Closed),
+        };
+        if told.load(Ordering::Relaxed) {
+            self.io.send(DbEvent::MayUndo(None));
+        }
+        done
     }
 
     /// [`Served::attend`], the acknowledgement waited for no longer than `limit` in all. What the server said of the
@@ -792,28 +841,58 @@ impl Served {
     }
 }
 
+/// How long the acknowledgement of a cancel is waited for.
+#[derive(Clone, Copy)]
+struct Limits {
+    /// While the server says nothing (`None`: for ever, as it may be undoing changes).
+    silence: Option<Duration>,
+    /// While it goes on sending, in all.
+    all: Duration,
+}
+
+/// What the wait for the acknowledgement of a cancel sees.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Told {
+    /// So many bytes came since the cancel.
+    Came(u64),
+    /// Nothing came for so long.
+    Silent(Duration),
+}
+
 /// Returns when the acknowledgement of a cancel is waited for no longer, and why: nothing more `came` (how
-/// many bytes so far) for [`CANCEL_ACK_WAIT`], or it has lasted for `limit`. Meanwhile `say` is told, every
-/// [`SAY_DRAINING`], how many bytes came since the cancel, when there are more.
-async fn given_up(came: impl Fn() -> u64, limit: Duration, mut say: impl FnMut(u64)) -> DbError {
-    let (before, begun) = (came(), Instant::now());
+/// many bytes so far) for `limits.silence`, or it went on coming for `limits.all`. Meanwhile `say` is told, every
+/// [`SAY_DRAINING`], how many bytes came since the cancel, when there are more; or, where silence has no limit,
+/// for how long nothing came, from [`SAY_UNDOING`] on.
+async fn given_up(came: impl Fn() -> u64, limits: Limits, mut say: impl FnMut(Told)) -> DbError {
+    let (before, mut begun) = (came(), Instant::now());
     let (mut seen, mut since) = (before, begun);
     let (mut told, mut told_at) = (before, begun);
     loop {
         tokio::time::sleep(LOOK_FOR_APP).await;
         let now = came();
         if now != seen {
+            // The time in which the server undid changes is none in which it went on sending.
+            if since.elapsed() >= SAY_UNDOING {
+                begun += since.elapsed();
+            }
             (seen, since) = (now, Instant::now());
         }
-        if since.elapsed() >= CANCEL_ACK_WAIT {
-            return DbError::StopNoAnswer(CANCEL_ACK_WAIT);
+        let silent = since.elapsed();
+        if let Some(limit) = limits.silence.filter(|limit| silent >= *limit) {
+            return DbError::StopNoAnswer(limit);
         }
-        if begun.elapsed() >= limit {
-            return DbError::StopEndless(limit);
+        if silent < SAY_UNDOING && begun.elapsed() >= limits.all {
+            return DbError::StopEndless(limits.all);
         }
-        if seen != told && told_at.elapsed() >= SAY_DRAINING {
+        if told_at.elapsed() < SAY_DRAINING {
+            continue;
+        }
+        if seen != told {
             (told, told_at) = (seen, Instant::now());
-            say(seen - before);
+            say(Told::Came(seen - before));
+        } else if silent >= SAY_UNDOING && limits.silence.is_none() {
+            told_at = Instant::now();
+            say(Told::Silent(silent));
         }
     }
 }
@@ -945,6 +1024,17 @@ pub(crate) async fn serve(mut s: Served, role: SessionRole) {
 async fn answer(s: &mut Served, role: SessionRole, home: &str, cmd: DbCommand) -> Next {
     let (_, cmd) = cmd.unwrap_judged();
     s.io.stopped.clear();
+    // Reads of the app's own undo nothing; a statement of the user's is judged as it runs.
+    s.io.may_change = match &cmd {
+        DbCommand::Count { .. }
+        | DbCommand::GroupCount { .. }
+        | DbCommand::Peek { .. }
+        | DbCommand::Estimate { .. }
+        | DbCommand::AskKeys { .. }
+        | DbCommand::PrepareImport { .. } => false,
+        DbCommand::Export { sql, .. } => !query::plain_read(sql),
+        _ => true,
+    };
     match (role, cmd) {
         (SessionRole::Query, DbCommand::Execute { id, statements, paging, tx, max_rows }) => {
             // Under manual commit: the statements before which a transaction opens when none is.

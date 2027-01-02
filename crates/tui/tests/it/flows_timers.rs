@@ -494,3 +494,124 @@ fn a_cancel_that_was_not_sent_says_why() {
 fn the_last_resort_outlasts_the_bound_on_a_cancel_not_sent() {
     assert!(datarig_driver_postgres::CANCEL_DIAL * 2 <= CANCEL_GRACE, "{:?}", datarig_driver_postgres::CANCEL_DIAL);
 }
+
+const UNDOES: &str = "the server may still be undoing changes";
+
+/// A tab whose statement was cancelled, and whose server has said nothing since for `silent` seconds.
+fn undoing(tx: bool, silent: u64) -> (Harness, usize) {
+    let mut h = Harness::connected(Lang::En);
+    if tx {
+        h.tab_db(0, DbEvent::TxOpen(true));
+        h.tab_db(0, DbEvent::Block(true));
+    }
+    h.ctrl('e');
+    let query = h.roles().iter().position(|r| *r == SessionRole::Query).expect("the tab's session");
+    h.ctrl('c');
+    h.tab_db(0, DbEvent::MayUndo(Some(Duration::from_secs(silent))));
+    (h, query)
+}
+
+/// A server that may still be undoing changes is never given up (#1325): said, with how long it takes, and how to
+/// leave. A second `Ctrl+C` closes the connection, and says that the server goes on.
+#[test]
+fn a_server_that_may_be_undoing_changes_is_waited_for_and_can_be_left() {
+    let (mut h, query) = undoing(false, 42);
+    let status = h.status(200, 30);
+    assert!(status.contains(&format!("Cancelling… {UNDOES}: 42")), "{status}");
+    assert!(status.contains("Ctrl+C again closes the connection"), "{status}");
+    for _ in 0..30 {
+        h.advance(CANCEL_GRACE - Duration::from_secs(1));
+        h.tab_db(0, DbEvent::MayUndo(Some(Duration::from_secs(60))));
+        assert!(!h.session_closed(query) && h.app.tab().exec.running.is_some());
+    }
+    h.ctrl('c');
+    assert!(h.session_closed(query) && h.app.tab().exec.running.is_none());
+    let status = h.status(300, 30);
+    assert!(status.contains("The server may still be undoing changes: it goes on until they are undone"), "{status}");
+    assert!(status.contains("rows may stay locked until then"), "{status}");
+
+    // Answered: nothing is left to close.
+    let (mut h, query) = undoing(false, 5);
+    h.tab_db(0, DbEvent::MayUndo(None));
+    assert!(!h.status(200, 30).contains(UNDOES));
+    h.ctrl('c');
+    assert!(!h.session_closed(query));
+}
+
+/// With a transaction open, leaving is asked about, and waiting is the default. The question goes with the answer.
+#[test]
+fn leaving_a_server_that_undoes_changes_asks_about_the_transaction() {
+    let (mut h, query) = undoing(true, 5);
+    h.ctrl('c');
+    let screen = h.screen(160, 45);
+    let text: String = screen.replace('│', " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(h.app.overlays.confirm().is_some() && text.contains("Close the connection?"), "{screen}");
+    assert!(screen.contains("undoing changes"), "{screen}");
+    h.key(KeyCode::Enter);
+    assert!(h.app.overlays.confirm().is_none() && !h.session_closed(query));
+    h.ctrl('c');
+    h.tab_db(0, DbEvent::MayUndo(None));
+    h.advance(Duration::from_millis(100));
+    assert!(h.app.overlays.confirm().is_none() && !h.session_closed(query), "answered");
+    h.app.transient = None;
+    h.tab_db(0, DbEvent::MayUndo(Some(Duration::from_secs(9))));
+    h.ctrl('c');
+    h.seen();
+    h.key(KeyCode::Char('y'));
+    assert!(h.session_closed(query));
+    let status = h.status(300, 30);
+    assert!(
+        status.contains("rolls back what was not committed") && status.contains("rows may stay locked"),
+        "{status}"
+    );
+}
+
+/// The rollback after a measured statement: named, and the first `Ctrl+C` says that nothing stops it.
+#[test]
+fn the_rollback_of_a_measured_statement_is_named_and_not_cancelled() {
+    let mut h = Harness::connected(Lang::En);
+    h.ctrl('e');
+    let query = h.roles().iter().position(|r| *r == SessionRole::Query).expect("the tab's session");
+    h.tab_db(0, DbEvent::MayUndo(Some(Duration::from_secs(42))));
+    let status = h.status(200, 30);
+    assert!(status.contains("Undoing the measured statement: 42"), "{status}");
+    h.ctrl('c');
+    assert!(!h.session_closed(query) && h.app.tab().exec.running.is_some_and(|r| r.cancelling.is_none()));
+    let status = h.status(200, 30);
+    assert!(status.contains("A rollback cannot be cancelled. Ctrl+C again closes the connection"), "{status}");
+    h.ctrl('c');
+    assert!(h.session_closed(query));
+}
+
+/// Closing the tab, disconnecting and quitting do not wait for the answer, and say that the server goes on.
+#[test]
+fn leaving_does_not_wait_for_a_server_that_undoes_changes() {
+    let goes_on = "it goes on until they are undone, and rows may stay locked until then";
+    let (mut h, query) = undoing(false, 5);
+    let id = h.app.tab().id;
+    h.app.dispatch(datarig_tui::app::action::Action::CloseTab);
+    h.seen();
+    h.key(KeyCode::Char('y'));
+    assert!(h.session_closed(query) && h.app.tabs.get(id).is_none());
+    assert!(h.status(300, 30).contains(goes_on), "{}", h.status(300, 30));
+
+    let (mut h, query) = undoing(false, 5);
+    h.app.dispatch(datarig_tui::app::action::Action::DisconnectCurrent);
+    h.seen();
+    h.key(KeyCode::Char('y'));
+    assert!(h.session_closed(query));
+    assert!(h.status(300, 30).contains(goes_on), "{}", h.status(300, 30));
+
+    let (mut h, query) = undoing(false, 5);
+    h.app.dispatch(datarig_tui::app::action::Action::Quit);
+    h.seen();
+    h.key(KeyCode::Char('y'));
+    assert!(h.app.quit && h.session_closed(query), "at once");
+    assert_eq!(
+        h.app.parting,
+        [
+            "local-pg: the server may still be undoing changes. It goes on until they are undone, and rows may stay locked \
+          until then"
+        ]
+    );
+}

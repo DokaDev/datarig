@@ -284,6 +284,11 @@ pub struct Running {
     /// It was stopped, and its session reads what the server had sent before: how many bytes so far
     /// ([`DbEvent::Draining`]). Of this run only, as `stopping`.
     pub draining: Option<u64>,
+    /// Its session said that the server may still be undoing changes ([`DbEvent::MayUndo`]): since when. Of this
+    /// run only, as `stopping`.
+    pub undoing: Option<Instant>,
+    /// It was said that what the server undoes cannot be cancelled: the cancel key closes the connection now.
+    pub undo_told: bool,
     /// Its session said the server refused the cancel and the statement runs on to its end
     /// ([`DbEvent::CancelRefused`]). Of this run only, as `stopping`.
     pub refused: bool,

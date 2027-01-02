@@ -139,8 +139,9 @@ the keys already read: nothing is sent. `q` there comes back to the editor.
   connection that takes a while: the status bar says how much has come. `Ctrl+C` again closes the
   tab's connection at once; with a transaction open datarig asks first, as what is not committed is
   rolled back then.
-  datarig closes the connection itself when nothing came for 30 seconds, or when it still comes after
-  5 minutes (15 with a transaction open), and says so.
+  datarig closes the connection itself when it still comes after 5 minutes (15 with a transaction open),
+  and says so. It does that after 30 seconds of silence too, but only for a plain read outside a
+  transaction: otherwise the server may be undoing changes ([A long rollback](sqlserver.md#a-long-rollback)).
 - While a run goes on, the statement it executes has a tint of its own and a spinner in the
   gutter, wherever you move or edit.
 - When it ends, a dim hint after each statement's last line says what it did (rows and time,
@@ -188,7 +189,11 @@ A network that hangs carries nothing, and nobody closes the connection. datarig 
 |---|---|---|---|
 | PostgreSQL | 10 seconds | 60 seconds | 2 seconds |
 | MySQL, MariaDB | 10 seconds | 60 seconds | 2 seconds |
-| SQL Server | 30 seconds | 30 seconds | 30 seconds |
+| SQL Server | 30 seconds* | 30 seconds* | 30 seconds |
+
+\* For a plain read outside a transaction. Where changes may have to be undone, datarig waits for as long as the
+connection is there, and notices after about 3 minutes when it is gone
+([A long rollback](sqlserver.md#a-long-rollback)).
 
 The server does not know of that while the network hangs: until it sees the connection end, it
 keeps the open transaction and its locks.

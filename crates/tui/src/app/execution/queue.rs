@@ -22,19 +22,30 @@ impl App {
         if self.end_waits(id) {
             return self.flash(Notice::new(Label::TxEndWaits, Level::Warning));
         }
-        // Cancelled already, and what the server had sent before is still being read: the session is
-        // closed instead, asked first when that loses a transaction.
+        // The rollback after a measured statement: nothing stops it, which is said first.
+        if let Some(r) = self.tabs.get_mut(id).and_then(|t| t.exec.running.as_mut())
+            && r.undoing.is_some()
+            && r.cancelling.is_none()
+            && !r.undo_told
+        {
+            r.undo_told = true;
+            let key = self.key_for(Action::CancelQuery, Ctx::Nav);
+            return self.flash(Notice::new(Msg::QueryUndoNotCancelled { key }, Level::Warning));
+        }
+        // Cancelled already, and what the server had sent before is still being read, or it may still be
+        // undoing changes: the session is closed instead, asked first when that loses a transaction.
         if let Some((t, r)) = self.tabs.get(id).and_then(|t| Some((t, t.exec.running?)))
-            && r.cancelling.is_some()
-            && r.draining.is_some()
+            && (r.cancelling.is_some() && (r.draining.is_some() || r.undoing.is_some()) || r.undo_told)
         {
             if !t.exec.user_tx() {
                 return self.close_draining(id);
             }
             let action = ConfirmAction::CloseDraining { tab: id, query: r.id };
-            let (text, keys) = match self.end_unknown(id) {
-                true => (Label::QueryCloseDrainingTextUnsure, Label::QueryCloseDrainingKeysUnsure),
-                false => (Label::QueryCloseDrainingText, Label::QueryCloseDrainingKeys),
+            let (text, keys) = match (r.undoing.is_some(), self.end_unknown(id)) {
+                (true, true) => (Label::QueryCloseUndoingTextUnsure, Label::QueryCloseDrainingKeysUnsure),
+                (true, false) => (Label::QueryCloseUndoingText, Label::QueryCloseDrainingKeys),
+                (false, true) => (Label::QueryCloseDrainingTextUnsure, Label::QueryCloseDrainingKeysUnsure),
+                (false, false) => (Label::QueryCloseDrainingText, Label::QueryCloseDrainingKeys),
             };
             self.make_way_for_question();
             return self.overlays.push(Overlay::Confirm(Confirm {
@@ -109,9 +120,12 @@ impl App {
         }
     }
 
-    /// Whether tab `id` still reads the rest of the stopped run `query`.
+    /// Whether tab `id` still reads the rest of the stopped run `query`, or waits for its changes to be undone.
     fn still_drains(&self, id: TabId, query: u64) -> bool {
-        self.tabs.get(id).and_then(|t| t.exec.running).is_some_and(|r| r.id == query && r.draining.is_some())
+        self.tabs
+            .get(id)
+            .and_then(|t| t.exec.running)
+            .is_some_and(|r| r.id == query && (r.draining.is_some() || r.undoing.is_some()))
     }
 
     /// `y` to the question before a session that still reads the rest of a stopped run is closed.
@@ -121,13 +135,36 @@ impl App {
         }
     }
 
-    /// Closes tab `id`'s session, which still reads the rest of a run that was cancelled.
+    /// Closes tab `id`'s session, which still reads the rest of a run that was cancelled, or waits for its changes
+    /// to be undone.
     fn close_draining(&mut self, id: TabId) {
-        let with_tx = match self.end_unknown(id) {
-            true => Label::QueryClosedDrainingUnsure,
-            false => Label::QueryClosedDrainingTx,
+        let (alone, with_tx) = match (self.undoing(id), self.end_unknown(id)) {
+            (true, false) => (Label::QueryClosedUndoing, Label::QueryClosedUndoingTx),
+            (true, true) => (Label::QueryClosedUndoing, Label::QueryClosedUndoingUnsure),
+            (false, false) => (Label::QueryClosedDraining, Label::QueryClosedDrainingTx),
+            (false, true) => (Label::QueryClosedDraining, Label::QueryClosedDrainingUnsure),
         };
-        self.give_up_cancel(id, Label::QueryClosedDraining, with_tx);
+        self.give_up_cancel(id, alone, with_tx);
+    }
+
+    /// Whether the server may still be undoing changes of tab `id`'s run.
+    pub(in crate::app) fn undoing(&self, id: TabId) -> bool {
+        self.tabs.get(id).and_then(|t| t.exec.running).is_some_and(|r| r.undoing.is_some())
+    }
+
+    /// A statement runs that quitting waits for a moment to stop: one whose changes the server may still be undoing
+    /// is not waited for.
+    pub(in crate::app) fn any_to_stop(&self) -> bool {
+        let to_stop = |t: &Tab| self.tab_busy(t.id) && t.exec.running.is_none_or(|r| r.undoing.is_none());
+        self.importing() || self.tabs.iter().any(to_stop)
+    }
+
+    /// What is printed at quitting of servers that may still be undoing changes.
+    pub(in crate::app) fn undoing_left(&self) -> Vec<String> {
+        let left = self.tabs.iter().filter(|t| t.exec.running.is_some_and(|r| r.undoing.is_some()));
+        left.filter_map(|t| t.profile.and_then(|p| self.profile(p)))
+            .map(|p| self.i18n.msg(&Msg::QueryUndoingQuit { name: p.name.clone() }).to_string())
+            .collect()
     }
 
     /// The question before a session that reads the rest of a run is closed goes once that is read.
@@ -137,7 +174,7 @@ impl App {
         {
             self.overlays.close(OverlayKind::Confirm);
             // It matters as much as how the run ended, which is said at the same moment.
-            self.flash(Notice::new(Label::QueryCloseDrainingEnded, Level::Warning));
+            self.flash(Notice::new(Label::QueryCloseStoppedEnded, Level::Warning));
         }
     }
 

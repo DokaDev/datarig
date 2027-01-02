@@ -359,19 +359,29 @@ enum At {
     CancelledWithRows,
     /// After `Ctrl+C` the rest still comes.
     Draining,
+    /// After `Ctrl+C` the server says nothing, and may still be undoing changes.
+    Undoing,
     /// The run is said cancelled, and the session goes on.
     SaidCancelled,
 }
 
-const STATES: [At; 7] =
-    [At::Waits, At::RowsCome, At::Held, At::Cancelled, At::CancelledWithRows, At::Draining, At::SaidCancelled];
+const STATES: [At; 8] = [
+    At::Waits,
+    At::RowsCome,
+    At::Held,
+    At::Cancelled,
+    At::CancelledWithRows,
+    At::Draining,
+    At::Undoing,
+    At::SaidCancelled,
+];
 
 /// Ends the session under the run of the given number, and gives what the app asked first. `None`: not a way out of
 /// that state.
 type End = fn(&mut Harness, u64, At) -> Option<String>;
 
 /// How the session of a tab that runs something in an open transaction ends.
-const ENDS: [(&str, End); 13] = [
+const ENDS: [(&str, End); 14] = [
     ("Ctrl+C again while the rest still comes", |h, _, at| {
         runs(at).then(|| {
             stop(h, at);
@@ -380,10 +390,19 @@ const ENDS: [(&str, End); 13] = [
             yes(h)
         })
     }),
+    ("Ctrl+C again while the server may still be undoing changes", |h, _, at| {
+        runs(at).then(|| {
+            stop(h, at);
+            h.tab_db(0, DbEvent::MayUndo(Some(Duration::from_secs(42))));
+            h.ctrl('c');
+            yes(h)
+        })
+    }),
     ("no answer to Ctrl+C: given up by datarig", |h, id, at| given_up(h, id, at, DbError::StopNoAnswer(LIMIT))),
     ("no end to what comes: given up by datarig", |h, id, at| given_up(h, id, at, DbError::StopEndless(LIMIT))),
+    // Not while the server may be undoing changes: that wait has no end of its own.
     ("no word from the session after Ctrl+C", |h, _, at| {
-        runs(at).then(|| {
+        (runs(at) && at != At::Undoing).then(|| {
             stop(h, at);
             h.advance(datarig_tui::app::CANCEL_GRACE + Duration::from_secs(1));
             String::new()
@@ -489,11 +508,12 @@ fn in_a_transaction(sql: &str, at: At) -> (Harness, u64) {
         assert_eq!(h.app.tab().exec.running.is_some_and(|r| r.fetch), at != At::Held, "{at:?}, {sql}");
         id = h.app.tab().exec.query_id;
     }
-    if matches!(at, At::Cancelled | At::CancelledWithRows | At::Draining | At::SaidCancelled) {
+    if matches!(at, At::Cancelled | At::CancelledWithRows | At::Draining | At::Undoing | At::SaidCancelled) {
         h.ctrl('c');
     }
     match at {
         At::Draining => h.tab_db(0, DbEvent::Draining(Some(1_000_000))),
+        At::Undoing => h.tab_db(0, DbEvent::MayUndo(Some(Duration::from_secs(42)))),
         At::SaidCancelled => h.tab_db(0, DbEvent::Failed { id, error: DbError::Cancelled, cancelled: true }),
         _ => {}
     }
@@ -572,7 +592,7 @@ fn a_rollback_is_only_said_when_it_is_sure_in_every_state_and_by_every_way() {
     }
     assert_eq!(
         went,
-        (ENDS.len() * STATES.len() - 6 * 2) * sqls.len(),
+        (ENDS.len() * STATES.len() - 7 * 2 - 1) * sqls.len(),
         "every way out of every state but those of a run"
     );
 }

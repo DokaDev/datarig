@@ -94,7 +94,16 @@ impl App {
         {
             r.draining = bytes;
         }
-        if matches!(ev, DbEvent::Stopping { .. } | DbEvent::CancelRefused { .. } | DbEvent::Draining(_)) {
+        if let DbEvent::MayUndo(silent) = ev
+            && let Some(r) = self.tabs.get_mut(id).and_then(|t| t.exec.running.as_mut())
+        {
+            r.undoing = silent.map(|d| now.checked_sub(d).unwrap_or(now));
+            r.undo_told &= silent.is_some();
+        }
+        if matches!(
+            ev,
+            DbEvent::Stopping { .. } | DbEvent::CancelRefused { .. } | DbEvent::Draining(_) | DbEvent::MayUndo(_)
+        ) {
             return;
         }
         if matches!(ev, DbEvent::StatementCacheOff) {
@@ -466,6 +475,7 @@ impl App {
             | DbEvent::TextStyle(_)
             | DbEvent::Stopping { .. }
             | DbEvent::Draining(_)
+            | DbEvent::MayUndo(_)
             | DbEvent::CancelRefused { .. }
             | DbEvent::CancelUnconfirmed { .. }
             | DbEvent::ValuesNotKnown { .. } => None,

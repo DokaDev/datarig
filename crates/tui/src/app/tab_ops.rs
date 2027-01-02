@@ -293,6 +293,7 @@ impl App {
         }
         let Some(t) = self.tabs.get(id) else { return };
         let (running, tx) = (t.exec.running.is_some(), t.exec.tx_at_risk());
+        let undoing = self.undoing(id);
         let (file, commit) = (self.on_file(t), self.end_unknown(id));
         let console =
             (t.script().is_none() && t.is_query() && !t.is_file()).then(|| (t.doc.console_id.clone(), t.editor.text()));
@@ -334,7 +335,9 @@ impl App {
         if self.tabs.is_empty() {
             self.focus = Focus::Tree;
         }
-        if tx {
+        if undoing && !commit {
+            self.flash(Notice::new(Label::TabClosedUndoing, Level::Warning));
+        } else if tx {
             let l = match (commit, file) {
                 (true, _) => Label::TabClosedCommit,
                 (false, true) => Label::TabClosedFileTx,
@@ -346,7 +349,7 @@ impl App {
         } else if queued {
             self.flash(Notice::new(Label::TabClosedQueued, Level::Warning));
         }
-        if self.quitting.is_some() && !self.any_running() {
+        if self.quitting.is_some() && !self.any_to_stop() {
             self.finish_quit();
         }
         self.refresh_tab_list();
